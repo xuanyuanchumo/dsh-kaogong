@@ -555,13 +555,14 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
 }
 
 /**
- * 🃏 分层抽题就地练习（v1.38）：把抽到的题直接变成可作答/判分/看解析的练习，
- * 而非只列题干。完全复用 study-view.tsx 已验证的「选择→提交 /api/check→揭示反馈」范式：
+ * 🃏 分层抽题练习卡（v1.38b）：**抽题结果的唯一呈现**——与卡片融合，不再「列表 + 练习区」两块重复。
+ * 抽到的题直接可作答/判分/看解析，导航栏即 QwPaperMode 自带答题卡（点序号跳题 = 原列表的导航语义），
+ * 单题详情入口移到卡头。完全复用 study-view.tsx 已验证的「选择→提交 /api/check→揭示反馈」范式：
  * · 题目映射走 questionToLegacyRow 的真实出站字段（correctAnswer 优先，非 answer——修旧显示缺陷）；
  * · QwPaperMode mode='practice' 承担题干/选项/材料/解析四区，selected/right/revealed 由本组件持有；
  * · 主观题（无选项）诚实降级并给「跳过此题」出口（C32 教训：降级≠死路）。
  */
-function PoolSamplePractice({ questions, api, onFinish }: any) {
+function PoolSamplePractice({ questions, api, onPickDetail }: any) {
   const qs = Array.isArray(questions) ? questions : []
   const [idx, setIdx] = React.useState(0)
   const [sel, setSel] = React.useState(null as any)
@@ -599,12 +600,12 @@ function PoolSamplePractice({ questions, api, onFinish }: any) {
   const rightAnswer = result ? (result.correctAnswer || result.answer || q.correctAnswer || q.answer) : (q.correctAnswer || q.answer)
 
   return (
-    <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.3)' }}>
+    <div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-        <span style={KV_TAG}>🎯 就地练习</span>
-        <span style={{ fontSize: 10.5, color: 'var(--text-faint,#94a3b8)' }}>
-          第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}
-        </span>
+        <span style={KV_TAG}>🎯 第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}</span>
+        {onPickDetail && q.canonicalId ? (
+          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>🔍 单题详情</button>
+        ) : null}
         <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>🔄 重练本轮</button>
       </div>
       <QwZoomHost children={
@@ -858,25 +859,14 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
         ) : null}
       </Card>
 
-      {/* 抽题结果 */}
+      {/* 抽题结果：融合为单一练习卡（v1.38b）——同一批题只呈现一次；
+          原题干列表删去，导航栏由 QwPaperMode 答题卡承担，单题详情入口并入卡头。 */}
       {sampled && sampled.questions && sampled.questions.length ? (
         <Card title="🎲 分层抽题">
-          <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6 }}><span style={KV_TAG}>{sampled.strategy || '—'}</span></div>
           <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginBottom: 6 }}>
             候选 {sampled.candidates ?? '—'} 题 · 策略：{sampled.strategy || '—'}（权重复用 SRS 的 1/(rate+0.15)，与错题本同源）
           </div>
-          {sampled.questions.map((qq: any) => (
-            <div key={qq.canonicalId} style={{ padding: '6px 0', borderBottom: '1px solid rgba(148,163,184,.16)' }}>
-              <div style={{ fontSize: 11, lineHeight: 1.6, cursor: 'pointer' }} onClick={() => pick(qq.canonicalId)}>
-                {String(qq.stem || '').slice(0, 130)}
-              </div>
-              <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', marginTop: 2 }}>
-                {qq.module || '—'} · {qq.sourceCount} 处出处 · 答案 {qq.correctAnswer || qq.answer || '—'}
-              </div>
-            </div>
-          ))}
-          {/* v1.38：就地练习——抽到的题直接可作答/判分/看解析（不再只能看题干） */}
-          <PoolSamplePractice questions={sampled.questions} api={api} />
+          <PoolSamplePractice questions={sampled.questions} api={api} onPickDetail={pick} />
         </Card>
       ) : null}
 

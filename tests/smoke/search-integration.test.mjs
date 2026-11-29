@@ -93,14 +93,19 @@ test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider
   expect(!/localStorage\.(getItem|setItem)/.test(pool), '存在 localStorage 直读直写').toBe(true)
 })
 
-test('SEARCHINT-08 分层抽题就地练习：抽题结果复用 practice 判分容器（非只读列表）', () => {
+test('SEARCHINT-08 分层抽题融合为单一练习卡（非「列表 + 练习区」两块重复）', () => {
   const pool = readSrc('src/client/views/pool-view.tsx')
   expect(pool.includes('QwPaperMode'), '抽题结果未复用练习容器').toBe(true)
   expect(pool.includes('mode="practice"'), '练习容器非 practice 判分态').toBe(true)
   expect(pool.includes("api('/check'"), '缺真实判分端点').toBe(true)
-  expect(pool.includes('<PoolSamplePractice'), '抽题卡片未挂载就地练习组件').toBe(true)
-  // 修旧显示缺陷：答案字段取 correctAnswer 优先，非恒空的 answer
-  expect(pool.includes('qq.correctAnswer || qq.answer'), '抽题答案仍读恒空字段').toBe(true)
+  expect(pool.includes('<PoolSamplePractice'), '抽题卡片未挂载练习组件').toBe(true)
+  // v1.38b 融合判据：抽题 Card 里不再有 sampled.questions.map 的重复题干列表
+  const cardBlock = pool.slice(pool.indexOf('<Card title="🎲 分层抽题">'))
+  expect(!cardBlock.slice(0, 900).includes('sampled.questions.map'), '抽题卡仍保留重复题干列表（未融合）').toBe(true)
+  // 单题详情入口移到卡头（替代原列表点题干的入口）
+  expect(pool.includes('onPickDetail={pick}'), '卡头未挂单题详情入口').toBe(true)
+  // 答案字段取 correctAnswer 优先，非恒空的 answer（QwPaperMode 映射内）
+  expect(pool.includes('correctAnswer: qq.correctAnswer || qq.answer'), '答案仍读恒空字段').toBe(true)
   // 主观题降级必须给跳过出口（C32 教训：降级≠死路）
   expect(pool.includes('跳过此题'), '主观题降级无跳过出口').toBe(true)
 })

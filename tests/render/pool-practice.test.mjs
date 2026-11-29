@@ -39,17 +39,21 @@ beforeAll(async () => {
 
 afterAll(() => { if (tr) { try { tr.unmount() } catch {} } })
 
-test('PP38-01 点🎲分层抽题 → 抽题结果卡片出现就地练习区', async () => {
+test('PP38-01 点🎲分层抽题 → 抽题结果融为单一练习卡（题干不重复）', async () => {
   const sample = btns().find(b => txt(b.props.children).includes('分层抽题'))
   expect(!!sample, '分层抽题按钮不存在').toBe(true)
   await click(sample, 300)
   const t = snap()
   expect(t.includes('🎲 分层抽题'), '抽题结果卡片未渲染').toBe(true)
-  expect(t.includes('就地练习'), '抽题结果未挂载就地练习区').toBe(true)
+  expect(t.includes('答题卡'), '练习卡未渲染（答题卡导航即抽题列表）').toBe(true)
   expect(t.includes('抽到的统一池题目'), '抽到的题未渲染').toBe(true)
-  // 题干预览行的答案走 correctAnswer（旧 answer 字段恒空 → 显示「答案 —」）
-  const preview = tr.root.findAllByType('div').find(n => deepTxt(n).includes('处出处 · 答案'))
-  expect(preview && deepTxt(preview).includes('C'), 'correctAnswer 未显示（旧 answer 缺陷回归）').toBe(true)
+  // 融合判据：题干在同一张卡里只出现一次（旧实现「列表 + 练习区」出现两遍）
+  const stem = '抽到的统一池题目'
+  expect(t.split(stem).length - 1, '题干出现多次——列表与练习区未融合').toBe(1)
+  // 单题详情入口已移到卡头（原列表点题干入口的等价替代）
+  expect(btns().some(b => txt(b.props.children).includes('单题详情')), '卡头缺单题详情入口').toBe(true)
+  // 策略/候选元信息保留在卡内
+  expect(t.includes('候选'), '抽题元信息丢失').toBe(true)
 })
 
 test('PP38-02 选选项 → 提交判分 → 揭示对错与正确答案（真实交互）', async () => {
