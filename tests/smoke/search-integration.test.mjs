@@ -61,5 +61,20 @@ test('SEARCHINT-05 match 命中补 canonicalId（复用 PoolDetail 完整详情�
   const api = readSrc('src/server/imageSearchApi.ts')
   expect(api.includes('canonicalId: h.canonicalId'), 'match 未补 canonicalId').toBe(true)
   const pool = readSrc('src/client/views/pool-view.tsx')
-  expect(pool.includes('canonicalId: h.canonicalId || h.id'), '图片命中未映射 canonicalId').toBe(true)
+  expect(pool.includes('poolAggregateImageHits'), '图片命中未走 canonicalId 聚合').toBe(true)
+})
+
+test('SEARCHINT-06 图片搜题关联所有高相关：放开单组 limit 硬截断 + 出处提升 + 聚合去重排序', () => {
+  const api = readSrc('src/server/imageSearchApi.ts')
+  // 不再 slice(0, limit) 按单组上限硬截（跨源高相关全保留），改为 maxHits 兜底
+  expect(api.includes('rows.slice(0, maxHits)'), 'match 仍按单组 limit 硬截断（高相关丢失）').toBe(true)
+  expect(!api.includes('rows.slice(0, limit)'), 'match 仍残留 slice(0, limit)').toBe(true)
+  // meta.sources 提升为顶层 sources（出处不再丢失）
+  expect(api.includes('h.sources || (h.meta && h.meta.sources)'), 'meta.sources 未提升为顶层 sources').toBe(true)
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  // 前端 limit 提到服务端上限 30
+  expect(pool.includes('extraction: a.extraction, limit: 30'), '图片搜题 limit 未提到 30').toBe(true)
+  // 聚合：canonicalId 去重 + sources 合并 + 可比 score 排序
+  expect(pool.includes('const byKey = new Map<string, any>()'), '缺 canonicalId 去重聚合').toBe(true)
+  expect(pool.includes('out.every(r => typeof r.score === \'number\')'), '缺可比 score 才排序的守卫').toBe(true)
 })

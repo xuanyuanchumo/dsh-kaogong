@@ -180,6 +180,51 @@ function PoolSearchRow({ r, onPick }: any) {
 }
 
 /**
+ * 🖼 图片搜题命中聚合（v1.38）：把 match 返回的跨源 hits 收敛成统一检索结果行。
+ *
+ * · 按 canonicalId 去重——同一道题在多个 provider/多套卷出现时合并为一条，
+ *   sources 汇总全部出处（「N 处出处」才真实，cycle-60 统一池同源语义）。
+ * · 保留 score；仅当命中带**可比** score 时按相关度降序（稳定排序，原序兜底）。
+ *   跨源分数语义不同（研究26 §2.3）——只在全体都有 score 时排序，否则尊重各组原序。
+ * · 只裁尾、永留首条（教训㉜）：阈值过滤会误杀中文短查询，故低相关不丢弃。
+ */
+function poolAggregateImageHits(rows: any[]): any[] {
+  if (!Array.isArray(rows)) return []
+  const byKey = new Map<string, any>()
+  for (const h of rows) {
+    const canonicalId = String(h.canonicalId || h.id || '')
+    if (!canonicalId) continue
+    const sources = Array.isArray(h.sources) ? h.sources
+      : (h.meta && Array.isArray(h.meta.sources) ? h.meta.sources : [])
+    const prev = byKey.get(canonicalId)
+    if (!prev) {
+      byKey.set(canonicalId, {
+        canonicalId,
+        stem: h.title || h.snippet || String(h.stem || ''),
+        module: h.module || (h.meta && h.meta.module) || '',
+        kadian: h.kadian || (h.meta && h.meta.kadian) || '',
+        score: typeof h.score === 'number' ? h.score : undefined,
+        sources: sources.slice(),
+      })
+    } else {
+      // 同题多源：出处合并（按 source+paper+year 去重），题干取首个非空
+      const seen = new Set(prev.sources.map((s: any) => [s.source, s.paper, s.year].join('|')))
+      for (const s of sources) {
+        const k = [s.source, s.paper, s.year].join('|')
+        if (!seen.has(k)) { seen.add(k); prev.sources.push(s) }
+      }
+      if (!prev.stem && h.title) prev.stem = h.title
+    }
+  }
+  const out = [...byKey.values()]
+  // 全体都有可比 score 才排序，避免跨源假排序
+  if (out.length > 1 && out.every(r => typeof r.score === 'number')) {
+    out.sort((a, b) => (b.score as number) - (a.score as number))
+  }
+  return out
+}
+
+/**
  * 🖼 图片搜题子区（并入「跨源统一检索」卡，不设独立视图——用户 2026-11-28 反馈）。
  *
  * 一等控件：**是否使用模型开关** + **provider/model 切换入口**。
@@ -260,18 +305,14 @@ function PoolImageSearch({ api, onHits }: any) {
       setExtraction(a.extraction)
       const m = await api('/img-search/match', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ extraction: a.extraction, limit: 10 }),
+        // v1.38：limit 是每组上限（searchMany 语义）——提到服务端上限 30，关联统一题库所有高相关内容
+        body: JSON.stringify({ extraction: a.extraction, limit: 30 }),
       })
       if (!alive.current) return
       if (!m || !m.ok) { setMsg(String((m && m.error) || '匹配失败')); return }
       // 命中映射成统一检索结果形状（canonicalId 优先，复用 PoolSearchRow + PoolDetail）
-      const rows = Array.isArray(m.hits) ? m.hits : []
-      const mapped = rows.map((h: any) => ({
-        canonicalId: h.canonicalId || h.id,
-        stem: h.title || h.snippet || String(h.stem || ''),
-        module: h.module || '', kadian: h.kadian || '',
-        sources: Array.isArray(h.sources) ? h.sources : [{ source: h.provider || h.source || 'pool' }],
-      })).filter((r: any) => !!r.canonicalId)
+      // v1.38：按 canonicalId 去重合并全部出处 + 可比 score 时按相关度排序（poolAggregateImageHits）
+      const mapped = poolAggregateImageHits(Array.isArray(m.hits) ? m.hits : [])
       if (!mapped.length) { setMsg('未匹配到原题——换一张更清晰的题面试试，或用文字检索'); return }
       onHits && onHits({ results: mapped, query: String(m.query || '图片搜题'), engine: '模型读图 · ' + model, tookMs: a.tookMs })
     } catch (e: any) { if (alive.current) setMsg(String((e && e.message) || e)) }
