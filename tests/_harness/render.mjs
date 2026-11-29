@@ -44,11 +44,21 @@ const bad = (name, e) => { console.log('❌ ' + name + ' — ' + ((e && e.messag
 
 
 
-const store = { view: null }
-globalThis.localStorage = { getItem: () => store.view, setItem: (_k, v) => { store.view = v } }
+// v1.38：localStorage stub 升级为按 key 的 Map（cycle-52 kgStorage 门面 + 模型记忆键需要多键并存）。
+// 旧单槽 store 会让 kgStorage.get('kg-imgsearch-model') 读到视图偏好串 → JSON.parse 失败静默降级
+// ——测试再也测不到「模型记忆恢复」这一行为，故按 key 隔离。
+const store = new Map([['kg-native-view', null]])
+globalThis.localStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { store.set(k, v) },
+  removeItem: (k) => { store.delete(k) },
+  clear: () => store.clear(),
+}
+globalThis.__kgStore = store   // 供测试预置记忆（如模型选择）
 globalThis.__kgFetchLog = []   // RENDER-P-01：记录全部 fetch URL（断言省份 chip 触发带参请求）
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts) => {
   const u = String(url)
+  const method = String((opts && opts.method) || 'GET').toUpperCase()
   globalThis.__kgFetchLog.push(u)
   if (u.includes('/api/stats')) return { json: async () => ({ rate: 60, answered: 10, day: 1, streak: 2, importedTotal: 0, wrong: { open: 1, mastered: 0 }, mastery: { '判断推理': { rate: 55, confidence: 0.5, mastery: 28, answered: 10 }, '资料分析': { rate: 85, confidence: 0.9, mastery: 77, answered: 20 } } }) }
   if (u.includes('/api/status')) return { json: async () => ({ app: 'dsh-kaogong', port: 8400, repos: { ready: 15, total: 15 }, uptimeSec: 5 }) }
@@ -165,7 +175,7 @@ globalThis.fetch = async (url) => {
   }) }
   // 阶段 4 图片搜题（并入统一检索区）：provider/model 清单 + 结构化抽取 + 命中（canonicalId 供 PoolDetail 复用）
   if (u.includes('/api/img-search/models')) return { json: async () => (
-    /\/api\/img-search\/models/.test(u) && u.includes('POST')
+    method === 'POST'
       ? { ok: true, models: [{ id: 'vision-pro', name: 'Vision Pro', vision: true }] }
       : { ok: true, providers: [{ id: 'deepseek-official', name: 'DeepSeek' }] }
   ) }

@@ -78,3 +78,17 @@ test('SEARCHINT-06 图片搜题关联所有高相关：放开单组 limit 硬截
   expect(pool.includes('const byKey = new Map<string, any>()'), '缺 canonicalId 去重聚合').toBe(true)
   expect(pool.includes('out.every(r => typeof r.score === \'number\')'), '缺可比 score 才排序的守卫').toBe(true)
 })
+
+test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider/model，开关默认关且不持久化', () => {
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  expect(pool.includes('kgStorage'), '未走 kgStorage 门面（直读 localStorage 违反 cycle-52）').toBe(true)
+  expect(pool.includes('POOL_IMG_MODEL_MEM = \'kg-imgsearch-model\''), '缺模型记忆键').toBe(true)
+  expect(pool.includes('useState(false)'), '使用模型开关未默认关闭').toBe(true)
+  // 记忆写入点：切换 provider / 改选 model 都落键
+  expect(pool.includes('poolWriteModelMem(p, picked)'), 'provider 切换未记忆').toBe(true)
+  expect(pool.includes('poolWriteModelMem(provider, m)'), 'model 改选未记忆').toBe(true)
+  // 记忆恢复点：provider 清单到达后回选
+  expect(pool.includes('pickProvider(saved.provider, saved.model)'), '挂载未恢复记忆').toBe(true)
+  // 零直读 localStorage（门面以外）
+  expect(!/localStorage\.(getItem|setItem)/.test(pool), '存在 localStorage 直读直写').toBe(true)
+})

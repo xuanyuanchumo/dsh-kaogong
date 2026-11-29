@@ -17,7 +17,7 @@
  *   · props 窄口径：`{ api, initialModule? }`
  *   · 所有接口字段缺失即降级，绝不抛错进 ErrorBoundary
  */
-import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad } from '../ui-kit.js'
+import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } from '../ui-kit.js'
 
 /** props（窄口径——父层只给 api 与可选初始模块） */
 interface NativePoolViewProps {
@@ -232,12 +232,32 @@ function poolAggregateImageHits(rows: any[]): any[] {
  * · 启用并选好模型 → 上传图片 → analyze（结构化抽取）→ match → onHits 回调喂给统一检索结果区。
  * 全部字段视为可选、失败结构化降级（卡片级，绝不 role="alert"）。
  */
+/** v1.38：模型选择本地记忆键（UI 偏好走 kgStorage 门面，静默降级；useModel 开关默认关且不持久化） */
+const POOL_IMG_MODEL_MEM = 'kg-imgsearch-model'
+
+/** 读取记忆的 provider/model（形状校验，失败返回空——绝不臆造） */
+function poolReadModelMem(): { provider: string; model: string } {
+  try {
+    const v = JSON.parse(kgStorage.get(POOL_IMG_MODEL_MEM, '') || '{}')
+    return {
+      provider: typeof v.provider === 'string' ? v.provider : '',
+      model: typeof v.model === 'string' ? v.model : '',
+    }
+  } catch { return { provider: '', model: '' } }
+}
+
+/** 写入记忆（静默降级；存储失败不影响识别链路） */
+function poolWriteModelMem(provider: string, model: string): void {
+  try { kgStorage.set(POOL_IMG_MODEL_MEM, JSON.stringify({ provider, model })) } catch { /* kgStorage 已兜底 */ }
+}
+
 function PoolImageSearch({ api, onHits }: any) {
-  const [useModel, setUseModel] = React.useState(false)      // 是否使用模型（默认关，纯离线优先）
+  const [useModel, setUseModel] = React.useState(false)      // 是否使用模型（默认关，纯离线优先；不持久化）
+  const savedMemRef = React.useRef(poolReadModelMem())        // v1.38：挂载读记忆（惰性，仅一次）
   const [providers, setProviders] = React.useState([])
-  const [provider, setProvider] = React.useState('')
+  const [provider, setProvider] = React.useState(() => savedMemRef.current.provider)
   const [models, setModels] = React.useState([])
-  const [model, setModel] = React.useState('')
+  const [model, setModel] = React.useState(() => savedMemRef.current.model)
   const [kind, setKind] = React.useState('auto')             // ziliao | tuxing | auto
   const [image, setImage] = React.useState('')               // base64（仅内存态）
   const [mediaType, setMediaType] = React.useState('')
@@ -248,31 +268,46 @@ function PoolImageSearch({ api, onHits }: any) {
 
   React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
+  /**
+   * 选 provider 后拉该 provider 的模型。v1.38：
+   * · restoreModel 非空时优先恢复记忆里的 model（在清单中才恢复），否则回退首个 vision 模型；
+   * · 自动选/恢复后都写回记忆——切换 provider 的记忆即时生效，无需用户再点一次模型。
+   */
+  const pickProvider = React.useCallback(async (p: string, restoreModel: string = '') => {
+    setProvider(p); setModel(''); setModels([])
+    if (!p) { poolWriteModelMem('', ''); return }
+    try {
+      const d = await api('/img-search/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: p }) })
+      if (!alive.current) return
+      const ms = Array.isArray(d && d.models) ? d.models : []
+      setModels(ms)
+      const saved = restoreModel && ms.find((m: any) => m.id === restoreModel)
+      const vision = saved || ms.find((m: any) => m.vision) || ms[0]
+      const picked = vision ? String(vision.id) : ''
+      if (picked) setModel(picked)
+      poolWriteModelMem(p, picked)   // provider 有效即落记忆；model 取回退值也记下（白名单以服务端为准）
+    } catch (e: any) { if (alive.current) setMsg(String((e && e.message) || e)) }
+  }, [api])
+
   // provider 清单（挂载即取；无模型服务时诚实降级）
   React.useEffect(() => {
     ;(async () => {
       try {
         const d = await api('/img-search/models')
         if (!alive.current) return
-        setProviders(Array.isArray(d && d.providers) ? d.providers : [])
+        const ps = Array.isArray(d && d.providers) ? d.providers : []
+        setProviders(ps)
+        // v1.38：记忆恢复——记忆中的 provider 仍在清单里则自动重选（拉模型并恢复 model）
+        const saved = savedMemRef.current
+        if (saved.provider && ps.some((p: any) => p.id === saved.provider)) {
+          void pickProvider(saved.provider, saved.model)
+        } else if (saved.provider) {
+          poolWriteModelMem('', '')   // 失效记忆清理（provider 已不在清单）
+        }
         if (d && d.ok === false) setMsg(String(d.hint || '宿主未配置模型服务'))
       } catch (e: any) { if (alive.current) setMsg(String((e && e.message) || e)) }
     })()
-  }, [api])
-
-  // 选 provider 后拉该 provider 的模型（优先自动选一个 vision 模型）
-  const pickProvider = React.useCallback(async (p: string) => {
-    setProvider(p); setModel(''); setModels([])
-    if (!p) return
-    try {
-      const d = await api('/img-search/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: p }) })
-      if (!alive.current) return
-      const ms = Array.isArray(d && d.models) ? d.models : []
-      setModels(ms)
-      const vision = ms.find((m: any) => m.vision) || ms[0]
-      if (vision) setModel(String(vision.id))
-    } catch (e: any) { if (alive.current) setMsg(String((e && e.message) || e)) }
-  }, [api])
+  }, [api, pickProvider])
 
   const onFile = React.useCallback((e: any) => {
     const f = e && e.target && e.target.files && e.target.files[0]
@@ -333,7 +368,11 @@ function PoolImageSearch({ api, onHits }: any) {
           <option value="">选择 provider…</option>
           {providers.map((p: any) => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
         </select>
-        <select value={model} disabled={!useModel || !provider} onChange={(e: any) => setModel(String(e.target.value))}
+        <select value={model} disabled={!useModel || !provider} onChange={(e: any) => {
+          const m = String(e.target.value)
+          setModel(m)
+          poolWriteModelMem(provider, m)   // v1.38：用户改选模型即时记忆
+        }}
           style={{ fontSize: 11, padding: '4px 6px', borderRadius: 6, opacity: (useModel && provider) ? 1 : .5 }}>
           <option value="">选择模型…</option>
           {models.map((m: any) => <option key={m.id} value={m.id}>{m.name || m.id}{m.vision ? ' (视觉)' : ''}</option>)}
