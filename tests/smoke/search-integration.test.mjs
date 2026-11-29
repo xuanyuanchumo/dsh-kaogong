@@ -92,3 +92,15 @@ test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider
   // 零直读 localStorage（门面以外）
   expect(!/localStorage\.(getItem|setItem)/.test(pool), '存在 localStorage 直读直写').toBe(true)
 })
+
+test('SEARCHINT-08 分层抽题就地练习：抽题结果复用 practice 判分容器（非只读列表）', () => {
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  expect(pool.includes('QwPaperMode'), '抽题结果未复用练习容器').toBe(true)
+  expect(pool.includes('mode="practice"'), '练习容器非 practice 判分态').toBe(true)
+  expect(pool.includes("api('/check'"), '缺真实判分端点').toBe(true)
+  expect(pool.includes('<PoolSamplePractice'), '抽题卡片未挂载就地练习组件').toBe(true)
+  // 修旧显示缺陷：答案字段取 correctAnswer 优先，非恒空的 answer
+  expect(pool.includes('qq.correctAnswer || qq.answer'), '抽题答案仍读恒空字段').toBe(true)
+  // 主观题降级必须给跳过出口（C32 教训：降级≠死路）
+  expect(pool.includes('跳过此题'), '主观题降级无跳过出口').toBe(true)
+})

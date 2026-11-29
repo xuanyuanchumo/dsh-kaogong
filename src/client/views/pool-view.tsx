@@ -18,6 +18,8 @@
  *   · 所有接口字段缺失即降级，绝不抛错进 ErrorBoundary
  */
 import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } from '../ui-kit.js'
+// v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
+import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 
 /** props（窄口径——父层只给 api 与可选初始模块） */
 interface NativePoolViewProps {
@@ -553,6 +555,103 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
 }
 
 /**
+ * 🃏 分层抽题就地练习（v1.38）：把抽到的题直接变成可作答/判分/看解析的练习，
+ * 而非只列题干。完全复用 study-view.tsx 已验证的「选择→提交 /api/check→揭示反馈」范式：
+ * · 题目映射走 questionToLegacyRow 的真实出站字段（correctAnswer 优先，非 answer——修旧显示缺陷）；
+ * · QwPaperMode mode='practice' 承担题干/选项/材料/解析四区，selected/right/revealed 由本组件持有；
+ * · 主观题（无选项）诚实降级并给「跳过此题」出口（C32 教训：降级≠死路）。
+ */
+function PoolSamplePractice({ questions, api, onFinish }: any) {
+  const qs = Array.isArray(questions) ? questions : []
+  const [idx, setIdx] = React.useState(0)
+  const [sel, setSel] = React.useState(null as any)
+  const [result, setResult] = React.useState(null as any)
+  const [busy, setBusy] = React.useState(false)
+  const [stat, setStat] = React.useState({ done: 0, right: 0 })
+  const q = qs[idx] || null
+  const options = q ? poolOptionsOf(q.options || q.answer) : {}
+  const hasOptions = Object.keys(options).length > 0
+
+  const submit = React.useCallback(async () => {
+    if (!q || !sel || busy) return
+    setBusy(true)
+    try {
+      const r = await api('/check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, answer: sel }),
+      })
+      setResult(r)
+      setStat((s: any) => ({ done: s.done + 1, right: s.right + (r && r.isCorrect ? 1 : 0) }))
+    } catch { /* 判分失败保留作答态，用户可重试 */ }
+    finally { setBusy(false) }
+  }, [q, sel, busy, api])
+
+  const next = React.useCallback(() => {
+    setIdx((i: number) => Math.min(i + 1, qs.length - 1))
+    setSel(null); setResult(null)
+  }, [qs.length])
+
+  const reset = React.useCallback(() => { setIdx(0); setSel(null); setResult(null); setStat({ done: 0, right: 0 }) }, [])
+
+  if (!q) return null
+  const answered = !!result
+  const correct = answered && !!result.isCorrect
+  const rightAnswer = result ? (result.correctAnswer || result.answer || q.correctAnswer || q.answer) : (q.correctAnswer || q.answer)
+
+  return (
+    <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.3)' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <span style={KV_TAG}>🎯 就地练习</span>
+        <span style={{ fontSize: 10.5, color: 'var(--text-faint,#94a3b8)' }}>
+          第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}
+        </span>
+        <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>🔄 重练本轮</button>
+      </div>
+      <QwZoomHost children={
+        <QwPaperMode
+          mode="practice"
+          questions={qs.map((qq: any, i: number) => ({
+            no: qq.no || qq.number || i + 1, score: qq.score, type: qq.type || qq.qtype,
+            module: qq.module || '', kadian: qq.kadian || '', source: qq.source || '',
+            exam: qq.exam, year: qq.year, region: qq.region, paperFile: qq.paperFile,
+            stem: qq.stem, options: poolOptionsOf(qq.options || qq.answer), analysis: qq.analysis,
+            dims: qq.dims, groupMaterial: qq.groupMaterial || '', groupMaterialNo: qq.groupMaterialNo || 0,
+            materialRef: qq.materialRef, sources: qq.sources, requirement: qq.requirement, reference: qq.reference,
+            correctAnswer: qq.correctAnswer || qq.answer,
+          }))}
+          current={idx}
+          onJump={(i: number) => { if (i >= 0 && i < qs.length) { setIdx(i); setSel(null); setResult(null) } }}
+          paperMeta={{ subject: q.module || '分层抽题' }}
+          selected={sel || undefined}
+          right={rightAnswer || undefined}
+          revealed={answered}
+          disabled={answered}
+          onSelect={(L: string) => { if (!answered) setSel(L) }}
+        />
+      } />
+      {!hasOptions ? (
+        <div style={{ fontSize: 11, color: '#b45309', background: 'rgba(245,158,11,.08)', borderRadius: 8, padding: '7px 10px', marginTop: 8 }}>
+          ⚠ 主观题（无选项）暂不支持在线判分。
+          <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={next}>{idx < qs.length - 1 ? '跳过此题 →' : '已是最后一题'}</button>
+        </div>
+      ) : !answered ? (
+        sel ? <button className="kg-navbtn on" style={{ marginTop: 8, padding: '8px 18px', borderRadius: 10 }} disabled={busy} onClick={submit}>
+          {busy ? '判分中…' : '✅ 提交判分'}
+        </button> : <div style={{ fontSize: 11, color: 'var(--text-faint,#94a3b8)', marginTop: 8 }}>选择一个选项后提交</div>
+      ) : (
+        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: correct ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.08)', fontSize: 12 }}>
+          <span style={{ color: correct ? '#059669' : '#dc2626', fontWeight: 700 }}>{correct ? '✅ 回答正确' : '❌ 回答错误'}</span>
+          {' · 你的答案 ' + sel + ' · 正确答案 ' + String(rightAnswer || '—')}
+          {idx < qs.length - 1
+            ? <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={next}>下一题 →</button>
+            : <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={reset}>🎉 本轮完成 · 再来一轮</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
  * 主视图。
  *
  * ⚠️ hook 纪律（cycle-24 C24-2）：全部 hook 在顶部，**早退 return 必须在最后一个 hook 之后**。
@@ -772,10 +871,12 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
                 {String(qq.stem || '').slice(0, 130)}
               </div>
               <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', marginTop: 2 }}>
-                {qq.module || '—'} · {qq.sourceCount} 处出处 · 答案 {qq.answer || '—'}
+                {qq.module || '—'} · {qq.sourceCount} 处出处 · 答案 {qq.correctAnswer || qq.answer || '—'}
               </div>
             </div>
           ))}
+          {/* v1.38：就地练习——抽到的题直接可作答/判分/看解析（不再只能看题干） */}
+          <PoolSamplePractice questions={sampled.questions} api={api} />
         </Card>
       ) : null}
 
