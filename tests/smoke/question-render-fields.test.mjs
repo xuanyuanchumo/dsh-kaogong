@@ -96,8 +96,8 @@ test('QRF-03b 来源必须细到具体外源题库（禁读错字段落到 pool 
   expect(poolApiSrc.includes('function mergeSources'), '缺 mergeSources 归一（多源会刷屏）').toBe(true)
   // 前端徽章必须消费 sources[]（逐个列出外源库）
   expect(kitSrc.includes('sources: q.sources'), 'QwQuestionCard 未透传 sources[] 给徽章').toBe(true)
-  const uiKit = fs.readFileSync(path.join(REPO, 'src/client/ui-kit.tsx'), 'utf8')
-  expect(uiKit.includes('sources') && uiKit.includes("s !== 'pool'"), 'SourceBadge 未消费 sources[] / 未剥 pool 泛值').toBe(true)
+  const badgeSrc = fs.readFileSync(path.join(REPO, 'src/client/components/composites/SourceBadge.tsx'), 'utf8')
+  expect(badgeSrc.includes('sources') && badgeSrc.includes("s !== 'pool'"), 'SourceBadge 未消费 sources[] / 未剥 pool 泛值').toBe(true)
 })
 
 test('QRF-04 sampleQuestions 的 SELECT 必须取 seq（否则题号无从透出）', () => {

@@ -78,7 +78,7 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   // cycle-61 v9：view-registry.ts 加入白名单——它是**纯数据 + 纯函数**（零 JSX、零 hook、
   // 零 React 引用），承载「视图元数据单一事实源」。它不是视图级组件（.tsx），
   // 放在 client/ 根与 ui-kit 同层正合适（视图层 views/ 只放组件）。
-  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts']
+  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts', 'component-registry.ts']
   expect(root.filter(f => f.isFile()).every(f => CLIENT_ROOT_ALLOW.includes(f.name))).toBe(true)
   expect(root.filter(f => f.isDirectory()).map(f => f.name)).toContain('hooks');
   // cycle-48：hooks barrel 形态守卫——禁 export-from 带源形态（bundler 剥皮不认，
@@ -89,7 +89,7 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   expect(/"jsx": "react"/.test(readSrc('tsconfig.json')) && !/"jsx": "react-jsx"/.test(readSrc('tsconfig.json'))).toBe(true)
   // .tsx 禁 import React（唯一 require('react') 在 ui-kit）
   let okReact = true
-  for (const dir of ['src/client', 'src/client/views', 'src/client/question']) {
+  for (const dir of ['src/client', 'src/client/views', 'src/client/question', 'src/client/components/primitives', 'src/client/components/composites']) {
     for (const f of fs.readdirSync(path.join(REPO, dir))) {
       if (!f.endsWith('.tsx')) continue
       const s = readSrc(path.join(dir, f))
@@ -118,9 +118,12 @@ test('C25-01..05 渲染域：七段组件 + 答题卡四态 + 图片放大三交
 })
 
 test('C44-01..03 三态/chips 基建组件：ui-kit 单一事实源 + 视图零手写 + ≥4 视图消费', () => {
+  const stateSrc44 = readSrc('src/client/components/primitives/KgState.tsx')
+  const chipsSrc44 = readSrc('src/client/components/primitives/KgChips.tsx')
   const kitSrc44 = readSrc('src/client/ui-kit.tsx')
-  expect(/export function KgLoad/.test(kitSrc44) && /export function KgErr/.test(kitSrc44) &&
-    /export function KgEmpty/.test(kitSrc44) && /export function KgChips/.test(kitSrc44)).toBe(true)
+  expect(/export function KgLoad/.test(stateSrc44) && /export function KgErr/.test(stateSrc44) &&
+    /export function KgEmpty/.test(stateSrc44) && /export function KgChips/.test(chipsSrc44), '组件实现应在 primitives 分层').toBe(true)
+  expect(/KgLoad, KgErr, KgEmpty/.test(kitSrc44) && /KgChips/.test(kitSrc44), 'ui-kit 门面必须 re-export 三态/chips').toBe(true)
   const viewFiles44 = ['obs-view', 'pool-view', 'repos-view', 'study-view', 'papers-view', 'huasheng13-view']
     .map(n => 'src/client/views/' + n + '.tsx')
   const residual = viewFiles44.filter(f => /className="kg-load"|className: 'kg-load'/.test(readSrc(f)))
@@ -202,7 +205,7 @@ test('P0-G3 无裸 outline:none（graph-view / huasheng13-view 输入框）', ()
 })
 
 test('P0-G4 OptionRow 语义按钮 + aria-pressed，调用方无 as any 绕过', () => {
-  const kit = readSrc('src/client/ui-kit.tsx')
+  const kit = readSrc('src/client/components/composites/OptionRow.tsx')
   const row = kit.slice(kit.indexOf('export function OptionRow'), kit.indexOf('export function OptionRow') + 900)
   expect(row.includes("h('button'")).toBe(true)
   expect(row.includes('aria-pressed')).toBe(true)
@@ -215,5 +218,47 @@ test('P0-G5 视图 Props 无裸 api:any / props:any', () => {
     const s = readSrc(`src/client/views/${p}.tsx`)
     expect(/api\??:\s*any/.test(s), `${p} 仍有 api:any`).toBe(false)
     expect(/props:\s*any/.test(s), `${p} 仍有 props:any`).toBe(false)
+  }
+})
+
+// ── TREE 守卫（组件树统一收敛，先红后绿）──
+test('TREE-01 components 分层目录形态', () => {
+  const base = path.join(REPO, 'src/client/components')
+  expect(fs.existsSync(base)).toBe(true)
+  for (const d of ['primitives', 'composites']) {
+    const dir = path.join(base, d)
+    expect(fs.existsSync(dir), d + ' 目录缺失').toBe(true)
+    expect(fs.readdirSync(dir).every(f => f.endsWith('.tsx')), d + ' 只能放 tsx').toBe(true)
+  }
+})
+
+test('TREE-02 ui-kit 门面：禁 export-from，视图 import 路径不变', () => {
+  const kit = readSrc('src/client/ui-kit.tsx')
+  expect(/^export [\w{}, $]+ from /m.test(kit)).toBe(false)
+  for (const p of ['views/study-view', 'views/papers-view', 'views/pool-view', 'views/graph-view', 'question/question-kit']) {
+    expect(readSrc(`src/client/${p}.tsx`).includes("from '../ui-kit.js'")).toBe(true)
+  }
+})
+
+test('TREE-03 组件注册表自检（惰性映射：不持有组件函数引用）', async () => {
+  const reg = await import('../../dist/client/component-registry.js')
+  expect(reg.auditComponentRegistry()).toEqual([])
+  expect(reg.COMPONENT_REGISTRY.length).toBeGreaterThanOrEqual(45) // 47 个导出组件（排除内部子组件与纯样式/工具函数）
+  const stat = reg.resolveComponent('ui.stat')
+  expect(stat).toBeTruthy()
+  expect(stat.module).toContain('primitives/Stat')
+  expect(stat.exportName).toBe('Stat')
+  expect(reg.resolveComponent('__not_exist__')).toBe(null)
+  expect(reg.componentsByLayer('primitive').length).toBeGreaterThan(5)
+  const src = readSrc('src/client/component-registry.ts')
+  expect(/^import .* from/m.test(src)).toBe(false)
+})
+
+test('TREE-04 视图零改动：9 视图形态保持', () => {
+  const views = fs.readdirSync(path.join(REPO, 'src/client/views')).filter(f => f.endsWith('.tsx'))
+  expect(views.length).toBe(9)
+  for (const v of views) {
+    const s = readSrc('src/client/views/' + v)
+    expect(s.includes('export function Native') || s.includes('function Hs13'), v + ' 视图形态异常').toBe(true)
   }
 })
