@@ -178,3 +178,42 @@ test('C61-VIEW-05 视图元数据字段齐备（label/icon/desc/domain 全有）
     expect(['question', 'paper', 'tuxing', 'method', 'knowledge', 'pool'], v.id + ' domain 非法').toContain(v.domain)
   }
 })
+
+// ── P0 守卫（2026-11-29 前端规范硬伤与可访问性，先红后绿）──
+test('P0-G1 sidebarRight service 句柄不进组件：inject 收窄为 onOpenBrowser 回调', () => {
+  const cl = readSrc('src/client/client.tsx')
+  // 组件签名不含 sidebarRight；按钮改调 onOpenBrowser；inject 返回不含 service 句柄
+  expect(/function KaogongTabBody\(\{[^}]*sidebarRight/.test(cl)).toBe(false)
+  expect(cl.includes('onOpenBrowser')).toBe(true)
+  expect(/onClick:\s*\(\)\s*=>\s*onOpenBrowser\(url\)/.test(cl)).toBe(true)
+  expect(/sidebarRight:\s*ctx\.get\('sidebarRight'\)/.test(cl)).toBe(false)
+})
+
+test('P0-G2 CSS 含 focus-visible 与 prefers-reduced-motion', () => {
+  const cl = readSrc('src/client/client.tsx')
+  expect(cl.includes(':focus-visible')).toBe(true)
+  expect(cl.includes('@media (prefers-reduced-motion:reduce)')).toBe(true)
+})
+
+test('P0-G3 无裸 outline:none（graph-view / huasheng13-view 输入框）', () => {
+  for (const p of ['src/client/views/graph-view.tsx', 'src/client/views/huasheng13-view.tsx']) {
+    expect(readSrc(p).includes("outline: 'none'")).toBe(false)
+  }
+})
+
+test('P0-G4 OptionRow 语义按钮 + aria-pressed，调用方无 as any 绕过', () => {
+  const kit = readSrc('src/client/ui-kit.tsx')
+  const row = kit.slice(kit.indexOf('export function OptionRow'), kit.indexOf('export function OptionRow') + 900)
+  expect(row.includes("h('button'")).toBe(true)
+  expect(row.includes('aria-pressed')).toBe(true)
+  expect(/type:\s*'button'/.test(row)).toBe(true)
+  expect(/<OptionRow \{\.\.\.\(\{[\s\S]{0,300}?\}\s+as any\)/.test(readSrc('src/client/question/question-kit.tsx'))).toBe(false)
+})
+
+test('P0-G5 视图 Props 无裸 api:any / props:any', () => {
+  for (const p of ['papers-view', 'study-view', 'huasheng13-view', 'repos-view', 'graph-view']) {
+    const s = readSrc(`src/client/views/${p}.tsx`)
+    expect(/api\??:\s*any/.test(s), `${p} 仍有 api:any`).toBe(false)
+    expect(/props:\s*any/.test(s), `${p} 仍有 props:any`).toBe(false)
+  }
+})

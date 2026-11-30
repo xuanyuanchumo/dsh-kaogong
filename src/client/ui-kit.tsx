@@ -12,6 +12,9 @@ const React = require('react')
 export const h: typeof React.createElement = React.createElement
 export { React }
 
+/** P0-F4：视图标准 api 签名（唯一事实源，字段可选降级由服务端契约保证） */
+export type ViewApi = (p: string, opts?: any) => Promise<any>
+
 /**
  * cycle-25：RichText 图片点击放大 context（question-kit 的 QwZoomHost Provider 写入 openZoom 函数）。
  * 宿主视图在题目区外包 QwZoomHost 时，RichText 内 <img> 点击即弹全屏 Lightbox；
@@ -202,8 +205,11 @@ export const kgStorage = {
       // 含 kgimg:// 占位的选项文本走 RichText 渲染出图，纯文本走原链路（零变化）。
       const hasImg = typeof text === 'string' && text.includes('kgimg://')
       const body = hasImg ? h(RichText, { text, fontSize: 13 }) : text
-      return h('div', {
-        style: { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', border: '2px solid ' + st.border, background: st.bg, borderRadius: 10, marginTop: 8, cursor: disabled ? 'default' : 'pointer', fontSize: 13, lineHeight: 1.6 },
+      return h('button', {
+        type: 'button',
+        disabled: !!disabled,
+        'aria-pressed': state === 'chosen' || state === 'right' || state === 'wrong',
+        style: { display: 'flex', gap: 10, alignItems: 'flex-start', width: '100%', textAlign: 'left', font: 'inherit', padding: '10px 12px', border: '2px solid ' + st.border, background: st.bg, borderRadius: 10, marginTop: 8, cursor: disabled ? 'default' : 'pointer', fontSize: 13, lineHeight: 1.6 },
         onClick: disabled ? undefined : onClick,
       },
         h('div', { style: { width: 24, height: 24, borderRadius: '50%', background: st.badge, color: st.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 } }, label),

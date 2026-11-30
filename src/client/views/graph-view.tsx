@@ -6,7 +6,8 @@
  * 空态/加载骨架 + 视觉现代化（精灵渐变/脉冲环/弧线/玻璃拟态）。
  */
 
-import { h, React, entries, Stat, Bar, Card, G_BTN, G_BTN_ON, G_TAG, MOUNT_PATH, KgChips, } from '../ui-kit.js'
+import { h, React, entries, Stat, Bar, Card, G_BTN, G_BTN_ON, G_TAG, MOUNT_PATH, KgChips } from '../ui-kit.js'
+import type { ViewApi } from '../ui-kit.js'
 import { createGraphEngine } from '../graph/graph-engine.js'
 import { graphKeyCommand } from '../graph/graph-transition.js'
 import { graphFetchSubgraph, graphNormalizeNeighborhood, graphDeriveImpact } from '../graph/graph-subgraph.js'
@@ -26,7 +27,13 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
      * /api/graph 与 /api/stats 由视图自治拉取（原 data.g 由父层 Promise.all 下发）。
      * api 必传；statsApi 缺省复用 api；onGo 供节点直达业务视图。
      */
-    export function NativeGraphView(props: any) {
+    interface GraphViewProps {
+      api: ViewApi
+      wsKey?: string
+      statsApi?: ViewApi
+      onGo?: (v: string, params?: Record<string, unknown>) => void
+    }
+    export function NativeGraphView(props: GraphViewProps) {
       const liveRef = React.useRef({})
       liveRef.current = { api: props && props.api, wsKey: props && props.wsKey }   // 每次渲染刷新最新 props（供异步回调用）
 
@@ -684,7 +691,7 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
             placeholder: '🔍 搜索节点标签（回车定位并选中）',
             onChange: (ev: any) => { setSearchQ(ev.target.value); setSearchHit(0) },
             onKeyDown: onSearchKey,
-            style: { width: '100%', boxSizing: 'border-box', border: '1px solid rgba(148,163,184,.35)', borderRadius: 10, padding: '6px 10px', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'inherit', outline: 'none' },
+            style: { width: '100%', boxSizing: 'border-box', border: '1px solid rgba(148,163,184,.35)', borderRadius: 10, padding: '6px 10px', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'inherit' },
           }),
           searchQ && searchMatches.length
             ? h('div', {

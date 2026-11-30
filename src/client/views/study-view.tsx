@@ -6,6 +6,7 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
+import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 
@@ -28,7 +29,7 @@ function kgMemAgo(ts: any): string {
 /** 记忆钩子：GET /api/memory 载入指定 kind + save() 静默 POST 回写。
  *  字段全部可选降级：端点未就绪/网络失败一律 loaded=true + data=null（不阻塞视图）；
  *  save 永不抛错（学习路径不因记忆失败中断）。hook 数恒定：useState×2 + useEffect×1 + useCallback×1。 */
-function useKgMem(api: any, kind: string) {
+function useKgMem(api: ViewApi, kind: string) {
   const [data, setData] = React.useState(null)
   const [loaded, setLoaded] = React.useState(false)
   React.useEffect(() => {
@@ -90,7 +91,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      * hook 链恒定：useState×3 + useEffect×1。
      */
     interface NativeDashboardViewProps {
-      api: any
+      api: ViewApi
       /** cycle-49：统一跳转出口——仪表盘从「展示柜」变「启动台」（薄弱模块/空态一键开练） */
       onGo?: (v: string, params?: any) => void
     }
@@ -186,7 +187,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      * 现流程：选模块 → 抽题 → 作答 → 提交并**就地展示判分+解析** → 下一题。
      */
     interface NativePracticeViewProps {
-      api: any; onGoWrongbook: any; initialModule?: any
+      api: ViewApi; onGoWrongbook: any; initialModule?: any
       /** cycle-49：SRS 回炉深链——错题本「🔁 SRS 回炉」传入，强制进入错题优先模式 */
       initialSrs?: boolean
       /** cycle-63：「练此知识点」深链——统一题库跳转时传入，挂载即按考点抽一题 */
@@ -521,7 +522,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      * ③ 补录 对/错/结果未知（可选书名页码/原始日期）→ ④ 批次撤销（环形 30）。
      * 纪律：历史补录不进「今日新刷」（服务端统计隔离）；重复补录=冲突提示；可整批撤销。
      */
-    interface KgHistoryImportProps { api: any }
+    interface KgHistoryImportProps { api: ViewApi }
     function KgHistoryImport({ api }: KgHistoryImportProps) {
       const [kw, setHikw] = React.useState('')
       const [results, setHiResults] = React.useState(null)     // 搜索结果
@@ -656,7 +657,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      * cycle-24 P0-1 取数下沉：错题本视图自治 fetch（原 props.data.wb 由父层拉取下发）。
      * 窄 props = { api }；单端点 /wrong 自取，hook 链恒定：useState×3 + useEffect×1。
      */
-    interface NativeWrongbookViewProps { api: any; onGoPractice?: any }
+    interface NativeWrongbookViewProps { api: ViewApi; onGoPractice?: any }
     /**
      * NativeWrongbookView — 错题本工作台（cycle-33 issue#3 完善重写）
      * 新增：① 模块/状态筛选条 ② 「SRS 回炉」跳刷题（srs=1 直达回炉抽题）
@@ -750,7 +751,7 @@ function KgMemBanner(props: KgMemBannerProps) {
         </div>
       )
     }
-    interface NativeTuxingViewProps { api: any }
+    interface NativeTuxingViewProps { api: ViewApi }
     export function NativeTuxingView({ api }: NativeTuxingViewProps) {
       const [cats, setCats] = React.useState(null)
       const [cat, setCat] = React.useState('')

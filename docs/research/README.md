@@ -41,6 +41,7 @@ updated: 2026-11-26
 | **v9 统一架构（六层收敛）** | [26-统一架构数学模型v9.md](26-统一架构数学模型v9.md) | 域五元组 + 检索信封 + 键空间·失效图 + 配额函数 + 权威库·镜像 + 视图注册表 | `shared/domains.ts` `server/dataGate.ts` `server/cache.ts` `server/dataEvents.ts` `shared/kernel.ts` `server/reviewStore.ts` `client/view-registry.ts` |
 | **v9 数据层库表设计** | [27-数据层库表设计v9.md](27-数据层库表设计v9.md) | 派生/用户/控制三分组 + 26 表设计依据 + 7 条迁移纪律 + 3 条扩展路径 | `shared/storage.ts` `adapters/poolDb.ts` `server/reviewStore.ts` |
 | **架构收敛实施账本** | [24-架构收敛实施账本.md](24-架构收敛实施账本.md) | cycle-49~59 收敛任务逐条账本（做什么/落点/验证） | 全部 `src/**` |
+| **前端现代化与组件架构重构研究** | [28-前端现代化与组件架构重构研究.md](28-前端现代化与组件架构重构研究.md) | emoji 三口径 + 规范审计（React/TS/DSH）+ 质量属性 + P0/P1/P2 优先级 | `src/client/**` |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 
