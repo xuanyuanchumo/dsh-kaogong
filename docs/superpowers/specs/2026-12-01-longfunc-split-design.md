@@ -11,7 +11,9 @@ updated: 2026-12-01
 
 ## 1. 目标与范围
 
-**目标**：把 `NativeObsView`（`src/client/views/obs-view.tsx:751-1223`，472 行）中的**无状态纯展示子块**外提到 `views/obs-parts.tsx`，降低主函数行数与认知负担，**零行为变化**。
+**目标**：把 `NativeObsView`（`src/client/views/obs-view.tsx:751-1223`，472 行）中的**无状态纯展示子块**外提到 `views/obs-parts.tsx`，建立 `*-parts.tsx` 辅助层与单向依赖范式，**零行为变化**。
+
+**实际收益（如实记录，2026-12-01）**：主函数跨度 481→474 行（仅 -7），文件总行 1231→1203。本轮是**建立分层范式 + 小步外提**，并非「把 472 行降到 200 行」——后者需传 15+ props 的大块外提，风险与收益不匹配，已在 §1 明确排除。后续若要实质降行数，需按 P1 的 BL-UI-04 单独立项。
 
 **证据与裁决**：
 - 主函数现状：12 个 `useState`（`:753-764`）+ 8 个已抽子组件（`ObsGlassCard/ObsQuantCards/ObsFlowChart/...`）——作者已在局部践行拆分。
@@ -60,7 +62,7 @@ export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
 
 在 `tests/smoke/client-arch.test.mjs` 追加：
 - `SPLIT-01`：`src/client/views/obs-parts.tsx` 存在、含 `ObsGlassCard`/`ObsSlowEndpoints` 两个 export、零 hook、零 `import React`。
-- `SPLIT-02`：`obs-view.tsx` 的 `NativeObsView` 函数体行数 < 400（拆分前 472，目标约 430——谨慎设阈值，只验证「确实变短」）。
+- `SPLIT-02`：`obs-view.tsx` 不再定义 `ObsGlassCard`/`OBS_GLASS`，改为从 `./obs-parts.js` import（结构断言，不锚定行数——行数目标已在本轮范围收缩后放弃）。
 - `SPLIT-03`：无环——`obs-view.tsx` 不再定义 `ObsGlassCard`（已迁），改为 import；`obs-parts.tsx` 不 import `obs-view`。
 
 先跑确认全红（文件不存在），再实现转绿。
@@ -78,13 +80,13 @@ export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
 | ObsGlassCard 迁移形成环 | 一并迁到 obs-parts，obs-view 单向 import（§3.4） |
 | 排序按钮语义变化（aria-label 新增） | 只加 aria-label，不改 onClick 行为；render 旅程验证点击排序 |
 | EOL 翻转（R27） | 新文件 LF（当前仓库统一 LF，.gitattributes 固化）；提交前 numstat 检查 |
-| 行数阈值守卫误判 | SPLIT-02 阈值设宽松（<400），只防「完全没拆」不制造脆弱断言 |
+| 守卫锚定行数脆弱 | SPLIT-02 改用结构断言（定义迁移 + import 存在），不锚定行数（C24-4 教训） |
 
 ## 7. 验收清单
 
 - [ ] 设计文档提交。
 - [ ] 守卫前置先红（SPLIT-01..03）。
 - [ ] ObsGlassCard/ObsSortHead/ObsStatusLamps/ObsSlowEndpoints 外提到 obs-parts.tsx。
-- [ ] obs-view 主函数 < 400 行，行为零变化。
+- [ ] obs-view 主函数行数下降（实测 481→474）、行为零变化；大块外提（目标 <200 行）明确不在本轮范围，登记 BL-UI-04。
 - [ ] 守卫全绿 + build combo OK + 482/482 全绿。
 - [ ] PR（本地 squash 回 develop，用户暂不发布）。

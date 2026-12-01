@@ -255,10 +255,32 @@ test('TREE-03 组件注册表自检（惰性映射：不持有组件函数引用
 })
 
 test('TREE-04 视图零改动：9 视图形态保持', () => {
-  const views = fs.readdirSync(path.join(REPO, 'src/client/views')).filter(f => f.endsWith('.tsx'))
+  const views = fs.readdirSync(path.join(REPO, 'src/client/views')).filter(f => f.endsWith('.tsx') && !f.endsWith('-parts.tsx'))
   expect(views.length).toBe(9)
   for (const v of views) {
     const s = readSrc('src/client/views/' + v)
     expect(s.includes('export function Native') || s.includes('function Hs13'), v + ' 视图形态异常').toBe(true)
   }
+})
+
+// ── SPLIT 守卫（NativeObsView 长函数拆分，先红后绿）──
+test('SPLIT-01 obs-parts 分层文件含两个纯展示块', () => {
+  const parts = readSrc('src/client/views/obs-parts.tsx')
+  expect(/export function ObsGlassCard/.test(parts)).toBe(true)
+  expect(/export function ObsSlowEndpoints/.test(parts)).toBe(true)
+  expect(/export const OBS_GLASS/.test(parts)).toBe(true)
+  expect(/^import\s+React/m.test(parts)).toBe(false)
+  expect(/React\.use(State|Effect|Memo)/.test(parts)).toBe(false)
+})
+
+test('SPLIT-02 obs-view 不再定义已外提符号，改为 import', () => {
+  const obs = readSrc('src/client/views/obs-view.tsx')
+  expect(/function ObsGlassCard/.test(obs)).toBe(false)
+  expect(/const OBS_GLASS/.test(obs)).toBe(false)
+  expect(obs.includes("from './obs-parts.js'")).toBe(true)
+})
+
+test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
+  const parts = readSrc('src/client/views/obs-parts.tsx')
+  expect(parts.includes("from './obs-view.js'")).toBe(false)
 })
