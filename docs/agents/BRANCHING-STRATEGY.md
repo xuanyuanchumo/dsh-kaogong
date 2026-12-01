@@ -112,8 +112,8 @@ gh api repos/xuanyuanchumo/dsh-kaogong/branches/main/protection
 
 | 保护项 | 取值 | 对应本地规范 |
 |---|---|---|
-| `required_pull_request_reviews.required_approving_review_count` | `1` | `CONTRIBUTING.md` §三（开 PR 前四评审员自查） |
-| `dismiss_stale_reviews` | `true` | 新提交后旧批准作废（防绕过评审） |
+| `required_pull_request_reviews` | `null`（单人仓库不要求审批，实际启用值；多人协作后可改为 1） | `CONTRIBUTING.md` §三的四评审员自查靠 PR 模板与本地评审环节落实 |
+| 多人协作时的 `required_approving_review_count` | `1` + `dismiss_stale_reviews:true` | 新提交后旧批准作废（防绕过评审）；单人仓库启用会死锁，暂不启用 |
 | `required_status_checks.strict` | `true` | 分支须与 main 同步（防血缘漂移，§3 事故） |
 | `required_status_checks.contexts` | `["verify"]` | `.github/workflows/ci.yml` 的 job `verify`（workflow 名 `CI`）；CI 内含 build/test:all/facts 门 |
 | `enforce_admins` | `true` | 管理员同样受保护（防绕过） |
@@ -145,7 +145,18 @@ gh api -X PUT repos/xuanyuanchumo/dsh-kaogong/branches/main/protection \
 JSON
 ```
 
-> **纪律**：分支保护是**远程仓库治理变更**，不属于代码发布；用户明确说「暂时不发布」时，agent 只落地本规范文档与本地钩子，**不执行**上述 `gh api -X PUT`。await 用户单独授权再启用。
+### 实际启用状态（2026-12-01 · 用户明确授权后执行）
+
+用户于 2026-12-01 明确授权「要启用远程分支保护」（与「暂时不发布代码」是两件事）。已通过 `gh api -X PUT` 对 `main` 与 `develop` 同时启用，复核结果：
+
+| 分支 | required_status_checks | strict | enforce_admins | required_pull_request_reviews |
+|---|---|---|---|---|
+| `main` | `["verify"]` | `true` | `true` | `null`（不要求审批） |
+| `develop` | `["verify"]` | `true` | `true` | `null`（不要求审批） |
+
+**为什么不要求审批**：仓库只有 1 位协作者（认证用户 `xuanyuanchumo`，`gh api .../collaborators` 返回 1 人）。若按上表「1 人审批 + enforce_admins=true」，本人 PR 永远差一票 → 合并死锁。故按用户裁决采用「CI 强门禁 + 不要求审批」：`verify` job 必过 + strict（分支须同步）+ 管理员同样受 CI 约束，仍强制走 PR 流程，但不制造单人仓库死锁。
+
+> **纪律**：分支保护是**远程仓库治理变更**，不属于代码发布；必须用户明确授权后执行（本轮用户单独授权「要启用远程分支保护」，与「暂时不发布」并存）。
 
 ### 配套强制点（本地，已生效）
 
