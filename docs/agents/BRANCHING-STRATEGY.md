@@ -98,6 +98,63 @@ updated: 2026-11-26
 
 > 回滚锚点：`v1.30.0` → `256b70f`（本地 + 远端 tag 均在）；develop 在 `origin/develop` 完整保留。
 
+## 6.4 远程分支保护规范（2026-12-01 新增）
+
+### 现状取证（只读 API）
+
+```
+gh api repos/xuanyuanchumo/dsh-kaogong/branches/main/protection
+→ HTTP 404 "Branch not protected"
+```
+即 GitHub 远端 `main`（默认发布分支）**当前未受保护**——与 GitHub 页面提示 `Your main branch isn't protected` 一致。本地 `CONTRIBUTING.md:10-23` 的 gitflow 规则（禁止直推 main、PR 回 develop/release）目前**只靠钩子 + 自律**，没有远端强制层。
+
+### 应启用的保护规则（对齐 CONTRIBUTING gitflow）
+
+| 保护项 | 取值 | 对应本地规范 |
+|---|---|---|
+| `required_pull_request_reviews.required_approving_review_count` | `1` | `CONTRIBUTING.md` §三（开 PR 前四评审员自查） |
+| `dismiss_stale_reviews` | `true` | 新提交后旧批准作废（防绕过评审） |
+| `required_status_checks.strict` | `true` | 分支须与 main 同步（防血缘漂移，§3 事故） |
+| `required_status_checks.contexts` | `["verify"]` | `.github/workflows/ci.yml` 的 job `verify`（workflow 名 `CI`）；CI 内含 build/test:all/facts 门 |
+| `enforce_admins` | `true` | 管理员同样受保护（防绕过） |
+| `restrictions` | `null`（不限制特定人） | 保持 gitflow 灵活，靠 PR + CI 门禁 |
+| `allow_force_pushes` / `allow_deletions` | `false` | `CONTRIBUTING.md:20` 禁止 force-push |
+
+`develop` 分支建议同样启用保护（ci `verify` 必过 + 禁 force-push），但不要求 review 数（保持开发节奏）。
+
+### 落地方式（需用户明确授权——本轮「暂时不发布」不执行）
+
+方式一（GitHub 网页，推荐人工操作）：仓库 Settings → Branches → Add branch ruleset → 按上表填写 → 应用到 `main`（与 `develop`）。
+
+方式二（gh CLI，agent 可在获授权后执行）：
+
+```bash
+gh api -X PUT repos/xuanyuanchumo/dsh-kaogong/branches/main/protection \
+  --input - <<'JSON'
+{
+  "required_status_checks": { "strict": true, "contexts": ["verify"] },
+  "enforce_admins": true,
+  "required_pull_request_reviews": {
+    "required_approving_review_count": 1,
+    "dismiss_stale_reviews": true
+  },
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+```
+
+> **纪律**：分支保护是**远程仓库治理变更**，不属于代码发布；用户明确说「暂时不发布」时，agent 只落地本规范文档与本地钩子，**不执行**上述 `gh api -X PUT`。await 用户单独授权再启用。
+
+### 配套强制点（本地，已生效）
+
+- `scripts/git-hooks/pre-push`：禁止直推 main（`CONTRIBUTING.md:106` 强制点表）。
+- `scripts/git-hooks/check-backlog-entry.mjs`：待推送提交必须关联 BL 编号或更新 BACKLOG（本轮已补 `BL-UI-01/02`、`BL-PROC-12`）。
+- `scripts/git-hooks/commit-msg.mjs`：Conventional Commits 格式校验。
+
+---
+
 ## 7. 分支清理记录（2026-11-20 · cycle-43 评审后）
 
 9 个 `feature/*` 分支经 `git merge-base --is-ancestor` 逐条验证均为 develop 祖先（ahead=0），
