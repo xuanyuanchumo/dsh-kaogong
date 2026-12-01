@@ -20,6 +20,8 @@ updated: 2026-12-01
 
 **非目标**：NativePapersView（40+ 耦合 state）、色值收敛（BL-UI-04 剩余）、emoji 图标、任何服务端改动。
 
+**二次取证后的范围收缩（2026-12-01 读源码）**：原计划的 `sortHead`/`lamps` 经核实是**带闭包依赖的函数**（`sortHead` 依赖 `doSort`+`setSortKey`/`setSortAsc`；`lamps` 依赖闭包 `lamp`），外提需传行为回调，反而增加耦合——**移出本轮范围**。本轮只外提两个真正无依赖的纯展示块：`ObsGlassCard`（:100-110，13 行）与 `ObsSlowEndpoints`（:1132-1140，9 行）。降级为「小步、零风险、可验证」的正确粒度。
+
 ## 2. 分支与提交
 
 - 起点：`develop`（当前 1.38.0、工作区干净）。
@@ -28,36 +30,11 @@ updated: 2026-12-01
 
 ## 3. 外提清单（逐块，含精确行号与 props）
 
-### 3.1 `ObsSortHead` — 表头排序按钮（:895-901）
+### 3.1 `ObsGlassCard` — 玻璃卡片容器（:100-110，13 行）
 
-现状：`const sortHead = (key, label) => h('th', {...})`，依赖 `sortKey`、`sortAsc`、`setSortKey`、`setSortAsc`、`th` 样式常量。
+现状：`function ObsGlassCard(props)`，纯展示、无 hook、仅依赖 `OBS_GLASS` 样式常量与 `h`。它被 `NativeObsView` 内 10 处调用（:982-1201），无其他 Obs* 子组件引用（已 grep 核实）。
 
-外提为：
-```tsx
-// views/obs-parts.tsx
-export function ObsSortHead({ sortKey, sortAsc, onSort, th, k, label }: any) {
-  const active = sortKey === k
-  return h('th', { key: k, style: th },
-    h('button', {
-      onClick: () => onSort(k),
-      style: { ... },
-      'aria-label': '按 ' + label + ' 排序',
-    }, label + (active ? (sortAsc ? ' ↑' : ' ↓') : '')))
-}
-```
-主函数改：`const sortHead = (k, label) => h(ObsSortHead, { sortKey, sortAsc, onSort: toggleSort, th, k, label })`（保留一层薄封装，JSX 调用点零改动）。`toggleSort` 为现有 setter 组合（:863 附近的排序逻辑，直接内联为回调）。
-
-### 3.2 `ObsStatusLamps` — 三态灯（:903-910）
-
-现状：`const lamps = (r) => h('span', {...})`，纯函数、仅依赖 `r` 与 `G_TAG` 样式。
-
-外提为：
-```tsx
-export function ObsStatusLamps({ row }: any) {
-  // 原样复制 :903-910 的三段 span（unconsumed/orphan/active 三态）
-}
-```
-主函数改：`const lamps = (r: any) => h(ObsStatusLamps, { row: r })`。
+外提：`OBS_GLASS` 常量（:21）与 `ObsGlassCard`（:100-110）一并迁到 `views/obs-parts.tsx`（obs-parts 顶部 `import { h } from '../ui-kit.js'`）；obs-view 改为 `import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints } from './obs-parts.js'` 并删除这两个旧定义。取证：`OBS_GLASS` 在 obs-view 内被 :172 等多个子组件使用（全在本文件），迁走后 obs-view 从 obs-parts 单向 import，无环、DRY 成立。
 
 ### 3.3 `ObsSlowEndpoints` — 慢端点 TOP 卡片（:1132-1140，9 行）
 
@@ -82,7 +59,7 @@ export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
 ## 4. 守卫设计（先红后绿）
 
 在 `tests/smoke/client-arch.test.mjs` 追加：
-- `SPLIT-01`：`src/client/views/obs-parts.tsx` 存在、含 `ObsSortHead`/`ObsStatusLamps`/`ObsSlowEndpoints` 三个 export、零 hook、零 `import React`。
+- `SPLIT-01`：`src/client/views/obs-parts.tsx` 存在、含 `ObsGlassCard`/`ObsSlowEndpoints` 两个 export、零 hook、零 `import React`。
 - `SPLIT-02`：`obs-view.tsx` 的 `NativeObsView` 函数体行数 < 400（拆分前 472，目标约 430——谨慎设阈值，只验证「确实变短」）。
 - `SPLIT-03`：无环——`obs-view.tsx` 不再定义 `ObsGlassCard`（已迁），改为 import；`obs-parts.tsx` 不 import `obs-view`。
 
