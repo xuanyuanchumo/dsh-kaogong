@@ -1,3 +1,9 @@
+---
+title: 前端组件树统一收敛实施计划
+status: current
+updated: 2026-11-30
+---
+
 # 前端组件树统一收敛 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
