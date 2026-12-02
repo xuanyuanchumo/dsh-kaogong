@@ -26,11 +26,11 @@ updated: 2026-11-30
 | `src/client/components/primitives/Sparkline.tsx` | Sparkline + stageColor/alertColor | Create（:158-181） |
 | `src/client/components/primitives/KgState.tsx` | KgLoad/KgErr/KgEmpty | Create（:305-319） |
 | `src/client/components/primitives/KgChips.tsx` | KgChips + G_*/KV_* 样式常量 | Create（:152-156,184-186,321-341） |
-| `src/client/components/primitives/KaogongErrorBoundary.tsx` | ErrorBoundary | Create（:343-356） |
+| `src/client/ui-kit.tsx` | ErrorBoundary | 留守（class extends React.Component 的 TDZ 约束，见 spec §3.6） |
 | `src/client/components/composites/OptionRow.tsx` | optionStyle/OptionRow/DIM_META/DimBlock/TagRow | Create（:188-234） |
 | `src/client/components/composites/SourceBadge.tsx` | KG_SOURCE_META/SourceBadge | Create（:236-297） |
 | `src/client/ui-kit.tsx` | 门面 + 基建（React/h/常量/kgStorage/ViewApi） | Modify（删迁走的实现，改 import-then-export） |
-| `src/client/component-registry.ts` | 80 组件注册表 + 工厂 | Create |
+| `src/client/component-registry.ts` | 47 个导出组件注册表 + 惰性工厂 | Create |
 | `tests/smoke/client-arch.test.mjs` | 目录白名单 + TREE-01..04 | Modify |
 
 ---
@@ -114,7 +114,6 @@ git commit -m "test(ui): 组件树守卫前置——TREE-01..04 当前应红"
 - `Stat.tsx`：`import { React, h } from '../../ui-kit.js'`（React/h 由 ui-kit 提供，单 require 纪律）
 - `RichText.tsx`：额外 `import { QwZoomCtx } from '../../ui-kit.js'`（Lightbox context）
 - `KgChips.tsx`：`import { React, h } from '../../ui-kit.js'`
-- `KaogongErrorBoundary.tsx`：`import { React, h } from '../../ui-kit.js'`
 - `Sparkline.tsx`：`import { h } from '../../ui-kit.js'`（用 h 不用 JSX）
 
 **注意**：迁移时若新文件需要 `h`/`React`，**不得从 ui-kit import**——那会形成 `ui-kit → components → ui-kit` 的 import 环，bundler 的 `visit()` 环检测会失败。正解 = 每个新文件顶部 `declare const React: any; declare const h: any`（combo 单作用域下二者是 factory 闭包变量，运行时可见）。**可行性已实测**（2026-11-30 读 `dist/client/client.js:52-62,342`）：合并产物中 `const React = require('react')` 落在 factory 顶层的 `client/ui-kit` 模块体，与所有模块共享同一作用域；组件函数体在渲染期才引用 React/h，无 TDZ 问题；ui-kit.tsx:25 `declare const QwZoomCtx` 是同款已验证形态。
@@ -139,7 +138,6 @@ open('src/client/components/primitives/Stat.tsx', 'w', encoding='utf-8', newline
 - `Sparkline.tsx` = L158-181（Sparkline + stageColor + alertColor）
 - `KgState.tsx` = L299-319（KgLoad/KgErr/KgEmpty）
 - `KgChips.tsx` = L152-156 + L183-186 + L321-341（G_*/KV_TAG + KgChips）
-- `KaogongErrorBoundary.tsx` = L343-356
 - `composites/OptionRow.tsx` = L188-234（optionStyle/OptionRow/DIM_META/DimBlock/TagRow）
 - `composites/SourceBadge.tsx` = L236-297（KG_SOURCE_META/SourceBadge，**把 KV_TAG 也迁入 KgChips.tsx**，此处不再依赖 ui-kit）
 
@@ -289,7 +287,6 @@ export const COMPONENT_REGISTRY: ComponentEntry[] = [
   { key: 'view.plan', layer: 'domain', module: './views/plan-view.js', exportName: 'NativePlanView', desc: '计划视图' },
   { key: 'view.search', layer: 'domain', module: './views/plan-view.js', exportName: 'NativeSearchView', desc: '检索视图' },
   { key: 'view.method', layer: 'domain', module: './views/plan-view.js', exportName: 'NativeMethodView', desc: '方法参考视图' },
-  // 【执行指令】其余视图内子组件（Obs*/Pool*/Hs13*/Rp*/Kg* 等 60+ 条）按 §File Structure 盘点逐条补齐，合计 80 条。
   // 每条四字段齐全，key 命名 <域>.<语义>，module 为相对 src/client 的 .js 路径。
 ]
 
@@ -317,7 +314,7 @@ export function auditComponentRegistry(): string[] {
 
 **执行者注意**：
 - 注册表**零 import**（TREE-03 守卫断言）——不要为了让 `comp` 是函数而 import 组件；返回描述对象是本方案的契约。
-- 条目上限 80（盘点基线）；client.tsx 的 6 个壳组件（KaogongMainBounded 等）是 slot 注册物、非可复用组件，**不登记**（避免碰 entry）。故实际登记 74 条左右，以盘点为准；TREE-03 的 `>=79` 断言据此调整为 `>=70`。
+- 实测基线 **47 条**：仅登记所有 `export function/class` 的 UI 组件；内部子组件（Obs*/Pool*/Hs13*/Rp*）、entry 壳组件、纯样式/工具函数不登记。TREE-03 断言为 `>=45`（防大幅回归，不钉死精确数）。
 - `module` 路径写 `.js`（tsc 产物形态），不写 `.tsx`。
 
 - [ ] **Step 2: 类型门 + 构建门**
@@ -374,7 +371,7 @@ git commit -m "test(ui): 组件树守卫转绿 + 目录白名单同步"
 ## Self-Review Checklist
 
 - **Spec coverage**：物理分层→Task 2/3、门面→Task 4、注册表→Task 5、守卫→Task 1/6、分支→各提交。全覆盖。
-- **No placeholders**：Task 2 已改为「脚本机械提取真实实现」，无手写占位；Task 5 注册表代码中的 `// ... 其余` 是**明确的执行指令**（必须补齐到 80 条，每条四字段齐全），执行者须逐条核对，不得跳过；Self-review 不替代实际登记。
+- **No placeholders**：Task 2 已改为「脚本机械提取真实实现」，无手写占位；Task 5 注册表代码已给出全部 47 条自动盘点的登记项；执行者须核对「导出组件集合 ⊆ 登记表」，不得留空。
 - **Type consistency**：`ComponentEntry`/`resolveComponent`/`componentsByLayer`/`auditComponentRegistry` 在 Task 5 定义、Task 1 守卫引用，名字一致。
 - **环风险**：Task 2 用 `declare` 避免 primitives→ui-kit import 环；Task 5 注册表只被守卫 import，不进 entry 依赖图。已标注回退路径（client 6 组件可移除）。
 - **EOL 纪律**：每个文件按其 HEAD 实际 EOL（LF/CRLF 混杂）写入；提交前 numstat 检查。

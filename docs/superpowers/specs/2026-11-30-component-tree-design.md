@@ -47,7 +47,6 @@ src/client/components/
 │   ├── Sparkline.tsx           # Sparkline
 │   ├── KgState.tsx             # KgLoad / KgErr / KgEmpty
 │   ├── KgChips.tsx             # KgChips + G_BTN/G_CHIP/KV_* 样式常量
-│   └── KaogongErrorBoundary.tsx
 ├── composites/                 # 跨视图复用的业务复合组件
 │   ├── OptionRow.tsx           # OptionRow + optionStyle + DIM_META/DimBlock（判分域）
 │   ├── SourceBadge.tsx         # SourceBadge + KG_SOURCE_META
@@ -100,7 +99,7 @@ export interface ComponentEntry {
   exportName: string    // 导出名（如 'Stat'）
   desc: string          // 一句话职责（文档/白盒可读）
 }
-export const COMPONENT_REGISTRY: ComponentEntry[] = [ /* 约 74 条纯数据：80 盘点 - 6 个 entry 壳组件（非复用组件，不登记） */ ]
+export const COMPONENT_REGISTRY: ComponentEntry[] = [ /* 47 条纯数据：全部导出 UI 组件（内部子组件/纯样式工具函数不登记，见 §3.4） */ ]
 export function resolveComponent(key: string): ComponentEntry | null {
   return MAP.get(String(key || '')) || null   // 返回「模块+导出名」描述，非组件实例
 }
@@ -116,7 +115,7 @@ export function auditComponentRegistry(): string[] { /* key 唯一、layer 合�
 **单一事实源纪律**（继承 view-registry.ts）：
 - `key` 命名 = `<域>.<语义>`（ui.* / question.* / view.* / obs.* / pool.* / hs13.* / repos.*），与组件前缀体系一致。
 - 注册表是**组件目录的唯一事实源**：新增/删除组件必须同步注册表；`auditComponentRegistry()` 提供自检；`C61` 式守卫断言「注册表 key 数 === 盘点组件数」「每个登记表在物理文件可解析」。
-- 与 `view-registry.ts` 分工：**view-registry 管「页面路由」，component-registry 管「组件复用」**——两者都是注册表但职责不同，不合并（合并会把 80 组件塞进 16 视图的元数据里，语义污染）。
+- 与 `view-registry.ts` 分工：**view-registry 管「页面路由」，component-registry 管「组件复用」**——两者都是注册表但职责不同，不合并（合并会把 47 个可复用组件塞进 16 视图的元数据里，语义污染）。
 
 ### 3.5 守卫同步（client-arch.test.mjs）
 
