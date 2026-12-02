@@ -179,15 +179,22 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       }
       const q = extractionQuery(extraction)
       if (!q) return { ok: false, hits: [], error: '抽取结果为空，无可检索内容' }
+      // v1.38：limit 是「每组」上限（searchMany 语义），总上限 = limit × provider 数。
+      // 旧实现 slice(0, limit) 把跨源高相关结果截回 limit 条，是「图片搜题只出 10 条」的根因——
+      // 这里按已注册 provider 数放开的 maxHits 兜底（防无界），不再按单组 limit 截断。
       const limit = Math.min(30, Math.max(1, Number((post && post.limit) || 10)))
+      const maxHits = Math.min(150, limit * 5)
       try {
         const env = await deps.search(q, { limit, provider: (post && post.provider) || undefined, ws: wsRaw })
         const rows = (env && env.results) || []
         // 命中统一池 provider 时 hit.id 即 canonicalId（searchRegistry pool provider 映射）；
         // 补出 canonicalId 字段让前端能直接复用 PoolDetail 完整详情渲染 + 加入错题本。
-        const hits = (Array.isArray(rows) ? rows.slice(0, limit) : []).map((h: any) => ({
+        // v1.38：出处在 searchRegistry 里放 meta.sources——提升为顶层 sources，
+        // 否则 PoolSearchRow 读顶层恒空、UI 永远只显示「1 处出处」（出处丢失是用户可见缺陷）。
+        const hits = (Array.isArray(rows) ? rows.slice(0, maxHits) : []).map((h: any) => ({
           ...h,
           canonicalId: h.canonicalId || (h.provider === 'pool' ? h.id : undefined),
+          sources: h.sources || (h.meta && h.meta.sources) || [],
         }))
         return { ok: true, query: q, hits, total: (env && env.total) || hits.length, groups: (env && env.groups) || [] }
       } catch (e) {

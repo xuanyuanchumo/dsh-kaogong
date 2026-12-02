@@ -4,7 +4,7 @@
 
 ## Commands
 - Build/类型门: `npm run build`（**tsc + scripts/bundle-client.mjs**：类型错误阻断 + 多文件产物拓扑序合并为宿主要求的单 combo）。**改完 .ts 必须 build（宿主编织的是 dist），改完任何 src/client/*.ts 也必须 build（client 产物是 bundler 合并的，裸 tsc 会把 dist/client/client.js 重写回裸 ESM → 宿主拒绝加载）**
-- Test 全量: `npm run test:all` = build（tsc+bundler+combo 守卫）→ `tests/e2e/loader.test.mjs`（**17 断言**真实 Cordis Loader，三层隔离）→ `npx vitest run`（**485 断言 × 60 分域文件**：unit 纯函数直测 / smoke 端点契约+静态守卫 / render 真实 React 旅程——覆盖旧 smoke+render 全部语义，旧双单文件已退役为 legacy-*.bak；tests/ 实存 63 文件 · 8407 行，e2e 与 harness 不计入 vitest）
+- Test 全量: `npm run test:all` = build（tsc+bundler+combo 守卫）→ `tests/e2e/loader.test.mjs`（**17 断言**真实 Cordis Loader，三层隔离）→ `npx vitest run`（**493 断言 × 62 分域文件**：unit 纯函数直测 / smoke 端点契约+静态守卫 / render 真实 React 旅程——覆盖旧 smoke+render 全部语义，旧双单文件已退役为 legacy-*.bak；tests/ 实存 65 文件 · 8632 行，e2e 与 harness 不计入 vitest）
 - **沙箱验证（禁主力直测）**: `node ../_dshcli/node_modules/@deepseek-ai/dsh/lib/bin.js --profile sb-kaogong --port 3181 --no-open`（token 行取 URL；插件崩只崩沙箱）
 - 热更新重载: `plugin_manager set_plugin include:kaogong enabled=false → true`（fiber 重挂载）
 - 安装/重装: `plugin_manager remove_bundle dsh-kaogong → install_bundle <绝对路径>`
