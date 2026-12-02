@@ -284,3 +284,37 @@ test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
   const parts = readSrc('src/client/views/obs-parts.tsx')
   expect(parts.includes("from './obs-view.js'")).toBe(false)
 })
+
+// ── ICON 守卫（emoji 图标→SVG 系统，先红后绿）──
+test('ICON-01 view-registry icon 字段全为语义 key（无 emoji）', () => {
+  const src = readSrc('src/client/view-registry.ts')
+  const icons = [...src.matchAll(/icon: '([^']+)'/g)].map(m => m[1])
+  expect(icons.length).toBe(16)
+  expect(icons.some(i => /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(i))).toBe(false)
+  expect(icons.every(i => /^[a-z0-9-]+$/.test(i))).toBe(true)
+})
+
+test('ICON-02 KgIcon 基建存在（16 key + a11y 双态 + 零 import React）', () => {
+  const src = readSrc('src/client/components/primitives/KgIcon.tsx')
+  expect(/export type KgIconName/.test(src)).toBe(true)
+  expect(/export function KgIcon/.test(src)).toBe(true)
+  expect(/export const KG_ICON_PATHS/.test(src)).toBe(true)
+  expect(src.includes("'aria-hidden'")).toBe(true)
+  expect(src.includes("role: 'img'")).toBe(true)
+  expect(/^import\s+React/m.test(src)).toBe(false)
+  const keys = [...src.matchAll(/^  [a-z0-9-]+: \[/gm)]
+  expect(keys.length).toBeGreaterThanOrEqual(16)
+})
+
+test('ICON-03 消费点改造（三元组 + h(KgIcon）', () => {
+  const reg = readSrc('src/client/view-registry.ts')
+  expect(/\.map\(v => \[v\.id, v\.label, v\.icon\]/.test(reg)).toBe(true)
+  const cl = readSrc('src/client/client.tsx')
+  expect((cl.match(/h\(KgIcon/g) || []).length).toBeGreaterThanOrEqual(2)
+})
+
+test('ICON-04 视图 icon 类型化为 KgIconName', () => {
+  const reg = readSrc('src/client/view-registry.ts')
+  expect(/import type \{ KgIconName \}/.test(reg)).toBe(true)
+  expect(/icon: KgIconName/.test(reg)).toBe(true)
+})
