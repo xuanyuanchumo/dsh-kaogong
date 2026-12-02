@@ -107,6 +107,8 @@ export function componentsByLayer(layer: ComponentLayer): ComponentEntry[] { /* 
 export function auditComponentRegistry(): string[] { /* key 唯一、layer 合法、module/exportName/desc 非空 */ }
 ```
 
+**「组件工厂」语义边界（避免误读，2026-12-02 补记）**：本注册表提供的是**组件目录查询工厂**——`resolveComponent(key)` 返回 `{module, exportName}` 描述对象，供文档/白盒/工具链按 key 定位和检视组件；它**不是**「按 key 实例化组件实例」的运行时工厂（视图仍按既有方式直接 import 组件，这是用户确认的「零改动」前提）。全量登记表若持有组件函数引用会 import 几乎全部视图模块，带来重编译连锁与环风险——2026-11-30 用户明确裁决采用惰性映射，代价是运行时不通过本工厂取组件实例。这个取舍是有意的，评价本方案时应按「目录/检视工厂」而非「依赖注入容器」衡量。
+
 **惰性映射决策（用户 2026-11-30 裁决）**：注册表**不持有组件函数引用**，只登记 `module + exportName` 描述。收益：
 - 注册表零 import 组件模块 → **无环风险**（不碰 entry client.js）、**无重编译连锁**（改视图不影响注册表）。
 - 维护成本仅为纯数据条目；工厂 `resolveComponent(key)` 返回描述对象，调用方按需 `require(__kgR(module))[exportName]`（combo 环境下惰性取用）。
