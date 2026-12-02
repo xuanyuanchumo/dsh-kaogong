@@ -22,9 +22,9 @@ updated: 2026-11-26
 ## 2. 统一开发分支决策
 
 **确立 `develop` 为唯一开发主线**（本地已建立）：
-- 所有未来功能/修复从 `develop` 切 `feature/*`，PR 回 `develop`
+- 所有未来功能/修复从 `develop` 切 `feat/*`，PR 回 `develop`
 - `main` 只接收 `develop` 的 release 合并（squash + tag）
-- 旧的 9 个 `feature/*` 分支都是 `develop` 的**线性祖先**（已逐条 `merge-base --is-ancestor` 验证），
+- 旧的 9 个 `feat/*` 分支都是 `develop` 的**线性祖先**（已逐条 `merge-base --is-ancestor` 验证），
   其工作已全部包含在 `develop` 中——**无需逐个合并，可保留作历史或清理**
 
 ## 3. 双线合并方案（develop → main）
@@ -65,7 +65,7 @@ updated: 2026-11-26
 ## 5. 清理策略
 
 合并完成且 CI 绿后：
-- 删除已并入 develop 的 9 个旧 `feature/*` 分支（本地 + 远端，若有）
+- 删除已并入 develop 的 9 个旧 `feat/*` 分支（本地 + 远端，若有）
 - `dev-history` 保留为历史存档（指向 cycle-33），不再更新
 - README 贡献段链接 CONTRIBUTING.md
 
@@ -73,7 +73,7 @@ updated: 2026-11-26
 
 ### 6.1 release 合并方式（修正：release 用 merge，不用 squash）
 
-- **feature PR（feature/* → develop）**：squash 合并（保持 develop 线性可读）。
+- **feat PR（feat/* → develop）**：squash 合并（保持 develop 线性可读）。
 - **release PR（develop → main）**：**用 merge commit（`--no-ff`）**，而非 squash——否则每次 release
   都会在 main 上生成 develop 不含的新提交，导致下次 PR 再次「血缘断裂」。
 - 若坚持 squash：**发布后必须强制 `main → develop` 回灌**（把 main 的发布提交合并回 develop），
@@ -168,7 +168,7 @@ JSON
 
 ## 7. 分支清理记录（2026-11-20 · cycle-43 评审后）
 
-9 个 `feature/*` 分支经 `git merge-base --is-ancestor` 逐条验证均为 develop 祖先（ahead=0），
+9 个 `feat/*` 分支经 `git merge-base --is-ancestor` 逐条验证均为 develop 祖先（ahead=0），
 且内容行级核对通过——它们是**逐 cycle 的检查点分支**（非 PR 产物），已全部删除。
 保留 SHA 供审计链追溯（内容均在 develop 历史中可达，删除不丢失任何提交）：
 

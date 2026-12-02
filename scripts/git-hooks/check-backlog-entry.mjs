@@ -7,7 +7,8 @@
  *   "做了但没人知道是哪条"是流程散架的起点（NearSlot 在同一问题上栽过）。
  *
  * 通过条件（任一）：
- *   1. 分支名或最近提交信息含 BL-<域>-<序号>；
+ *   1. 分支名或**待推送提交全集**的提交信息含 BL-<域>-<序号>（2026-12-02 修正：原实现只看
+ *      `git log -1`，feature 分支带多条提交、最新一条无 BL 时误报；与 changed 口径统一）；
  *   2. 本次待推送变更包含 docs/agents/BACKLOG.md（说明同步更新了清单）；
  *   3. 提交信息含 Closes/Refs #N（关联 issue 亦可追溯）；
  *   4. 显式 SKIP_BACKLOG_CHECK=1。
@@ -33,17 +34,21 @@ if (process.env.SKIP_BACKLOG_CHECK === '1') {
 }
 
 const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'])
-const lastMsg = git(['log', '-1', '--pretty=%s%n%b'])
+
+// 待推送范围：优先 origin/<branch>..HEAD；新分支无 upstream 时回退 origin/develop..HEAD
+const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
+const pushRange = `${upstream || 'origin/develop'}..HEAD`
 
 // 待推送变更（兼容本地未提交 + 已暂存）
 const changed = [
   git(['diff', '--name-only', 'HEAD']),
   git(['diff', '--cached', '--name-only']),
-  // 已提交但未推送的变更（pre-push 场景）
-  git(['diff', '--name-only', `origin/${branch}..HEAD`]),
+  git(['diff', '--name-only', pushRange]),
 ].join('\n')
 
-const target = `${branch}\n${lastMsg}`
+// 判定依据 = 分支名 + 待推送提交全集的信息（非仅最后一条）
+const pushMsgs = git(['log', '--pretty=%s%n%b', pushRange])
+const target = `${branch}\n${pushMsgs}`
 
 if (BL_RE.test(target)) {
   console.log(`[backlog] ✅ 分支/提交信息已关联 ${target.match(BL_RE)[0]}`)
