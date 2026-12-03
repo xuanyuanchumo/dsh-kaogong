@@ -24,9 +24,18 @@ afterAll(() => {
   if (tr) { try { tr.unmount() } catch { /* 已卸载 */ } }
 })
 
+test('RENDER-ICON: 一级导航渲染 SVG 图标（data-kg-icon + aria-hidden）', () => {
+  const svgs = tr.root.findAll(n => n.type === 'svg' && n.props && n.props['data-kg-icon'])
+  expect(svgs.length, '未找到 SVG 导航图标').toBeGreaterThanOrEqual(5)
+  expect(svgs.every(s => s.props['aria-hidden'] === 'true'), '装饰图标应 aria-hidden').toBe(true)
+  expect(svgs.some(s => s.props['data-kg-icon'] === 'dashboard'), '缺 dashboard 图标').toBe(true)
+  const paths = svgs.reduce((n, s) => n + s.children.length, 0)
+  expect(paths, '图标应含 SVG 几何子元素').toBeGreaterThanOrEqual(10)
+})
+
 test('RENDER-GHOST-46a: 学习计划（30 天日历 + 排程侧重 + 建议题量）', async () => {
-  const planBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('🗓 计划'))
-  expect(!!planBtn, '未找到「🗓 计划」导航按钮').toBe(true)
+  const planBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('计划'))
+  expect(!!planBtn, '未找到「计划」导航按钮').toBe(true)
   await act(async () => { planBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   const tp = JSON.stringify(tr.toJSON())
@@ -37,8 +46,8 @@ test('RENDER-GHOST-46a: 学习计划（30 天日历 + 排程侧重 + 建议题�
 })
 
 test('RENDER-GHOST-46b: 知识检索旅程（输入 → 检索 → 结果渲染）', async () => {
-  const sBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('🔎 检索'))
-  expect(!!sBtn, '未找到「🔎 检索」导航按钮').toBe(true)
+  const sBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('检索'))
+  expect(!!sBtn, '未找到「检索」导航按钮').toBe(true)
   await act(async () => { sBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
   const sInput = tr.root.findAllByType('input').find(i => String(i.props.placeholder || '').includes('输入关键词'))
@@ -53,8 +62,8 @@ test('RENDER-GHOST-46b: 知识检索旅程（输入 → 检索 → 结果渲染�
 })
 
 test('RENDER-GHOST-46c: 方法参考旅程（主题标签 → 全文渲染）', async () => {
-  const mBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('📖 方法参考'))
-  expect(!!mBtn, '未找到「📖 方法参考」导航按钮').toBe(true)
+  const mBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('方法参考'))
+  expect(!!mBtn, '未找到「方法参考」导航按钮').toBe(true)
   await act(async () => { mBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
   const mTag = tr.root.findAllByType('button').find(b => String(b.props.children) === '行测')

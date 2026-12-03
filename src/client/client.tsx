@@ -39,6 +39,7 @@ import { NativeHuasheng13View } from './views/huasheng13-view.js'
 import { NativePlanView, NativeSearchView, NativeMethodView } from './views/plan-view.js'
 // cycle-61 v9：视图元数据注册表（导航/图标/分组/归属域的唯一事实源）
 import { buildNavGroups, viewMeta } from './view-registry.js'
+import { KgIcon } from './components/primitives/KgIcon.js'
 
 ;(window as any).__ModuleLoader__.load({
   id: 'dsh-kaogong',
@@ -199,7 +200,7 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
           (() => {
             const vm = viewMeta(view)
             return vm ? h('span', { className: 'kg-view-desc', 'data-kg-view': vm.id, title: vm.desc },
-              vm.icon + ' ' + vm.label) : null
+              h(KgIcon, { name: vm.icon, decorative: true }), vm.label) : null
           })(),
           h('span', { style: { fontSize: 11, color: '#64748b' } },
             `${channel.kind === 'same-origin' ? '🏠 ' + t('native') : '🔌 ' + t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
@@ -209,10 +210,10 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
               style: { display: 'flex', alignItems: 'center', gap: 2, paddingRight: 10, borderRight: gi < NAV_GROUPS.length - 1 ? '1px solid rgba(148,163,184,.25)' : 'none' },
             },
               h('span', { style: { fontSize: 9.5, color: '#94a3b8', letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
-              g.items.map(([id, label]) => h('button', {
+              g.items.map(([id, label, iconKey]) => h('button', {
                 key: id, role: 'tab', 'aria-selected': view === id, className: 'kg-navbtn' + (view === id ? ' on' : ''),
                 onClick: () => setView(id),
-              }, label)))))),
+              }, h(KgIcon, { name: iconKey, decorative: true }), label)))))),
         h('div', { className: 'kg-page-body', style: { overflowY: 'auto', padding: '16px 20px' } },
           // cycle-24 P0-2：唯一分发点 —— 注册表驱动，未知视图渲染 null（导航只暴露已登记 id）
           // R9 保留：routeEl 经 h(Comp, props) 挂载（key 含 tick → 切换/重入干净重挂载）
