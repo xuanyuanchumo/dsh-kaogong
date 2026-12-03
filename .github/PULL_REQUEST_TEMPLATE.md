@@ -10,7 +10,7 @@
 
 ## 目标分支
 
-- [ ] `feature/*` → `develop`（默认）
+- [ ] `feat/*` → `develop`（默认）
 - [ ] `hotfix/*` → `main` + `develop`
 - [ ] `develop` → `main`（release，squash）
 

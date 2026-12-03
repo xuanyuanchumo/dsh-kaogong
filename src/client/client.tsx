@@ -293,7 +293,7 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
           goHint ? h('div', { style: { fontSize: 11, color: '#10b981', marginTop: 8 } }, goHint) : null))
     }
     /** 右侧 tab 正文：同源优先原生精简体，端口兜底 iframe */
-    function KaogongTabBody({ wsKey, sidebarRight, t }: any) {
+    function KaogongTabBody({ wsKey, t, onOpenBrowser }: any) {
       const channel = useChannel()
       const [reloadKey, setReloadKey] = React.useState(0)
 
@@ -320,7 +320,7 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
           h('span', null, '🔌 ' + t('fallback') + ' · ' + channel.base.replace('http://', '')),
           h('button', {
             'aria-label': t('openExternal'), style: { marginLeft: 'auto' },
-            onClick: () => { try { sidebarRight && sidebarRight.openTab && sidebarRight.openTab('browser', { params: { url } }) } catch { window.open(url, '_blank') } },
+            onClick: () => onOpenBrowser(url),
           }, t('openExternal')),
           h('button', { 'aria-label': t('retry'), onClick: () => setReloadKey((k: any) => k + 1) }, t('retry'))),
         h('div', { className: 'kg-frame' },
@@ -445,6 +445,12 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
           .kg-navbtn.on{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff}
           .kg-tabhome{flex:1;min-height:0;display:block;width:100%}
           @media (max-width:420px){.kg-bar{font-size:10.5px;gap:5px}}
+          /* P0 a11y：键盘焦点环（:focus-visible 只在键盘导航时出现，鼠标点击不干扰） */
+          :focus-visible{outline:2px solid var(--brand,#6366f1);outline-offset:2px}
+          /* P0 a11y：尊重系统减弱动效偏好（spinner/骨架屏/过渡动画几乎瞬时完成） */
+          @media (prefers-reduced-motion:reduce){
+            .kg-spin,.kg-frame *,[style*="animation"]{animation-duration:.01ms!important;transition-duration:.01ms!important}
+          }
         `
         ctx.effect(() => {
           if (typeof (globalThis as any).styles !== 'undefined' && (globalThis as any).styles && (globalThis as any).styles.insert) {
@@ -492,7 +498,16 @@ import { buildNavGroups, viewMeta } from './view-registry.js'
                 name: 'sidebar.right.pane.tab', key: PANEL_ID,
                 inject: (sessionId: any) => {
                   lastWsKey = resolveWorkspaceKey(ctx, sessionId)
-                  return { wsKey: lastWsKey, sidebarRight: ctx.get('sidebarRight') || null, t }
+                  const sidebarRight = ctx.get('sidebarRight') || null
+                  return {
+                    wsKey: lastWsKey, t,
+                    onOpenBrowser: (url: string) => {
+                      try {
+                        if (sidebarRight && sidebarRight.openTab) sidebarRight.openTab('browser', { params: { url } })
+                        else window.open(url, '_blank')
+                      } catch { window.open(url, '_blank') }
+                    },
+                  }
                 },
               },
               KaogongTabBounded,

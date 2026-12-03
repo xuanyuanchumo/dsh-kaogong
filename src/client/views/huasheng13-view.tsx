@@ -31,6 +31,7 @@
  *  ⑦ 响应式：卡片网格 repeat(auto-fit,minmax(...)) 自适应（<720px 自然单列，>=720px 两栏）。
  */
 import { React, Stat, Bar, Card, KV_TAG, KV_BTN, OptionRow, KgLoad } from '../ui-kit.js';
+import type { ViewApi } from '../ui-kit.js'
 import { hs13Num, Hs13Markdown, Hs13Snippet } from './huasheng13-md.js';
 /* ═══════════════════ 常量（全部 hs13 前缀） ═══════════════════ */
 /** 五分区定义（顺序即展示顺序；label 带 emoji 与既有导航口径一致） */
@@ -216,7 +217,7 @@ function Hs13ModuleCard(props: Hs13ModuleCardProps) {
 }
 /* ═══════════════════ ① 体系总览 ═══════════════════ */
 /** 体系总览分区 props（api：学习服务通道；onPick：点模块卡跳目录浏览） */
-interface Hs13OverviewProps { api?: any; onPick?: any }
+interface Hs13OverviewProps { api?: ViewApi; onPick?: any }
 function Hs13Overview(props: Hs13OverviewProps) {
     const api = props && props.api;
     const [cat, setCat] = React.useState(null);
@@ -316,7 +317,7 @@ function Hs13Overview(props: Hs13OverviewProps) {
 }
 /* ═══════════════════ ② 目录浏览 ═══════════════════ */
 /** 单篇全文阅读器 props（自管 fetch；key=file 由父组件控制重挂载，切换即干净重取） */
-interface Hs13DocReaderProps { api?: any; file?: any }
+interface Hs13DocReaderProps { api?: ViewApi; file?: any }
 /** 单篇全文阅读器（自管 fetch；key=file 由父组件控制重挂载，切换即干净重取） */
 function Hs13DocReader(props: Hs13DocReaderProps) {
     const api = props && props.api;
@@ -380,7 +381,7 @@ function Hs13DocReader(props: Hs13DocReaderProps) {
     );
 }
 /** 目录浏览分区 props（initial* 供跨分区跳转注入） */
-interface Hs13CatalogProps { api?: any; initialModule?: any; initialFile?: any }
+interface Hs13CatalogProps { api?: ViewApi; initialModule?: any; initialFile?: any }
 function Hs13Catalog(props: Hs13CatalogProps) {
     const api = props && props.api;
     const [cat, setCat] = React.useState(null);
@@ -462,7 +463,7 @@ function Hs13Catalog(props: Hs13CatalogProps) {
 }
 /* ═══════════════════ ③ 检索 ═══════════════════ */
 /** 检索分区 props */
-interface Hs13SearchProps { api?: any }
+interface Hs13SearchProps { api?: ViewApi }
 function Hs13Search(props: Hs13SearchProps) {
     const api = props && props.api;
     const [q, setQ] = React.useState('');
@@ -513,7 +514,7 @@ function Hs13Search(props: Hs13SearchProps) {
                     style={{
                         flex: '1 1 220px', minWidth: 0, padding: '8px 12px', borderRadius: 10,
                         border: '1.5px solid rgba(148,163,184,.35)', fontSize: 13, fontFamily: 'inherit',
-                        background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)', outline: 'none',
+                        background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)',
                     }} />
                 <button style={{ ...KV_BTN, padding: '8px 16px', fontWeight: 700 }}
                     onClick={() => run(q)}>{busy ? '检索中…' : '检索'}</button>
@@ -577,7 +578,7 @@ function Hs13Search(props: Hs13SearchProps) {
 }
 /* ═══════════════════ ④ 配套练习 ═══════════════════ */
 /** 配套练习分区 props（initialFile 供检索跳题注入） */
-interface Hs13PracticeProps { api?: any; initialFile?: any }
+interface Hs13PracticeProps { api?: ViewApi; initialFile?: any }
 function Hs13Practice(props: Hs13PracticeProps) {
     const api = props && props.api;
     const [files, setFiles] = React.useState([]);
@@ -799,7 +800,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
 }
 /* ═══════════════════ ⑤ 白盒链路 ═══════════════════ */
 /** 白盒链路分区 props */
-interface Hs13TraceProps { api?: any, onGo?: (v: string, params?: any) => void }
+interface Hs13TraceProps { api?: ViewApi, onGo?: (v: string, params?: any) => void }
 function Hs13Trace(props: Hs13TraceProps) {
     const api = props && props.api;
     const [tr, setTr] = React.useState(null);
@@ -969,7 +970,7 @@ function hs13Kv(k: any, v: any) {
  * 带 data-kg-hs13-tab 锚点供测试定位（分区是组件内 tab，非路由）。
  */
 /** NativeHuasheng13View props（initialSection 供宿主路由注入口） */
-interface NativeHuasheng13ViewProps { api?: any; initialSection?: string, key?: string }
+interface NativeHuasheng13ViewProps { api?: ViewApi; initialSection?: string, key?: string }
 export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
     const api = props && props.api;
     const [sec, setSec] = React.useState(String((props && props.initialSection) || 'overview'));

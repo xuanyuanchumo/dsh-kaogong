@@ -1,0 +1,40 @@
+# .gitattributes — 仓库换行符统一契约（2026-12-01）
+#
+# 纪律（用户明确要求）：
+#   1. 项目内统一 LF；不确定时用 LF。
+#   2. Windows 专用批处理（.cmd/.bat）用 CRLF。
+#   3. 最重要：项目内统一 —— 本文件用 * text=auto eol=lf 固化，
+#      任何平台 clone/checkout 都得到 LF，杜绝 R27「编辑器 EOL 污染历史」事故复发。
+#      （本会话已因 CRLF/LF 混杂踩坑 3 次：docs 索引、守卫测试、ui-kit 门面。）
+
+# 默认：所有文本文件在仓库内以 LF 存储，checkout 时也用 LF（跨平台一致）
+* text=auto eol=lf
+
+# 明确的文本类型（确保被识别为文本并按 LF 规范化）
+*.ts    text eol=lf
+*.tsx   text eol=lf
+*.mjs   text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.svg   text eol=lf
+*.txt   text eol=lf
+
+# Windows 专用批处理：必须用 CRLF（cmd.exe 解析需要）
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+
+# 二进制文件：不做换行转换，避免损坏
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.webp  binary
+*.db    binary
+*.zst   binary
+*.gz    binary

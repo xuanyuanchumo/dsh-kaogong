@@ -11,6 +11,7 @@
  *  ④ 作业轮询：有 running 作业时 2s 一次，无作业自动停表（省电停帧同构理念）。
  */
 import { React, Stat, Card, KV_TAG, KV_BTN, KgLoad } from '../ui-kit.js'
+import type { ViewApi } from '../ui-kit.js'
 
 /** tier 元数据（颜色/文案/排序；与 server REPOS_META.tier 词表同源） */
 const RP_TIERS: any = {
@@ -110,7 +111,7 @@ function RpAboutProject({ self }: RpAboutProjectProps) {
 }
 
 /** NativeReposView props（api：学习服务通道注入函数） */
-interface NativeReposViewProps { api: any }
+interface NativeReposViewProps { api: ViewApi }
 export function NativeReposView({ api }: NativeReposViewProps) {
   /* ── hooks 顶部恒定：state×5 + effect×2 + callback×4 ── */
   const [dl, setDl] = React.useState(null)   // cycle-21 W1：数据位置白盒（/api/data-location）

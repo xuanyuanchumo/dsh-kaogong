@@ -22,9 +22,9 @@ updated: 2026-11-26
 ## 2. 统一开发分支决策
 
 **确立 `develop` 为唯一开发主线**（本地已建立）：
-- 所有未来功能/修复从 `develop` 切 `feature/*`，PR 回 `develop`
+- 所有未来功能/修复从 `develop` 切 `feat/*`，PR 回 `develop`
 - `main` 只接收 `develop` 的 release 合并（squash + tag）
-- 旧的 9 个 `feature/*` 分支都是 `develop` 的**线性祖先**（已逐条 `merge-base --is-ancestor` 验证），
+- 旧的 9 个 `feat/*` 分支都是 `develop` 的**线性祖先**（已逐条 `merge-base --is-ancestor` 验证），
   其工作已全部包含在 `develop` 中——**无需逐个合并，可保留作历史或清理**
 
 ## 3. 双线合并方案（develop → main）
@@ -65,7 +65,7 @@ updated: 2026-11-26
 ## 5. 清理策略
 
 合并完成且 CI 绿后：
-- 删除已并入 develop 的 9 个旧 `feature/*` 分支（本地 + 远端，若有）
+- 删除已并入 develop 的 9 个旧 `feat/*` 分支（本地 + 远端，若有）
 - `dev-history` 保留为历史存档（指向 cycle-33），不再更新
 - README 贡献段链接 CONTRIBUTING.md
 
@@ -73,7 +73,7 @@ updated: 2026-11-26
 
 ### 6.1 release 合并方式（修正：release 用 merge，不用 squash）
 
-- **feature PR（feature/* → develop）**：squash 合并（保持 develop 线性可读）。
+- **feat PR（feat/* → develop）**：squash 合并（保持 develop 线性可读）。
 - **release PR（develop → main）**：**用 merge commit（`--no-ff`）**，而非 squash——否则每次 release
   都会在 main 上生成 develop 不含的新提交，导致下次 PR 再次「血缘断裂」。
 - 若坚持 squash：**发布后必须强制 `main → develop` 回灌**（把 main 的发布提交合并回 develop），
@@ -98,9 +98,77 @@ updated: 2026-11-26
 
 > 回滚锚点：`v1.30.0` → `256b70f`（本地 + 远端 tag 均在）；develop 在 `origin/develop` 完整保留。
 
+## 6.4 远程分支保护规范（2026-12-01 新增）
+
+### 现状取证（只读 API）
+
+```
+gh api repos/xuanyuanchumo/dsh-kaogong/branches/main/protection
+→ HTTP 404 "Branch not protected"
+```
+即 GitHub 远端 `main`（默认发布分支）**当前未受保护**——与 GitHub 页面提示 `Your main branch isn't protected` 一致。本地 `CONTRIBUTING.md:10-23` 的 gitflow 规则（禁止直推 main、PR 回 develop/release）目前**只靠钩子 + 自律**，没有远端强制层。
+
+### 应启用的保护规则（对齐 CONTRIBUTING gitflow）
+
+| 保护项 | 取值 | 对应本地规范 |
+|---|---|---|
+| `required_pull_request_reviews` | `null`（单人仓库不要求审批，实际启用值；多人协作后可改为 1） | `CONTRIBUTING.md` §三的四评审员自查靠 PR 模板与本地评审环节落实 |
+| 多人协作时的 `required_approving_review_count` | `1` + `dismiss_stale_reviews:true` | 新提交后旧批准作废（防绕过评审）；单人仓库启用会死锁，暂不启用 |
+| `required_status_checks.strict` | `true` | 分支须与 main 同步（防血缘漂移，§3 事故） |
+| `required_status_checks.contexts` | `["verify"]` | `.github/workflows/ci.yml` 的 job `verify`（workflow 名 `CI`）；CI 内含 build/test:all/facts 门 |
+| `enforce_admins` | `true` | 管理员同样受保护（防绕过） |
+| `restrictions` | `null`（不限制特定人） | 保持 gitflow 灵活，靠 PR + CI 门禁 |
+| `allow_force_pushes` / `allow_deletions` | `false` | `CONTRIBUTING.md:20` 禁止 force-push |
+
+`develop` 分支建议同样启用保护（ci `verify` 必过 + 禁 force-push），但不要求 review 数（保持开发节奏）。
+
+### 落地方式（需用户明确授权——本轮「暂时不发布」不执行）
+
+方式一（GitHub 网页，推荐人工操作）：仓库 Settings → Branches → Add branch ruleset → 按上表填写 → 应用到 `main`（与 `develop`）。
+
+方式二（gh CLI，agent 可在获授权后执行）：
+
+```bash
+gh api -X PUT repos/xuanyuanchumo/dsh-kaogong/branches/main/protection \
+  --input - <<'JSON'
+{
+  "required_status_checks": { "strict": true, "contexts": ["verify"] },
+  "enforce_admins": true,
+  "required_pull_request_reviews": {
+    "required_approving_review_count": 1,
+    "dismiss_stale_reviews": true
+  },
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+```
+
+### 实际启用状态（2026-12-01 · 用户明确授权后执行）
+
+用户于 2026-12-01 明确授权「要启用远程分支保护」（与「暂时不发布代码」是两件事）。已通过 `gh api -X PUT` 对 `main` 与 `develop` 同时启用，复核结果：
+
+| 分支 | required_status_checks | strict | enforce_admins | required_pull_request_reviews |
+|---|---|---|---|---|
+| `main` | `["verify"]` | `true` | `true` | `null`（不要求审批） |
+| `develop` | `["verify"]` | `true` | `true` | `null`（不要求审批） |
+
+**为什么不要求审批**：仓库只有 1 位协作者（认证用户 `xuanyuanchumo`，`gh api .../collaborators` 返回 1 人）。若按上表「1 人审批 + enforce_admins=true」，本人 PR 永远差一票 → 合并死锁。故按用户裁决采用「CI 强门禁 + 不要求审批」：`verify` job 必过 + strict（分支须同步）+ 管理员同样受 CI 约束，仍强制走 PR 流程，但不制造单人仓库死锁。
+
+> **纪律**：分支保护是**远程仓库治理变更**，不属于代码发布；必须用户明确授权后执行（本轮用户单独授权「要启用远程分支保护」，与「暂时不发布」并存）。
+
+### 配套强制点（本地，已生效）
+
+- `scripts/git-hooks/pre-push`：禁止直推 main（`CONTRIBUTING.md:106` 强制点表）。
+- `scripts/git-hooks/check-backlog-entry.mjs`：待推送提交必须关联 BL 编号或更新 BACKLOG（本轮已补 `BL-UI-01/02`、`BL-PROC-12`）。
+- `scripts/git-hooks/commit-msg.mjs`：Conventional Commits 格式校验。
+
+---
+
 ## 7. 分支清理记录（2026-11-20 · cycle-43 评审后）
 
-9 个 `feature/*` 分支经 `git merge-base --is-ancestor` 逐条验证均为 develop 祖先（ahead=0），
+9 个 `feat/*` 分支经 `git merge-base --is-ancestor` 逐条验证均为 develop 祖先（ahead=0），
 且内容行级核对通过——它们是**逐 cycle 的检查点分支**（非 PR 产物），已全部删除。
 保留 SHA 供审计链追溯（内容均在 develop 历史中可达，删除不丢失任何提交）：
 

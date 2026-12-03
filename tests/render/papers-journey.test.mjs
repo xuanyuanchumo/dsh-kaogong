@@ -72,7 +72,7 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
   expect(!!nextBtn, '切换区「下一题 →」缺失').toBe(true)
   await act(async () => { nextBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
-  // 点选项 B 记录自选（div onClick 行扁平文本定位）
+  // 点选项 B 记录自选（语义按钮 onClick 行扁平文本定位；F3 后 OptionRow 为 button）
   function optText(node, depth) {
     if (depth > 6 || !node) return ''
     let s = ''
@@ -84,7 +84,7 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
     }
     return s
   }
-  const optRows = tr.root.findAll(n => n.type === 'div' && typeof n.props.onClick === 'function')
+  const optRows = tr.root.findAll(n => (n.type === 'div' || n.type === 'button') && typeof n.props.onClick === 'function')
   const optB = optRows.find(r => optText(r, 0) === 'B选项B' || optText(r, 0).includes('选项B'))
   expect(!!optB, 'browse 态选项不可点（interactive/onSelect 转发断裂）').toBe(true)
   await act(async () => { optB.props.onClick() })
@@ -160,7 +160,7 @@ test('RENDER-PP-32: 三模式切换 + 学习模式单题判分旅程 + 答题模
     if (node.children && Array.isArray(node.children)) { for (const ch of node.children) { if (typeof ch === 'string') s += ch; else if (ch && typeof ch === 'object') s += lrText(ch, depth + 1) } }
     return s
   }
-  const lRows = tr.root.findAll(n => n.type === 'div' && typeof n.props.onClick === 'function')
+  const lRows = tr.root.findAll(n => (n.type === 'div' || n.type === 'button') && typeof n.props.onClick === 'function')
   const optA = lRows.find(r => lrText(r, 0) === 'A选项A' || lrText(r, 0).includes('选项A'))
   expect(!!optA, '学习模式选项不可点').toBe(true)
   await act(async () => { optA.props.onClick() })

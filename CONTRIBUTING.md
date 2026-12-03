@@ -12,8 +12,8 @@
 | 分支 | 角色 | 来源 → 去向 |
 |---|---|---|
 | `main` | **发布线**（远端默认分支，tag 锚点 v1.x.0） | 只接收来自 `develop`/`release/*` 的合并；每次发布打 tag |
-| `develop` | **统一开发主线**（本项目唯一集成分支） | 所有 `feature/*` 合并到这里；本分支是日常开发起点 |
-| `feature/*` | 功能/修复分支 | 从 `develop` 切出 → 完成后 PR 回 `develop` |
+| `develop` | **统一开发主线**（本项目唯一集成分支） | 所有 `feat/*` 合并到这里；本分支是日常开发起点 |
+| `feat/*` | 功能/修复分支 | 从 `develop` 切出 → 完成后 PR 回 `develop` |
 | `hotfix/*` | 线上紧急修复 | 从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
 
 **硬规则**
@@ -42,12 +42,12 @@ cycle(41): IMG-04 确定性配额 + 门禁闭环（eval 16/16 · G0-G3 全绿）
 
 ## 三、PR 规范
 
-1. 目标分支：`feature/*` → `develop`（默认）；hotfix → `main` + `develop`。
+1. 目标分支：`feat/*` → `develop`（默认）；hotfix → `main` + `develop`。
 2. 标题遵循提交规范；描述使用 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md)，逐项填写不删节。
 3. 合并前置：类型门 + 构建门 + `npm run test:all` 全绿；ANIC 16 维评估与门禁 PASS（本项目质量基线）。
 4. **开 PR 之前必须先过评审**：按 [docs/agents/REVIEW.md](./docs/agents/REVIEW.md) 的四评审员视角自查，
    blocker 全清后才开 PR。评审报告落 `docs/agents/reviews/`。
-5. **合并方式**：feature PR（feature/* → develop）用 **squash**（develop 线性可读）；release PR（develop → main）
+5. **合并方式**：feat PR（feat/* → develop）用 **squash**（develop 线性可读）；release PR（develop → main）
    用 **merge commit（--no-ff）**——squash release 会让 main 产生 develop 不含的提交，导致下次 PR 血缘断裂。
    若坚持 squash release，**发布后必须把 main 回灌 develop**（详见 BRANCHING-STRATEGY §6）。
 6. 自合并 PR 也需走完整清单——机器人不是免检理由。

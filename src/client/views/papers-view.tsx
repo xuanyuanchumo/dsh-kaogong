@@ -6,6 +6,7 @@
 // cycle-52：申论草稿 localStorage 收敛到 kgStorage 门面
 // cycle-52 续：手写加载/错误/空态收拢到 ui-kit 三态基建（KgLoad/KgErr/KgEmpty，C44 纪律）
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, KgLoad, KgErr, KgEmpty, KgChips, kgStorage } from '../ui-kit.js'
+import type { ViewApi } from '../ui-kit.js'
 // cycle-13 专题枢纽：行测刷题 / 图形推理 / 深度题库 三个既有视图嵌入本页分区（R9：h() 挂载）
 import { NativePracticeView, NativeTuxingView } from './study-view.js'
 // cycle-18：专题枢纽「📖 方法论」分区直接挂花生十三体系（语料由「📦 题库管理」安装到数据根）。
@@ -17,7 +18,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
     /** T-016 整卷模考：计时作答 → 交卷 → 模块得分分布 */
-    interface NativeExamViewProps { api: any }
+    interface NativeExamViewProps { api: ViewApi }
     export function NativeExamView({ api }: NativeExamViewProps) {
       const [papers, setPapers] = React.useState(null)
       const [exam, setExam] = React.useState(null)
@@ -180,7 +181,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
     /** 真题卷库 */
     interface NativePapersViewProps {
-      api: any
+      api: ViewApi
       initialSubject?: any
       /** cycle-深链融合：exam 别名路由直达答题模式（深链命中卷时自动开考） */
       initialMode?: 'answer'
@@ -709,7 +710,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
     ]
 
     interface NativeTopicsViewProps {
-      api: any; onGo: any; initialModule?: any
+      api: ViewApi; onGo: any; initialModule?: any
       /** cycle-49：外部深链直达指定枢纽分区（如 method 页「去专题方法论」） */
       initialTab?: string
     }
@@ -840,7 +841,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      * 字段全部可选降级：目录缺失 / 题库未就绪 → 友好空态 + 静态引导卡，绝不抛错、绝不臆造字段。
      * R9：真组件（useState×6 + useEffect×2，hook 数恒定），由 NativeTopicsView 经 h() 挂载。
      */
-    interface TopicMethodViewProps { api: any }
+    interface TopicMethodViewProps { api: ViewApi }
     export function TopicMethodView({ api }: TopicMethodViewProps) {
       const [topics, setTopics] = React.useState(null)          // 方法论目录（10 主题）
       const [open, setOpen] = React.useState('')                // 当前展开的方法论主题
@@ -973,7 +974,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      *
      * R9：真组件，hook 数恒定（1 个 useState 管折叠态），子视图经 h() 挂载。
      */
-    interface TopicMethodHubProps { api: any }
+    interface TopicMethodHubProps { api: ViewApi }
     export function TopicMethodHub({ api }: TopicMethodHubProps) {
       const [showLegacy, setShowLegacy] = React.useState(false)
       return (
@@ -997,7 +998,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
     }
 
     /** 申论练习 + 离线评改 */
-    interface NativeEssayViewProps { api: any; initialType?: any }
+    interface NativeEssayViewProps { api: ViewApi; initialType?: any }
     export function NativeEssayView({ api, initialType = '' }: NativeEssayViewProps) {
       const [type, setType] = React.useState(initialType || '')
       const [list, setList] = React.useState(null)
@@ -1190,7 +1191,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                       borderLeft: hlNo === mm.no ? '3px solid #6366f1' : '3px solid transparent',
                       background: hlNo === mm.no ? 'rgba(99,102,241,.06)' : 'transparent',
                       borderRadius: hlNo === mm.no ? 8 : 0,
-                      transition: 'all .25s',
+                      transition: 'transform .25s, box-shadow .25s',
                     }}
                   >
                     <div

@@ -68,19 +68,22 @@ test('IMGAPI-06 analyze：base64 校验 + 结构化抽取', async () => {
   expect(bad.ok).toBe(false)
 })
 
-test('IMGAPI-07 match：复用统一检索信封，截断到 limit', async () => {
+test('IMGAPI-07 match：复用统一检索信封，不再按单组 limit 硬截断（保留所有高相关）', async () => {
   let seenQuery = ''
   const api = makeImageSearchApi(null, {
     search: async (q) => {
       seenQuery = q
-      return { results: Array.from({ length: 20 }, (_, i) => ({ id: 'q' + i })), total: 20, groups: [] }
+      return { results: Array.from({ length: 20 }, (_, i) => ({ id: 'q' + i, provider: 'pool', meta: { sources: [{ source: 's' + i }] } })), total: 20, groups: [] }
     },
   })
   const r = await api.handle('/api/img-search/match', post(), {
     extraction: { stem: '增长率', figureFeatures: '', chartData: '', kind: 'auto', module: '' }, limit: 5,
   }, 'POST')
   expect(r.ok).toBe(true)
-  expect(r.hits.length).toBe(5)
+  // v1.38：limit=5 是每组上限，20 条跨源高相关全部保留（不再 slice 到 5）
+  expect(r.hits.length).toBe(20)
   expect(r.total).toBe(20)
   expect(seenQuery).toContain('增长率')
+  // v1.38：meta.sources 提升为顶层 sources（出处不再丢失）
+  expect(r.hits[0].sources).toEqual([{ source: 's0' }])
 })

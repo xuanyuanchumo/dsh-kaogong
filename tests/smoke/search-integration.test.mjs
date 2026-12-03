@@ -61,5 +61,51 @@ test('SEARCHINT-05 match 命中补 canonicalId（复用 PoolDetail 完整详情�
   const api = readSrc('src/server/imageSearchApi.ts')
   expect(api.includes('canonicalId: h.canonicalId'), 'match 未补 canonicalId').toBe(true)
   const pool = readSrc('src/client/views/pool-view.tsx')
-  expect(pool.includes('canonicalId: h.canonicalId || h.id'), '图片命中未映射 canonicalId').toBe(true)
+  expect(pool.includes('poolAggregateImageHits'), '图片命中未走 canonicalId 聚合').toBe(true)
+})
+
+test('SEARCHINT-06 图片搜题关联所有高相关：放开单组 limit 硬截断 + 出处提升 + 聚合去重排序', () => {
+  const api = readSrc('src/server/imageSearchApi.ts')
+  // 不再 slice(0, limit) 按单组上限硬截（跨源高相关全保留），改为 maxHits 兜底
+  expect(api.includes('rows.slice(0, maxHits)'), 'match 仍按单组 limit 硬截断（高相关丢失）').toBe(true)
+  expect(!api.includes('rows.slice(0, limit)'), 'match 仍残留 slice(0, limit)').toBe(true)
+  // meta.sources 提升为顶层 sources（出处不再丢失）
+  expect(api.includes('h.sources || (h.meta && h.meta.sources)'), 'meta.sources 未提升为顶层 sources').toBe(true)
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  // 前端 limit 提到服务端上限 30
+  expect(pool.includes('extraction: a.extraction, limit: 30'), '图片搜题 limit 未提到 30').toBe(true)
+  // 聚合：canonicalId 去重 + sources 合并 + 可比 score 排序
+  expect(pool.includes('const byKey = new Map<string, any>()'), '缺 canonicalId 去重聚合').toBe(true)
+  expect(pool.includes('out.every(r => typeof r.score === \'number\')'), '缺可比 score 才排序的守卫').toBe(true)
+})
+
+test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider/model，开关默认关且不持久化', () => {
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  expect(pool.includes('kgStorage'), '未走 kgStorage 门面（直读 localStorage 违反 cycle-52）').toBe(true)
+  expect(pool.includes('POOL_IMG_MODEL_MEM = \'kg-imgsearch-model\''), '缺模型记忆键').toBe(true)
+  expect(pool.includes('useState(false)'), '使用模型开关未默认关闭').toBe(true)
+  // 记忆写入点：切换 provider / 改选 model 都落键
+  expect(pool.includes('poolWriteModelMem(p, picked)'), 'provider 切换未记忆').toBe(true)
+  expect(pool.includes('poolWriteModelMem(provider, m)'), 'model 改选未记忆').toBe(true)
+  // 记忆恢复点：provider 清单到达后回选
+  expect(pool.includes('pickProvider(saved.provider, saved.model)'), '挂载未恢复记忆').toBe(true)
+  // 零直读 localStorage（门面以外）
+  expect(!/localStorage\.(getItem|setItem)/.test(pool), '存在 localStorage 直读直写').toBe(true)
+})
+
+test('SEARCHINT-08 分层抽题融合为单一练习卡（非「列表 + 练习区」两块重复）', () => {
+  const pool = readSrc('src/client/views/pool-view.tsx')
+  expect(pool.includes('QwPaperMode'), '抽题结果未复用练习容器').toBe(true)
+  expect(pool.includes('mode="practice"'), '练习容器非 practice 判分态').toBe(true)
+  expect(pool.includes("api('/check'"), '缺真实判分端点').toBe(true)
+  expect(pool.includes('<PoolSamplePractice'), '抽题卡片未挂载练习组件').toBe(true)
+  // v1.38b 融合判据：抽题 Card 里不再有 sampled.questions.map 的重复题干列表
+  const cardBlock = pool.slice(pool.indexOf('<Card title="🎲 分层抽题">'))
+  expect(!cardBlock.slice(0, 900).includes('sampled.questions.map'), '抽题卡仍保留重复题干列表（未融合）').toBe(true)
+  // 单题详情入口移到卡头（替代原列表点题干的入口）
+  expect(pool.includes('onPickDetail={pick}'), '卡头未挂单题详情入口').toBe(true)
+  // 答案字段取 correctAnswer 优先，非恒空的 answer（QwPaperMode 映射内）
+  expect(pool.includes('correctAnswer: qq.correctAnswer || qq.answer'), '答案仍读恒空字段').toBe(true)
+  // 主观题降级必须给跳过出口（C32 教训：降级≠死路）
+  expect(pool.includes('跳过此题'), '主观题降级无跳过出口').toBe(true)
 })

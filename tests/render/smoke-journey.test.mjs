@@ -50,7 +50,7 @@ test('旅程：选项选择→提交→就地判分+解析', async () => {
     }
     return ''
   }
-  const optEls = mp.tr.root.findAll(el => el.type === 'div' && typeof el.props.onClick === 'function' && /^A/.test(walkPropsText(el.props.children)))
+  const optEls = mp.tr.root.findAll(el => (el.type === 'div' || el.type === 'button') && typeof el.props.onClick === 'function' && /^A/.test(walkPropsText(el.props.children)))
   const clickTarget = optEls[optEls.length - 1]
   expect(!!clickTarget, '未找到选项 A 元素').toBe(true)
   await act(async () => { clickTarget.props.onClick() })

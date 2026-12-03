@@ -2,6 +2,25 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.38.0] - 2026-11-30
+
+**前端规范硬伤修复 + 组件树统一收敛**（基于研究文档 28 的分阶段落地闭环）。
+
+### 变更
+- **P0 规范硬伤修复**：`sidebarRight` service 句柄收窄为 `onOpenBrowser(url)` 回调（DSH `client-components` 规范：组件不持有 service）；统一 `:focus-visible` 键盘焦点环与 `prefers-reduced-motion` 减弱动效；移除两处 `outline:'none'`；`OptionRow` 从可点 `div` 改语义 `<button type="button" aria-pressed>`（键盘用户可作答）；16 视图 Props 统一 `api: ViewApi` 签名（恢复 R12 编译期防线；按用户裁决不引入泛型信封）。
+- **组件树统一收敛**：新增 `src/client/components/{primitives,composites}/` 分层目录（7+2 个文件），基建/复合组件从 `ui-kit.tsx`（356→90 行）物理迁出；`ui-kit.tsx` 改为 import-then-export 门面（视图 import 路径零改动）；新增 `component-registry.ts` 惰性登记 47 个导出组件（key→module/exportName 纯数据，零 import 无环）；`views/` 与 `question/` 域组件保留原地（业务内聚）。`KaogongErrorBoundary` 因 `class extends React.Component` 的 TDZ 约束留守 ui-kit（见组件树设计 §3.6）。
+
+
+- **P1 长函数拆分（小步）**：`NativeObsView` 的玻璃卡片/慢端点纯展示块外提到 `views/obs-parts.tsx`（主函数 481→474 行，如实记录；大块外提留 BL-UI-04）。
+- **跨源检索打磨集成（BL-API-04，原 feat/pool-search-polish-v138 分支 4 提交 cherry-pick 后 squash 回 develop）**：图片搜题关联放开单组截断 + canonicalId 聚合出处 + 相关度排序；模型选择本地记忆（开关默认关）；分层抽题就地练习（抽到即作答/判分/看解析）并与抽题卡融合（同一批题只呈现一次）。新增 `tests/render/model-memory.test.mjs` / `pool-practice.test.mjs` 真实 UI 旅程。
+### 守卫与验证
+- 新增 `P0-G1..G5` + `TREE-01..04` 静态守卫（守卫前置，先红后绿）；render 选项行锚点兼容语义 button。
+- `npm run build` combo 形态 OK；`npm run test:all` **60 文件 / 482 断言**全绿；沙箱 GUI 实证三项（焦点环 / 减弱动效 / 深色模式）见 `docs/agents/reviews/p0-gui-verification.md`。
+- 回滚锚点：`384f6a9`（P0 squash）、`4773f7c`（组件树 squash），前一稳定版 `e179bd7`（v1.37.0）。
+
+### 关联
+`BL-UI-01` · `BL-UI-02` · `BL-PROC-12` · 用户 2026-11-29/30 前端现代化与组件树收敛需求
+
 ## [1.37.0] - 2026-11-28
 
 **图片搜题入口整合 + 统一检索结果完整渲染**（用户反馈的三缺陷修复）。

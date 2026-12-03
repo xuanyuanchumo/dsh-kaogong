@@ -13,23 +13,12 @@
  *     顶层名与其他模块（graph 系 / study-view / papers-view）撞名会直接重复声明 SyntaxError。
  */
 import { h, React, Stat, Bar, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
+import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints } from './obs-parts.js'
 
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
    卡面混出 76% 透明度，再叠 backdrop-filter 磨砂——宿主 webview 是 Chromium，
    color-mix/backdrop-filter 均可用（src/ui/app.css 的 .nav 已在用 color-mix）。 */
-const OBS_GLASS: any = {
-  position: 'relative',
-  background: 'color-mix(in srgb, var(--surface-card,#fff) 76%, transparent)',
-  backdropFilter: 'blur(10px) saturate(1.35)',
-  WebkitBackdropFilter: 'blur(10px) saturate(1.35)',
-  borderRadius: 16,
-  padding: 18,
-  marginBottom: 14,
-  border: '1px solid rgba(148,163,184,.22)',
-  boxShadow: '0 2px 12px rgba(15,23,42,.07)',
-  overflow: 'hidden',
-}
 
 /** 渐变大数字（background-clip:text；Chromium 内渲染为渐变字，不支持时退化看下条） */
 const obsGradNum = (from: any, to: any): any => ({
@@ -97,16 +86,6 @@ function obsFlowLabel(p: any): string {
 const obsClip = (s: any, n: number): string => { const t = String(s || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t }
 
 /** 玻璃拟态区块卡：左侧色条 + 标题行（可挂 extra 徽章/按钮）+ children */
-function ObsGlassCard(props: any) {
-  const accent = props.accent || '#6366f1'
-  return h('div', { style: Object.assign({}, OBS_GLASS) },
-    h('i', { style: { position: 'absolute', left: 0, top: 14, bottom: 14, width: 3, borderRadius: 3, background: 'linear-gradient(180deg,' + accent + ' 10%,transparent 95%)' } }),
-    props.title
-      ? h('div', { style: { fontWeight: 800, fontSize: 13.5, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-          props.title, props.extra || null)
-      : null,
-    props.children)
-}
 
 /* ═══════════════ W2c 量化卡片区（面板顶部四指标卡） ═══════════════
    SLO 达成率 = p95<200ms 端点数 / 有样本端点数；
@@ -1127,15 +1106,8 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
               }))))
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '能力矩阵未就绪（/api/capabilities 未返回 endpoints）—— 服务可用，仅该卡片降级')),
 
-    /* ── E 慢端点 TOP（性能优先级直读） ── */
-    topSlow.length
-      ? h(ObsGlassCard, { title: '🐌 慢端点 TOP（p95 降序）', accent: '#f59e0b' },
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-            topSlow.slice(0, 6).map(r => h('div', { key: String(r.path), style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 } },
-              h('span', { style: { flex: '0 0 auto', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: 10.5 } }, String(r.path)),
-              h('div', { style: { flex: 1 } }, h(Bar, { pct: Math.min(100, Math.round(((r.p95 || 0) / maxP95) * 100)), color: (r.p95 || 0) > 200 ? 'linear-gradient(135deg,#ef4444,#f87171)' : undefined })),
-              h('span', { style: { flex: '0 0 66px', textAlign: 'right', color: 'var(--text-muted)', fontSize: 10.5 } }, (r.p95 || 0) + 'ms · ' + (r.count || 0) + '次')))))
-      : null,
+    /* ── E 慢端点 TOP（性能优先级直读，纯展示块已外提） ── */
+    h(ObsSlowEndpoints, { topSlow, maxP95 }),
 
     /* ── G 命名空间清单 ── */
     h(ObsGlassCard, { title: '🗂 工作区命名空间 · ' + wsList.length + ' 个', accent: '#8b5cf6' },

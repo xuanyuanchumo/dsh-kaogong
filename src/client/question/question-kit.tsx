@@ -232,7 +232,7 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
       if (right.toUpperCase() === L.toUpperCase()) state = 'right'
       else if (selected === L) state = 'wrong'
     }
-    return <OptionRow {...({ key: L, label: L, text: String(text || ''), state, disabled, onClick: () => { if (!disabled && typeof onSelect === 'function') onSelect(L) } } as any)} />
+    return <OptionRow key={L} label={L} text={String(text || '')} state={state} disabled={disabled} onClick={() => { if (!disabled && typeof onSelect === 'function') onSelect(L) }} />
   })}</div>
 }
 
