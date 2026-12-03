@@ -66,8 +66,12 @@ test('ISINT-03 检索结果七段渲染（题号/选项/答案/材料）', async
   const qInput = inputs().find(x => String(x.props.placeholder || '').includes('关键词'))
   expect(!!qInput, '检索输入框不存在').toBe(true)
   await act(async () => { qInput.props.onChange({ target: { value: '图形推理' } }) })
-  await wait(50)
-  const searchBtn = btns().find(x => txt(x.props.children).trim() === '检索')
+  // 等两帧：确保 doSearch 的 useCallback 闭包已捕获新 q（TestRenderer 时序比浏览器慢）
+  await wait(100)
+  await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+  // 「检索」文本有两处（视图徽标/真实按钮），取最后一个 = 统一检索区的检索按钮
+  const searchBtns = btns().filter(x => txt(x.props.children).trim() === '检索')
+  const searchBtn = searchBtns[searchBtns.length - 1]
   await click(searchBtn, 250)
   const hit = clickables().find(x => txt(x.props.children).includes('从所给的四个选项中'))
   expect(!!hit, '检索命中行不存在（pool/search mock 未生效？）').toBe(true)

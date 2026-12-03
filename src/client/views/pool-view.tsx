@@ -663,6 +663,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
   /* ── hooks 顶部恒定 ── */
   const [st, setSt] = React.useState(null)          // /api/pool/status
   const [q, setQ] = React.useState('')                // 检索词
+  const qRef = React.useRef('')                       // 与 q 同步的输入快照——消除 onChange→点检索的闭包时序窗口
   const [results, setResults] = React.useState(null) // 检索结果
   const [searching, setSearching] = React.useState(false)
   const [detail, setDetail] = React.useState(null)   // 单题详情
@@ -727,7 +728,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
     const kw0 = String(initialQuery || '').trim()
     if (bootQueryRef.current || !kw0) return
     bootQueryRef.current = true
-    setQ(kw0)
+    setQ(kw0); qRef.current = kw0
     // 直接发检索（不能只 setQ 等用户点按钮——「点了题型却什么都没出来」= 半成品体验）
     ;(async () => {
       setSearching(true)
@@ -741,7 +742,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
   }, [initialQuery, api])
 
   const doSearch = React.useCallback(async () => {
-    const kw = String(q || '').trim()
+    const kw = String((qRef.current != null && qRef.current !== '') ? qRef.current : (q || '')).trim()
     if (!kw) { setResults(null); return }
     setSearching(true)
     try {
@@ -751,7 +752,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
       setErr('')
     } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
     finally { if (aliveRef.current) setSearching(false) }
-  }, [api, q])
+  }, [api, q, qRef])
 
   const doSample = React.useCallback(async () => {
     setBusy(true)
@@ -826,7 +827,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             value={q}
-            onChange={(e: any) => setQ(e.target.value)}
+            onChange={(e: any) => { const v = String(e && e.target ? e.target.value : ''); qRef.current = v; setQ(v) }}
             onKeyDown={(e: any) => { if (e.key === 'Enter') doSearch() }}
             placeholder="输入关键词（≥3 字走 FTS5 trigram，短词自动降级）"
             style={{ flex: 1, minWidth: 200, fontSize: 11.5, padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)' }}
