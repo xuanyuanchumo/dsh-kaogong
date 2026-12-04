@@ -122,7 +122,7 @@ BL-<域>-<两位序号>
 | **BL-PROC-12** | 仓库 EOL 统一 LF 并用 .gitattributes 固化（用户 2026-12-01 要求） | 仓库 167 CRLF/61 LF 混杂，本会话 R27 事故复发 3 次 | — | ① 新增 .gitattributes（* text=auto eol=lf，.cmd/.bat CRLF，二进制 -text）；② git add --renormalize 全量归一（纯 EOL diff，内容零变化）；③ 工作区 259 LF/0 CRLF 文本文件；④ 提交 1752ed7 | ✅ |
 | **BL-UI-03** | ✅ 已完成：Emoji 图标统一为 Lucide ISC SVG 系统（2026-12-03，16 导航图标 + 4 ICON 守卫 + RENDER-ICON；检索按钮歧义修复） | 16 个视图图标 100% emoji（严格口径代码 304 处）；违反 ui-ux-pro-max no-emoji-icons | 用户本轮明确「仅 P0」，图标系统列为 P1 独立主题 | KgIcon 组件 + KG_ICON_PATHS + view-registry icon 字段改语义 key + audit 断言；render 断言 svg[data-kg-icon] | ⬜ |
 | **BL-UI-04** | 🟡 部分完成（2026-12-04）：色值 token 收敛已交付（ui-tokens.ts 6 语义色/17 消费文件，TOKEN-01..03 守卫）；大块长函数拆分（NativePapersView 520 行）仍待办。原始描述：长函数拆分与模块内聚（P1，研究 28 §3 P1-1） | NativeObsView 472 行、NativePapersView 520 行单函数；色值硬编码 #10b981×59 等 | 高风险（触及大量 render 旅程），留 P1 独立分支 | 外提 obs-parts/papers-parts（前缀命名），papers mode 改判别联合，色值收敛为语义 token；render 逐 mode 对照 | ⬜ |
-| **BL-UI-05** | hooks 双轨 + 令牌/字号债务（P2，研究 28 §10） | useApiData/useApiMany 抽取后仅 1/10 视图使用；字号 ≤11px 共 374 处；对比度 #94a3b8 等 <4.5:1 | 低优先级债，待 P1 后清偿 | hooks 二选一（全迁或删除）；字号 11→12 下限；语义色 token 替换；暗色对比度复验 | ⬜ |
+| **BL-UI-05** | ✅ hooks 内聚完成（2026-12-04）：useChannel/useKgMem 外提到 hooks/（4 hook 统一归属，HOOK-01..04 守卫），暗色 --text-faint 对比度 4.0:1→5.3:1（达 AA）。字号 ≤11px 365 处仍待办。原始描述：hooks 双轨 + 令牌/字号债务（P2，研究 28 §10） | useApiData/useApiMany 抽取后仅 1/10 视图使用；字号 ≤11px 共 374 处；对比度 #94a3b8 等 <4.5:1 | 低优先级债，待 P1 后清偿 | hooks 二选一（全迁或删除）；字号 11→12 下限；语义色 token 替换；暗色对比度复验 | ⬜ |
 
 ---
 
