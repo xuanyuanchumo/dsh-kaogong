@@ -18,6 +18,7 @@
  *   · 所有接口字段缺失即降级，绝不抛错进 ErrorBoundary
  */
 import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } from '../ui-kit.js'
+import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
 // v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 
@@ -89,7 +90,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
   return (
     <Card title="🗄️ 统一库状态">
       {!st.ready ? (
-        <div style={{ fontSize: 11, color: '#b45309', lineHeight: 1.7 }}>
+        <div style={{ fontSize: 11, color: C_AMBER, lineHeight: 1.7 }}>
           {st.hint || '统一池未就绪'}
           <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button style={KV_BTN} disabled={busy} onClick={onRebuild}>{busy ? '⏳ 重建中…' : '🔨 立即重建'}</button>
@@ -401,7 +402,7 @@ function PoolImageSearch({ api, onHits }: any) {
           <div>🏷 判断：{extraction.module || '—'} · {extraction.kind || '—'}</div>
         </div>
       ) : null}
-      {msg ? <div style={{ marginTop: 6, fontSize: 10.5, color: '#b45309' }}>⚠ {msg}</div> : null}
+      {msg ? <div style={{ marginTop: 6, fontSize: 10.5, color: C_AMBER }}>⚠ {msg}</div> : null}
       {!useModel ? <div style={{ marginTop: 6, fontSize: 9.5, color: 'var(--text-faint,#94a3b8)' }}>默认关闭模型：纯离线检索不受影响；开启后可上传题目图片，由宿主模型读图并在统一题库中匹配原题。</div> : null}
     </div>
   )
@@ -457,7 +458,7 @@ function PoolAddWrongBtn({ d, api }: any) {
   return (
     <span>
       <button style={KV_BTN} disabled={state === 'busy'} onClick={add}>📕 {state === 'busy' ? '加入中…' : '加入错题本'}</button>
-      {state === 'err' ? <span style={{ fontSize: 9.5, color: '#b45309', marginLeft: 6 }}>{msg}</span> : null}
+      {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER, marginLeft: 6 }}>{msg}</span> : null}
     </span>
   )
 }
@@ -486,7 +487,7 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
       <div style={{ fontSize: 10, color: 'var(--text-muted,#64748b)', marginBottom: 4 }}>
         {d.module || '未分类'} · {d.category || '—'} · {d.qtype || '—'} · {no ? '第 ' + no + ' 题 · ' : ''}{d.sourceCount} 处出处 · {d.year || ''}{d.region || ''}
       </div>
-      {d.kadian ? <div style={{ fontSize: 10, color: '#6366f1', marginBottom: 6 }}>知识点：{d.kadian}</div> : null}
+      {d.kadian ? <div style={{ fontSize: 10, color: C_BRAND, marginBottom: 6 }}>知识点：{d.kadian}</div> : null}
       {/* ② 材料（整段不截断） */}
       {d.groupMaterial ? (
         <details style={{ marginBottom: 8 }}>
@@ -631,7 +632,7 @@ function PoolSamplePractice({ questions, api, onPickDetail }: any) {
         />
       } />
       {!hasOptions ? (
-        <div style={{ fontSize: 11, color: '#b45309', background: 'rgba(245,158,11,.08)', borderRadius: 8, padding: '7px 10px', marginTop: 8 }}>
+        <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.08)', borderRadius: 8, padding: '7px 10px', marginTop: 8 }}>
           ⚠ 主观题（无选项）暂不支持在线判分。
           <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={next}>{idx < qs.length - 1 ? '跳过此题 →' : '已是最后一题'}</button>
         </div>
@@ -817,7 +818,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* 错误条：字段级降级，绝不 role="alert"（避免误报为致命） */}
-      {err ? <div style={{ fontSize: 11, color: '#b45309', background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>⚠ {err}</div> : null}
+      {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>⚠ {err}</div> : null}
 
       <PoolStatusCard st={st} onRebuild={doRebuild} busy={busy} onGo={onGo} />
 

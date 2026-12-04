@@ -228,7 +228,7 @@ test('TREE-01 components 分层目录形态', () => {
   for (const d of ['primitives', 'composites']) {
     const dir = path.join(base, d)
     expect(fs.existsSync(dir), d + ' 目录缺失').toBe(true)
-    expect(fs.readdirSync(dir).every(f => f.endsWith('.tsx')), d + ' 只能放 tsx').toBe(true)
+    expect(fs.readdirSync(dir).every(f => f.endsWith('.tsx') || (d === 'primitives' && f === 'ui-tokens.ts')), d + ' 只能放 tsx（primitives 允许纯常量 ui-tokens.ts）').toBe(true)
   }
 })
 

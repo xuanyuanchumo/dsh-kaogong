@@ -11,21 +11,22 @@
  *  ④ 作业轮询：有 running 作业时 2s 一次，无作业自动停表（省电停帧同构理念）。
  */
 import { React, Stat, Card, KV_TAG, KV_BTN, KgLoad } from '../ui-kit.js'
+import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 
 /** tier 元数据（颜色/文案/排序；与 server REPOS_META.tier 词表同源） */
 const RP_TIERS: any = {
-  required:    { label: '必选', color: '#ef4444', tip: '核心视图硬依赖：行测刷题/方法论/图形推理（约 363MB）' },
-  recommended: { label: '推荐', color: '#f59e0b', tip: '真题卷/整卷模考/申论评改/深度题库依赖（约 746MB）' },
-  optional:    { label: '可选', color: '#6366f1', tip: '增强素材，按需拉取避免一次下载过大' },
+  required:    { label: '必选', color: C_DANGER, tip: '核心视图硬依赖：行测刷题/方法论/图形推理（约 363MB）' },
+  recommended: { label: '推荐', color: C_WARN, tip: '真题卷/整卷模考/申论评改/深度题库依赖（约 746MB）' },
+  optional:    { label: '可选', color: C_BRAND, tip: '增强素材，按需拉取避免一次下载过大' },
 }
 const RP_TIER_ORDER = ['required', 'recommended', 'optional']
 
 /** cycle-20 G6：健康巡检徽章（与 server repoState.health 词表同源；字段缺失降级为「未知」） */
 const RP2_HEALTH: any = {
   ok:         { text: '健康', color: '#059669', bg: 'rgba(16,185,129,.12)' },
-  empty:      { text: '空仓库', color: '#b45309', bg: 'rgba(245,158,11,.14)' },
-  'half-clone': { text: '半成品', color: '#b45309', bg: 'rgba(245,158,11,.14)' },
+  empty:      { text: '空仓库', color: C_AMBER, bg: 'rgba(245,158,11,.14)' },
+  'half-clone': { text: '半成品', color: C_AMBER, bg: 'rgba(245,158,11,.14)' },
   'no-git':   { text: '缺 .git', color: '#dc2626', bg: 'rgba(239,68,68,.12)' },
   absent:     { text: '未安装', color: 'var(--text-muted)', bg: 'rgba(148,163,184,.12)' },
 }
@@ -53,7 +54,7 @@ function rpBadge(r: any) {
   if (r.job && r.job.state === 'failed') return { text: '❌ 失败', bg: 'rgba(239,68,68,.12)', fg: '#dc2626' }
   if (r.job && r.job.state === 'canceled') return { text: '⏹ 已取消', bg: 'rgba(148,163,184,.15)', fg: 'var(--text-muted)' }
   if (r.present && r.isGit) return { text: '✅ 已安装', bg: 'rgba(16,185,129,.12)', fg: '#059669' }
-  if (r.present && !r.isGit) return { text: '⚠ 非 git 目录', bg: 'rgba(245,158,11,.14)', fg: '#b45309' }
+  if (r.present && !r.isGit) return { text: '⚠ 非 git 目录', bg: 'rgba(245,158,11,.14)', fg: C_AMBER }
   return { text: '○ 未安装', bg: 'rgba(148,163,184,.12)', fg: 'var(--text-muted)' }
 }
 
@@ -203,7 +204,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
     return (
       <div>
         {err
-          ? <Card title="📦 原始题库管理"><div style={{ fontSize: 12, color: '#b45309' }}>{'状态端点未就绪：' + err + '（服务可用时自动恢复）'}</div></Card>
+          ? <Card title="📦 原始题库管理"><div style={{ fontSize: 12, color: C_AMBER }}>{'状态端点未就绪：' + err + '（服务可用时自动恢复）'}</div></Card>
           : <KgLoad label="读取题库状态…" pad={40} />}
       </div>
     )
@@ -221,7 +222,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
 
   return (
     <div>
-      {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 8 }}>{'⚠ ' + err}</div> : null}
+      {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 8 }}>{'⚠ ' + err}</div> : null}
 
       {/* ⓪ 关于本项目（GitHub/Release/Issue/npm 跳转 + 版本徽章） */}
       <RpAboutProject self={data.self} />
@@ -237,21 +238,21 @@ export function NativeReposView({ api }: NativeReposViewProps) {
             </span>
           : null}
         {dl.migration && dl.migration.status === 'failed' && dl.migration.failedItem
-          ? <span style={{ fontSize: 10.5, color: '#b45309' }} title={dl.migration.failedItem}>{'⚠ ' + String(dl.migration.failedItem).slice(0, 50)}</span>
+          ? <span style={{ fontSize: 10.5, color: C_AMBER }} title={dl.migration.failedItem}>{'⚠ ' + String(dl.migration.failedItem).slice(0, 50)}</span>
           : null}
         {Array.isArray(dl.pkgResidual) && dl.pkgResidual.length
-          ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(245,158,11,.12)', color: '#b45309' }} title="包内仍存有旧数据（迁移失败降级，源数据已保留）">{'包内残留: ' + dl.pkgResidual.join('、')}</span>
+          ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(245,158,11,.12)', color: C_AMBER }} title="包内仍存有旧数据（迁移失败降级，源数据已保留）">{'包内残留: ' + dl.pkgResidual.join('、')}</span>
           : <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#059669' }}>包内无用户数据 ✓</span>}
       </div> : null}
 
       {/* ① 总览（cycle-20：健康汇总 + 可用空间如实呈现，null 即降级不臆造） */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 14 }}>
-        <Stat v={(sum.present || 0) + '/' + (sum.total || 0)} l="仓库就绪" color={requiredReady ? '#10b981' : '#ef4444'} />
-        <Stat v={sum.requiredMissing && sum.requiredMissing.length ? sum.requiredMissing.length : 0} l="必选缺失" color={sum.requiredMissing && sum.requiredMissing.length ? '#ef4444' : '#10b981'} />
-        <Stat v={sum.running || 0} l="进行中作业" color={(sum.running || 0) ? '#6366f1' : undefined} />
-        {sum.health ? <Stat v={(sum.health.ok || 0) + '/' + (sum.present || 0)} l="健康仓库" color={(sum.health['no-git'] || sum.health['half-clone'] || sum.health.empty) ? '#f59e0b' : '#10b981'} /> : null}
-        {data.diskFreeMB != null ? <Stat v={rp2Size(data.diskFreeMB)} l="可用空间" color={data.diskFreeMB < 1024 ? '#f59e0b' : undefined} /> : null}
-        {data.git === false ? <Stat v="✗" l="git 不可用" color="#ef4444" /> : <Stat v="✓" l="git 可用" color="#10b981" />}
+        <Stat v={(sum.present || 0) + '/' + (sum.total || 0)} l="仓库就绪" color={requiredReady ? C_SUCCESS : C_DANGER} />
+        <Stat v={sum.requiredMissing && sum.requiredMissing.length ? sum.requiredMissing.length : 0} l="必选缺失" color={sum.requiredMissing && sum.requiredMissing.length ? C_DANGER : C_SUCCESS} />
+        <Stat v={sum.running || 0} l="进行中作业" color={(sum.running || 0) ? C_BRAND : undefined} />
+        {sum.health ? <Stat v={(sum.health.ok || 0) + '/' + (sum.present || 0)} l="健康仓库" color={(sum.health['no-git'] || sum.health['half-clone'] || sum.health.empty) ? C_WARN : C_SUCCESS} /> : null}
+        {data.diskFreeMB != null ? <Stat v={rp2Size(data.diskFreeMB)} l="可用空间" color={data.diskFreeMB < 1024 ? C_WARN : undefined} /> : null}
+        {data.git === false ? <Stat v="✗" l="git 不可用" color={C_DANGER} /> : <Stat v="✓" l="git 可用" color={C_SUCCESS} />}
       </div>
 
       {/* ①b cycle-20 G4：旧根提示——换根后旧数据仍在原处，一键切回 */}
@@ -322,7 +323,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
                 <span style={{ fontFamily: 'monospace', minWidth: 130 }}>{String(j.key || '?')}</span>
                 <span style={{ color: j.state === 'done' ? '#059669' : j.state === 'failed' ? '#dc2626' : 'var(--text-secondary)', fontWeight: 700 }}>{j.state + ' · ' + String(j.action || '')}</span>
                 <span>{(j.elapsedSec || 0) + 's'}</span>
-                {j.error ? <span style={{ color: '#b45309' }} title={j.error}>{'⚠ ' + String(j.error).slice(0, 60)}</span> : null}
+                {j.error ? <span style={{ color: C_AMBER }} title={j.error}>{'⚠ ' + String(j.error).slice(0, 60)}</span> : null}
               </div>)}
             </div> : null}
           </Card>
@@ -354,7 +355,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
                   r.present && r.isGit ? {} : { background: 'rgba(99,102,241,.1)', color: '#4f46e5', borderColor: 'rgba(99,102,241,.4)', fontWeight: 700 }) : null}
                 {r.present ? btn('👁 浏览', false, () => doBrowse(r.key, '')) : null}
                 {r.present ? btn('🗑 删除', false, () => doRemove(r.key)) : null}
-                {r.upstream ? <a href={r.upstream} target="_blank" rel="noreferrer" title="上游仓库（致敬原作者）" style={{ fontSize: 11, color: '#6366f1', textDecoration: 'none', alignSelf: 'center' }}>↗</a> : null}
+                {r.upstream ? <a href={r.upstream} target="_blank" rel="noreferrer" title="上游仓库（致敬原作者）" style={{ fontSize: 11, color: C_BRAND, textDecoration: 'none', alignSelf: 'center' }}>↗</a> : null}
               </span>
               <RpJobLog job={r.job} />
             </div>
@@ -366,7 +367,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
       {/* ⑤ 浏览抽屉 */}
       {browse
         ? <Card title={'👁 浏览 · ' + browse.key + (browse.sub ? ' / ' + browse.sub : '')}>
-            {browse.error ? <div style={{ fontSize: 12, color: '#b45309' }}>{browse.error}</div> : null}
+            {browse.error ? <div style={{ fontSize: 12, color: C_AMBER }}>{browse.error}</div> : null}
             {browse.sub ? <div style={{ marginBottom: 6 }}>{btn('← 上级', false, () => doBrowse(browse.key, browse.sub.split('/').slice(0, -1).join('/')))}</div> : null}
             {/* cycle-20 G7：渲染服务端返回的 items 全量（limit 由服务端控制），
                 文案由 truncated + 真实 total/items.length 派生——杜绝「前 120 项（共 X）」口径矛盾。 */}

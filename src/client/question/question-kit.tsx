@@ -19,6 +19,7 @@
  */
 
 import { React, entries, RichText, OptionRow, DimBlock, SourceBadge, KV_TAG, KV_BTN } from '../ui-kit.js'
+import { C_BRAND, C_MUTED, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { QwLightbox } from './question-lightbox.js'
 
 /* ══════════════ Lightbox 宿主（context 驱动，全组件域共享单实例） ══════════════ */
@@ -107,7 +108,7 @@ export function QwNumberBadge({ no, score, flagged, onToggleFlag }: QwNumberBadg
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
       <span style={{ width: 30, height: 30, borderRadius: '50%', background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13.5, flexShrink: 0 }}>{String(n == null ? '?' : n)}</span>
-      {typeof score === 'number' && score > 0 ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{score + ' 分'}</span> : null}
+      {typeof score === 'number' && score > 0 ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{score + ' 分'}</span> : null}
       {typeof onToggleFlag === 'function'
         ? <span
             title={flagged ? '取消标记本题' : '标记本题（答题卡黄点）'}
@@ -173,7 +174,7 @@ export function QwMaterial({ text, matRef: materialRef, collapsed, onToggle }: Q
         <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
         <span>{'📄 材料'}</span>
         {materialRef ? <span style={{ fontWeight: 400, fontSize: 10.5, color: '#64748b' }}>{String(materialRef).slice(0, 40)}</span> : null}
-        <span style={{ fontWeight: 400, fontSize: 10.5, color: '#94a3b8' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>
+        <span style={{ fontWeight: 400, fontSize: 10.5, color: C_MUTED }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>
       </div>
       {!isCollapsed ? <RichText text={body} fontSize={12.5} /> : null}
     </div>
@@ -190,7 +191,7 @@ export function QwStem({ q }: QwStemProps) {
   return (
     <div style={{ marginBottom: 10 }}>
       <RichText text={body} fontSize={14} />
-      {q.requirement ? <div style={{ fontSize: 11.5, color: '#f59e0b', marginTop: 6 }}>{'作答要求：' + String(q.requirement)}</div> : null}
+      {q.requirement ? <div style={{ fontSize: 11.5, color: C_WARN, marginTop: 6 }}>{'作答要求：' + String(q.requirement)}</div> : null}
     </div>
   )
 }
@@ -217,8 +218,8 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
     return <div>{opts.map(([L, txt]) => {
       const isRight = revealed && typeof right === 'string' && right.toUpperCase() === L.toUpperCase()
       return (
-        <div key={L} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 12px', marginTop: 6, border: '1.5px solid ' + (isRight ? '#10b981' : 'rgba(148,163,184,.22)'), background: isRight ? 'rgba(16,185,129,.07)' : 'transparent', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
-          <div style={{ width: 24, height: 24, borderRadius: '50%', background: isRight ? '#10b981' : 'rgba(148,163,184,.15)', color: isRight ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>{L}</div>
+        <div key={L} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 12px', marginTop: 6, border: '1.5px solid ' + (isRight ? C_SUCCESS : 'rgba(148,163,184,.22)'), background: isRight ? 'rgba(16,185,129,.07)' : 'transparent', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
+          <div style={{ width: 24, height: 24, borderRadius: '50%', background: isRight ? C_SUCCESS : 'rgba(148,163,184,.15)', color: isRight ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>{L}</div>
           <div style={{ flex: 1, minWidth: 0 }}>{String(txt || '').includes('![') || String(txt || '').includes('kgimg://') ? <RichText text={String(txt)} fontSize={13} /> : String(txt)}</div>
         </div>
       )
@@ -265,7 +266,7 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
   // browse/single 是「看卷面答案」场景（hideBeforeAnswer=false）：解析/参考答案未揭示也完整
   // 渲染（对照按钮只控制判色不控制内容隐藏，cycle-31 修复的语义只对浏览场景成立）。
   if (!revealed && hideBeforeAnswer) {
-    return <div style={{ marginTop: 10, fontSize: 11.5, color: '#94a3b8' }}>{'提交作答后显示答案与解析'}</div>
+    return <div style={{ marginTop: 10, fontSize: 11.5, color: C_MUTED }}>{'提交作答后显示答案与解析'}</div>
   }
   return (
     <div style={{ marginTop: 10 }}>
@@ -292,7 +293,7 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
       {/* 申论参考答案（<details> 折叠，保 papers 契约形态） */}
       {q.reference ? (
         <details style={{ fontSize: 12, lineHeight: 1.75 }}>
-          <summary style={{ cursor: 'pointer', color: '#6366f1', fontWeight: 600, fontSize: 12 }}>{'▸ 参考答案'}</summary>
+          <summary style={{ cursor: 'pointer', color: C_BRAND, fontWeight: 600, fontSize: 12 }}>{'▸ 参考答案'}</summary>
           <div style={{ marginTop: 8, padding: 10, background: 'rgba(148,163,184,.08)', borderRadius: 8 }}><RichText text={q.reference} /></div>
         </details>
       ) : null}
@@ -336,8 +337,8 @@ export function QwExamNavigator({ questions, answers, flags, current, onJump }: 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'🗂 答题卡'}</span>
         <span style={{ fontSize: 11.5, color: '#64748b' }}>{'已答 ' + answeredCount + '/' + total + '（' + pct + '%）'}</span>
-        <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{'🚩 标记 ' + ((flags && flags.size) || 0)}</span>
-        <span style={{ fontSize: 10.5, color: '#94a3b8', marginLeft: 'auto' }}>{'灰=未答 · 蓝=已答 · 黄=标记 · 描边=当前'}</span>
+        <span style={{ fontSize: 10.5, color: C_MUTED }}>{'🚩 标记 ' + ((flags && flags.size) || 0)}</span>
+        <span style={{ fontSize: 10.5, color: C_MUTED, marginLeft: 'auto' }}>{'灰=未答 · 蓝=已答 · 黄=标记 · 描边=当前'}</span>
       </div>
       {/* 网格：每题一格，四态着色（确定性遍历：题目顺序即网格顺序） */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))', gap: 6 }}>

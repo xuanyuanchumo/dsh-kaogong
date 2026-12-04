@@ -7,6 +7,7 @@
  */
 
 import { h, React, entries, Stat, Bar, Card, G_BTN, G_BTN_ON, G_TAG, MOUNT_PATH, KgChips } from '../ui-kit.js'
+import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 import { createGraphEngine } from '../graph/graph-engine.js'
 import { graphKeyCommand } from '../graph/graph-transition.js'
@@ -601,7 +602,7 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
               onClick: () => { try { loadSubgraph('neighborhood', n.id, 2) } catch {} },
             }, '🕸 2跳邻域'),
             h('button', {
-              style: Object.assign({}, G_BTN, { background: 'rgba(245,158,11,.1)', borderColor: 'rgba(245,158,11,.4)', color: '#b45309', fontWeight: 700 }),
+              style: Object.assign({}, G_BTN, { background: 'rgba(245,158,11,.1)', borderColor: 'rgba(245,158,11,.4)', color: C_AMBER, fontWeight: 700 }),
               disabled: subLoading,
               title: '反向可达：谁会因该节点变化受影响（影响面量化）',
               onClick: () => { try { loadSubgraph('impact', n.id, null) } catch {} },
@@ -682,7 +683,7 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
             onClick: () => { setSubData(null); setSubErr(null) },
           }, '← 返回全图'))
           : null,
-        subErr ? h('div', { key: 'g-sub-err', style: { marginBottom: 8, fontSize: 10.5, color: '#b45309' } }, '⚠ 子图加载失败（已静默降级，可返回全图继续）：' + subErr) : null,
+        subErr ? h('div', { key: 'g-sub-err', style: { marginBottom: 8, fontSize: 10.5, color: C_AMBER } }, '⚠ 子图加载失败（已静默降级，可返回全图继续）：' + subErr) : null,
         // ② 搜索
         h('div', { style: { position: 'relative', marginBottom: 8, maxWidth: 420 } },
           h('input', {
@@ -834,7 +835,7 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
                       '当前所有节点类型都被过滤 —— 点击图例中的节点类型可恢复显示'))
                 : null,
             !canvasOk && hasNodes
-              ? h('div', { style: { position: 'absolute', left: 10, top: 10, fontSize: 10.5, color: '#b45309', background: 'rgba(255,255,255,.92)', padding: '3px 8px', borderRadius: 8, zIndex: 6 } },
+              ? h('div', { style: { position: 'absolute', left: 10, top: 10, fontSize: 10.5, color: C_AMBER, background: 'rgba(255,255,255,.92)', padding: '3px 8px', borderRadius: 8, zIndex: 6 } },
                   'Canvas 2D 不可用 · 已降级为只读统计')
               : null),
           !narrow && selectedNode
@@ -844,7 +845,7 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
         narrow && selectedNode ? h('div', { style: { marginTop: 8 } }, renderDrawer()) : null,
         // ⑦ 路径分析状态行（失败只给灰字，不 role=alert）
         pathState.path
-          ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11, color: '#b45309' } },
+          ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11, color: C_AMBER } },
               h('span', null, '🛤 路径 ' + shortId(pathState.from) + ' → ' + shortId(pathState.to) + ' · ' + Math.max(0, pathState.path.length - 1) + ' 跳：' + pathState.path.map((x: any) => shortId(x)).join(' → ')),
               h('button', { style: G_BTN, onClick: () => setPathState({ from: null, to: null, path: null, loading: false, error: null }) }, '清除路径'))
           : pathState.loading
@@ -856,12 +857,12 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
                 : null,
         // ⑧ 指标条（现代卡片风格统一由 Stat 承担；直方图卡片紧随其后）
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(104px,1fr))', gap: 8, marginTop: 12, marginBottom: 12 } },
-          h(Stat, { v: metrics.V, l: '节点 |V|', color: '#6366f1' }),
+          h(Stat, { v: metrics.V, l: '节点 |V|', color: C_BRAND }),
           h(Stat, { v: metrics.E, l: '边 |E|', color: '#8b5cf6' }),
           h(Stat, { v: metrics.density, l: '密度 ρ' }),
           h(Stat, { v: metrics.components, l: '连通分量' }),
-          h(Stat, { v: metrics.orphans, l: '孤儿', color: metrics.orphans ? '#ef4444' : '#10b981' }),
-          h(Stat, { v: metrics.health == null ? '—' : metrics.health, l: '健康度', color: metrics.health == null ? 'var(--text-muted)' : (metrics.health >= 80 ? '#10b981' : '#f59e0b') }),
+          h(Stat, { v: metrics.orphans, l: '孤儿', color: metrics.orphans ? C_DANGER : C_SUCCESS }),
+          h(Stat, { v: metrics.health == null ? '—' : metrics.health, l: '健康度', color: metrics.health == null ? 'var(--text-muted)' : (metrics.health >= 80 ? C_SUCCESS : C_WARN) }),
           h(Stat, { v: metrics.communities, l: '社区数', color: '#8b5cf6' }),
           h(Stat, { v: metrics.clustering, l: '平均集聚系数' })),
         // ⑧b W2b：度分布直方图（迷你条形图；bins 来自服务端 degreeStats 或本地确定性兜底）

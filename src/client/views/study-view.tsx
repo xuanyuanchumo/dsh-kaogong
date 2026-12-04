@@ -6,6 +6,7 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
+import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
@@ -128,19 +129,19 @@ function KgMemBanner(props: KgMemBannerProps) {
       if (err || !payload) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
       const { st, stats, extra } = payload
       const rate = stats.rate
-      const rc = rate >= 80 ? '#10b981' : rate >= 60 ? '#6366f1' : rate >= 40 ? '#f59e0b' : '#ef4444'
+      const rc = rate >= 80 ? C_SUCCESS : rate >= 60 ? C_BRAND : rate >= 40 ? C_WARN : C_DANGER
       return (
         <div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12, marginBottom: 14 }}>
-            <Stat v={`${st.repos.ready}/${st.repos.total}`} l="资源仓库" color="#6366f1" />
-            <Stat v={stats.answered} l="累计答题" color="#10b981" />
+            <Stat v={`${st.repos.ready}/${st.repos.total}`} l="资源仓库" color={C_BRAND} />
+            <Stat v={stats.answered} l="累计答题" color={C_SUCCESS} />
             <Stat v={rate + '%'} l="总体正确率" color={rc} />
             {/* cycle-49：计划进度日可点直达学习计划（原纯文本展示 → 打通计划链路） */}
             <button className="kg-navbtn" onClick={() => onGo && onGo('plan')} title="查看 30 天计划"
               style={{ padding: 0, border: 0, background: 'none' }}>
-              <Stat v={'D' + (stats.day || 1)} l="计划进度日 ↗" color="#f59e0b" />
+              <Stat v={'D' + (stats.day || 1)} l="计划进度日 ↗" color={C_WARN} />
             </button>
-            {stats.streak > 1 ? <Stat v={'🔥×' + stats.streak} l="连续学习" color="#ef4444" /> : null}
+            {stats.streak > 1 ? <Stat v={'🔥×' + stats.streak} l="连续学习" color={C_DANGER} /> : null}
           </div>
           <Card title="🎯 模块掌握度（正确率×置信）">
             {entries(stats.mastery || {}).sort((a, b) => a[1].mastery - b[1].mastery).map(([m, s]) =>
@@ -166,12 +167,12 @@ function KgMemBanner(props: KgMemBannerProps) {
           {/* v1.7 数据总览：题库规模 + 申论/模考战绩 */}
           {extra ? <Card title="📚 资源总览">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10 }}>
-              <Stat v={extra.paperTotal || 0} l="真题卷总数" color="#6366f1" />
+              <Stat v={extra.paperTotal || 0} l="真题卷总数" color={C_BRAND} />
               <Stat v={extra.essayPapers || 0} l="申论套卷" color="#8b5cf6" />
               <Stat v={extra.xingcePapers || 0} l="行测套卷" color="#0ea5e9" />
-              <Stat v={(extra.essayCount || 0)} l="申论已练" color="#10b981" />
-              <Stat v={(extra.avgEssay || 0) + '%'} l="申论均分率" color="#f59e0b" />
-              <Stat v={(extra.examCount || 0)} l="模考场次" color="#ef4444" />
+              <Stat v={(extra.essayCount || 0)} l="申论已练" color={C_SUCCESS} />
+              <Stat v={(extra.avgEssay || 0) + '%'} l="申论均分率" color={C_WARN} />
+              <Stat v={(extra.examCount || 0)} l="模考场次" color={C_DANGER} />
               <Stat v={(extra.avgExam || 0) + '%'} l="模考均分率" color="#14b8a6" />
               <Stat v={(stats.wrong && stats.wrong.open) || 0} l="待消灭错题" color="#dc2626" />
             </div>
@@ -425,7 +426,7 @@ function KgMemBanner(props: KgMemBannerProps) {
             <button style={KV_BTN} onClick={() => setModule('')}>{'← 模块'}</button>
             <span style={KV_TAG}>{q.module || module}</span>
             {q.type ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
-            {q.fromWrongBook ? <span style={{ ...KV_TAG, background: 'rgba(239,68,68,.12)', color: '#ef4444' }}>{'📕 错题回炉·箱' + q.box}</span> : null}
+            {q.fromWrongBook ? <span style={{ ...KV_TAG, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'📕 错题回炉·箱' + q.box}</span> : null}
             <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--text-muted)' }}>{'本次 ' + stat.done + ' 题 · 对 ' + stat.right}</span>
             {/* cycle-66：进度改为「第 x/N 题」——用户必须知道这张卷有多少题、还剩几题 */}
             <span style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>{'第 ' + Math.max(1, paperTotal - queueLen) + '/' + (paperTotal || queueLen + 1) + ' 题'}</span>
@@ -470,7 +471,7 @@ function KgMemBanner(props: KgMemBannerProps) {
           {/* cycle-21：上游数据缺选项图的诚实降级提示（2728 题图形推理选项在源数据=A/B/C/D 字母） */}
           {/* + 旧错题回炉的历史数据提示（修复前入库的 stem 已被旧解析剥图，无法凭空恢复） */}
           {(lettersOnly && (stemHasImg || isTuxingType))
-            ? <div style={{ fontSize: 11.5, color: '#b45309', background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 9, padding: '7px 10px', marginTop: 8 }}>
+            ? <div style={{ fontSize: 11.5, color: C_AMBER, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 9, padding: '7px 10px', marginTop: 8 }}>
                 {optImgCount > 0
                   ? 'ℹ 该题选项配图已在题库数据源中收录 ' + optImgCount + ' 个，其余选项为纯字母——请结合题干图与解析推理作答。'
                   : 'ℹ 该题四个选项在题库数据源中为纯字母（选项配图未随上游收录）——请结合题干图与解析推理作答。'}
@@ -489,9 +490,9 @@ function KgMemBanner(props: KgMemBannerProps) {
           {/* 判分反馈（v1.7 新增：这是此前缺失的关键环节；解析改由 QwQuestionCard 第 6 段呈现，此处保留对错结论与导航） */}
           {answered ? <Card title={correct ? '✅ 回答正确' : '❌ 回答错误'}>
             <div style={{ display: 'flex', gap: 10, marginBottom: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
-              <span style={{ color: correct ? '#10b981' : '#ef4444', fontWeight: 700 }}>{'你的答案 ' + sel}</span>
-              <span style={{ color: '#10b981', fontWeight: 700 }}>{'正确答案 ' + q.correctAnswer}</span>
-              {result.wrongEvent ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: '#6366f1' }}>
+              <span style={{ color: correct ? C_SUCCESS : C_DANGER, fontWeight: 700 }}>{'你的答案 ' + sel}</span>
+              <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{'正确答案 ' + q.correctAnswer}</span>
+              {result.wrongEvent ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: C_BRAND }}>
                 {result.wrongEvent.type === 'mastered' ? '🎉 错题已掌握' : result.wrongEvent.type === 'promoted' ? '⬆ 升箱至 ' + result.wrongEvent.box : '📕 已入错题本'}</span> : null}
             </div>
             {/* cycle-25：解析改由 QwQuestionCard 第 6 段呈现；无解析题的诚实占位保留（旧文案契约，render 提交后断言锚定） */}
@@ -611,7 +612,7 @@ function KgMemBanner(props: KgMemBannerProps) {
                   const picked = picks[it.contentSig]
                   const stemPlain = String(it.stem || '').slice(0, 110)
                   return (
-                    <div key={it.contentSig} style={{ border: '1.5px solid ' + (picked ? '#6366f1' : 'rgba(148,163,184,.25)'), borderRadius: 10, padding: '9px 11px', marginBottom: 6, background: picked ? 'rgba(99,102,241,.05)' : 'transparent' }}>
+                    <div key={it.contentSig} style={{ border: '1.5px solid ' + (picked ? C_BRAND : 'rgba(148,163,184,.25)'), borderRadius: 10, padding: '9px 11px', marginBottom: 6, background: picked ? 'rgba(99,102,241,.05)' : 'transparent' }}>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
                         <span style={KV_TAG}>{it.module || ''}</span>
                         {it.matchSource ? <span style={{ ...KV_TAG, fontSize: 9.5 }}>{it.matchSource === 'naoku' ? '深度题库' : '真题库'}</span> : null}
@@ -620,9 +621,9 @@ function KgMemBanner(props: KgMemBannerProps) {
                       </div>
                       <div style={{ fontSize: 12, lineHeight: 1.6 }}>{stemPlain + (String(it.stem || '').length > 110 ? '…' : '')}</div>
                       <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
-                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'right' ? { background: 'rgba(16,185,129,.14)', color: '#059669', borderColor: '#10b981' } : {}) }} onClick={() => pick(it, 'right')}>{'✓ 已做对'}</button>
-                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'wrong' ? { background: 'rgba(239,68,68,.14)', color: '#dc2626', borderColor: '#ef4444' } : {}) }} onClick={() => pick(it, 'wrong')}>{'✗ 已做错'}</button>
-                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'unknown' ? { background: 'rgba(245,158,11,.14)', color: '#b45309', borderColor: '#f59e0b' } : {}) }} onClick={() => pick(it, 'unknown')}>{'? 结果未知'}</button>
+                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'right' ? { background: 'rgba(16,185,129,.14)', color: '#059669', borderColor: C_SUCCESS } : {}) }} onClick={() => pick(it, 'right')}>{'✓ 已做对'}</button>
+                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'wrong' ? { background: 'rgba(239,68,68,.14)', color: '#dc2626', borderColor: C_DANGER } : {}) }} onClick={() => pick(it, 'wrong')}>{'✗ 已做错'}</button>
+                        <button style={{ ...KV_BTN, fontSize: 10.5, ...(picked && picked.result === 'unknown' ? { background: 'rgba(245,158,11,.14)', color: C_AMBER, borderColor: C_WARN } : {}) }} onClick={() => pick(it, 'unknown')}>{'? 结果未知'}</button>
                       </div>
                     </div>
                   )
@@ -697,8 +698,8 @@ function KgMemBanner(props: KgMemBannerProps) {
       return (
         <div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12, marginBottom: 14 }}>
-            <Stat v={(summary && summary.open) || 0} l="🔥 待消灭" color="#ef4444" />
-            <Stat v={(summary && summary.mastered) || 0} l="✅ 已掌握" color="#10b981" />
+            <Stat v={(summary && summary.open) || 0} l="🔥 待消灭" color={C_DANGER} />
+            <Stat v={(summary && summary.mastered) || 0} l="✅ 已掌握" color={C_SUCCESS} />
           </div>
           {/* cycle-33 工作台操作条：SRS 回炉入口 + 纸质补录折叠开关（错题本=复习工作台，不只展示） */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -735,8 +736,8 @@ function KgMemBanner(props: KgMemBannerProps) {
               <span style={tagStyle}>{'错' + w.wrongCount + '次'}</span>
               {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'📌 ' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
               {w.fromImport ? <span style={{ ...tagStyle, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'📥 纸质补录'}</span> : null}
-              <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? '#10b981' : '#6366f1') : 'rgba(148,163,184,.3)' }} />)}</span>
-              {w.mastered ? <span style={{ color: '#10b981', fontSize: 11, fontWeight: 700 }}>{'已掌握'}</span> : null}
+              <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? C_SUCCESS : C_BRAND) : 'rgba(148,163,184,.3)' }} />)}</span>
+              {w.mastered ? <span style={{ color: C_SUCCESS, fontSize: 11, fontWeight: 700 }}>{'已掌握'}</span> : null}
             </div>
             {/* cycle-33 条目展开：点题干全文切换（默认 66px 截断，长题干看不全） */}
             <div
@@ -795,7 +796,7 @@ function KgMemBanner(props: KgMemBannerProps) {
       if (!cats.ready) {
         return (
           <Card title="🔷 图形推理专项">
-            <div style={{ fontSize: 13, color: '#f59e0b' }}>{'⚠️ gk-tuxing 数据不可用（assets/data.js 缺失）'}</div>
+            <div style={{ fontSize: 13, color: C_WARN }}>{'⚠️ gk-tuxing 数据不可用（assets/data.js 缺失）'}</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>{'回落方案：用「🗄 统一题库」按规律检索，或「✏️ 行测刷题」。'}</div>
           </Card>
         )
@@ -816,9 +817,9 @@ function KgMemBanner(props: KgMemBannerProps) {
                 />
               : null}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10, marginBottom: 14 }}>
-              <Stat v={cats.total} l="图形推理真题" color="#6366f1" />
+              <Stat v={cats.total} l="图形推理真题" color={C_BRAND} />
               <Stat v={cats.cats.length} l="规律类型" color="#8b5cf6" />
-              <Stat v="13 类" l="按规律分类" color="#10b981" />
+              <Stat v="13 类" l="按规律分类" color={C_SUCCESS} />
             </div>
             <Card title="🔷 选择规律类型（按题量排序）">
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -862,9 +863,9 @@ function KgMemBanner(props: KgMemBannerProps) {
         const isRight = revealed && L === q.ans
         const isWrong = revealed && L === sel && L !== q.ans
         const chosen = !revealed && L === sel
-        const border = isRight ? '#10b981' : isWrong ? '#ef4444' : chosen ? '#6366f1' : 'rgba(148,163,184,.3)'
+        const border = isRight ? C_SUCCESS : isWrong ? C_DANGER : chosen ? C_BRAND : 'rgba(148,163,184,.3)'
         const bg = isRight ? 'rgba(16,185,129,.09)' : isWrong ? 'rgba(239,68,68,.08)' : chosen ? 'rgba(99,102,241,.08)' : 'transparent'
-        const badge = isRight ? '#10b981' : isWrong ? '#ef4444' : chosen ? '#6366f1' : 'rgba(148,163,184,.15)'
+        const badge = isRight ? C_SUCCESS : isWrong ? C_DANGER : chosen ? C_BRAND : 'rgba(148,163,184,.15)'
         return (
           <div
             key={L}
@@ -878,7 +879,7 @@ function KgMemBanner(props: KgMemBannerProps) {
       const dims: any[] = []
       if (revealed) {
         dims.push(<div key="ans" style={{ marginBottom: 10, padding: 12, background: q.ans === sel ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.06)', borderRadius: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: q.ans === sel ? '#10b981' : '#ef4444' }}>
+          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: q.ans === sel ? C_SUCCESS : C_DANGER }}>
             {q.ans === sel ? '✅ 回答正确' : '❌ 回答错误（你选 ' + (sel || '—') + '）'}
           </div>
           <div style={{ fontSize: 12.5 }}>{'正确答案：' + q.ans + (q.fmt ? ' · ' + q.fmt : '')}</div>
@@ -892,7 +893,7 @@ function KgMemBanner(props: KgMemBannerProps) {
           <RichText text={q.acc} />
         </div>)
         if (q.trap) dims.push(<div key="trap" style={{ padding: 12, background: 'rgba(245,158,11,.08)', borderRadius: 10, borderLeft: '3px solid #f59e0b' }}>
-          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#f59e0b' }}>{'⚠️ 易错陷阱'}</div>
+          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: C_WARN }}>{'⚠️ 易错陷阱'}</div>
           <RichText text={q.trap} />
         </div>)
       }

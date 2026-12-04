@@ -2,6 +2,7 @@
 declare const React: any
 declare const h: any
 import { RichText } from '../primitives/RichText.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../../components/primitives/ui-tokens.js'
 import { KV_TAG } from '../primitives/KgChips.js'
 
     /**
@@ -10,9 +11,9 @@ import { KV_TAG } from '../primitives/KgChips.js'
      */
     export function optionStyle(state: any) {
       // state: 'idle' | 'chosen' | 'right' | 'wrong'
-      if (state === 'right') return { border: '#10b981', bg: 'rgba(16,185,129,.09)', badge: '#10b981', color: '#fff' }
-      if (state === 'wrong') return { border: '#ef4444', bg: 'rgba(239,68,68,.08)', badge: '#ef4444', color: '#fff' }
-      if (state === 'chosen') return { border: '#6366f1', bg: 'rgba(99,102,241,.08)', badge: '#6366f1', color: '#fff' }
+      if (state === 'right') return { border: C_SUCCESS, bg: 'rgba(16,185,129,.09)', badge: C_SUCCESS, color: '#fff' }
+      if (state === 'wrong') return { border: C_DANGER, bg: 'rgba(239,68,68,.08)', badge: C_DANGER, color: '#fff' }
+      if (state === 'chosen') return { border: C_BRAND, bg: 'rgba(99,102,241,.08)', badge: C_BRAND, color: '#fff' }
       return { border: 'rgba(148,163,184,.3)', bg: 'transparent', badge: 'rgba(148,163,184,.15)', color: 'inherit' }
     }
     export function OptionRow({ label, text, state, onClick, disabled }: any) {
@@ -34,10 +35,10 @@ import { KV_TAG } from '../primitives/KgChips.js'
     /** 五维标注块：kind ∈ analysis/kadian/reasoning/fastest/pitfalls/mother */
     export const DIM_META = {
       analysis: { icon: '📖', title: '解析', color: '#64748b', border: 'rgba(148,163,184,.4)' },
-      kadian: { icon: '🎯', title: '考点定位', color: '#6366f1', border: '#6366f1' },
+      kadian: { icon: '🎯', title: '考点定位', color: C_BRAND, border: C_BRAND },
       reasoning: { icon: '🧠', title: '解题推理链', color: '#0ea5e9', border: '#0ea5e9' },
-      fastest: { icon: '⚡', title: '最快解法（考场用）', color: '#f59e0b', border: '#f59e0b' },
-      pitfalls: { icon: '⚠️', title: '易错点', color: '#ef4444', border: '#ef4444' },
+      fastest: { icon: '⚡', title: '最快解法（考场用）', color: C_WARN, border: C_WARN },
+      pitfalls: { icon: '⚠️', title: '易错点', color: C_DANGER, border: C_DANGER },
       mother: { icon: '🧩', title: '母题思维', color: '#8b5cf6', border: '#8b5cf6' },
     }
     export function DimBlock({ kind, text }: any) {

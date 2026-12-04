@@ -13,6 +13,7 @@
  *     顶层名与其他模块（graph 系 / study-view / papers-view）撞名会直接重复声明 SyntaxError。
  */
 import { h, React, Stat, Bar, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
+import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints } from './obs-parts.js'
 
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
@@ -30,9 +31,9 @@ const obsGradNum = (from: any, to: any): any => ({
 
 /** 三态灯语义（注册→生产→消费 的判定结论色板，流动图与对账表共用） */
 const OBS_STATE_META: any = {
-  ok: { dot: '#10b981', fg: '#059669', bg: 'rgba(16,185,129,.12)', border: '#10b981', label: '正常（已声明 ∧ 已消费）' },
-  amber: { dot: '#f59e0b', fg: '#b45309', bg: 'rgba(245,158,11,.14)', border: '#f59e0b', label: '注册未消费（声明 ∧ ¬消费，= reconciliation.unconsumedEndpoints）' },
-  red: { dot: '#ef4444', fg: '#dc2626', bg: 'rgba(239,68,68,.14)', border: '#ef4444', label: '未声明/漂移（消费 ∧ ¬声明，= reconciliation.missingProducers）' },
+  ok: { dot: C_SUCCESS, fg: '#059669', bg: 'rgba(16,185,129,.12)', border: C_SUCCESS, label: '正常（已声明 ∧ 已消费）' },
+  amber: { dot: C_WARN, fg: C_AMBER, bg: 'rgba(245,158,11,.14)', border: C_WARN, label: '注册未消费（声明 ∧ ¬消费，= reconciliation.unconsumedEndpoints）' },
+  red: { dot: C_DANGER, fg: '#dc2626', bg: 'rgba(239,68,68,.14)', border: C_DANGER, label: '未声明/漂移（消费 ∧ ¬声明，= reconciliation.missingProducers）' },
   gray: { dot: 'var(--text-faint)', fg: 'var(--text-muted)', bg: 'rgba(148,163,184,.14)', border: 'var(--text-faint)', label: '未生产（遥测请求数 = 0）' },
 }
 
@@ -272,8 +273,8 @@ function ObsFlowChart(props: any) {
   /* 列头（计数徽章 + 漂移/未消费醒目点） */
   const colHead = (x: any, label: any, n: any, warnAmber: any, warnRed: any, key: any) => h('g', { key },
     h('text', { x: x + 2, y: 16, fontSize: 10.5, fontWeight: 800, fill: 'var(--text-secondary)' }, label + ' ' + n),
-    warnAmber ? h('circle', { cx: x + label.length * 7 + 24, cy: 12, r: 4, fill: '#f59e0b' }, h('title', null, '注册未消费 ' + warnAmber + ' 个')) : null,
-    warnRed ? h('circle', { cx: x + label.length * 7 + (warnAmber ? 36 : 24), cy: 12, r: 4, fill: '#ef4444' }, h('title', null, '未声明/漂移 ' + warnRed + ' 个')) : null)
+    warnAmber ? h('circle', { cx: x + label.length * 7 + 24, cy: 12, r: 4, fill: C_WARN }, h('title', null, '注册未消费 ' + warnAmber + ' 个')) : null,
+    warnRed ? h('circle', { cx: x + label.length * 7 + (warnAmber ? 36 : 24), cy: 12, r: 4, fill: C_DANGER }, h('title', null, '未声明/漂移 ' + warnRed + ' 个')) : null)
 
   const items: any[] = []
   items.push(h('style', { key: 'flow-style' },
@@ -475,14 +476,14 @@ function ObsQuantLadder(props: any) {
   const Hh = topPad + rows.length * (barH + gap) + 4
   const xOf = (v: any) => labelW + (Math.min(Number(v), cap) / cap) * (W - labelW - 8)
   const items: any[] = []
-  for (const th of [[200, '#f59e0b', 'SLO 200ms'], [500, '#ef4444', '500ms']] as any[]) {
+  for (const th of [[200, C_WARN, 'SLO 200ms'], [500, C_DANGER, '500ms']] as any[]) {
     if (th[0] > cap) continue
     items.push(h('line', { key: 'th' + th[0], x1: xOf(th[0]), y1: 2, x2: xOf(th[0]), y2: Hh - 2, stroke: th[1], strokeWidth: 1, strokeDasharray: '3 3', opacity: .75 }))
     items.push(h('text', { key: 'thl' + th[0], x: xOf(th[0]) + 3, y: 10, fontSize: 8, fill: th[1] }, th[2]))
   }
   rows.forEach((r: any, i: number) => {
     const y = topPad + i * (barH + gap)
-    const col = r[1] > 500 ? '#ef4444' : r[1] > 200 ? '#f59e0b' : '#10b981'
+    const col = r[1] > 500 ? C_DANGER : r[1] > 200 ? C_WARN : C_SUCCESS
     items.push(h('text', { key: 'k' + i, x: 2, y: y + 12, fontSize: 9.5, fontFamily: 'monospace', fill: 'var(--text-muted)' }, r[0]))
     items.push(h('rect', { key: 'b' + i, x: labelW, y, width: Math.max(2, xOf(r[1]) - labelW), height: barH, rx: 4, fill: col, opacity: .82 }))
     items.push(h('text', { key: 'v' + i, x: xOf(r[1]) + 5, y: y + 12, fontSize: 9, fontFamily: 'monospace', fill: 'var(--text-secondary)' }, r[1] + 'ms'))
@@ -503,7 +504,7 @@ function ObsLifeRing(props: any) {
   const total = stages.length
   const pct = total ? Math.round((done / total) * 100) : 0
   const R = 15, C = 2 * Math.PI * R
-  const col = pct >= 100 ? '#10b981' : pct >= 50 ? '#0ea5e9' : '#f59e0b'
+  const col = pct >= 100 ? C_SUCCESS : pct >= 50 ? '#0ea5e9' : C_WARN
   return h('span', {
     title: '生命周期完成度：' + done + '/' + total + ' 阶段已完成（' + pct + '%）',
     style: { display: 'inline-flex', alignItems: 'center', gap: 5 },
@@ -530,7 +531,7 @@ function ObsLifeRing(props: any) {
 /** 覆盖率热力条配色：绿≥95% / 琥珀≥85% / 橙≥60% / 红<60%（与全站 SLO 语义一致） */
 const OBS13_HEAT = (cov: any): string => {
   const v = typeof cov === 'number' && isFinite(cov) ? cov : 0
-  return v >= 0.95 ? '#10b981' : v >= 0.85 ? '#f59e0b' : v >= 0.6 ? '#f97316' : '#ef4444'
+  return v >= 0.95 ? C_SUCCESS : v >= 0.85 ? C_WARN : v >= 0.6 ? '#f97316' : C_DANGER
 }
 
 /** 数值兜底（接口字段全部可选，绝不把 NaN 带进 style） */
@@ -623,7 +624,7 @@ function ObsMethodologyCard(props: any) {
       docCount != null
         ? h('span', { style: { ...G_TAG, fontSize: 10 } }, `语料 ${avail == null ? docCount : avail}/${docCount} 篇`)
         : null,
-      degraded ? h('span', { style: { ...G_TAG, fontSize: 10, background: 'rgba(245,158,11,.16)', color: '#b45309' } }, '语料降级') : null),
+      degraded ? h('span', { style: { ...G_TAG, fontSize: 10, background: 'rgba(245,158,11,.16)', color: C_AMBER } }, '语料降级') : null),
 
     // ① 量化三指标
     h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 11 } },
@@ -640,7 +641,7 @@ function ObsMethodologyCard(props: any) {
 
     // ③ 口径说明 + 缺口清单（真实缺口如实展示，不粉饰）
     (covRaw && Array.isArray(covRaw.gaps) && covRaw.gaps.length)
-      ? h('div', { style: { fontSize: 10.5, color: '#b45309', marginTop: 8, lineHeight: 1.7 } },
+      ? h('div', { style: { fontSize: 10.5, color: C_AMBER, marginTop: 8, lineHeight: 1.7 } },
           '缺口 ' + covRaw.gaps.length + ' 项：' +
           covRaw.gaps.slice(0, 3).map((g: any) => String(g.label || g.module) + '·' + String(g.detail || '')).join('；'))
       : null,
@@ -658,7 +659,7 @@ function ObsScatter(props: any) {
     .map((r: any) => ({
       path: String(r.path), count: r.count || 0, p95: r.p95 || 0, errors: r.errors || 0,
       x: Math.log10(1 + (r.count || 0)),
-      color: (r.undeclared || r.orphan) ? '#ef4444' : (r.p95 || 0) > 200 ? '#f59e0b' : '#10b981',
+      color: (r.undeclared || r.orphan) ? C_DANGER : (r.p95 || 0) > 200 ? C_WARN : C_SUCCESS,
     }))
     .sort((a: any, b: any) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   if (!pts.length) return null
@@ -685,8 +686,8 @@ function ObsScatter(props: any) {
     if (xv > xMax) break
     items.push(h('text', { key: 'xt' + dec, x: xOf(xv), y: Hh - padB + 12, fontSize: 8.5, fontFamily: 'monospace', fill: 'var(--text-faint)', textAnchor: 'middle' }, '10' + (dec ? supDigits(String(dec)) : '')))
   }
-  items.push(h('line', { key: 'slo', x1: padL, y1: yOf(200), x2: W - 8, y2: yOf(200), stroke: '#f59e0b', strokeWidth: 1, strokeDasharray: '4 3', opacity: .8 }))
-  items.push(h('text', { key: 'slol', x: W - 12, y: yOf(200) - 3, fontSize: 8, fill: '#b45309', textAnchor: 'end' }, 'SLO 200ms'))
+  items.push(h('line', { key: 'slo', x1: padL, y1: yOf(200), x2: W - 8, y2: yOf(200), stroke: C_WARN, strokeWidth: 1, strokeDasharray: '4 3', opacity: .8 }))
+  items.push(h('text', { key: 'slol', x: W - 12, y: yOf(200) - 3, fontSize: 8, fill: C_AMBER, textAnchor: 'end' }, 'SLO 200ms'))
   items.push(h('line', { key: 'med', x1: xOf(medX), y1: padT - 2, x2: xOf(medX), y2: Hh - padB, stroke: 'var(--text-faint)', strokeWidth: 1, strokeDasharray: '2 3', opacity: .7 }))
   items.push(h('text', { key: 'medl', x: xOf(medX) + 3, y: padT + 8, fontSize: 8, fill: 'var(--text-muted)' }, '中位吞吐'))
   pts.forEach((p: any, i: number) => {
@@ -880,9 +881,9 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   /* ── W2c 三态灯：单行三枚判定点（注册 / 生产 / 消费），title 携带判定依据 ── */
   const lamp = (color: any, title: any, key: any) => h('span', { key, title, style: { color, fontSize: 10, lineHeight: 1 } }, '●')
   const lamps = (r: any) => h('span', { style: { display: 'inline-flex', gap: 5, alignItems: 'center' } },
-    lamp(r.undeclared ? '#ef4444' : '#10b981', r.undeclared ? '注册：漂移——遥测出现但 manifest 未声明（绕过单一事实源）' : '注册：manifest 已声明', 'lp'),
-    lamp(r.count > 0 ? '#10b981' : 'var(--text-faint)', r.count > 0 ? '生产：遥测请求数 ' + r.count + ' > 0' : '生产：零请求（从未被调用）', 'pp'),
-    lamp(r.active ? '#10b981' : (r.undeclared ? '#10b981' : '#f59e0b'), r.active ? '消费：telemetry.endpoints 已触达' : (r.undeclared ? '消费：已触达（但未声明）' : '消费：注册未消费——遥测无样本'), 'cp'))
+    lamp(r.undeclared ? C_DANGER : C_SUCCESS, r.undeclared ? '注册：漂移——遥测出现但 manifest 未声明（绕过单一事实源）' : '注册：manifest 已声明', 'lp'),
+    lamp(r.count > 0 ? C_SUCCESS : 'var(--text-faint)', r.count > 0 ? '生产：遥测请求数 ' + r.count + ' > 0' : '生产：零请求（从未被调用）', 'pp'),
+    lamp(r.active ? C_SUCCESS : (r.undeclared ? C_SUCCESS : C_WARN), r.active ? '消费：telemetry.endpoints 已触达' : (r.undeclared ? '消费：已触达（但未声明）' : '消费：注册未消费——遥测无样本'), 'cp'))
 
   /* ── 管理动作：刷新 / 导出诊断 / 复制摘要 ── */
   const doRefresh = () => {
@@ -965,7 +966,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
 
     /* ── F 告警区（有告警才出现，避免视觉噪音）── */
     alertsRows.length
-      ? h(ObsGlassCard, { title: '🚨 运行告警 · ' + alertsRows.length + ' 条', accent: '#ef4444' },
+      ? h(ObsGlassCard, { title: '🚨 运行告警 · ' + alertsRows.length + ' 条', accent: C_DANGER },
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             alertsRows.slice(0, 8).map((a, i) => {
               const c = alertColor(a.level)
@@ -978,20 +979,20 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     /* ── W2c 能力流三列图（注册→生产→消费 流动可视化） ── */
     h(ObsGlassCard, {
       title: '🔀 能力流 · 注册→生产→消费',
-      accent: '#6366f1',
+      accent: C_BRAND,
       extra: h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center' } },
         h('span', { style: G_TAG }, '注册 ' + declared.length),
         h('span', { style: G_TAG }, '生产 ' + nodesFilteredCount(eps)),
         h('span', { style: G_TAG }, '消费 ' + Object.keys(eps).length),
-        unconsumedEndpoints.size ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: '#b45309' }) }, '● 未消费 ' + unconsumedEndpoints.size) : null,
+        unconsumedEndpoints.size ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: C_AMBER }) }, '● 未消费 ' + unconsumedEndpoints.size) : null,
         missingProducers.length ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(239,68,68,.12)', color: '#dc2626' }) }, '● 漂移 ' + missingProducers.length) : null),
     }, h(ObsFlowChart, { declared, eps })),
 
     /* ── A 学习质量 ── */
-    h(ObsGlassCard, { title: '📈 我的学习质量', accent: '#10b981' },
+    h(ObsGlassCard, { title: '📈 我的学习质量', accent: C_SUCCESS },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10 } },
-        h(Stat, { v: essayN ? essayAvg + '%' : '—', l: '申论均分率 · ' + essayN + ' 次', color: essayAvg >= 60 ? '#10b981' : '#f59e0b' }),
-        h(Stat, { v: examN ? examAvg + '%' : '—', l: '模考均分率 · ' + examN + ' 场', color: examAvg >= 60 ? '#10b981' : '#f59e0b' }),
+        h(Stat, { v: essayN ? essayAvg + '%' : '—', l: '申论均分率 · ' + essayN + ' 次', color: essayAvg >= 60 ? C_SUCCESS : C_WARN }),
+        h(Stat, { v: examN ? examAvg + '%' : '—', l: '模考均分率 · ' + examN + ' 场', color: examAvg >= 60 ? C_SUCCESS : C_WARN }),
         h(Stat, { v: (insSafe.essay && insSafe.essay.recent && insSafe.essay.recent.length) || 0, l: '近期申论记录' }),
         h(Stat, { v: (insSafe.exam && insSafe.exam.recent && insSafe.exam.recent.length) || 0, l: '近期模考记录' }))),
 
@@ -1000,10 +1001,10 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
       h(Stat, { v: (tel.uptimeSec || 0) + 's', l: '运行时长' }),
       h(Stat, { v: tel.totalRequests || 0, l: '总请求' }),
       h(Stat, { v: tel.qpsWindow || 0, l: 'QPS(60s)' }),
-      h(Stat, { v: (coverage * 100).toFixed(0) + '%', l: '端点覆盖', color: coverage > .7 ? '#10b981' : '#f59e0b' }),
+      h(Stat, { v: (coverage * 100).toFixed(0) + '%', l: '端点覆盖', color: coverage > .7 ? C_SUCCESS : C_WARN }),
       h(Stat, { v: (tel.activeEndpoints || Object.keys(eps).length) + '/' + (tel.declaredEndpoints || declared.length), l: '活跃/声明' }),
-      h(Stat, { v: problemCount, l: '问题端点', color: problemCount ? '#ef4444' : '#10b981' }),
-      h(Stat, { v: (hist.p95 || 0) + 'ms', l: '全局 p95', color: (hist.p95 || 0) > 200 ? '#f59e0b' : '#10b981' }),
+      h(Stat, { v: problemCount, l: '问题端点', color: problemCount ? C_DANGER : C_SUCCESS }),
+      h(Stat, { v: (hist.p95 || 0) + 'ms', l: '全局 p95', color: (hist.p95 || 0) > 200 ? C_WARN : C_SUCCESS }),
       h(Stat, { v: (hist.max || 0) + 'ms', l: '最慢样本' })),
 
     /* ── C 生命周期状态机 + W2c 事件泳道 + cycle-15 完成度环 + cycle-19 启动耗时量化 ── */
@@ -1048,12 +1049,12 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     h(ObsMethodologyCard, { hs13: hs }),
 
     /* ── D 能力对账 + E 端点性能表（共用一张表，一屏看全；W2c 三态灯列） ── */
-    h(ObsGlassCard, { title: '🧩 能力对账 × 端点性能（注册 → 生产 → 消费）', accent: '#6366f1' },
+    h(ObsGlassCard, { title: '🧩 能力对账 × 端点性能（注册 → 生产 → 消费）', accent: C_BRAND },
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, fontSize: 10.5 } },
         h('span', { style: G_TAG }, '声明 ' + declared.length),
         h('span', { style: G_TAG }, '活跃 ' + consumed.size),
         h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(239,68,68,.12)', color: '#dc2626' }) }, '孤儿 ' + orphanEndpoints.size),
-        h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: '#b45309' }) }, '未触达 ' + unconsumedEndpoints.size),
+        h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: C_AMBER }) }, '未触达 ' + unconsumedEndpoints.size),
         h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(239,68,68,.12)', color: '#dc2626' }) }, '漂移 ' + missingProducers.length),
         h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(16,185,129,.12)', color: '#059669' }) }, '无问题 ' + Math.max(0, declared.length - orphanEndpoints.size))),
       rows.length
@@ -1088,7 +1089,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
               h('tbody', null, viewRows.slice(0, 60).map(r => {
                 const bad = r.p95 > 200 || r.errRate > 0.01
                 const statusBg = r.undeclared ? 'rgba(245,158,11,.15)' : r.orphan ? 'rgba(239,68,68,.15)' : r.active ? 'rgba(16,185,129,.15)' : 'rgba(148,163,184,.15)'
-                const statusFg = r.undeclared ? '#b45309' : r.orphan ? '#dc2626' : r.active ? '#059669' : 'var(--text-muted)'
+                const statusFg = r.undeclared ? C_AMBER : r.orphan ? '#dc2626' : r.active ? '#059669' : 'var(--text-muted)'
                 const statusText = r.undeclared ? '未声明' : r.orphan ? '孤儿' : r.active ? '活跃' : '未触达'
                 return h('tr', { key: r.path, style: { background: bad ? 'rgba(245,158,11,.045)' : 'transparent' } },
                   h('td', { style: Object.assign({}, td, { fontFamily: 'monospace', fontSize: 10.5 }) },
@@ -1098,10 +1099,10 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
                       : null),
                   h('td', { style: td }, lamps(r)),
                   h('td', { style: td }, r.count),
-                  h('td', { style: Object.assign({}, td, { color: r.p50 > 100 ? '#b45309' : 'inherit' }) }, r.p50 ? r.p50 + 'ms' : '—'),
+                  h('td', { style: Object.assign({}, td, { color: r.p50 > 100 ? C_AMBER : 'inherit' }) }, r.p50 ? r.p50 + 'ms' : '—'),
                   h('td', { style: Object.assign({}, td, { fontWeight: bad ? 800 : 400, color: bad ? '#dc2626' : 'inherit' }) }, r.p95 ? r.p95 + 'ms' : '—'),
                   h('td', { style: Object.assign({}, td, { color: r.errRate > 0.01 ? '#dc2626' : 'var(--text-faint)' }) }, r.errRate ? (r.errRate * 100).toFixed(1) + '%' : '0%'),
-                  h('td', { style: td }, h(Sparkline, { series: r.series, color: bad ? '#ef4444' : '#6366f1' })),
+                  h('td', { style: td }, h(Sparkline, { series: r.series, color: bad ? C_DANGER : C_BRAND })),
                   h('td', { style: td }, h('span', { style: { background: statusBg, color: statusFg, padding: '2px 8px', borderRadius: 20, fontSize: 9.5, fontWeight: 700, whiteSpace: 'nowrap' } }, statusText)))
               }))))
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '能力矩阵未就绪（/api/capabilities 未返回 endpoints）—— 服务可用，仅该卡片降级')),
@@ -1143,7 +1144,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
                 style: {
                   marginLeft: 'auto', fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 10,
                   background: d.ready ? 'rgba(16,185,129,.15)' : (d.ingesting ? 'rgba(245,158,11,.18)' : 'rgba(148,163,184,.18)'),
-                  color: d.ready ? '#047857' : (d.ingesting ? '#b45309' : 'var(--text-muted)'),
+                  color: d.ready ? '#047857' : (d.ingesting ? C_AMBER : 'var(--text-muted)'),
                 },
               }, d.ready ? '就绪' : (d.ingesting ? '入库中' : '未入库'))),
             h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 4, lineHeight: 1.6 } }, String(d.desc || '')),
@@ -1153,7 +1154,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
               : null))
         ),
         dd.pending && dd.pending.length
-          ? h('div', { style: { fontSize: 10.5, color: '#b45309', lineHeight: 1.7 } },
+          ? h('div', { style: { fontSize: 10.5, color: C_AMBER, lineHeight: 1.7 } },
               '待装/待建：' + dd.pending.map((p: any) => `${p.label}（${(p.sources || []).join('/')}）`).join('；') +
               ' —— 到「📦 题库管理」安装后在「🗄️ 统一题库」重建即可')
           : null,
@@ -1166,11 +1167,11 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     (() => {
       const ck: any = (data && data.cache) || null
       if (!ck || !Array.isArray(ck.domains)) {
-        return h(ObsGlassCard, { title: '⚡ 统一缓存', accent: '#6366f1' },
+        return h(ObsGlassCard, { title: '⚡ 统一缓存', accent: C_BRAND },
           h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '缓存端点未就绪（/api/cache）—— 服务可用，仅该卡片降级'))
       }
       const active = ck.domains.filter((d: any) => (d.hits + d.misses) > 0)
-      return h(ObsGlassCard, { title: '⚡ 统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: '#6366f1' },
+      return h(ObsGlassCard, { title: '⚡ 统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: C_BRAND },
         active.length
           ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
               active.slice(0, 10).map((d: any) => h('div', { key: String(d.domain), style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 } },

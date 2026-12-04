@@ -24,6 +24,7 @@
 
 // cycle-52：localStorage 收敛到 kgStorage 门面（含隐私模式防御，修复视图偏好初始化无 try/catch 崩溃点）
 import { h, React, MOUNT_PATH, PORTS, APP_NAME, KaogongErrorBoundary, kgStorage } from './ui-kit.js'
+import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
 // cycle-13 对话窗口瘦身：会话练题控件已删除（会话输入区 slot 随之下线）
 import { NativeDashboardView, NativePracticeView, NativeWrongbookView, NativeTuxingView } from './views/study-view.js'
 import { NativePapersView, NativeTopicsView, NativeEssayView } from './views/papers-view.js'
@@ -209,7 +210,7 @@ import { KgIcon } from './components/primitives/KgIcon.js'
               key: g.id,
               style: { display: 'flex', alignItems: 'center', gap: 2, paddingRight: 10, borderRight: gi < NAV_GROUPS.length - 1 ? '1px solid rgba(148,163,184,.25)' : 'none' },
             },
-              h('span', { style: { fontSize: 9.5, color: '#94a3b8', letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
+              h('span', { style: { fontSize: 9.5, color: C_MUTED, letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
               g.items.map(([id, label, iconKey]) => h('button', {
                 key: id, role: 'tab', 'aria-selected': view === id, className: 'kg-navbtn' + (view === id ? ' on' : ''),
                 onClick: () => setView(id),
@@ -260,10 +261,10 @@ import { KgIcon } from './components/primitives/KgIcon.js'
       }
       const wrongOpen = stats && stats.wrong && typeof stats.wrong.open === 'number' ? stats.wrong.open : null
       const SUMMARY = [
-        stats && typeof stats.answered === 'number' ? [stats.answered, '累计答题', '#10b981'] : null,
-        stats && typeof stats.rate === 'number' ? [stats.rate + '%', '总体正确率', '#6366f1'] : null,
-        stats && typeof stats.day === 'number' ? ['D' + stats.day, '计划进度', '#f59e0b'] : null,
-        wrongOpen !== null ? [wrongOpen, '待消灭错题', '#ef4444'] : null,
+        stats && typeof stats.answered === 'number' ? [stats.answered, '累计答题', C_SUCCESS] : null,
+        stats && typeof stats.rate === 'number' ? [stats.rate + '%', '总体正确率', C_BRAND] : null,
+        stats && typeof stats.day === 'number' ? ['D' + stats.day, '计划进度', C_WARN] : null,
+        wrongOpen !== null ? [wrongOpen, '待消灭错题', C_DANGER] : null,
       ].filter(Boolean)
       const QUICK = [
         ['topics', '🎯 专题练习', '专题'],
@@ -283,15 +284,15 @@ import { KgIcon } from './components/primitives/KgIcon.js'
           SUMMARY.map(([v, l, c]: any, i: number) => h('div', { key: i, style: { background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '10px 4px', textAlign: 'center' } },
             h('div', { style: { fontSize: 17, fontWeight: 800, color: c } }, String(v)),
             h('div', { style: { fontSize: 10, color: '#64748b', marginTop: 2 } }, l))))
-          : h('div', { style: { fontSize: 11.5, color: '#94a3b8', margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
+          : h('div', { style: { fontSize: 11.5, color: C_MUTED, margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
         // 快捷入口
         h('div', { style: { margin: '0 12px 12px' } },
-          h('div', { style: { fontSize: 11, color: '#94a3b8', marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
+          h('div', { style: { fontSize: 11, color: C_MUTED, marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
             QUICK.map(([view, label, short]) => h('button', {
               key: view, className: 'kg-navbtn', onClick: () => go(view, short),
             }, label))),
-          goHint ? h('div', { style: { fontSize: 11, color: '#10b981', marginTop: 8 } }, goHint) : null))
+          goHint ? h('div', { style: { fontSize: 11, color: C_SUCCESS, marginTop: 8 } }, goHint) : null))
     }
     /** 右侧 tab 正文：同源优先原生精简体，端口兜底 iframe */
     function KaogongTabBody({ wsKey, t, onOpenBrowser }: any) {
@@ -398,8 +399,8 @@ import { KgIcon } from './components/primitives/KgIcon.js'
                 --surface-card:${read('--dsw-alias-bg-layer-1', '#232324', '#fff')};
                 --text-primary:${read('--dsw-alias-label-primary-foreground', dark ? '#e2e8f0' : '#0f172a', '#0f172a')};
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
-                --text-muted:${dark ? '#94a3b8' : '#64748b'};
-                --text-faint:${dark ? '#64748b' : '#94a3b8'};
+                --text-muted:${dark ? C_MUTED : '#64748b'};
+                --text-faint:${dark ? '#64748b' : C_MUTED};
               }`
           }
           apply()
