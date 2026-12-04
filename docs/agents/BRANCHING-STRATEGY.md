@@ -22,7 +22,7 @@ updated: 2026-11-26
 ## 2. 统一开发分支决策
 
 **确立 `develop` 为唯一开发主线**（本地已建立）：
-- 所有未来功能/修复从 `develop` 切 `feat/*`，PR 回 `develop`
+- 所有未来功能/修复从 `develop` 切 `feature/<ISSUE>-<slug>`，PR 回 `develop`（Git Flow 完整版，[kb:flows/gitflow@1.0.0]）
 - `main` 只接收 `develop` 的 release 合并（squash + tag）
 - 旧的 9 个 `feat/*` 分支都是 `develop` 的**线性祖先**（已逐条 `merge-base --is-ancestor` 验证），
   其工作已全部包含在 `develop` 中——**无需逐个合并，可保留作历史或清理**
@@ -73,7 +73,8 @@ updated: 2026-11-26
 
 ### 6.1 release 合并方式（修正：release 用 merge，不用 squash）
 
-- **feat PR（feat/* → develop）**：squash 合并（保持 develop 线性可读）。
+- **feature PR（feature/* → develop）**：squash 合并（保持 develop 线性可读）。
+- **release PR（release/* → main）**：merge commit `--no-ff`，发布后回灌 develop（Git Flow 完整版）。
 - **release PR（develop → main）**：**用 merge commit（`--no-ff`）**，而非 squash——否则每次 release
   都会在 main 上生成 develop 不含的新提交，导致下次 PR 再次「血缘断裂」。
 - 若坚持 squash：**发布后必须强制 `main → develop` 回灌**（把 main 的发布提交合并回 develop），
