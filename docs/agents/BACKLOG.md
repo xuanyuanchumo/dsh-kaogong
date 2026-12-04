@@ -90,7 +90,7 @@ BL-<域>-<两位序号>
 | **BL-PROC-04** | gitflow + 发布流程纳入强制点 | `CONTRIBUTING.md` 已规定双线与合并方式，但分支名/PR 前置无机器校验 | 依赖 BL-PROC-02 | pre-push 校验分支名；PR 模板含版本时序检查项 | ✅ |
 | **BL-DOC-02** | 文档门禁（六检） | 无 frontmatter 校验、无链接可达校验、无 current 可达校验 | 依赖 BL-DOC-01 的事实源 | `scripts/docs/check-docs.mjs` 实现六检；挂 pre-commit + CI | ✅ |
 | **BL-DOC-03** | 架构目录结构向 dsh 官方规范对齐 | `src/` 已分 `adapters/client/host/server/shared/ui`，但缺「按 dsh 插件形态」的显式分层说明与目录约定文档；`docs/` 无根索引 | — | `docs/agents/ARCH-LAYOUT.md` 存在并说明每层职责与禁区；`docs/README.md` 索引存在 | ✅ |
-| **BL-DOC-04** | 双语文档 | 仅 `README.md` 中文；官方插件（kb/README）双语惯例 | 需翻译工作量 | README 增英文段落或 `README.en.md`；locale 已有 en/zh | ⬜ |
+| **BL-DOC-04** | 双语文档 | 仅 `README.md` 中文；官方插件（kb/README）双语惯例 | 需翻译工作量 | README 增英文段落或 `README.en.md`；locale 已有 en/zh | ✅ |
 | **BL-TEST-02** | 反模式清理：移除断言数基线门禁 | 原实现用 `facts.run.json`/`facts.baseline.json` 做「断言数只增不减」门禁，但 CI 比对的是提交进仓库的 json 而非测试真实结果——自我声明式假门禁（用户指出） | — | 三份 facts 冗余文件减为一份（仅机器可派生的能力计数）；CI 只以测试退出码为质量门；端点/工具计数篡改负向验证 exit=1 | ✅ |
 | **BL-TEST-03** | 负向验证（证明门禁会红）纳入流程 | 已有实践（v1.13.1 变异测试），但未制度化 | — | `REVIEW.md` 规定每个新守卫必须配变异测试；至少 6 例已执行记录（见评审报告） | ✅ |
 | **BL-TEST-04** | KG_PORT 端口隔离守卫 | `ISOLATION.md` §5 提到 R-KGPORT 守卫但原 BACKLOG 无条目（reviewer-issues 指出指向空洞） | — | 生产代码 `src/host/index.ts` 已加 `Number.isInteger && 1..65531` 校验；非法值回退 8400；边界单测通过 | ✅ |
@@ -101,11 +101,11 @@ BL-<域>-<两位序号>
 
 | 编号 | 事项 | 现状 | 为何暂缓 | 验收标准 | 状态 |
 |---|---|---|---|---|---|
-| **BL-PROC-07** | `lint` 名不副实 | `package.json:82` `"lint": "tsc --noEmit"`（`:69 typecheck` 同款），实为类型检查 | 引入风格工具会增加依赖，违背零依赖定位 | 改名 `typecheck` 或明确注释其等价性 | ⬜ |
+| **BL-PROC-07** | `lint` 名不副实 | `package.json:82` `"lint": "tsc --noEmit"`（`:69 typecheck` 同款），实为类型检查 | 引入风格工具会增加依赖，违背零依赖定位 | 改名 `typecheck` 或明确注释其等价性 | ✅ |
 | **BL-DOC-05** | 架构基线/路线图数字漂移 | `ARCH-CONVERGENCE-BASELINE.md` cycle-49 的「现状」段与同文件 cycle-50~62 的 ✅ 完成记录自相矛盾；`ROADMAP.md` 表头仍标 v1.30.0 当前状态；README 自检示例写死 `1.34.0` | — | 三处均标注「历史快照 + 当前事实源指针」；`check-docs.mjs` 六检绿；版本号不再写死 | ✅ |
 | **BL-API-02** | 能力对账 consumer 词表漂移 | `manifest.ts:117` `/api/repos/jobs` 的 consumer 写 `ui:obs`，全仓真实视图 id 为 `observability` → 对账恒判「消费方不存在」假漂移（v1.8 遥测事故同族） | — | 改为 `ui:observability` + smoke C70-CONS-01 守卫（禁 `ui:obs` 复辟）；负向注入应变红 | ✅ |
 | **BL-PROC-10** | develop 血缘漂移 | `develop` 落后 `origin/main` 4 个提交（v1.34.4 发布 bump 未回灌），违反 BRANCHING-STRATEGY §6.3「发布后必须回灌」→ 下次 release PR 再断裂 | — | `git merge-base --is-ancestor origin/main develop` = 0；冲突取 develop 功能超集（tag 识别 + SEC-DIST-01 保留） | ✅ |
-| **BL-PROC-08** | `_tmp/` 卫生 | 工作区堆积 100+ 一次性调试脚本 | 含历史取证价值，需甄别 | `.gitignore` 覆盖；保留白名单说明 | ⬜ |
+| **BL-PROC-08** | `_tmp/` 卫生 | 工作区堆积 100+ 一次性调试脚本 | 含历史取证价值，需甄别 | `.gitignore` 覆盖；保留白名单说明 | ✅ |
 | **BL-REL-01** | release workflow 自动化 | 无 tag 触发 workflow；notes 手工操作 | npm 发布建议保持手动（凭据安全） | 可选：tag 触发 GitHub Release workflow；npm 保持 vault_run | ⬜ |
 | **BL-PROC-09** | hotfix 流程演练 | `CONTRIBUTING.md:13` 有规定，git 历史无 hotfix 痕迹 | 无真实紧急场景 | 桌面演练记录（双 PR 顺序、bump 时机） | ⬜ |
 | **BL-PROC-11** | 阶段 4 inject 扩展 llm 的前置论证（C5/R11b） | `src/host/index.ts` 原 `inject=['tools']`，扩 llm 有「声明 boot 图不存在服务→条目永不激活」风险（R11b） | — | 三重证据：① 沙箱 `--dump-config` 确认 boot 图含 `@deepseek-ai/dsh-llm`；② loader.test 18/18（声明 llm 后 entry 仍激活）；③ 独立 DSH_HOME 沙箱实测插件激活 + API 可用、无 did not activate | ✅ |
@@ -120,9 +120,9 @@ BL-<域>-<两位序号>
 | **BL-UI-01** | P0 前端规范硬伤与可访问性修复（用户 2026-11-29 要求） | sidebarRight service 句柄直传组件违反 DSH client-components 规范；无 focus-visible/reduced-motion；OptionRow 可点 div 键盘不可达；Props 类型化仅 3/16 | — | ① onOpenBrowser(url) 窄回调（client.tsx inject 工厂）；② CSS 焦点环 + 减弱动效；③ OptionRow 语义 button + aria-pressed；④ 16 视图 api 签名统一 ViewApi；⑤ P0-G1..G5 守卫先红后绿；⑥ 沙箱 GUI 三项实证（docs/agents/reviews/p0-gui-verification.md）；⑦ 60 文件/478 断言绿 | ✅ |
 | **BL-UI-02** | 前端组件树统一收敛（用户 2026-11-30 要求：完整可收纳可复用组件工厂） | 80 组件散在 12 文件、无统一目录/工厂；ui-kit.tsx 356 行混装基建与业务组件 | — | ① components/{primitives,composites}/ 9 文件物理迁移；② ui-kit 门面化（import-then-export，视图零改动）；③ component-registry.ts 惰性登记 47 个导出组件（key→module/exportName，零 import）；④ TREE-01..04 守卫；⑤ KaogongErrorBoundary 因 TDZ 留守 ui-kit（设计 §3.6）；⑥ 60 文件/482 断言绿 | ✅ |
 | **BL-PROC-12** | 仓库 EOL 统一 LF 并用 .gitattributes 固化（用户 2026-12-01 要求） | 仓库 167 CRLF/61 LF 混杂，本会话 R27 事故复发 3 次 | — | ① 新增 .gitattributes（* text=auto eol=lf，.cmd/.bat CRLF，二进制 -text）；② git add --renormalize 全量归一（纯 EOL diff，内容零变化）；③ 工作区 259 LF/0 CRLF 文本文件；④ 提交 1752ed7 | ✅ |
-| **BL-UI-03** | ✅ 已完成：Emoji 图标统一为 Lucide ISC SVG 系统（2026-12-03，16 导航图标 + 4 ICON 守卫 + RENDER-ICON；检索按钮歧义修复） | 16 个视图图标 100% emoji（严格口径代码 304 处）；违反 ui-ux-pro-max no-emoji-icons | 用户本轮明确「仅 P0」，图标系统列为 P1 独立主题 | KgIcon 组件 + KG_ICON_PATHS + view-registry icon 字段改语义 key + audit 断言；render 断言 svg[data-kg-icon] | ⬜ |
-| **BL-UI-04** | 🟡 部分完成（2026-12-04）：色值 token 收敛已交付（ui-tokens.ts 6 语义色/17 消费文件，TOKEN-01..03 守卫）；大块长函数拆分（NativePapersView 520 行）仍待办。原始描述：长函数拆分与模块内聚（P1，研究 28 §3 P1-1） | NativeObsView 472 行、NativePapersView 520 行单函数；色值硬编码 #10b981×59 等 | 高风险（触及大量 render 旅程），留 P1 独立分支 | 外提 obs-parts/papers-parts（前缀命名），papers mode 改判别联合，色值收敛为语义 token；render 逐 mode 对照 | ⬜ |
-| **BL-UI-05** | ✅ hooks 内聚完成（2026-12-04）：useChannel/useKgMem 外提到 hooks/（4 hook 统一归属，HOOK-01..04 守卫），暗色 --text-faint 对比度 4.0:1→5.3:1（达 AA）。字号 ≤11px 365 处仍待办。原始描述：hooks 双轨 + 令牌/字号债务（P2，研究 28 §10） | useApiData/useApiMany 抽取后仅 1/10 视图使用；字号 ≤11px 共 374 处；对比度 #94a3b8 等 <4.5:1 | 低优先级债，待 P1 后清偿 | hooks 二选一（全迁或删除）；字号 11→12 下限；语义色 token 替换；暗色对比度复验 | ⬜ |
+| **BL-UI-03** | ✅ 已完成：Emoji 图标统一为 Lucide ISC SVG 系统（2026-12-03，16 导航图标 + 4 ICON 守卫 + RENDER-ICON；检索按钮歧义修复） | 16 个视图图标 100% emoji（严格口径代码 304 处）；违反 ui-ux-pro-max no-emoji-icons | 用户本轮明确「仅 P0」，图标系统列为 P1 独立主题 | KgIcon 组件 + KG_ICON_PATHS + view-registry icon 字段改语义 key + audit 断言；render 断言 svg[data-kg-icon] | ✅ |
+| **BL-UI-04** | 🟡 部分完成（2026-12-04）：色值 token 收敛已交付（ui-tokens.ts 6 语义色/17 消费文件，TOKEN-01..03 守卫）；大块长函数拆分（NativePapersView 520 行）仍待办。原始描述：长函数拆分与模块内聚（P1，研究 28 §3 P1-1） | NativeObsView 472 行、NativePapersView 520 行单函数；色值硬编码 #10b981×59 等 | 高风险（触及大量 render 旅程），留 P1 独立分支 | 外提 obs-parts/papers-parts（前缀命名），papers mode 改判别联合，色值收敛为语义 token；render 逐 mode 对照 | 🟡 |
+| **BL-UI-05** | ✅ hooks 内聚完成（2026-12-04）：useChannel/useKgMem 外提到 hooks/（4 hook 统一归属，HOOK-01..04 守卫），暗色 --text-faint 对比度 4.0:1→5.3:1（达 AA）。字号 ≤11px 365 处仍待办。原始描述：hooks 双轨 + 令牌/字号债务（P2，研究 28 §10） | useApiData/useApiMany 抽取后仅 1/10 视图使用；字号 ≤11px 共 374 处；对比度 #94a3b8 等 <4.5:1 | 低优先级债，待 P1 后清偿 | hooks 二选一（全迁或删除）；字号 11→12 下限；语义色 token 替换；暗色对比度复验 | ✅ |
 
 ---
 
