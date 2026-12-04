@@ -318,3 +318,30 @@ test('ICON-04 视图 icon 类型化为 KgIconName', () => {
   expect(/import type \{ KgIconName \}/.test(reg)).toBe(true)
   expect(/icon: KgIconName/.test(reg)).toBe(true)
 })
+
+// ── TOKEN 守卫（色值语义 token，先红后绿）──
+test('TOKEN-01 ui-tokens 六语义色值精确', () => {
+  const src = readSrc('src/client/components/primitives/ui-tokens.ts')
+  expect(/export const C_BRAND = '#6366f1'/.test(src)).toBe(true)
+  expect(/export const C_SUCCESS = '#10b981'/.test(src)).toBe(true)
+  expect(/export const C_WARN = '#f59e0b'/.test(src)).toBe(true)
+  expect(/export const C_DANGER = '#ef4444'/.test(src)).toBe(true)
+  expect(/export const C_AMBER = '#b45309'/.test(src)).toBe(true)
+  expect(/export const C_MUTED = '#94a3b8'/.test(src)).toBe(true)
+})
+
+test('TOKEN-02 ui-tokens 零副作用（纯常量）', () => {
+  const src = readSrc('src/client/components/primitives/ui-tokens.ts')
+  expect(/^export const C_/m.test(src)).toBe(true)
+  expect(/^import /m.test(src)).toBe(false)
+  expect(/\bfunction\b|\bclass\b/.test(src)).toBe(false)
+})
+
+test('TOKEN-03 ≥5 个文件真实消费 ui-tokens', () => {
+  const dir = path.join(REPO, 'src/client')
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
+  const consumers = walk(dir).filter(f => f.endsWith('.tsx') || f.endsWith('.ts'))
+    .filter(f => !f.endsWith('ui-tokens.ts'))
+    .filter(f => fs.readFileSync(f, 'utf8').includes('ui-tokens.js'))
+  expect(consumers.length, '至少 5 个文件 import ui-tokens').toBeGreaterThanOrEqual(5)
+})
