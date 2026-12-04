@@ -345,3 +345,38 @@ test('TOKEN-03 ≥5 个文件真实消费 ui-tokens', () => {
     .filter(f => fs.readFileSync(f, 'utf8').includes('ui-tokens.js'))
   expect(consumers.length, '至少 5 个文件 import ui-tokens').toBeGreaterThanOrEqual(5)
 })
+
+// ── HOOK 守卫（hooks 内聚收敛，先红后绿）──
+test('HOOK-01 useChannel/useKgMem 已在 hooks/ 内定义', () => {
+  for (const n of ['useChannel', 'useKgMem']) {
+    const src = readSrc('src/client/hooks/' + n + '.ts')
+    expect(src.includes('export function ' + n), n + ' 未在 hooks/ 定义').toBe(true)
+    expect(/^import React from 'react'/m.test(src)).toBe(false)
+  }
+})
+
+test('HOOK-02 barrel 导出四个 hook（保持 import+独立 export）', () => {
+  const b = readSrc('src/client/hooks/index.ts')
+  for (const n of ['useApiData', 'useApiMany', 'useChannel', 'useKgMem']) {
+    expect(b.includes('import { ' + n + ' }'), n + ' 未 import').toBe(true)
+    expect(b.includes(n), n + ' 未 export').toBe(true)
+  }
+  expect(/^export \{ useApiData, useApiMany, useChannel, useKgMem \}$/m.test(b)).toBe(true)
+})
+
+test('HOOK-03 消费点不再定义 hook，改为从 hooks/index.js import', () => {
+  const cl = readSrc('src/client/client.tsx')
+  expect(/function useChannel/.test(cl)).toBe(false)
+  expect(cl.includes("from './hooks/index.js'")).toBe(true)
+  const sv = readSrc('src/client/views/study-view.tsx')
+  expect(/function useKgMem/.test(sv)).toBe(false)
+  expect(sv.includes("hooks/index.js")).toBe(true)
+})
+
+test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
+  const cl = readSrc('src/client/client.tsx')
+  const line = cl.split(/\r?\n/).find(l => l.includes('--text-faint'))
+  expect(!!line, '--text-faint 定义缺失').toBe(true)
+  expect(/#[0-9a-f]{6}/i.test(line.replace(/.*\?\s*/, '')), '暗色值非 hex').toBe(true)
+  expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
+})
