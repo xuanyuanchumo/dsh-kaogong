@@ -2,6 +2,7 @@
 declare const React: any
 declare const h: any
 import { KV_TAG } from '../primitives/KgChips.js'
+import { C_BRAND, C_DANGER, C_WARN } from '../../components/primitives/ui-tokens.js'
 
     /**
      * cycle-21：题库出处徽章（用户要求「每道题标明出处」）
@@ -9,7 +10,7 @@ import { KV_TAG } from '../primitives/KgChips.js'
      * 无出处信息（旧错题等）整行不渲染（不臆造来源）。
      */
     export const KG_SOURCE_META = {
-      xingcezhenti: { label: '题库·真题', color: '#6366f1' },
+      xingcezhenti: { label: '题库·真题', color: C_BRAND },
       naoku: { label: '深度题库', color: '#8b5cf6' },
       'gk-tuxing': { label: '图形推理专项', color: '#0ea5e9' },
       /**
@@ -21,8 +22,8 @@ import { KV_TAG } from '../primitives/KgChips.js'
       gwy_zhenti: { label: '真题卷', color: '#14b8a6' },   // 兼容旧数据/旧快照的写法
       // cycle-35 新源（统一池接入；徽章色板与 pool-view 关系词表同风格）
       'xingce-app': { label: '刷题 App 题库', color: '#22c55e' },
-      'qiuzhao-epi-bank': { label: '秋招 EPI', color: '#f59e0b' },
-      'civil-exam-agent': { label: '督导题库', color: '#ef4444' },
+      'qiuzhao-epi-bank': { label: '秋招 EPI', color: C_WARN },
+      'civil-exam-agent': { label: '督导题库', color: C_DANGER },
       pool: { label: '统一题库', color: '#3b82f6' },
     }
     /**

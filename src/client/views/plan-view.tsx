@@ -12,6 +12,7 @@
  * Props 类型化 · 全中文注释 · R9 零直调。
  */
 import { React, Card, KV_TAG, KgLoad, KgErr, KgEmpty, Bar } from '../ui-kit.js'
+import { C_BRAND, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { useApiMany } from '../hooks/index.js'
 
 /* ══════════════ NativePlanView · 学习计划 ══════════════ */
@@ -20,7 +21,7 @@ interface PlanViewProps { api: (p: string, opts?: any) => Promise<any> }
 
 /** 阶段配色（phase 序号 → 色板；确定性无随机） */
 function planPhaseColor(i: number): string {
-  const palette = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b']
+  const palette = [C_BRAND, '#0ea5e9', C_SUCCESS, C_WARN]
   return palette[i % palette.length]
 }
 
@@ -175,7 +176,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="检索语料源">
           {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库']] as Array<[SearchSource, string]>).map(([s, label]) => (
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
-              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: '#6366f1', color: '#4338ca', fontWeight: 700 } : {}) }}
+              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : {}) }}
               onClick={() => { if (source !== s) { setSource(s); setResults(null) } }}>{label}</button>
           ))}
         </span>
@@ -199,7 +200,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
           ? <div>{(results as any[]).map((r, i) => (
               <div key={String(i)}>
                 <Card>
-                  <div style={{ fontSize: 11, color: '#6366f1', marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
+                  <div style={{ fontSize: 11, color: C_BRAND, marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
                   <div style={{ fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>
                 </Card>
               </div>
@@ -271,7 +272,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {(topics || []).map((t: any) => (
-          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: '#6366f1', color: '#4338ca', fontWeight: 700 } : undefined}
+          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : undefined}
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>

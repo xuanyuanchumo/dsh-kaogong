@@ -25,7 +25,19 @@ const LONG_LIVED = ['main', 'develop', 'master', 'dev-history']
  * 结果是**按规范建的分支被钩子拒推**，逼人用 SKIP_PREPUSH_CHECK=1 逃生门绕过检查
  * （那等于让守卫失效）。钩子与规范必须同源：规范里出现的分支类型，这里必须都认。
  */
-const BRANCH_RE = /^(feat|fix|docs|refactor|perf|test|chore|ci|release|hotfix)\/[a-z0-9]+([-./][a-z0-9]+)*$/
+/**
+ * 分支名规范：Git Flow 完整版（[kb:flows/gitflow@1.0.0]）。
+ *   feature/<ISSUE>-<slug>   ISSUE 大写域+序号（如 UI-04），slug 小写连字符 3–40
+ *   release/<x.y>            发布准备分支
+ *   hotfix/<ISSUE>-<slug>    线上紧急修复
+ * 2026-12-04 修正：原正则用 `<type>/<scope>-<desc>`（feat/fix/docs…），
+ * 把 commit type 误当分支前缀，导致 `feature/*` 被拒推——与团队规范冲突。
+ * gitkb_check target=branch 已验证三种形态均合规。
+ */
+const FEATURE_RE = /^feature\/[A-Z]+-\d+-[a-z0-9-]{3,40}$/
+const RELEASE_RE = /^release\/\d+\.\d+(?:\.\d+)?$/
+const HOTFIX_RE = /^hotfix\/[A-Z]+-\d+-[a-z0-9-]{3,40}$/
+const BRANCH_RE = new RegExp(`(?:${FEATURE_RE.source})|(?:${RELEASE_RE.source})|(?:${HOTFIX_RE.source})`)
 
 function git(args) {
   try {

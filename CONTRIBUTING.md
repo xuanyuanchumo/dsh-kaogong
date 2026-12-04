@@ -12,8 +12,10 @@
 | 分支 | 角色 | 来源 → 去向 |
 |---|---|---|
 | `main` | **发布线**（远端默认分支，tag 锚点 v1.x.0） | 只接收来自 `develop`/`release/*` 的合并；每次发布打 tag |
-| `develop` | **统一开发主线**（本项目唯一集成分支） | 所有 `feat/*` 合并到这里；本分支是日常开发起点 |
-| `feat/*` | 功能/修复分支 | 从 `develop` 切出 → 完成后 PR 回 `develop` |
+| `develop` | **统一开发主线**（本项目唯一集成分支） | 所有 `feature/*` 合并到这里；本分支是日常开发起点 |
+| `feature/*` | 功能/修复分支 | `feature/<ISSUE>-<slug>`（ISSUE 大写域+序号，slug 小写连字符 3–40）；从 `develop` 切出 → PR 回 `develop` |
+| `release/*` | 发布准备分支 | `release/<x.y>`；从 `develop` 切出 → 冻结期只修 bug → PR 回 `main` + 回灌 `develop` |
+| `hotfix/*` | 线上紧急修复 | `hotfix/<ISSUE>-<slug>`；从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
 | `hotfix/*` | 线上紧急修复 | 从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
 
 **硬规则**
@@ -42,12 +44,12 @@ cycle(41): IMG-04 确定性配额 + 门禁闭环（eval 16/16 · G0-G3 全绿）
 
 ## 三、PR 规范
 
-1. 目标分支：`feat/*` → `develop`（默认）；hotfix → `main` + `develop`。
+1. 目标分支：`feature/*` → `develop`（默认）；`release/*` → `main`（+回灌 `develop`）；`hotfix/*` → `main` + `develop`。
 2. 标题遵循提交规范；描述使用 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md)，逐项填写不删节。
 3. 合并前置：类型门 + 构建门 + `npm run test:all` 全绿；ANIC 16 维评估与门禁 PASS（本项目质量基线）。
 4. **开 PR 之前必须先过评审**：按 [docs/agents/REVIEW.md](./docs/agents/REVIEW.md) 的四评审员视角自查，
    blocker 全清后才开 PR。评审报告落 `docs/agents/reviews/`。
-5. **合并方式**：feat PR（feat/* → develop）用 **squash**（develop 线性可读）；release PR（develop → main）
+5. **合并方式**：feature PR（feature/* → develop）用 **squash**（develop 线性可读）；release PR（release/* → main）
    用 **merge commit（--no-ff）**——squash release 会让 main 产生 develop 不含的提交，导致下次 PR 血缘断裂。
    若坚持 squash release，**发布后必须把 main 回灌 develop**（详见 BRANCHING-STRATEGY §6）。
 6. 自合并 PR 也需走完整清单——机器人不是免检理由。
@@ -100,7 +102,7 @@ develop: 完成功能 → npm run version:bump <x.y.z> → 更新 CHANGELOG → 
 | 文档六检（frontmatter/链接/可达/superseded/archive/TODO） | `scripts/docs/check-docs.mjs` | `pre-commit` + CI | ✅ |
 | 能力计数同源（端点/工具，从 manifest 派生） | `scripts/docs/check-facts.mjs` + `docs/facts.json` | `pre-commit` + CI | ✅ |
 | 测试质量 | `npm run test:all` 退出码（loader+smoke+render） | `pre-push` 前 + CI | ✅（唯一质量门；不设断言数基线） |
-| 分支名 `<type>/<scope>-<desc>` | `scripts/git-hooks/pre-push` | `git push` | ✅ |
+| 分支名 `feature/<ISSUE>-<slug>` / `release/<x.y>` / `hotfix/<ISSUE>-<slug>` | `scripts/git-hooks/pre-push` | `git push` | ✅ |
 | 变更关联 BL 编号 | `scripts/git-hooks/check-backlog-entry.mjs` | `git push` | ✅ |
 | 不推送本机 overlay / 运行时产物 | `scripts/git-hooks/pre-push` §4 | `git push` | ✅ |
 | 不在 main 直推功能提交 | `scripts/git-hooks/pre-push` §5 | `git push` | ✅ |

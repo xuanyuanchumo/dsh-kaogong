@@ -31,6 +31,7 @@
  *  ⑦ 响应式：卡片网格 repeat(auto-fit,minmax(...)) 自适应（<720px 自然单列，>=720px 两栏）。
  */
 import { React, Stat, Bar, Card, KV_TAG, KV_BTN, OptionRow, KgLoad } from '../ui-kit.js';
+import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 import { hs13Num, Hs13Markdown, Hs13Snippet } from './huasheng13-md.js';
 /* ═══════════════════ 常量（全部 hs13 前缀） ═══════════════════ */
@@ -127,12 +128,12 @@ function hs13CatalogGroups(cat: any): any[] {
         .filter((d: any) => d && d.file)
         .map((d: any) => ({ file: String(d.file), title: d.title || d.file, desc: d.desc || '', chars: d.chars, tables: d.tables, formulas: d.formulas, kind: 'strategy' }));
     if (strat.length)
-        out.push({ id: '__strategy', label: '跨模块策略', icon: '🧭', color: '#6366f1', docs: strat });
+        out.push({ id: '__strategy', label: '跨模块策略', icon: '🧭', color: C_BRAND, docs: strat });
     const exs: any[] = (cat && Array.isArray(cat.examples) ? cat.examples : [])
         .filter((d: any) => d && d.file)
         .map((d: any) => ({ file: String(d.file), title: d.title || d.file, desc: d.desc || '', chars: d.chars, tables: d.tables, formulas: d.formulas, kind: 'example' }));
     if (exs.length)
-        out.push({ id: '__examples', label: '真题示例', icon: '🏆', color: '#10b981', docs: exs });
+        out.push({ id: '__examples', label: '真题示例', icon: '🏆', color: C_SUCCESS, docs: exs });
     return out;
 }
 /**
@@ -273,12 +274,12 @@ function Hs13Overview(props: Hs13OverviewProps) {
                 {meta.version ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'v' + meta.version}</span> : null}
                 <span style={{ ...KV_TAG }}>{'语料 ' + available + '/' + docCount + ' 篇'}</span>
                 {meta.builtAt ? <span style={{ ...KV_TAG, fontSize: 10 }}>{'索引 ' + hs13FmtTime(meta.builtAt)}</span> : null}
-                {meta.degraded ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: '#b45309' }}>⚠ 索引降级（部分语料未命中）</span> : null}
+                {meta.degraded ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: C_AMBER }}>⚠ 索引降级（部分语料未命中）</span> : null}
                 {meta.upstream ? <a href={String(meta.upstream)} target="_blank" rel="noreferrer noopener"
                     style={{ ...KV_BTN, marginLeft: 'auto', textDecoration: 'none', fontSize: 10.5 }}>上游语料 ↗</a> : null}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
-            {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ 覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
+            {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ 覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
             {/* ── 覆盖率环 + 量化卡 ── */}
             <Card title="📊 体系覆盖率">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12, alignItems: 'center' }}>
@@ -288,10 +289,10 @@ function Hs13Overview(props: Hs13OverviewProps) {
                             <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 3 }}>{'缺口 ' + gaps.length + ' 项' + (cov && cov.expectedDims ? ' · 维度 ' + hs13Num(cov.presentDims) + '/' + hs13Num(cov.expectedDims) : '')}</div>
                         </div>
                     </Hs13Donut>
-                    <Stat v={mods.length || covMods.length || 0} l="模块" color="#6366f1" />
+                    <Stat v={mods.length || covMods.length || 0} l="模块" color={C_BRAND} />
                     <Stat v={docCount} l="语料篇数" color="#0ea5e9" />
-                    <Stat v={covMods.reduce((a: any, m: any) => a + (hs13Num(m.formulas) || 0), 0)} l="公式条目" color="#f59e0b" />
-                    <Stat v={covMods.reduce((a: any, m: any) => a + (hs13Num(m.tables) || 0), 0)} l="表格数" color="#10b981" />
+                    <Stat v={covMods.reduce((a: any, m: any) => a + (hs13Num(m.formulas) || 0), 0)} l="公式条目" color={C_WARN} />
+                    <Stat v={covMods.reduce((a: any, m: any) => a + (hs13Num(m.tables) || 0), 0)} l="表格数" color={C_SUCCESS} />
                 </div>
             </Card>
             {/* ── 六模块卡网格（auto-fit → <720px 自然单列）── */}
@@ -356,7 +357,7 @@ function Hs13DocReader(props: Hs13DocReaderProps) {
         return <Card title="📄 全文阅读"><div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '20px 0', textAlign: 'center' }}>← 从左侧目录选择一篇语料</div></Card>;
     }
     if (err) {
-        return <Card title={'📄 ' + file}><div style={{ fontSize: 12, color: '#b45309' }}>{'⚠ ' + err}</div><div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }}>请到「📦 题库管理」安装或重装必选包 huasheng13</div></Card>;
+        return <Card title={'📄 ' + file}><div style={{ fontSize: 12, color: C_AMBER }}>{'⚠ ' + err}</div><div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }}>请到「📦 题库管理」安装或重装必选包 huasheng13</div></Card>;
     }
     if (!doc) {
         return <KgLoad label="读取语料…" pad={30} />;
@@ -366,7 +367,7 @@ function Hs13DocReader(props: Hs13DocReaderProps) {
         <div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
                 <span style={{ fontWeight: 800, fontSize: 14 }}>{String(doc.title || file)}</span>
-                {doc.weight != null ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: '#b45309' }}>{'密度 ' + hs13Fmt2(doc.weight)}</span> : null}
+                {doc.weight != null ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: C_AMBER }}>{'密度 ' + hs13Fmt2(doc.weight)}</span> : null}
                 <span style={{ ...KV_TAG, fontSize: 10 }}>{hs13FmtChars(doc.chars)}</span>
                 <span style={{ ...KV_TAG, fontSize: 10 }}>{'表 ' + (hs13Num(doc.tables) || 0)}</span>
                 <span style={{ ...KV_TAG, fontSize: 10 }}>{'式 ' + (hs13Num(doc.formulas) || 0)}</span>
@@ -455,7 +456,7 @@ function Hs13Catalog(props: Hs13CatalogProps) {
     const right = <div><Hs13DocReader {...{ key: 'hs13doc-' + sel }} api={api} file={sel} /></div>;
     return (
         <div>
-            {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
             {/* 两栏：auto-fit 280px → <720px 单列堆叠，>=720px 并排两栏（无需 JS 媒体查询） */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 14, alignItems: 'start' }}>{left}{right}</div>
         </div>
@@ -501,7 +502,7 @@ function Hs13Search(props: Hs13SearchProps) {
         ? { text: '精确命中', bg: 'rgba(16,185,129,.12)', fg: '#059669' }
         : conf === 'medium'
             ? { text: '全词共现', bg: 'rgba(99,102,241,.12)', fg: '#4f46e5' }
-            : conf === 'low' ? { text: '部分命中', bg: 'rgba(245,158,11,.14)', fg: '#b45309' } : null;
+            : conf === 'low' ? { text: '部分命中', bg: 'rgba(245,158,11,.14)', fg: C_AMBER } : null;
     return (
         <div>
             {/* 搜索框 */}
@@ -526,8 +527,8 @@ function Hs13Search(props: Hs13SearchProps) {
                     style={{ ...KV_BTN, borderRadius: 20, padding: '2px 11px', fontSize: 11 }}
                     onClick={() => { setQ(w); run(w); }}>{w}</button>)}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
-            {res && res.degraded ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ 检索降级：' + String(res.error || '索引未就绪')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
+            {res && res.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ 检索降级：' + String(res.error || '索引未就绪')}</div> : null}
             {/* 结果摘要行：took 毫秒必显（性能可感知），置信度提示不丢结果只提示 */}
             {res && !res.degraded ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, fontSize: 11 }}>
                 <span style={{ color: 'var(--text-muted)' }}>{'「' + String(res.query || q) + '」命中 ' + results.length + ' 篇 · ' + hs13Fmt2(res.took) + ' ms'}</span>
@@ -560,7 +561,7 @@ function Hs13Search(props: Hs13SearchProps) {
                                     <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{String(r.file || '')}</span>
                                 </div>
                                 {(Array.isArray(r.snippets) ? r.snippets : []).slice(0, 2).map((s: any, si: any) => <div {...{ key: 'hs13sn' + si }}>
-                                    {s && s.heading ? <div style={{ fontSize: 10.5, color: '#6366f1', fontWeight: 700, marginTop: 6 }}>{'§ ' + String(s.heading)}</div> : null}
+                                    {s && s.heading ? <div style={{ fontSize: 10.5, color: C_BRAND, fontWeight: 700, marginTop: 6 }}>{'§ ' + String(s.heading)}</div> : null}
                                     <Hs13Snippet text={(s && s.text) || ''} terms={r.terms} />
                                 </div>)}
                                 {!(Array.isArray(r.snippets) && r.snippets.length) && r.highlight
@@ -608,7 +609,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
                 }
                 for (const e of (c && Array.isArray(c.examples) ? c.examples : [])) {
                     if (e && e.file)
-                        list.push({ file: String(e.file), title: String(e.title || e.file), label: '真题 · ' + String(e.title || e.file), color: '#10b981' });
+                        list.push({ file: String(e.file), title: String(e.title || e.file), label: '真题 · ' + String(e.title || e.file), color: C_SUCCESS });
                 }
                 setFiles(list);
                 if (list.length) {
@@ -727,8 +728,8 @@ function Hs13Practice(props: Hs13PracticeProps) {
                 <button style={{ ...KV_BTN, marginLeft: 'auto', fontSize: 11 }}
                     onClick={() => { setMarks({}); setNonce((n: any) => n + 1); }}>↻ 重新抽题</button>
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
-            {data && data.degraded ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + String(data.error || '语料缺失，练习不可用')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
+            {data && data.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + String(data.error || '语料缺失，练习不可用')}</div> : null}
             {data && data.note ? <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'ℹ ' + String(data.note)}</div> : null}
             {!items.length && !err && data
                 ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '14px 0' }}>该语料没有可抽取的练习题，试试其他练习集。</div>
@@ -741,7 +742,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
                     {cur.category ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(14,165,233,.12)', color: '#0369a1' }}>{String(cur.category)}</span> : null}
                     {canAuto
                         ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#059669' }}>可自动判分</span>
-                        : <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(245,158,11,.14)', color: '#b45309' }}>自评题（无字母答案）</span>}
+                        : <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(245,158,11,.14)', color: C_AMBER }}>自评题（无字母答案）</span>}
                     <span style={{ fontSize: 10, color: 'var(--text-faint)', marginLeft: 'auto' }}>{'已答 ' + answered + ' · 正确 ' + correct}</span>
                 </div>
                 {/* 题干（材料/问题，markdown 渲染） */}
@@ -756,16 +757,16 @@ function Hs13Practice(props: Hs13PracticeProps) {
                         // ① 自动判分：提交判分（选了才可点）→ 已判分后显示下一题
                         ? (revealed
                             ? <span style={{ fontSize: 12, fontWeight: 800, color: isRight ? '#059669' : '#dc2626' }}>{isRight ? '✓ 回答正确' : '✗ 回答错误（正确答案 ' + (answerKey || '—') + '）'}</span>
-                            : <button style={{ ...KV_BTN, padding: '7px 16px', fontWeight: 700, ...(st.chosen ? { borderColor: '#6366f1', color: '#4f46e5' } : {}) }}
+                            : <button style={{ ...KV_BTN, padding: '7px 16px', fontWeight: 700, ...(st.chosen ? { borderColor: C_BRAND, color: '#4f46e5' } : {}) }}
                                 onClick={() => { if (st.chosen)
                                     patchMark(mk, { revealed: true }); }}>{st.chosen ? '提交判分' : '请先选择一项'}</button>)
                         // ② 自评路径：查看解析 / 我答对了 / 我没答对（绝不渲染空壳选择题）
                         : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                             <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700 }}
                                 onClick={() => patchMark(mk, { revealed: !revealed })}>{revealed ? '▾ 收起解析' : '▸ 查看解析'}</button>
-                            <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'right' ? { borderColor: '#10b981', color: '#059669', background: 'rgba(16,185,129,.09)' } : {}) }}
+                            <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'right' ? { borderColor: C_SUCCESS, color: '#059669', background: 'rgba(16,185,129,.09)' } : {}) }}
                                 onClick={() => patchMark(mk, { self: 'right', revealed: true })}>✓ 我答对了</button>
-                            <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'wrong' ? { borderColor: '#ef4444', color: '#dc2626', background: 'rgba(239,68,68,.08)' } : {}) }}
+                            <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'wrong' ? { borderColor: C_DANGER, color: '#dc2626', background: 'rgba(239,68,68,.08)' } : {}) }}
                                 onClick={() => patchMark(mk, { self: 'wrong', revealed: true })}>✗ 我没答对</button>
                             {selfMark ? <span style={{ fontSize: 11.5, fontWeight: 700, color: selfMark === 'right' ? '#059669' : '#dc2626' }}>{selfMark === 'right' ? '已记为答对' : '已记为答错'}</span> : null}
                         </div>}
@@ -857,14 +858,14 @@ function Hs13Trace(props: Hs13TraceProps) {
                     onClick={() => setNonce((n: any) => n + 1)}>↻ 刷新</button>
                 {tr && tr.at ? <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{'采样 ' + hs13FmtTime(tr.at)}</span> : null}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: '#b45309', marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
             {!tr && !err ? <KgLoad label="读取链路追踪…" pad={26} /> : null}
             {/* 量化卡 */}
             {tr ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10, marginBottom: 14 }}>
-                <Stat v={totalHits} l="端点总命中" color="#6366f1" />
-                <Stat v={hs13FmtPct(s.hitRate)} l="检索命中率" color={hs13Num(s.hitRate) >= 0.5 ? '#10b981' : '#f59e0b'} />
+                <Stat v={totalHits} l="端点总命中" color={C_BRAND} />
+                <Stat v={hs13FmtPct(s.hitRate)} l="检索命中率" color={hs13Num(s.hitRate) >= 0.5 ? C_SUCCESS : C_WARN} />
                 <Stat v={hs13Num(s.total)} l="检索次数" color="#0ea5e9" />
-                <Stat v={hs13Fmt2(worstP95)} l="最差 p95 (ms)" color={worstP95 > 200 ? '#ef4444' : '#10b981'} />
+                <Stat v={hs13Fmt2(worstP95)} l="最差 p95 (ms)" color={worstP95 > 200 ? C_DANGER : C_SUCCESS} />
                 <Stat v={hs13Num(tr.docs && tr.docs.distinct)} l="被读语料" color="#8b5cf6" />
             </div> : null}
             {/* 端点表（命中 / p50 / p95 / 最近调用） */}
@@ -878,7 +879,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                             <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{'末次 ' + hs13FmtTime(r.lastAt)}</span>
                             <span style={{ marginLeft: 'auto', fontWeight: 800, color: r.hits ? '#4f46e5' : '#cbd5e1' }}>{String(r.hits)}</span>
                         </div>
-                        <div style={{ marginTop: 4 }}><Bar pct={maxHits ? (r.hits / maxHits) * 100 : 0} color={r.hits ? '#6366f1' : 'rgba(148,163,184,.35)'} /></div>
+                        <div style={{ marginTop: 4 }}><Bar pct={maxHits ? (r.hits / maxHits) * 100 : 0} color={r.hits ? C_BRAND : 'rgba(148,163,184,.35)'} /></div>
                         <div style={{ fontSize: 9.5, color: '#cbd5e1', marginTop: 2 }}>{r.path}</div>
                     </div>)}
                 </div>
@@ -892,7 +893,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                         {hs13Kv('空查询', hs13Num(s.empty) + '（不计入命中率分母）')}
                         {hs13Kv('命中率', hs13FmtPct(s.hitRate))}
                     </div>
-                    <div style={{ marginTop: 10 }}><Bar pct={hs13Clamp01(s.hitRate) * 100} color="#10b981" /></div>
+                    <div style={{ marginTop: 10 }}><Bar pct={hs13Clamp01(s.hitRate) * 100} color={C_SUCCESS} /></div>
                 </Card>
                 <Card title="📚 语料读取分布">
                     {Object.keys(reads).length
@@ -907,7 +908,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                         + (corpus.snapshotPresent ? ' · 快照已落盘' : ' · 无快照')
                         + (corpus.degraded ? ' · ⚠ 降级' : '')}</div>
                     {/* cycle-30（T-031 清偿）：语料更新提示——版本/更新时间 + 跳题库管理入口（不重复造安装器） */}
-                    {corpus.updateHint ? <div style={{ marginTop: 6, fontSize: 10.5, lineHeight: 1.7, color: corpus.updateHint.stale ? '#b45309' : 'var(--text-faint)' }}>
+                    {corpus.updateHint ? <div style={{ marginTop: 6, fontSize: 10.5, lineHeight: 1.7, color: corpus.updateHint.stale ? C_AMBER : 'var(--text-faint)' }}>
                         {'语料版本：最后变更 ' + String(corpus.updateHint.lastChangedAt || '—') + '（' + (corpus.updateHint.lastChangedDaysAgo || 0) + ' 天前）'}
                         {corpus.updateHint.stale ? ' · ⚠ 超过 30 天未更新' : ''}
                         <span style={{ marginLeft: 6, cursor: 'pointer', color: '#4f46e5', fontWeight: 700 }}

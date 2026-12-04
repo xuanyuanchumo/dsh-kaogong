@@ -13,6 +13,7 @@
  */
 
 import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } from './graph-analytics.js'
+import { C_BRAND, C_MUTED, C_WARN } from '../components/primitives/ui-tokens.js'
 
     /** cycle-15：流动粒子语义边集合（produces/consumes/feeds/serves = 注册→生产→消费 的数据流关系） */
     const KG_FLOW_RELS = ['produces', 'consumes', 'feeds', 'serves']
@@ -62,11 +63,11 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
     }
 
       function metaOf(type: any, nodeMeta: any) {
-        return (nodeMeta && nodeMeta[type]) || GRAPH_NODE_META[type] || { label: String(type || '未知'), color: '#94a3b8', icon: '•', layer: 0 }
+        return (nodeMeta && nodeMeta[type]) || GRAPH_NODE_META[type] || { label: String(type || '未知'), color: C_MUTED, icon: '•', layer: 0 }
       }
       function colorOfEdge(rel: any, edgeMeta: any) {
         const m = (edgeMeta && edgeMeta[rel]) || GRAPH_EDGE_META[rel]
-        return (m && m.color) || '#94a3b8'
+        return (m && m.color) || C_MUTED
       }
       function screenRadius(n: any, zoom: any) {
         const world = 5 + Math.min(9, Math.sqrt(Math.max(0, n.deg)) * 2.4)
@@ -301,7 +302,7 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
             if (view.hiddenEdges.has(e.rel)) continue
             const onPath = !!(pathEdgeSet && pathEdgeSet.has(edgeKey(e)))
             let color = colorOfEdge(e.rel, edgeMeta), lw = 1 / zoom, ea = 0.3
-            if (onPath) { color = '#f59e0b'; lw = 3 / zoom; ea = 1 }
+            if (onPath) { color = C_WARN; lw = 3 / zoom; ea = 1 }
             else if (active) {
               if (a.id === active || b.id === active) { ea = 0.9; lw = Math.max(lw, 1.7 / zoom) }   // 邻域高亮增强
               else if (nbs && (nbs.has(a.id) || nbs.has(b.id))) ea = 0.45
@@ -368,7 +369,7 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
             if (sx < -40 || sy < -40 || sx > W + 40 || sy > H + 40) continue
             const m = metaOf(n.type, nodeMeta)
             // 着色模式：colorModel 表优先（视图 useMemo 确定性预计算），缺失回退类型色板
-            const col = (colorModel && colorModel.colors && colorModel.colors[n.id]) || m.color || '#94a3b8'
+            const col = (colorModel && colorModel.colors && colorModel.colors[n.id]) || m.color || C_MUTED
             // 半径微调（连续模式 + 开关开启时 ×1.10~1.30）；只影响绘制，不影响 hitTest/布局
             let r = screenRadius(n, zoom)
             if (colorModel && colorModel.radius && colorModel.radius[n.id]) r = graphClamp(r * colorModel.radius[n.id], 3, 34)
@@ -378,9 +379,9 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
             // 高亮：选中（静态环 + 脉冲）> 路径（静态环）> hover（脉冲）
             if (n.id === selectedId) {
               ctx.beginPath(); ctx.arc(sx, sy, r + 5, 0, Math.PI * 2); ctx.strokeStyle = '#4f46e5'; ctx.lineWidth = 2.4; ctx.stroke()
-              pulseRing(ctx, sx, sy, r, '#6366f1', pulse)
+              pulseRing(ctx, sx, sy, r, C_BRAND, pulse)
             } else if (pathNodeSet && pathNodeSet.has(n.id)) {
-              ctx.beginPath(); ctx.arc(sx, sy, r + 4, 0, Math.PI * 2); ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.2; ctx.stroke()
+              ctx.beginPath(); ctx.arc(sx, sy, r + 4, 0, Math.PI * 2); ctx.strokeStyle = C_WARN; ctx.lineWidth = 2.2; ctx.stroke()
             } else if (n.id === hoverId) {
               pulseRing(ctx, sx, sy, r, col, pulse)
             }
@@ -443,7 +444,7 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
             ctx.lineWidth = 1
             ctx.strokeStyle = 'rgba(148,163,184,.4)'
             ctx.stroke()
-            ctx.fillStyle = c.color || '#6366f1'   // 类型色左边条
+            ctx.fillStyle = c.color || C_BRAND   // 类型色左边条
             ctx.fillRect(bx0 + padX * 0.6, by0 + 2.5, barW, bh - 5)
             ctx.fillStyle = c.dim ? 'rgba(51,65,85,.45)' : '#334155'
             ctx.fillText(short, bx0 + padX + barW + gapBar, by0 + (bh - fs * 1.15) / 2)
@@ -548,7 +549,7 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
             for (const n of simNodes) {
               if (!n || !isFinite(n.x) || !isFinite(n.y)) continue
               const m = metaOf(n.type, nodeMeta)
-              const col = (colorModel && colorModel.colors && colorModel.colors[n.id]) || (m && m.color) || '#94a3b8'
+              const col = (colorModel && colorModel.colors && colorModel.colors[n.id]) || (m && m.color) || C_MUTED
               mc.globalAlpha = nodeVisible(n, view, focusSet) ? 0.9 : 0.28
               mc.fillStyle = col
               mc.fillRect(n.x * tr.s + tr.ox - 1.4, n.y * tr.s + tr.oy - 1.4, 2.8, 2.8)
@@ -557,7 +558,7 @@ import { graphHash, graphClamp, graphShade, GRAPH_NODE_META, GRAPH_EDGE_META } f
           } else if (!tr.empty) {
             // 超大图：只画视口框 + 一行提示（护栏生效时点绘制跳过）
             mc.globalAlpha = 1
-            mc.fillStyle = '#94a3b8'
+            mc.fillStyle = C_MUTED
             mc.font = '10px ui-sans-serif,system-ui,sans-serif'
             mc.textAlign = 'center'
             mc.textBaseline = 'middle'

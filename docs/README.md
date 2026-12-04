@@ -31,7 +31,7 @@ updated: 2026-11-20
 | 第一次接触本项目 | [ARCHITECTURE.md](./agents/ARCHITECTURE.md) | [ARCH-LAYOUT.md](./agents/ARCH-LAYOUT.md) |
 | 加/改 HTTP 端点 | [API-REFERENCE.md](./agents/API-REFERENCE.md) | [CONVENTIONS.md](./agents/CONVENTIONS.md) §端点契约纪律 |
 | 改统一题目池 / 存储层 | [STORAGE-LAYER.md](./agents/STORAGE-LAYER.md) | [API-REFERENCE.md](./agents/API-REFERENCE.md) §九c |
-| 改客户端 UI | [CONVENTIONS.md](./agents/CONVENTIONS.md) §客户端纪律 | [ARCH-LAYOUT.md](./agents/ARCH-LAYOUT.md) §2 · [P0 修复设计](./superpowers/specs/2026-11-29-p0-fixes-design.md) · [P0 实施计划](./superpowers/plans/2026-11-29-p0-fixes.md) · [组件树收敛设计](./superpowers/specs/2026-11-30-component-tree-design.md) · [组件树实施计划](./superpowers/plans/2026-11-30-component-tree.md) · [长函数拆分设计](./superpowers/specs/2026-12-01-longfunc-split-design.md) · [图标系统设计](./superpowers/specs/2026-12-02-icon-system-design.md) |
+| 改客户端 UI | [CONVENTIONS.md](./agents/CONVENTIONS.md) §客户端纪律 | [ARCH-LAYOUT.md](./agents/ARCH-LAYOUT.md) §2 · [P0 修复设计](./superpowers/specs/2026-11-29-p0-fixes-design.md) · [P0 实施计划](./superpowers/plans/2026-11-29-p0-fixes.md) · [组件树收敛设计](./superpowers/specs/2026-11-30-component-tree-design.md) · [组件树实施计划](./superpowers/plans/2026-11-30-component-tree.md) · [长函数拆分设计](./superpowers/specs/2026-12-01-longfunc-split-design.md) · [图标系统设计](./superpowers/specs/2026-12-02-icon-system-design.md) · [色值 token 设计](./superpowers/specs/2026-12-04-color-token-design.md) |
 | 用宿主能力 | [DSH-HOST-CAPABILITIES.md](./agents/DSH-HOST-CAPABILITIES.md) | — |
 | 接入新数据源 | [DATA-SOURCES.md](./agents/DATA-SOURCES.md) | [STORAGE-LAYER.md](./agents/STORAGE-LAYER.md) §5 |
 | 提交前验证 / 发布 | [TESTING.md](./agents/TESTING.md) | [BRANCHING-STRATEGY.md](./agents/BRANCHING-STRATEGY.md) §6 |

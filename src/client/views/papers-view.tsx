@@ -6,6 +6,7 @@
 // cycle-52：申论草稿 localStorage 收敛到 kgStorage 门面
 // cycle-52 续：手写加载/错误/空态收拢到 ui-kit 三态基建（KgLoad/KgErr/KgEmpty，C44 纪律）
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, KgLoad, KgErr, KgEmpty, KgChips, kgStorage } from '../ui-kit.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-13 专题枢纽：行测刷题 / 图形推理 / 深度题库 三个既有视图嵌入本页分区（R9：h() 挂载）
 import { NativePracticeView, NativeTuxingView } from './study-view.js'
@@ -78,7 +79,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       // ── 分支 1：交卷报告 ──
       if (report) {
         const pct = report.totalScore ? Math.round(report.scored / report.totalScore * 100) : report.rate
-        const color = pct >= 75 ? '#10b981' : pct >= 50 ? '#6366f1' : '#f59e0b'
+        const color = pct >= 75 ? C_SUCCESS : pct >= 50 ? C_BRAND : C_WARN
         const wrongList = (report.detail || []).filter((d: any) => !d.isCorrect)
         const wrongRows = wrongList.slice(0, 30).map((d: any) =>
           <div
@@ -87,8 +88,8 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
           >
             <span style={{ ...KV_TAG, minWidth: 52 }}>{'第' + d.no + '题'}</span>
             <span style={{ flex: 1, color: 'var(--text-muted)' }}>{d.type || ''}</span>
-            <span style={{ color: '#ef4444' }}>{'你 ' + (d.mine || '—')}</span>
-            <span style={{ color: '#10b981' }}>{'对 ' + (d.right || '?')}</span>
+            <span style={{ color: C_DANGER }}>{'你 ' + (d.mine || '—')}</span>
+            <span style={{ color: C_SUCCESS }}>{'对 ' + (d.right || '?')}</span>
           </div>)
         return (
           <div>
@@ -113,7 +114,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             </Card>
             <Card title={'❌ 错题清单（' + wrongList.length + ' 题）'}>
               {wrongRows}
-              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: '#10b981' }}>{'🎉 全对！'}</div> : null}
+              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: C_SUCCESS }}>{'🎉 全对！'}</div> : null}
             </Card>
           </div>
         )
@@ -130,7 +131,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             <div>
               {/* 顶部状态条：倒计时/卷源/交卷保留（「已答 x/y」由答题卡头部统计承担，避免双事实源） */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: left < 300 ? '#ef4444' : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmt(left)}</span>
+                <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: left < 300 ? C_DANGER : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmt(left)}</span>
                 <span style={KV_TAG}>{exam.subject + ' ' + exam.year}</span>
                 <button
                   style={{ ...KV_BTN, marginLeft: 'auto', background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, padding: '6px 16px' }}
@@ -161,7 +162,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               key={pp.id}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
             >
-              <span style={{ width: 46, fontWeight: 700, color: '#6366f1' }}>{pp.year}</span>
+              <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{pp.year}</span>
               <span style={{ flex: 1 }}>{pp.exam + ' · ' + pp.paperType}</span>
               <span style={{ color: 'var(--text-muted)', fontSize: 11.5, marginRight: 8 }}>{pp.questionCount + ' 题'}</span>
               <button style={{ ...KV_BTN, padding: '3px 12px' }} disabled={busy} onClick={() => start(pp.id)}>{'开始模考'}</button>
@@ -374,7 +375,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 return (
                   <div key={m.no} style={{ marginBottom: 14, paddingBottom: isCollapsed ? 0 : 10, borderBottom: '1px dashed rgba(148,163,184,.18)' }}>
                     <div
-                      style={{ fontWeight: 700, fontSize: 12, color: '#6366f1', marginBottom: 4, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+                      style={{ fontWeight: 700, fontSize: 12, color: C_BRAND, marginBottom: 4, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
                       onClick={() => toggleMat(m.no)}
                       title={isCollapsed ? '展开材料 ' + m.no : '折叠材料 ' + m.no}
                     >
@@ -433,7 +434,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   <div>
                     <div style={{ display: 'flex', gap: 10, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span style={KV_TAG}>{'学习进度 ' + (learnIdx + 1) + '/' + (detail.questions || []).length}</span>
-                      <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'已答 ' + learnAnsweredCount + ' · 对 ' + learnCorrectCount}</span>
+                      <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'已答 ' + learnAnsweredCount + ' · 对 ' + learnCorrectCount}</span>
                       <span style={{ fontSize: 10.5, color: 'var(--text-faint)', marginLeft: 'auto' }}>{'选中即判分揭示（不可改选）· 节奏自控'}</span>
                     </div>
                     <QwZoomHost children={
@@ -498,7 +499,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 <div>
                   <Card title={'📊 答题报告 · ' + (answerReport.subject || detail.subject) + ' ' + (answerReport.year || detail.year)}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? '#10b981' : (answerReport.rate || 0) >= 50 ? '#6366f1' : '#f59e0b' }}>{(answerReport.rate || 0) + '%'}</span>
+                      <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? C_SUCCESS : (answerReport.rate || 0) >= 50 ? C_BRAND : C_WARN }}>{(answerReport.rate || 0) + '%'}</span>
                       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'答 ' + answerReport.answered + ' 题 · 对 ' + answerReport.correct + ' 题 · 用时 ' + fmtAnswerClock(answerReport.elapsedSec || 0)}</span>
                       <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'↺ 再来一次'}</button>
                     </div>
@@ -534,7 +535,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 // 考试中：倒计时 + QwPaperMode exam 态（交互四态 + 答题卡）
                 <div>
                   <div style={{ display: 'flex', gap: 10, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: answerLeft < 300 ? '#ef4444' : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmtAnswerClock(answerLeft)}</span>
+                    <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: answerLeft < 300 ? C_DANGER : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmtAnswerClock(answerLeft)}</span>
                     <span style={KV_TAG}>{(answerExam.subject || detail.subject) + ' ' + (answerExam.year || detail.year)}</span>
                     <button
                       style={{ ...KV_BTN, marginLeft: 'auto', background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, padding: '6px 16px', fontWeight: 700 }}
@@ -611,14 +612,14 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'浏览'}</span>
               <button style={{ ...KV_BTN, ...(mode === 'year' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }} onClick={() => setMode('year')}>{'按科目/年份'}</button>
               <button style={{ ...KV_BTN, ...(mode === 'topic' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }} onClick={() => setMode('topic')}>{'按考点'}</button>
-              {cat ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'考点：' + cat}</span> : null}
+              {cat ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'考点：' + cat}</span> : null}
             </div>
             {mode === 'topic' ? <div style={{ marginBottom: 12 }}>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
                 {cats.slice(0, 18).map((c: any) =>
                   <button
                     key={c.k}
-                    style={{ ...KV_BTN, fontSize: 11, ...(cat === c.k ? { background: 'rgba(99,102,241,.15)', color: '#6366f1', borderColor: '#6366f1' } : {}) }}
+                    style={{ ...KV_BTN, fontSize: 11, ...(cat === c.k ? { background: 'rgba(99,102,241,.15)', color: C_BRAND, borderColor: C_BRAND } : {}) }}
                     onClick={() => setCat(cat === c.k ? '' : c.k)}
                   >{c.k + ' ' + c.c}</button>)}
               </div>
@@ -631,10 +632,10 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     key={i}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12 }}
                   >
-                    <span style={{ width: 44, fontWeight: 700, color: '#6366f1' }}>{String(cp.year || '—')}</span>
+                    <span style={{ width: 44, fontWeight: 700, color: C_BRAND }}>{String(cp.year || '—')}</span>
                     <span style={{ width: 50, color: 'var(--text-muted)' }}>{cp.region || ''}</span>
                     <span style={{ flex: 1 }}>{String(cp.paper || '').replace(/（网友回忆版）|《行测》题|《申论》题/g, '')}</span>
-                    <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{cp.count + ' 题'}</span>
+                    <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cp.count + ' 题'}</span>
                   </div>)}
               </div> : null}
             </div> : null}
@@ -665,7 +666,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               {['2026', '2025', '2024', '2023', '2022', '2021', '2020'].map(y =>
                 <button
                   key={y}
-                  style={{ ...KV_BTN, ...(filters.year === y ? { background: 'rgba(99,102,241,.15)', color: '#6366f1', borderColor: '#6366f1' } : {}) }}
+                  style={{ ...KV_BTN, ...(filters.year === y ? { background: 'rgba(99,102,241,.15)', color: C_BRAND, borderColor: C_BRAND } : {}) }}
                   onClick={() => setFilters({ ...filters, year: filters.year === y ? '' : y })}
                 >{y}</button>)}
             </div>
@@ -677,11 +678,11 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, cursor: 'pointer', background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
                   onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id); setDetail(null) }}
                 >
-                  <span style={{ width: 46, fontWeight: 700, color: '#6366f1' }}>{p.year || '—'}</span>
+                  <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{p.year || '—'}</span>
                   <span style={{ width: 58, color: 'var(--text-muted)' }}>{p.province || p.exam}</span>
                   <span style={{ flex: 1 }}>{p.subject + ' · ' + p.paperType}</span>
                   <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>{p.questionCount + ' 题'}</span>
-                  {p.verified ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'已核验'}</span> : null}
+                  {p.verified ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'已核验'}</span> : null}
                 </div>)}
             </div> : null}
           </Card>
@@ -763,10 +764,10 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               >{c.icon + ' ' + c.name + '频道'}</button>)}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 14 }}>
-            <Stat v={st.paperTotal} l="真题卷总数" color="#6366f1" />
+            <Stat v={st.paperTotal} l="真题卷总数" color={C_BRAND} />
             <Stat v={st.xingcePapers} l="行测套卷" color="#0ea5e9" />
             <Stat v={st.essayPapers} l="申论套卷" color="#8b5cf6" />
-            <Stat v={st.naokuTotal} l="深度标注题" color="#10b981" />
+            <Stat v={st.naokuTotal} l="深度标注题" color={C_SUCCESS} />
           </div>
         </div>
       )
@@ -805,11 +806,11 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                   <span style={{ fontWeight: 800, fontSize: 13.5 }}>{t2.title}</span>
-                  {t2.questionCount ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{t2.questionCount + ' 题'}</span> : null}
+                  {t2.questionCount ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{t2.questionCount + ' 题'}</span> : null}
                   {t2.papers ? <span style={{ ...KV_TAG, fontSize: 10 }}>{t2.papers + ' 套'}</span> : null}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>{t2.desc || ''}</div>
-                <div style={{ fontSize: 10.5, color: '#6366f1', marginTop: 6, fontWeight: 600 }}>{'开始练习 →'}</div>
+                <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{'开始练习 →'}</div>
               </div>)}
           </div>
         </Card>)
@@ -887,7 +888,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const methodGrid = topics === null
         ? <KgLoad label="加载方法论目录…" />
         : topics.length === 0
-          ? <div style={{ fontSize: 12, color: '#f59e0b' }}>{'⚠️ 方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
+          ? <div style={{ fontSize: 12, color: C_WARN }}>{'⚠️ 方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
           : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
               {topics.map((tp: any) =>
                 <div
@@ -928,15 +929,15 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                       <span style={KV_TAG}>{q.module || '深度标注'}</span>
                       {q.type ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
                       {q.mother ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{'🧩 母题'}</span> : null}
-                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: '#ef4444' }}>{'⚠️ 易错'}</span> : null}
+                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'⚠️ 易错'}</span> : null}
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.6 }}>{String(q.kadian || q.stem || '').slice(0, 56) + (String(q.kadian || q.stem || '').length > 56 ? '…' : '')}</div>
-                    <div style={{ fontSize: 10.5, color: '#6366f1', marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ▲' : '展开详情 ▼'}</div>
+                    <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ▲' : '展开详情 ▼'}</div>
                   </div>
                   {pickOpen === i ? <div style={{ border: '1.5px solid rgba(139,92,246,.35)', borderTop: 0, borderRadius: '0 0 12px 12px', padding: 12, background: 'rgba(139,92,246,.04)' }}>
                     {q.stem ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>{'题干'}</div><RichText text={String(q.stem).slice(0, 400)} fontSize={11.5} maxHeight={160} /></div> : null}
                     {q.mother ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: '#8b5cf6', marginBottom: 3 }}>{'🧩 母题思维'}</div><RichText text={q.mother} fontSize={11.5} maxHeight={200} /></div> : null}
-                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: '#ef4444', marginBottom: 3 }}>{'⚠️ 易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
+                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: C_DANGER, marginBottom: 3 }}>{'⚠️ 易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
                   </div> : null}
                 </div>)}
             </div>
@@ -1072,7 +1073,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
       if (result && !result.error) {
         const pct = result.max ? Math.round(result.score / result.max * 100) : 0
-        const color = pct >= 75 ? '#10b981' : pct >= 50 ? '#6366f1' : '#f59e0b'
+        const color = pct >= 75 ? C_SUCCESS : pct >= 50 ? C_BRAND : C_WARN
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
@@ -1099,11 +1100,11 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               </div>
               {(result.hitTerms || []).length > 0 ? <div style={{ marginBottom: 10 }}>
                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'✅ 已覆盖采分点'}</div>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.hitTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{t}</span>)}</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.hitTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{t}</span>)}</div>
               </div> : null}
               {(result.missingTerms || []).length > 0 ? <div>
                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'⚠️ 可能遗漏的要点'}</div>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.missingTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: '#f59e0b' }}>{t}</span>)}</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.missingTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: C_WARN }}>{t}</span>)}</div>
               </div> : null}
             </Card>
           </div>
@@ -1116,7 +1117,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'← 返回题目列表'}</button>
               <span style={KV_TAG}>{cur.year + ' ' + cur.exam + ' ' + cur.paperType}</span>
-              {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{cur.score + ' 分'}</span> : null}
+              {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cur.score + ' 分'}</span> : null}
             </div>
             <Card title={'第 ' + cur.no + ' 题'}>
               {/* cycle-25：题干/作答要求接入统一组件域（QwQuestionCard browse 只读）
@@ -1151,7 +1152,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   ? parseMatNos(cur.relatedMaterials).map(n =>
                       <button
                         key={n}
-                        style={{ ...KV_BTN, padding: '1px 8px', fontSize: 11, borderColor: '#6366f1', color: '#6366f1' }}
+                        style={{ ...KV_BTN, padding: '1px 8px', fontSize: 11, borderColor: C_BRAND, color: C_BRAND }}
                         onClick={() => jumpToMaterial(n)}
                       >{'材料 ' + n}</button>)
                   : <span>{cur.relatedMaterials}</span>}
@@ -1176,7 +1177,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 {paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠 · 阅读材料后在下方作答区作答'}</span> : null}
               </div>
               {!paperDetail ? <KgLoad label="加载材料…" /> : null}
-              {paperDetail && (!paperDetail.materials || paperDetail.materials.length === 0) ? <div style={{ fontSize: 12, color: '#f59e0b' }}>{'该卷未附带材料（部分年份采集稿缺材料）'}</div> : null}
+              {paperDetail && (!paperDetail.materials || paperDetail.materials.length === 0) ? <div style={{ fontSize: 12, color: C_WARN }}>{'该卷未附带材料（部分年份采集稿缺材料）'}</div> : null}
               {showMaterials && paperDetail && (paperDetail.materials || []).map((mm: any) => {
                 const isCollapsed = !!collapsedMats[mm.no]
                 const wordCount = String(mm.text || '').replace(/\s/g, '').length
@@ -1195,7 +1196,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     }}
                   >
                     <div
-                      style={{ fontWeight: 700, fontSize: 11.5, color: '#6366f1', marginBottom: 5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+                      style={{ fontWeight: 700, fontSize: 11.5, color: C_BRAND, marginBottom: 5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
                       onClick={() => toggleMat(mm.no)}
                       title={isCollapsed ? '展开材料 ' + mm.no : '折叠材料 ' + mm.no}
                     >

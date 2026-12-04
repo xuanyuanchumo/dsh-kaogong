@@ -1,5 +1,6 @@
 /** views/obs-parts.tsx — 白盒面板纯展示块（从 obs-view 外提，零 hook、单向依赖） */
 import { h, Bar } from '../ui-kit.js'
+import { C_BRAND, C_WARN } from '../components/primitives/ui-tokens.js'
 
 export const OBS_GLASS: any = {
   position: 'relative',
@@ -15,7 +16,7 @@ export const OBS_GLASS: any = {
 }
 
 export function ObsGlassCard(props: any) {
-  const accent = props.accent || '#6366f1'
+  const accent = props.accent || C_BRAND
   return h('div', { style: Object.assign({}, OBS_GLASS) },
     h('i', { style: { position: 'absolute', left: 0, top: 14, bottom: 14, width: 3, borderRadius: 3, background: 'linear-gradient(180deg,' + accent + ' 10%,transparent 95%)' } }),
     props.title
@@ -28,7 +29,7 @@ export function ObsGlassCard(props: any) {
 /** 慢端点 TOP 卡片（p95 降序，纯展示；从 NativeObsView 外提，行为零变化） */
 export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
   if (!Array.isArray(topSlow) || topSlow.length === 0) return null
-  return h(ObsGlassCard, { title: '🐌 慢端点 TOP（p95 降序）', accent: '#f59e0b' },
+  return h(ObsGlassCard, { title: '🐌 慢端点 TOP（p95 降序）', accent: C_WARN },
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       topSlow.slice(0, 6).map((r: any) => h('div', {
         key: String(r.path),

@@ -1,3 +1,4 @@
+import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 /**
  * graph-analytics.ts — 图谱纯分析工具与语义色板（cycle-13 T-025 从 client.ts 拆出）
  *
@@ -25,30 +26,30 @@
 
     /** 节点类型元数据降级副本（与服务端 NODE_META 同构；服务端下发时以服务端为准） */
     export const GRAPH_NODE_META: any = {
-      plugin: { label: '插件', color: '#6366f1', icon: '📦', layer: 0 },
+      plugin: { label: '插件', color: C_BRAND, icon: '📦', layer: 0 },
       lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '🔁', layer: 1 },
       entry: { label: '入口', color: '#8b5cf6', icon: '🚪', layer: 1 },
       channel: { label: '通道', color: '#14b8a6', icon: '🔌', layer: 1 },
-      view: { label: '视图', color: '#f59e0b', icon: '🖥', layer: 2 },
+      view: { label: '视图', color: C_WARN, icon: '🖥', layer: 2 },
       endpoint: { label: '端点', color: '#3b82f6', icon: '🔗', layer: 2 },
       tool: { label: '工具', color: '#ec4899', icon: '🧰', layer: 2 },
-      domain: { label: '数据域', color: '#10b981', icon: '🗂', layer: 3 },
+      domain: { label: '数据域', color: C_SUCCESS, icon: '🗂', layer: 3 },
       repo: { label: '仓库', color: '#64748b', icon: '📚', layer: 4 },
       module: { label: '模块', color: '#84cc16', icon: '🧩', layer: 5 },
       method: { label: '方法论', color: '#a855f7', icon: '📖', layer: 5 },
       phase: { label: '阶段', color: '#f97316', icon: '📅', layer: 5 },
-      day: { label: '日', color: '#94a3b8', icon: '·', layer: 6 },
+      day: { label: '日', color: C_MUTED, icon: '·', layer: 6 },
     }
     /** 边类型元数据降级副本（与服务端 EDGE_META 同构） */
     export const GRAPH_EDGE_META: any = {
-      contains: { label: '包含', color: '#94a3b8' },
+      contains: { label: '包含', color: C_MUTED },
       produces: { label: '生产', color: '#3b82f6' },
-      consumes: { label: '消费', color: '#10b981' },
-      registers: { label: '注册', color: '#6366f1' },
+      consumes: { label: '消费', color: C_SUCCESS },
+      registers: { label: '注册', color: C_BRAND },
       serves: { label: '服务', color: '#14b8a6' },
       hosts: { label: '承载', color: '#8b5cf6' },
       next: { label: '下一阶段', color: '#0ea5e9' },
-      'consumed-by': { label: '被消费', color: '#f59e0b' },
+      'consumed-by': { label: '被消费', color: C_WARN },
       feeds: { label: '喂给', color: '#84cc16' },
     }
 
@@ -193,9 +194,9 @@
      *    引擎每帧只查表，不做重计算）══ */
 
     /** 连续指标五停色渐变带（低 → 高；线性 RGB 插值，确定性；#6366f1→#22d3ee→#34d399→#f59e0b→#ef4444） */
-    export const GRAPH_SEQ_STOPS = ['#6366f1', '#22d3ee', '#34d399', '#f59e0b', '#ef4444']
+    export const GRAPH_SEQ_STOPS = [C_BRAND, '#22d3ee', '#34d399', C_WARN, C_DANGER]
     /** 社区定性色板（12 色循环；按社区在 communities 数组中的确定性序取色） */
-    export const GRAPH_COMMUNITY_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ec4899', '#0ea5e9', '#8b5cf6', '#f97316', '#14b8a6', '#ef4444', '#84cc16', '#a855f7', '#64748b']
+    export const GRAPH_COMMUNITY_COLORS = [C_BRAND, C_WARN, C_SUCCESS, '#ec4899', '#0ea5e9', '#8b5cf6', '#f97316', '#14b8a6', C_DANGER, '#84cc16', '#a855f7', '#64748b']
     /** 着色模式描述（控制条胶囊与提示文案共用；id 与视图 state 一一对应） */
     export const GRAPH_COLOR_MODES = [
       { id: 'type', label: '类型', tip: '按节点类型着色（默认）' },
@@ -217,7 +218,7 @@
     /** 颜色明暗调整：f>0 向白混合（提亮高光），f<0 向黑混合（压暗边缘）；纯计算，确定性 */
     export function graphShade(hex: any, f: any) {
       const rgb = graphParseHex(hex)
-      if (!rgb) return String(hex || '#94a3b8')
+      if (!rgb) return String(hex || C_MUTED)
       const k = graphClamp(Number(f) || 0, -1, 1)
       const mix = (c: number) => Math.round(k >= 0 ? c + (255 - c) * k : c * (1 + k))
       return '#' + rgb.map(c => graphClamp(mix(c), 0, 255).toString(16).padStart(2, '0')).join('')
@@ -330,7 +331,7 @@
           comms.forEach((c: any, i: number) => { for (const id of (c && c.members) || []) indexOf[String(id)] = i })
           for (const n of list) {
             const ci = indexOf[String(n.id)]
-            colors[String(n.id)] = (ci != null && ci >= 0) ? GRAPH_COMMUNITY_COLORS[ci % GRAPH_COMMUNITY_COLORS.length] : '#94a3b8'
+            colors[String(n.id)] = (ci != null && ci >= 0) ? GRAPH_COMMUNITY_COLORS[ci % GRAPH_COMMUNITY_COLORS.length] : C_MUTED
             radius[String(n.id)] = 1
           }
           const items = comms.slice(0, GRAPH_COMMUNITY_COLORS.length).map((c: any, i: number) => ({
@@ -361,7 +362,7 @@
             if (nidStr.startsWith('module:')) {
               const name = nidStr.slice('module:'.length)
               const t = modRate[name] != null ? modRate[name] : null
-              colors[nidStr] = t != null ? graphSeqColor(1 - t) : '#94a3b8'   // 弱区=红端（t 小 → 1-t 大 → 红）
+              colors[nidStr] = t != null ? graphSeqColor(1 - t) : C_MUTED   // 弱区=红端（t 小 → 1-t 大 → 红）
               radius[nidStr] = 1.15
               if (t != null) covered++
             } else { colors[nidStr] = '#cbd5e1'; radius[nidStr] = 1 }
