@@ -79,7 +79,6 @@
     "facts:check": "node scripts/docs/check-facts.mjs",
     "hooks:install": "node scripts/git-hooks/install.mjs",
     "hooks:check": "node scripts/git-hooks/install.mjs --check",
-    "lint": "tsc --noEmit",
     "clean:dist": "node scripts/clean-dist.mjs"
   },
   "keywords": [

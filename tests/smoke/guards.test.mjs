@@ -253,3 +253,26 @@ test('C70-MIME-01 图片 MIME 白名单单一事实源（四端点不得各写�
     expect(/['"]\.png['"]\s*:\s*['"]image\/png['"]/.test(src), p + ' 仍有本地 MIME 字面量（漂移源）').toBe(false)
   }
 })
+
+// ── DOC-HYGIENE 守卫（流程/文档债清理，先红后绿）──
+test('DOC-HYGIENE-01 lint 名不副实已消除（typecheck 是唯一类型检查入口）', () => {
+  const pkg = JSON.parse(readSrc('package.json'))
+  expect(pkg.scripts.lint, 'lint 脚本仍在（实为 tsc --noEmit，名不副实）').toBeUndefined()
+  expect(pkg.scripts.typecheck, 'typecheck 缺失').toBe('tsc --noEmit')
+})
+
+test('DOC-HYGIENE-02 英文 README 存在且含核心事实', () => {
+  const en = readSrc('README.en.md')
+  expect(en.includes('dsh-kaogong')).toBe(true)
+  expect(/offline|Offline/.test(en)).toBe(true)
+  expect(/Quick Start|Installation/.test(en)).toBe(true)
+})
+
+test('DOC-HYGIENE-03 BACKLOG 已完成项状态列同步为 ✅', () => {
+  const bl = readSrc('docs/agents/BACKLOG.md')
+  for (const id of ['BL-UI-03', 'BL-UI-05', 'BL-PROC-07', 'BL-PROC-08', 'BL-DOC-04']) {
+    const row = bl.split(/\r?\n/).find(l => l.includes('**' + id + '**'))
+    expect(!!row, id + ' 行缺失').toBe(true)
+    expect(row.trim().endsWith('| ✅ |'), id + ' 状态列应为 ✅').toBe(true)
+  }
+})
