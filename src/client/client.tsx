@@ -23,7 +23,7 @@
  */
 
 // cycle-52：localStorage 收敛到 kgStorage 门面（含隐私模式防御，修复视图偏好初始化无 try/catch 崩溃点）
-import { h, React, MOUNT_PATH, PORTS, APP_NAME, KaogongErrorBoundary, kgStorage } from './ui-kit.js'
+import { h, React, KaogongErrorBoundary, kgStorage } from './ui-kit.js'
 import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
 // cycle-13 对话窗口瘦身：会话练题控件已删除（会话输入区 slot 随之下线）
 import { NativeDashboardView, NativePracticeView, NativeWrongbookView, NativeTuxingView } from './views/study-view.js'
@@ -41,6 +41,7 @@ import { NativePlanView, NativeSearchView, NativeMethodView } from './views/plan
 // cycle-61 v9：视图元数据注册表（导航/图标/分组/归属域的唯一事实源）
 import { buildNavGroups, viewMeta } from './view-registry.js'
 import { KgIcon } from './components/primitives/KgIcon.js'
+import { useChannel } from './hooks/index.js'
 
 ;(window as any).__ModuleLoader__.load({
   id: 'dsh-kaogong',
@@ -66,34 +67,6 @@ import { KgIcon } from './components/primitives/KgIcon.js'
       } catch {
         return 'session/' + (sessionId || 'default')
       }
-    }
-
-    /** 通道探测：同源 /kaogong/api/status 优先，独立端口兜底 */
-    function useChannel() {
-      const [channel, setChannel] = React.useState(null)
-      React.useEffect(() => {
-        if (channel) return
-        let cancelled = false
-        ;(async () => {
-          while (!cancelled) {
-            try {
-              const r = await fetch(`${MOUNT_PATH}/api/status`, { signal: AbortSignal.timeout(1200) })
-              const j = await r.json()
-              if (j && j.app === APP_NAME) { if (!cancelled) setChannel({ kind: 'same-origin', base: MOUNT_PATH }); return }
-            } catch {}
-            for (const port of PORTS) {
-              try {
-                const r = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(900) })
-                const j = await r.json()
-                if (j && j.app === APP_NAME) { if (!cancelled) setChannel({ kind: 'port', base: `http://127.0.0.1:${port}` }); return }
-              } catch {}
-            }
-            await new Promise(r2 => setTimeout(r2, 3000))
-          }
-        })()
-        return () => { cancelled = true }
-      }, [channel])
-      return channel
     }
 
     /** 宿主原生面板：同源 fetch + React 渲染（左栏 main 席位，全屏沉浸） */
@@ -400,7 +373,7 @@ import { KgIcon } from './components/primitives/KgIcon.js'
                 --text-primary:${read('--dsw-alias-label-primary-foreground', dark ? '#e2e8f0' : '#0f172a', '#0f172a')};
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
                 --text-muted:${dark ? C_MUTED : '#64748b'};
-                --text-faint:${dark ? '#64748b' : C_MUTED};
+                --text-faint:${dark ? '#94a3b8' : C_MUTED};
               }`
           }
           apply()

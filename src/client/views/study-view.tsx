@@ -6,6 +6,7 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
+import { useKgMem } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
@@ -25,36 +26,6 @@ function kgMemAgo(ts: any): string {
   if (s < 3600) return Math.floor(s / 60) + ' 分钟前'
   if (s < 86400) return Math.floor(s / 3600) + ' 小时前'
   return Math.floor(s / 86400) + ' 天前'
-}
-
-/** 记忆钩子：GET /api/memory 载入指定 kind + save() 静默 POST 回写。
- *  字段全部可选降级：端点未就绪/网络失败一律 loaded=true + data=null（不阻塞视图）；
- *  save 永不抛错（学习路径不因记忆失败中断）。hook 数恒定：useState×2 + useEffect×1 + useCallback×1。 */
-function useKgMem(api: ViewApi, kind: string) {
-  const [data, setData] = React.useState(null)
-  const [loaded, setLoaded] = React.useState(false)
-  React.useEffect(() => {
-    let dead = false
-    setLoaded(false)
-    try {
-      Promise.resolve(api('/memory')).then((d: any) => {
-        if (dead) return
-        const m = d && d.memory && d.memory[kind]
-        setData(m && typeof m === 'object' ? m : null)
-        setLoaded(true)
-      }).catch(() => { if (!dead) setLoaded(true) })
-    } catch { if (!dead) setLoaded(true) }
-    return () => { dead = true }
-  }, [api, kind])
-  const save = React.useCallback((patch: any) => {
-    try {
-      Promise.resolve(api('/memory', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, data: patch }),
-      })).catch(() => {})
-    } catch { /* 记忆失败静默 */ }
-  }, [api, kind])
-  return { data, loaded, save }
 }
 
 /** 记忆恢复横幅（无 hook 纯组件）：渐变玻璃条 + 「上次练到 …」+ 相对时间 + 继续跳回/从头开始。

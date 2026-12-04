@@ -1,7 +1,7 @@
 /**
  * client/hooks/index.ts — 自定义 hooks barrel 出口（cycle-48 阶段 2）
  *
- * 一 hook 一文件（useApiData.ts / useApiMany.ts）+ barrel 统一出口——视图只
+ * 一 hook 一文件（useApiData / useApiMany / useChannel / useKgMem）——hooks/ 是唯一 hook 归属层+ barrel 统一出口——视图只
  * import { useXxx } from '../hooks/index.js'。React 经 ui-kit 导入链获取
  * （C24-06 单 require 纪律）；hooks/ 属 client/ 基建层。
  *
@@ -13,4 +13,6 @@
  */
 import { useApiData } from './useApiData.js'
 import { useApiMany } from './useApiMany.js'
-export { useApiData, useApiMany }
+import { useChannel } from './useChannel.js'
+import { useKgMem } from './useKgMem.js'
+export { useApiData, useApiMany, useChannel, useKgMem }
