@@ -7,10 +7,10 @@
  *
  * ⚠️ React 纪律（C24-06）：全组合唯一 require('react') 在 ui-kit——本模块经
  * `import { React } from '../ui-kit.js'` 获取（combo factory 闭包可见）。
- * 迁移状态：原 10 处手写 cancelled 中已收敛 5 处（NativeWrongbookView、TopicMethodView ×2、
- * NativeMethodView 主取数、NativePapersView `/papers` 卷列表）；另迁 2 处非 cancelled 条件取数
- * （NativePapersView kadians/papers-by-kadian）。剩余 5 处副作用型/多源型（obs 13 源主取数、
- * graph 双源、papers 换卷、study 仪表盘+一次性 ref）需定制语义，不宜直迁。
+ * 迁移状态：原 10 处手写 cancelled 中已收敛 6 处（NativeWrongbookView、TopicMethodView ×2、
+ * NativeMethodView 主取数、NativePapersView `/papers` 卷列表、NativeDashboardView 5 源→useApiMany）；
+ * 另迁 2 处非 cancelled 条件取数（NativePapersView kadians/papers-by-kadian）。
+ * 剩余 4 处副作用型/多源型（obs 13 源主取数、graph 双源、papers 换卷、study 一次性 ref）需定制语义，不宜直迁。
  * 每批迁移走 npm run test:all 全量兜底。
  */
 import { React } from '../ui-kit.js'
