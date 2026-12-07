@@ -390,6 +390,18 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
 })
 
+test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fallbackNull）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const seg = sv.slice(sv.indexOf('export function NativeDashboardView'), sv.indexOf('if (loading)', sv.indexOf('export function NativeDashboardView')))
+  expect(/useApiMany\(api, \[/.test(seg), '仪表盘未迁 useApiMany').toBe(true)
+  for (const p of ['/status', '/stats', '/papers?_=1', '/essay/history', '/paper/exam/history']) {
+    expect(seg.includes(p), '仪表盘缺源: ' + p).toBe(true)
+  }
+  expect((seg.match(/fallbackNull: true/g) || []).length, '弱依赖应 3 处 fallbackNull').toBe(3)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '仪表盘仍手写 cancelled').toBe(true)
+})
+
 test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容驱动 path）', () => {
   const pv = readSrc('src/client/views/papers-view.tsx')
   expect(/useApiData\(api, '\/papers\?_=1' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)

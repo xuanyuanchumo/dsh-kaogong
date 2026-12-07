@@ -6,7 +6,7 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
-import { useApiData, useKgMem } from '../hooks/index.js'
+import { useApiData, useApiMany, useKgMem } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
@@ -68,37 +68,31 @@ function KgMemBanner(props: KgMemBannerProps) {
       onGo?: (v: string, params?: any) => void
     }
     export function NativeDashboardView({ api, onGo }: NativeDashboardViewProps) {
-      const [payload, setPayload] = React.useState(null)
-      const [err, setErr] = React.useState(null)
-      const [loading, setLoading] = React.useState(true)
-      React.useEffect(() => {
-        let cancelled = false
-        setLoading(true)
-        ;(async () => {
-          try {
-            const [st, stats, papers, eh, xh] = await Promise.all([
-              api('/status'), api('/stats'),
-              api('/papers?_=1').catch(() => ({ total: 0, subjects: [] })),
-              api('/essay/history').catch(() => ({ total: 0, avgRatio: 0 })),
-              api('/paper/exam/history').catch(() => ({ total: 0, avgRate: 0 })),
-            ])
-            const subj = (papers && papers.subjects) || []
-            const extra = {
-              paperTotal: (papers && papers.total) || 0,
-              essayPapers: (subj.find((x: any) => x.subject === '申论') || {}).count || 0,
-              xingcePapers: (subj.find((x: any) => x.subject === '行测') || {}).count || 0,
-              essayCount: (eh && eh.total) || 0, avgEssay: (eh && eh.avgRatio) || 0,
-              examCount: (xh && xh.total) || 0, avgExam: (xh && xh.avgRate) || 0,
-            }
-            if (!cancelled) { setPayload({ st, stats, extra }); setErr(null) }
-          } catch (e) { if (!cancelled) setErr(String((e && (e as Error).message) || e)) }
-          finally { if (!cancelled) setLoading(false) }
-        })()
-        return () => { cancelled = true }
-      }, [api])
+      // 债务清理：5 源手写 cancelled effect 迁 useApiMany（cancelled 防御 + pathsKey 依赖由 hook 统一承担）。
+      // 主源 status/stats 失败即 err（弱依赖不阻塞）；3 个弱依赖 fallbackNull=true（失败时不进 err，
+      // 派生 extra 用 || 默认值兜底——与旧 .catch(() => 默认对象) 逐字等价）。
+      const { data: dApi, loading, err } = useApiMany(api, [
+        { key: 'st', path: '/status' },
+        { key: 'stats', path: '/stats' },
+        { key: 'papers', path: '/papers?_=1', fallbackNull: true },
+        { key: 'eh', path: '/essay/history', fallbackNull: true },
+        { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
+      ], [api])
       if (loading) return <KgLoad flex />
-      if (err || !payload) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
-      const { st, stats, extra } = payload
+      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
+      const st: any = dApi.st || {}
+      const stats: any = dApi.stats || {}
+      const papers: any = dApi.papers
+      const eh: any = dApi.eh
+      const xh: any = dApi.xh
+      const subj = (papers && papers.subjects) || []
+      const extra = {
+        paperTotal: (papers && papers.total) || 0,
+        essayPapers: (subj.find((x: any) => x.subject === '申论') || {}).count || 0,
+        xingcePapers: (subj.find((x: any) => x.subject === '行测') || {}).count || 0,
+        essayCount: (eh && eh.total) || 0, avgEssay: (eh && eh.avgRatio) || 0,
+        examCount: (xh && xh.total) || 0, avgExam: (xh && xh.avgRate) || 0,
+      }
       const rate = stats.rate
       const rc = rate >= 80 ? C_SUCCESS : rate >= 60 ? C_BRAND : rate >= 40 ? C_WARN : C_DANGER
       return (

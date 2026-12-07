@@ -117,6 +117,19 @@ test('RENDER-N-02: 对话窗口瘦身（KaogongTabHome 精简引导体挂载）'
   expect(t.includes('考公学习') || t.includes('仪表盘')).toBe(true)
 })
 
+test('HOOK-10b: 仪表盘五源取数迁 useApiMany 后真渲染（弱依赖资源总览零降级）', async () => {
+  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+  expect(!!dBtn, '未找到「仪表盘」导航按钮').toBe(true)
+  await act(async () => { dBtn.props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+  const t = JSON.stringify(mp.tr.toJSON())
+  // 主源：资源仓库 15/15 + 累计答题 10 + 正确率 60%
+  expect(t.includes('15/15') && t.includes('累计答题') && t.includes('60%'), '仪表盘主源未渲染').toBe(true)
+  // 弱依赖：资源总览由 /papers + /essay/history 派生（fallbackNull 后 || 兜底仍要出卡）
+  expect(t.includes('资源总览') && t.includes('真题卷总数') && t.includes('申论均分率'), '仪表盘资源总览未渲染（弱依赖迁移回归）').toBe(true)
+  expect(mp.tr.root.findAll(n => n.props && n.props.role === 'alert').length, '仪表盘渲染降级').toBe(0)
+})
+
 test('HOOK-07b: 方法参考视图（NativeMethodView）主取数迁 useApiData 后真渲染零降级', async () => {
   // 找到方法参考一级导航（幽灵视图补齐后可达）
   const mBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('方法参考'))
