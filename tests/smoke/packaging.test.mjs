@@ -138,6 +138,18 @@ test('R11-GUARD-01 config.yml 无裸 tsc 产物命令（门禁走 npm run build 
   expect(rawTsc, '裸 tsc 命令').toEqual([])
 })
 
+test('BL-PROC-14 config.yml 的命令必须指向 package.json 真实脚本（断链防线）', () => {
+  const cfg = fs.readFileSync(new URL('../../.cycles/config.yml', import.meta.url), 'utf-8')
+  const commands = [...cfg.matchAll(/\b[a-z_]+_cmd:\s*["']npm run ([\w:-]+)["']/g)].map(m => m[1])
+  expect(commands.length, 'config 中未找到 npm run 命令').toBeGreaterThanOrEqual(4)
+  const missing = commands.filter(name => !(name in pkg.scripts))
+  expect(missing, 'config 指向不存在的 npm script（门禁执行必失败）').toEqual([])
+  // test_cmd 必须是全链（含 bundler+assert-combo），否则覆盖不到 dist 污染窗口
+  const testCmd = cfg.match(/test_cmd:\s*["']npm run ([\w:-]+)["']/)
+  expect(testCmd && pkg.scripts[testCmd[1]] && pkg.scripts[testCmd[1]].includes('bundle-client.mjs'),
+    'test_cmd 未走全链（cycle-13 裸 ESM 窗口）').toBe(true)
+})
+
 test('R11-GUARD-02 全部产物产出脚本接 bundler + assert-combo 守卫', () => {
   const pkgSrc = JSON.stringify(pkg.scripts)
   // 所有产 dist 的 scripts（test/test:render/test:all/prepack/prepare/build）都必须串 bundler
