@@ -15,6 +15,8 @@ import { graphFetchSubgraph, graphNormalizeNeighborhood, graphDeriveImpact } fro
 import { graphEngineStub, graphFuzzyIndex, graphLocalAnalytics, graphReadPresetLayout, graphReadLayers, GRAPH_NODE_META, GRAPH_EDGE_META, graphPaintModel, graphLocalBetweenness, graphDegreeHistogram, GRAPH_COLOR_MODES, GRAPH_SEQ_STOPS, graphSeqColor } from '../graph/graph-analytics.js'
 // cycle-60 R13：四个只读查询原语外提（复杂度治理，cycle-13 固定拆法）
 import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSearchKeyPlan, graphLegendFmt, graphColorModeLabel } from '../graph/graph-lookup.js'
+// 债务清理：双源取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
+import { useApiMany } from '../hooks/index.js'
 
     /* ── cycle-15：布局三态序列 + 文案（工具条按钮与键盘 l 键共用同一序列，单一事实源）──
        force=FR 力导向 · layered=Kahn 拓扑分层 · circular=语义环形（NODE_META.layer 层序圆周）。 */
@@ -39,26 +41,17 @@ import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSea
       liveRef.current = { api: props && props.api, wsKey: props && props.wsKey }   // 每次渲染刷新最新 props（供异步回调用）
 
       /* ── 自治取数（R9：hooks 全部在组件顶部，跨渲染数量恒定） ── */
-      const [graphData, setGraphData] = React.useState(null)
-      const [statsData, setStatsData] = React.useState(null)
-      const [, setFetchErr] = React.useState(null)
-      const [graphLoading, setGraphLoading] = React.useState(true)
-      React.useEffect(() => {
-        let cancelled = false
-        setGraphLoading(true)
-        const apiFn = (props && props.api) || props && (props as any).statsApi
-        if (!apiFn) { setFetchErr('api 通道未注入'); setGraphLoading(false); return }
-        Promise.all([
-          apiFn('/graph'),
-          (props.statsApi || apiFn)('/stats').catch(() => null),
-        ]).then(([g, st]) => {
-          if (cancelled) return
-          setGraphData(g || {}); setStatsData(st); setFetchErr(null); setGraphLoading(false)
-        }).catch((e: any) => {
-          if (!cancelled) { setFetchErr(String((e && e.message) || e)); setGraphLoading(false) }
-        })
-        return () => { cancelled = true }
-      }, [props && props.api, props && props.statsApi])
+      // 债务清理：双源手写 cancelled effect 迁 useApiMany（5 源仪表盘同款）。
+      // 旧形态：apiFn = props.api || props.statsApi，/graph 主源 + /stats 弱源（statsApi||apiFn）。
+      // 路由注册（client.tsx:119）恒传 statsApi=api，故单一 fetcher 与旧语义等价；stats 弱依赖
+      // fallbackNull=true（失败不阻塞图谱，派生 stats=null 与旧 .catch(()=>null) 一致）。
+      const apiFn: any = (props && props.api) || (props && (props as any).statsApi)
+      const { data: gData, loading: graphLoading } = useApiMany(apiFn, [
+        { key: 'graph', path: '/graph' },
+        { key: 'stats', path: '/stats', fallbackNull: true },
+      ], [])
+      const graphData: any = (gData && gData.graph) || {}
+      const statsData: any = gData && gData.stats
 
       const raw: any = graphData || {}
       const nodes: any[] = Array.isArray(raw.nodes) ? raw.nodes : []

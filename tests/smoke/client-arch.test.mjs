@@ -390,6 +390,15 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
 })
 
+test('HOOK-11 NativeGraphView 双源取数已迁 useApiMany（弱依赖 stats）', () => {
+  const gv = readSrc('src/client/views/graph-view.tsx')
+  const seg = gv.slice(gv.indexOf('/* ── 自治取数'), gv.indexOf('const raw: any = graphData'))
+  expect(/useApiMany\(apiFn, \[/.test(seg), '图谱未迁 useApiMany').toBe(true)
+  expect(seg.includes("key: 'graph', path: '/graph'") && seg.includes("key: 'stats', path: '/stats', fallbackNull: true"), '双源/fallbackNull 形态缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '图谱仍手写 cancelled').toBe(true)
+})
+
 test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fallbackNull）', () => {
   const sv = readSrc('src/client/views/study-view.tsx')
   const seg = sv.slice(sv.indexOf('export function NativeDashboardView'), sv.indexOf('if (loading)', sv.indexOf('export function NativeDashboardView')))
