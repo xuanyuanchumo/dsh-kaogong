@@ -179,6 +179,41 @@ test('C22-03: 数据位置白盒卡（用户数据根/来源/迁移状态/包内
   }
 })
 
+test('R-A: 旧版包内题库探测提示（只在 exists 时出现 + 给出去路 + 零降级）', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/data-location')) return { json: async () => ({
+        userDataRoot: 'C:/Users/demo/.dsh/kaogong', source: 'user-home',
+        reposRoot: { root: 'C:/Users/demo/.dsh/kaogong/repos', source: 'managed-default' },
+        pkgResidual: [], pkgDataDir: 'D:/pkg/data',
+        legacyPkgRepos: {
+          exists: true, count: 2, repoKeys: ['gwy-zhenti', 'xingcezhenti'], sizeHint: '约 967MB',
+          path: 'D:/pkg/data/repos',
+          hint: '检测到旧版包内题库 2 个（约 967MB）；升级替换包目录会丢失这些题库。请到「📦 题库管理」一键重新克隆到用户数据根。',
+        },
+        migration: { performed: true, status: 'migrated', movedCount: 4 },
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 切走再切回触发重新挂载取数（repos 视图常驻，重入需 tick 刷新令牌）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    await act(async () => { dashBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    const rpBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('题库管理'))
+    await act(async () => { rpBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const t = JSON.stringify(tr.toJSON())
+    expect(t.includes('旧版包内题库 2 个'), 'R-A 遗留题库提示未渲染').toBe(true)
+    expect(t.includes('重新克隆'), 'R-A 提示缺去路').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-legacy-repos']).length, 'R-A 探测标记缺失').toBeGreaterThan(0)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'R-A 提示渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})
+
 test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤销入口）交互零降级', async () => {
   /**
    * cycle-63：深度题库分区删除后，纸质补录卡的位置在**错题本工作台**内
@@ -217,4 +252,40 @@ test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤�
   expect(t.includes('已补录 1 题'), 'C22-02 保存反馈缺失').toBe(true)
   expect(t.includes('错题已进错题本'), 'C22-02 统计隔离提示缺失').toBe(true)
   expect(t.includes('↩ 撤销此批'), 'C22-02 批次撤销入口缺失').toBe(true)
+})
+
+test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显示服务端 hint，非误导性换词）', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/history/search')) return { json: async () => ({
+        keyword: '不存在的生僻词', list: [], total: 0, sourceTier: 'pool',
+        ready: false, fallback: true, ingesting: true,
+        hint: '真题库数据正在入库（源：gwy-zhenti）——通常 1~3 分钟完成，本页会自动刷新；也可到「🗄️ 统一题库」查看进度。',
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 从当前视图回仪表盘再进错题本 → 展开补录卡（fresh mount 取数）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 30)) }) }
+    const wbBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('错题本'))
+    await act(async () => { wbBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    const toggle = tr.root.findAllByType('button').find(b => String(b.props.children).includes('纸质刷题补录'))
+    if (toggle) { await act(async () => { toggle.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 60)) }) }
+    const input = tr.root.findAllByType('input').find(i => String(i.props.placeholder || '').includes('题干关键词'))
+    await act(async () => { input.props.onChange({ target: { value: '不存在的生僻词' } }) })
+    const sBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('搜索候选'))
+    await act(async () => { sBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    const t = JSON.stringify(tr.toJSON())
+    expect(t.includes('真题库数据正在入库'), 'R-C 未渲染服务端 hint').toBe(true)
+    expect(t.includes('入库中，稍后重试'), 'R-C 入库中补充提示缺失').toBe(true)
+    expect(t.includes('换个更短的关键词'), 'R-C 未就绪态误报「换关键词」').toBe(false)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-import-hint'] === 'unready').length, 'R-C unready 标记缺失').toBeGreaterThan(0)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'R-C 渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
 })

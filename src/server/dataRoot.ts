@@ -23,6 +23,9 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync, statSync, cpSync, rmSync } from 'node:fs'
 import { join, resolve, relative, isAbsolute, sep, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// 遗留题库探测：仓库 key 单一事实源（REPOS_META，16 仓），避免另写一份 key 列表漂移。
+// 依赖方向 dataRoot → shared/manifest（manifest 只 import shared/kernel，无回指，无环）。
+import { REPOS_META } from '../shared/manifest.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(HERE, '..', '..')
@@ -238,6 +241,44 @@ export function migratePkgData(): MigrationReport {
   return report
 }
 
+/**
+ * 遗留题库探测（issue #2 补漏 / 研究审计 R-A · 保守方案）：
+ * ≤v1.15 用户曾把 GB 级题库装在包内 data/repos/；v1.16 数据外置后该目录不在迁移白名单
+ * （缓存快照不迁、题库本体走「一键克隆」），升级替换包目录会**静默物理丢失**这些题库。
+ * 本函数只读探测、零副作用、零迁移——把「存在 + 规模 + 明确去路」透给白盒面板，
+ * 让用户在升级前/升级后能自恢复（引导题库管理一键重克隆，repoManager 镜像回落已就绪）。
+ * 判据：data/repos 目录存在 ∧ 含至少一个已登记仓库 key（避免空壳目录误报）。
+ * sizeHint 只统计顶层目录条目数×单仓库登记 size 的量级串，不递归扫盘（GB 级目录递归会卡 UI）。
+ */
+export function probeLegacyRepos(path: string, keys: string[]): any {
+  const none = { exists: false, count: 0, repoKeys: [], sizeHint: null, path, hint: null }
+  try {
+    if (!existsSync(path)) return none
+    const keySet = new Set(keys)
+    const repoKeys = readdirSync(path).filter((n: string) => keySet.has(n))
+    if (!repoKeys.length) return none
+    // 量级提示：按 size 元数据累加（MB 数值粗估），只做展示不用于任何判定
+    let mb = 0
+    for (const k of repoKeys) {
+      const m = /(\d+(?:\.\d+)?)\s*MB/i.exec(String((REPOS_META as any)[k]?.size || ''))
+      if (m) mb += parseFloat(m[1])
+    }
+    return {
+      exists: true,
+      count: repoKeys.length,
+      repoKeys: repoKeys.sort(),
+      sizeHint: mb > 0 ? '约 ' + Math.round(mb) + 'MB' : null,
+      path,
+      hint: '检测到旧版包内题库 ' + repoKeys.length + ' 个' + (mb > 0 ? '（约 ' + Math.round(mb) + 'MB）' : '') +
+        '；升级替换包目录会丢失这些题库。请到「📦 题库管理」一键重新克隆到用户数据根。',
+    }
+  } catch { return none }
+}
+
+export function detectLegacyPkgRepos(): any {
+  return probeLegacyRepos(join(PKG_DATA_DIR, 'repos'), Object.keys(REPOS_META || {}))
+}
+
 /** 迁移状态快照（/api/data-location 白盒透出；无副作用） */
 export function dataLocationReport(): any {
   const migratedMark = existsSync(MIGRATED_MARK)
@@ -249,6 +290,7 @@ export function dataLocationReport(): any {
     reposRoot: resolveReposRoot([]),
     migratedMark: mark,
     pkgResidual: pkgMigrateEntries(),
+    legacyPkgRepos: detectLegacyPkgRepos(),
     pkgDataDir: PKG_DATA_DIR,
   }
 }
