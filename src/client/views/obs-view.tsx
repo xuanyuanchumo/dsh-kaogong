@@ -12,9 +12,9 @@
  *  ⑤ 本模块顶层声明一律 Obs/OBS 前缀——combo 合并后所有模块共享 factory 单作用域，
  *     顶层名与其他模块（graph 系 / study-view / papers-view）撞名会直接重复声明 SyntaxError。
  */
-import { h, React, Stat, Bar, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
+import { h, React, Stat, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
-import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints } from './obs-parts.js'
+import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints, ObsDataDomainsCard, ObsCacheCard } from './obs-parts.js'
 
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
@@ -744,6 +744,10 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   const [lastAt, setLastAt] = React.useState(null)
 
   /* ── 自治取数：主面板十源并行 + 方法论三源独立分组（卡片级降级） ── */
+  // 债务清理：把 /data-domains 单独抽成具名 fetcher，供主取数与后台轮询共用（同一口径，零第二份解析）。
+  const fetchDomains = React.useCallback(async () => {
+    try { return await api('/data-domains') } catch { return null }
+  }, [api])
   React.useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -768,7 +772,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
          * 卡片级降级——两者任一不可用不影响既有十源面板（与 hs13 三源同纪律）。
          */
         const [domains, cache] = await Promise.all([
-          api('/data-domains').catch(() => null),
+          fetchDomains(),
           api('/cache').catch(() => null),
         ])
         if (cancelled) return
@@ -786,7 +790,39 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
       finally { if (!cancelled) setLoading(false) }
     })()
     return () => { cancelled = true }
-  }, [api])
+  }, [api, fetchDomains])
+
+  /**
+   * 债务清理（BL-UI-06）：后台摄入自动轮询——兑现 dataGate.hintOf 的「本页会自动刷新」承诺。
+   * 后端 /api/data-domains 已如实透出 ingesting[]（http.ts:785，paper 域 ingestMode=background/+149s），
+   * 此前前端只在挂载/手动刷新时取一次 → 提示语与实现不符（用户可见虚假承诺）。
+   * 纪律：① deps 用内容签名（ingesting id 排序拼接）而非数组引用——路径/顺序变化必重取，
+   *        内容不变不重启（C54-01 pathsKey 同款，避免 stale/无限重取）；
+   *       ② ingesting 清空即停表（无后台任务时空转轮询=耗电，repos-view 同理念）；
+   *       ③ 15 分钟上限 + cancelled/cleanup（热重载跨代竞态 R7 + 泄漏防线，pool-view:781 同款）；
+   *       ④ 仅覆盖 data.domains 单字段（其余十源不动，卡片级降级语义不变）。
+   */
+  const ingestingSig = React.useMemo(() => {
+    const list = (data && (data as any).domains && Array.isArray((data as any).domains.ingesting))
+      ? (data as any).domains.ingesting.map((d: any) => String(d && d.id || '')).filter(Boolean).sort().join(',')
+      : ''
+    return list
+  }, [data])
+  React.useEffect(() => {
+    if (!ingestingSig) return
+    let cancelled = false
+    const started = Date.now()
+    let timer: any = null
+    const stop = () => { if (timer) { clearInterval(timer); timer = null } }
+    timer = setInterval(async () => {
+      if (cancelled) { stop(); return }
+      if (Date.now() - started > 15 * 60 * 1000) { stop(); return }
+      const dd = await fetchDomains()
+      if (cancelled) { stop(); return }
+      if (dd) setData((prev: any) => prev ? { ...prev, domains: dd } : prev)
+    }, 2000)
+    return () => { cancelled = true; stop() }
+  }, [ingestingSig, fetchDomains])
 
   const eps: any = (data && data.tel && data.tel.endpoints) || {}
   const tel: any = (data && data.tel) || {}
@@ -1121,71 +1157,11 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
             }, String(w.ns || w.label || '?') + ' · D' + (w.day || 1) + ' · ' + (w.answered || 0) + '题')))
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '命名空间端点未就绪（/api/workspaces）—— 服务可用，仅该卡片降级')),
 
-    /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面） ── */
-    (() => {
-      const dd: any = (data && data.domains) || null
-      if (!dd || !Array.isArray(dd.domains) || !dd.domains.length) {
-        return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵', accent: '#0ea5e9' },
-          h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '数据域端点未就绪（/api/data-domains）—— 服务可用，仅该卡片降级'))
-      }
-      const readyN = dd.domains.filter((d: any) => d.ready).length
-      return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵 · ' + readyN + '/' + dd.domains.length + ' 就绪（单一 .kaogong.db）', accent: '#0ea5e9' },
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8, marginBottom: 10 } },
-          dd.domains.map((d: any) => h('div', {
-            key: String(d.id),
-            style: {
-              background: 'rgba(148,163,184,.08)', borderRadius: 10, padding: '8px 10px',
-              border: '1px solid ' + (d.ready ? 'rgba(16,185,129,.35)' : (d.ingesting ? 'rgba(245,158,11,.4)' : 'rgba(148,163,184,.2)')),
-            },
-          },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-              h('span', { style: { fontWeight: 700, fontSize: 12 } }, String(d.label || d.id)),
-              h('span', {
-                style: {
-                  marginLeft: 'auto', fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 10,
-                  background: d.ready ? 'rgba(16,185,129,.15)' : (d.ingesting ? 'rgba(245,158,11,.18)' : 'rgba(148,163,184,.18)'),
-                  color: d.ready ? '#047857' : (d.ingesting ? C_AMBER : 'var(--text-muted)'),
-                },
-              }, d.ready ? '就绪' : (d.ingesting ? '入库中' : '未入库'))),
-            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 4, lineHeight: 1.6 } }, String(d.desc || '')),
-            (d.details || []).length
-              ? h('div', { style: { fontSize: 9.5, color: 'var(--text-muted)', marginTop: 3, fontFamily: 'monospace' } },
-                  d.details.map((x: any) => `${x.table}=${x.rows}`).join(' · '))
-              : null))
-        ),
-        dd.pending && dd.pending.length
-          ? h('div', { style: { fontSize: 10.5, color: C_AMBER, lineHeight: 1.7 } },
-              '待装/待建：' + dd.pending.map((p: any) => `${p.label}（${(p.sources || []).join('/')}）`).join('；') +
-              ' —— 到「📦 题库管理」安装后在「🗄️ 统一题库」重建即可')
-          : null,
-        dd.quality && dd.quality.hint
-          ? h('div', { style: { fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6 } }, String(dd.quality.hint))
-          : null)
-    })(),
+    /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面；BL-UI-04 O-A 外提纯展示） ── */
+    h(ObsDataDomainsCard, { domains: (data && data.domains) || null }),
 
-    /* ── I 缓存白盒（cycle-61 v9：命中率/快照/失效图） ── */
-    (() => {
-      const ck: any = (data && data.cache) || null
-      if (!ck || !Array.isArray(ck.domains)) {
-        return h(ObsGlassCard, { title: '⚡ 统一缓存', accent: C_BRAND },
-          h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '缓存端点未就绪（/api/cache）—— 服务可用，仅该卡片降级'))
-      }
-      const active = ck.domains.filter((d: any) => (d.hits + d.misses) > 0)
-      return h(ObsGlassCard, { title: '⚡ 统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: C_BRAND },
-        active.length
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-              active.slice(0, 10).map((d: any) => h('div', { key: String(d.domain), style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 } },
-                h('span', { style: { flex: '0 0 92px', fontFamily: 'monospace', fontSize: 10.5 } }, String(d.domain)),
-                h('div', { style: { flex: 1 } }, h(Bar, { pct: d.hitRate == null ? 0 : d.hitRate })),
-                h('span', { style: { flex: '0 0 128px', textAlign: 'right', color: 'var(--text-muted)', fontSize: 10 } },
-                  (d.hitRate == null ? '—' : d.hitRate + '%') + ' · ' + d.hits + '/' + (d.hits + d.misses) +
-                  (d.snapshot ? ' · 快照' : '') + ' · ' + d.entries + ' 槽'))))
-          : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)' } }, '尚无缓存访问（未访问过的域不臆造命中率——hits/misses 均为 0）'),
-        h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 8, lineHeight: 1.7 } },
-          '失效图：' + Object.keys(ck.invalidationGraph || {}).map(k => k + '→' + (ck.invalidationGraph[k] || []).join('/')).join('；')),
-        h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.7 } },
-          '本地快照订阅者：' + ((ck.subscribers || []).join(' · ') || '无')))
-    })(),
+    /* ── I 缓存白盒（cycle-61 v9：命中率/快照/失效图；BL-UI-04 O-A 外提纯展示） ── */
+    h(ObsCacheCard, { cache: (data && data.cache) || null }),
 
     /* ── 白盒口径说明 ── */
     h('div', { style: { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.8, marginTop: 4 } },

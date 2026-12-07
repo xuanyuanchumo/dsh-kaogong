@@ -26,6 +26,8 @@ const histSrc33 = readSrc('src/server/historyApi.ts')
 const svSrc33 = readSrc('src/client/views/study-view.tsx')
 const ppSrc26 = readSrc('src/adapters/paperParse.ts')
 const paSrc26 = readSrc('src/server/paperApi.ts')
+const obsSrcDD = readSrc('src/client/views/obs-view.tsx')
+const gateSrcDD = readSrc('src/server/dataGate.ts')
 
 test('C29-01..03 工具展示契约：kgToolCard 工厂 + 6 工具接线 + 纯函数防御 + 隐藏隔离键', () => {
   const cardCalls = (hostSrc29.match(/\.\.\.kgToolCard/g) || []).length
@@ -102,4 +104,14 @@ test('C26-01..04 材料双形态 + rewriteImages + 消费链 + 加载死循环�
 test('C28-01..02 材料段终止于题头 + 专题四区对齐', () => {
   expect(/export function parseGroupMaterials/.test(ppSrc26) && ppSrc26.includes('###\\s*第\\s*\\d+\\s*题')).toBe(true)
   expect(svSrc33.includes('mode="practice"') && svSrc33.includes('<QwPaperMode')).toBe(true)
+})
+
+test('DDP-01..04 数据域后台入库自动轮询（兑现「本页会自动刷新」承诺）', () => {
+  // 后端承诺侧：dataGate 文案含「本页会自动刷新」+ dataGate 透出后台入库状态
+  expect(gateSrcDD.includes('本页会自动刷新') && gateSrcDD.includes('ingesting: true'), '后端未透出后台入库承诺/状态').toBe(true)
+  // 前端兑现侧：具名 fetcher 复用 + 2s setInterval + 内容签名 deps + 清空停表 + 15 分钟上限 + cancelled cleanup
+  expect(/fetchDomains/.test(obsSrcDD) && /setInterval\(async/.test(obsSrcDD) && /\}, 2000\)/.test(obsSrcDD), '缺 /data-domains 轮询定时器').toBe(true)
+  expect(/ingestingSig/.test(obsSrcDD) && /\.sort\(\)\.join\(','\)/.test(obsSrcDD), '轮询 deps 未按内容签名（stale/无限重取风险）').toBe(true)
+  expect(/if \(!ingestingSig\) return/.test(obsSrcDD) && /stop\(\)/.test(obsSrcDD) && /15 \* 60 \* 1000/.test(obsSrcDD), '缺 ingesting 清空停表/15 分钟上限').toBe(true)
+  expect(/cancelled = true; stop\(\)/.test(obsSrcDD), '缺 cancelled + clearInterval cleanup（热重载跨代竞态 R7）').toBe(true)
 })
