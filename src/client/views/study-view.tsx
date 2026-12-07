@@ -6,7 +6,7 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
-import { useKgMem } from '../hooks/index.js'
+import { useApiData, useKgMem } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
@@ -599,7 +599,15 @@ function KgMemBanner(props: KgMemBannerProps) {
                     </div>
                   )
                 })
-              : <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>{'未找到含该关键词的题目——换个更短的关键词试试'}</div>}
+              : results.hint && results.ready === false
+                // 研究 R-C：通道级可解释性——池未就绪/入库中由服务端给出去路与状态，不误报「换个关键词」
+                ? <div data-kg-import-hint="unready" style={{ fontSize: 12, color: C_AMBER, padding: '10px 0', lineHeight: 1.7 }}>
+                    {'⚠ ' + String(results.hint)}
+                    {results.ingesting ? <span style={{ marginLeft: 6, color: 'var(--text-muted)' }}>（数据入库中，稍后重试即可）</span> : null}
+                  </div>
+                : <div data-kg-import-hint="nomatch" style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>
+                    {results.hint ? String(results.hint) : '未找到含该关键词的题目——换个更短的关键词试试'}
+                  </div>}
           </div> : null}
           {/* ③ 补录附加信息 + 提交 */}
           {pickList.length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
@@ -638,25 +646,17 @@ function KgMemBanner(props: KgMemBannerProps) {
      * 保留：统计双卡 / SRS 箱位 / 出处标签 / mastered 灰化（cycle-21 形态不变）。
      */
     export function NativeWrongbookView({ api, onGoPractice }: NativeWrongbookViewProps) {
-      const [wb, setWb] = React.useState(null)
-      const [err, setErr] = React.useState(null)
-      const [loading, setLoading] = React.useState(true)
+      // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
+      // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
+      // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
+      const { data: wb, loading, err } = useApiData(api, '/wrong', [])
       const [modFilter, setModFilter] = React.useState('')
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
-      React.useEffect(() => {
-        let cancelled = false
-        setLoading(true)
-        api('/wrong')
-          .then((d: any) => { if (!cancelled) { setWb(d); setErr(null) } })
-          .catch((e: any) => { if (!cancelled) setErr(String((e && e.message) || e)) })
-          .finally(() => { if (!cancelled) setLoading(false) })
-        return () => { cancelled = true }
-      }, [api])
       if (loading) return <KgLoad flex />
       if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" />
-      const { wrong, summary } = wb
+      const { wrong, summary } = wb as any
       const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
