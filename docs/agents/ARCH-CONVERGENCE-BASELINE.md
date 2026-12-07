@@ -34,9 +34,21 @@ updated: 2026-11-26
 **仍未完成（诚实登记）**：
 1. 生产库 `~/.dsh/kaogong/.kaogong.db` 数据仍是旧版（cf 污染 80 行 / 图延 925 / paper 0）——
    代码已就绪，`fresh` 门会提示重建；本轮按需摄入已实测把 paper 从 0 灌到 1683 卷。
-2. `paper` 域首次摄入实测 149s（1683 卷 md）→ 设计为后台模式（前端轮询 `/api/data-domains`），
-   前端轮询 UI 尚未做成自动重试（当前需用户刷新或点重载）。
-3. 维护性：8 个文件仍 >800 行（复杂度均在预算内）；10 处手写 cancelled effect 未迁移。
+2. ~~`paper` 域首次摄入前端轮询 UI 未做成自动重试~~ → **2026-12-05 已清偿（BL-UI-06）**：
+   `obs-view.tsx` 对 `/api/data-domains` 加 2s 轮询（ingestingSig 内容签名 deps、清空停表、15 分钟上限、
+   cancelled cleanup），兑现 `dataGate.hintOf` 的「本页会自动刷新」承诺；守卫 DDP-01..04 + RENDER-O-18
+   （ingesting→轮询→ready→停表全旅程），62 文件 / 512 断言绿。
+3. 维护性：8 个文件仍 >800 行（复杂度均在预算内）；原「10 处手写 cancelled effect」**迁移 5 处、剩余 5 处**
+   （BL-UI-08/09：NativeWrongbookView、TopicMethodView ×2、NativeMethodView 主取数、NativePapersView `/papers`
+   卷列表；深链 dual→single。另迁 2 处非 cancelled 条件取数 papers `/pool/kadians`+`/pool/papers-by-kadian`
+   ——不在原 10 处之列。`useApiData` 增 transform/fallback + path=null，HOOK-05/05b/06/07/08/09 守卫 +
+   四处 render 真渲染旅程）。**剩余 5 处**（graph 双源、obs 13 源主取数、papers 换卷重置、
+   study 仪表盘 5 源+一次性 ref）多为副作用型/多源型，不宜直迁需定制语义。另有 2 处合法新增 single-guard
+   （obs 轮询 BL-UI-06、plan 深链），不计入债务。
+   ⚠️ 计数纪律（㊲ 文档/断言也要对准事实）：曾误写「10→4/迁移 6 处」「10→4/剩 6」，因混淆「原 10 处」
+   与「额外 2 处非 cancelled 迁移 + 2 处合法新增」——本段为逐次核对源码 `let cancelled` 后的最终口径。
+   长函数拆分 BL-UI-04 完成 O-A 增量（数据域/缓存两卡外提 obs-parts，零 hook）；
+   papers-view 材料折叠块被 `client-arch.test.mjs:38-44` cycle-14 守卫锚定，P-A 外提需同波次改守卫+触 C30/C32 交互面，暂缓。
 
 ---
 
