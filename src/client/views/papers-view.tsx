@@ -15,6 +15,8 @@ import { NativePracticeView, NativeTuxingView } from './study-view.js'
 import { NativeHuasheng13View } from './huasheng13-view.js'
 // cycle-25：题目渲染接入统一组件域（QwQuestionCard 七段卡 / 答题卡 / QwZoomHost 图片放大宿主）
 import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-kit.js'
+// 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
+import { useApiData } from '../hooks/index.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
@@ -194,24 +196,21 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const [filters, setFilters] = React.useState({ subject: initialSubject || '', year: '', province: '' })
       // T-019：按考点看卷
       const [mode, setMode] = React.useState('year')
-      const [cats, setCats] = React.useState([])
       const [cat, setCat] = React.useState('')
-      const [catPapers, setCatPapers] = React.useState(null)
-
-      React.useEffect(() => {
-        if (mode !== 'topic' || cats.length) return
-        // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
-        api('/pool/kadians?limit=30').then((d: any) => setCats(d.list || [])).catch(() => {})
-      }, [mode, cats.length, api])
-
-      React.useEffect(() => {
-        if (!cat) { setCatPapers(null); return }
-        // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
-        api('/pool/papers-by-kadian?category=' + encodeURIComponent(cat))
-          .then((d: any) => setCatPapers(d.papers || []))
-          .catch(() => setCatPapers([]))
-      }, [cat, api])
-      const [list, setList] = React.useState(null)
+      // 债务清理：两处条件取数迁 useApiData（path=null 即条件不取数，与旧 effect 的
+      // `if (...) return` 等价；cancelled 防御/错误收敛由 hook 统一承担）。
+      // ① 考点目录：仅 topic 模式取一次（deps=[] 不重取；path=null 时 data 保持 null → cats=[]）
+      // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
+      const { data: catsData } = useApiData(api,
+        mode === 'topic' ? '/pool/kadians?limit=30' : null, [],
+        { transform: (d: any) => (d && d.list) || [], fallback: [] })
+      const cats: any[] = (catsData as any) || []
+      // ② 按考点看卷：cat 为空 → path=null（派生 catPapers=null，等价旧 setCatPapers(null)）
+      // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
+      const { data: catPapersData } = useApiData(api,
+        cat ? '/pool/papers-by-kadian?category=' + encodeURIComponent(cat) : null, [cat],
+        { transform: (d: any) => (d && d.papers) || [], fallback: [] })
+      const catPapers = cat ? ((catPapersData as any) || []) : null
       const [openId, setOpenId] = React.useState(null)
       const [detail, setDetail] = React.useState(null)
       // cycle-27：整卷浏览当前题下标（换卷重置；QwPaperMode browse 态驱动）
@@ -309,12 +308,12 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const mats = (detail && detail.materials) || []
       const allCollapsed = mats.length > 0 && mats.every((m: any) => collapsedMats[m.no])
 
-      React.useEffect(() => {
-        let cancelled = false
-        const qs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
-        api('/papers?_=1' + qs).then((d: any) => { if (!cancelled) setList(d) }).catch(() => { if (!cancelled) setList({ papers: [], total: 0 }) })
-        return () => { cancelled = true }
-      }, [filters, api])
+      // 债务清理：卷列表取数迁 useApiData（fallback {papers:[],total:0} 与旧 .catch 逐字等价；
+      // path 由 filters 内容序列化——filters 是对象状态，字符串化后内容变化即重取，引用变化不重取）。
+      const listQs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
+      const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
+        fallback: { papers: [], total: 0 },
+      })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
       // 守纪律：仅在卷列表就绪、initialPaperId 命中列表时开考；依赖精确（list/initialMode/initialPaperId），
@@ -844,32 +843,25 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      */
     interface TopicMethodViewProps { api: ViewApi }
     export function TopicMethodView({ api }: TopicMethodViewProps) {
-      const [topics, setTopics] = React.useState(null)          // 方法论目录（10 主题）
       const [open, setOpen] = React.useState('')                // 当前展开的方法论主题
       const [contents, setContents] = React.useState({})        // 主题正文缓存 { [topic]: content }
       const [busy, setBusy] = React.useState(false)
-      const [picks, setPicks] = React.useState(null)            // 母题/易错点精选
       const [pickOpen, setPickOpen] = React.useState(-1)
 
-      React.useEffect(() => {
-        let cancelled = false
-        api('/methods').then((d: any) => { if (!cancelled) setTopics(d && Array.isArray(d.topics) ? d.topics : []) }).catch(() => { if (!cancelled) setTopics([]) })
-        return () => { cancelled = true }
-      }, [api])
-
-      React.useEffect(() => {
-        let cancelled = false
-        // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
-        // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
-        api('/pool/questions?count=20&source=naoku&has=mother,pitfalls')
-          .then((d: any) => {
-            if (cancelled) return
-            const qs = (d && d.questions) || []
-            setPicks(qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6))
-          })
-          .catch(() => { if (!cancelled) setPicks([]) })
-        return () => { cancelled = true }
-      }, [api])
+      // 债务清理：两处单端点取数迁 useApiData（与旧手写 effect 逐字等价——
+      // 成功路径 transform 派生、异常/缺字段 fallback []，cancelled 防御由 hook 统一承担）。
+      // hook 仍在组件顶部、数量恒定（R9）；本组件后续无早退 return。
+      const { data: topics } = useApiData(api, '/methods', [], {
+        transform: (d: any) => (d && Array.isArray(d.topics) ? d.topics : []), fallback: [],
+      })
+      // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
+      // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
+      const { data: picks } = useApiData(api, '/pool/questions?count=20&source=naoku&has=mother,pitfalls', [], {
+        transform: (d: any) => {
+          const qs = (d && d.questions) || []
+          return qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6)
+        }, fallback: [],
+      })
 
       const openTopic = async (label: string) => {
         if (open === label) { setOpen(''); return }

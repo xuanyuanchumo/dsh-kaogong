@@ -55,6 +55,55 @@ test('RENDER-P-01: 省份 chips 渲染（facet 驱动）且点击触发 ?provinc
   expect(!!hit, '点击省份 chip 未触发带 province 参数的请求').toBe(true)
 })
 
+test('RENDER-P-18: 按考点模式（两处条件取数迁 useApiData 后）真渲染零降级', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      // 覆写 fetch 时需自行记录（harness 全局 fetch 才自动 push __kgFetchLog）
+      globalThis.__kgFetchLog.push(u)
+      if (u.includes('/api/pool/kadians')) return { json: async () => ({
+        list: [
+          { k: '图形推理', kadian: '图形推理', category: '判断推理', count: 120 },
+          { k: '比重', kadian: '资料分析 / 比重', category: '资料分析', count: 88 },
+        ],
+      }) }
+      if (u.includes('/api/pool/papers-by-kadian')) return { json: async () => ({
+        papers: [
+          { id: 'paper-k1', exam: '国考', year: '2024', questionCount: 130 },
+          { id: 'paper-k2', exam: '浙江', year: '2023', questionCount: 120 },
+        ],
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 回真题卷视图（清省份过滤）
+    const ppBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
+    await act(async () => { ppBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    // 切「按考点」→ 触发 /pool/kadians（useApiData path 条件取数）
+    globalThis.__kgFetchLog.length = 0
+    const topicBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('按考点'))
+    expect(!!topicBtn, '未找到「按考点」切换按钮').toBe(true)
+    await act(async () => { topicBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const reqs = globalThis.__kgFetchLog.join(' ')
+    expect(reqs.includes('/api/pool/kadians'), '切按考点未触发 /pool/kadians（path 条件取数失效）').toBe(true)
+    let t = JSON.stringify(tr.toJSON())
+    expect(t.includes('图形推理') && t.includes('比重'), '考点 chips 未渲染（transform 迁移回归）').toBe(true)
+    // 点一个考点 → /pool/papers-by-kadian（cat 条件取数）
+    const chip = tr.root.findAllByType('button').find(b => String(b.props.children).includes('图形推理'))
+    await act(async () => { chip.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const reqs2 = globalThis.__kgFetchLog.join(' ')
+    expect(reqs2.includes('/api/pool/papers-by-kadian'), '点考点未触发 /pool/papers-by-kadian').toBe(true)
+    t = JSON.stringify(tr.toJSON())
+    expect(t.includes('2 套卷含该考点'), '按考点卷列表未渲染').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, '按考点模式渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})
+
 test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点选 B→对照揭示→重做）', async () => {
   // 回全部卷（清省份过滤语义——重新进入真题卷）
   const ppBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
