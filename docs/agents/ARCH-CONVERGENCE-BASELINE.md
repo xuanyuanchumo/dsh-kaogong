@@ -38,15 +38,15 @@ updated: 2026-11-26
    `obs-view.tsx` 对 `/api/data-domains` 加 2s 轮询（ingestingSig 内容签名 deps、清空停表、15 分钟上限、
    cancelled cleanup），兑现 `dataGate.hintOf` 的「本页会自动刷新」承诺；守卫 DDP-01..04 + RENDER-O-18
    （ingesting→轮询→ready→停表全旅程），62 文件 / 512 断言绿。
-3. 维护性：8 个文件仍 >800 行（复杂度均在预算内）；原「10 处手写 cancelled effect」**迁移 8 处、保留 2 处**
-   （BL-UI-08/09/10/11 + A：NativeWrongbookView、TopicMethodView ×2、NativeMethodView 主取数、
-   NativePapersView `/papers` 卷列表、NativeDashboardView 5 源、NativeGraphView 双源、
-   NativeObsView 13 源——后三者迁 useApiMany；深链 dual→single。另迁 2 处非 cancelled 条件取数
-   papers `/pool/kadians`+`/pool/papers-by-kadian`——不在原 10 处之列。`useApiData` 增 transform/fallback +
-   path=null，HOOK-05..12 守卫 + 七处 render 真渲染旅程）。**保留 2 处**（papers 换卷重置、study 一次性 ref）
-   经项目 A 逐处分析判定为副作用型：含 5~6 处同步状态写入/外部 setter/深链无限循环守卫，迁 hook 仍需数据应用
-   effect，净零 cancelled 减少且增耦合——如实登记为「不宜迁移」而非技术遗留。另有 2 处合法新增 single-guard
-   （obs 轮询 BL-UI-06、plan 深链），不计入债务。
+3. 维护性：8 个文件仍 >800 行（复杂度均在预算内）；原「10 处手写 cancelled effect」**10 处全部迁移完毕**
+   （BL-UI-08/09/10/11 + 项目 A：NativeWrongbookView、TopicMethodView ×2、NativeMethodView 主取数、
+   NativePapersView `/papers` 卷列表 + 换卷取数、NativeDashboardView 5 源、NativeGraphView 双源、
+   NativeObsView 13 源、NativePracticeView 一次性深链——后四者迁 useApiMany/useApiData；深链 dual→single。
+   另迁 2 处非 cancelled 条件取数 papers `/pool/kadians`+`/pool/papers-by-kadian`——不在原 10 处之列。
+   `useApiData` 增 transform/fallback + path=null，HOOK-05..14 守卫 + 九处 render 真渲染旅程）。
+   **难点两处的等价迁移**：papers 换卷拆「副作用纯 effect[openId] + useApiData(path=openId)」并以 loading 守卫
+   防陈旧闪烁（C26-04 死循环守卫形态同步更新）；study 一次性 ref 门控 path + 数据应用 effect。
+   views/ 现仅存 2 处 single-guard（obs 轮询 BL-UI-06、plan 深链），均为合法新增、不计入债务。
    ⚠️ 计数纪律（㊲ 文档/断言也要对准事实）：曾误写「10→4/迁移 6 处」「10→4/剩 6」，因混淆「原 10 处」
    与「额外 2 处非 cancelled 迁移 + 2 处合法新增」——本段为逐次核对源码 `let cancelled` 后的最终口径。
    长函数拆分 BL-UI-04 完成 O-A 增量（数据域/缓存两卡外提 obs-parts，零 hook）；

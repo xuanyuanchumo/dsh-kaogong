@@ -63,9 +63,13 @@ test('C29-02/03 展示契约细项：纯函数防御 ≥2 + 隐藏隔离键', ()
   expect(hostSrc29.includes("k === 'workspace'")).toBe(true)
 })
 
-test('C26-04 加载死循环根治：详情 effect 依赖不含 detail', () => {
+test('C26-04 加载死循环根治：详情取数依赖不含 detail', () => {
   const pvSrc26 = readSrc('src/client/views/papers-view.tsx')
-  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26) && /}, \[openId, api\]\)/.test(pvSrc26)).toBe(true)
+  // 债务清理形态：/paper?id 迁 useApiData（path 由 openId 派生、deps=[]），副作用纯 effect 依赖 [openId]。
+  // C26-04 意图（detail 不进取数依赖 → 无无限循环）不变，仅形态断言更新（教训④）。
+  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖').toBe(true)
+  expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
+  expect(/\}, \[openId\]\)/.test(pvSrc26), '副作用 effect 依赖应仅 [openId]').toBe(true)
 })
 
 test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx classic/React 引入纪律', () => {
@@ -388,6 +392,24 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(!!line, '--text-faint 定义缺失').toBe(true)
   expect(/#[0-9a-f]{6}/i.test(line.replace(/.*\?\s*/, '')), '暗色值非 hex').toBe(true)
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
+})
+
+test('HOOK-13 NativePapersView 换卷取数已迁 useApiData（副作用保留纯 effect）', () => {
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  const seg = pv.slice(pv.indexOf('const [openId, setOpenId]'), pv.indexOf('if (openId) {'))
+  expect(/useApiData\(api,/.test(seg) && seg.includes("'/paper?id='"), '换卷取数未迁 useApiData').toBe(true)
+  expect(seg.includes('detailLoading') && seg.includes('(openId && detailLoading) ? null : detailData'), 'loading 防陈旧闪烁守卫缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '换卷段仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-14 NativePracticeView 一次性深链取数已迁 useApiData（kadBootRef 门控）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const seg = sv.slice(sv.indexOf('const kadBootRef'), sv.indexOf('const submit ='))
+  expect(/useApiData\(api, kadBootPath/.test(seg) && seg.includes("'/pool/by-kadian?kadian='"), '深链取数未迁 useApiData').toBe(true)
+  expect(seg.includes('kadBootRef.current = true') && seg.includes('setKadBootPath'), '一次性门控缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '深链段仍手写 cancelled').toBe(true)
 })
 
 test('HOOK-12 NativeObsView 13 源主取数已迁 useApiMany（轮询覆写走 override）', () => {

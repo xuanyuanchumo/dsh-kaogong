@@ -282,26 +282,26 @@ function KgMemBanner(props: KgMemBannerProps) {
        * 分区删除后深链不能失效 → 能力下沉到 practice：挂载即调 /api/pool/by-kadian 取一题。
        * 与 practice 常规抽题的区别：按 kadian 精确命中（不是模块加权），且不排队（单题精练）。
        */
+      // 债务清理：一次性深链取数迁 useApiData —— kadBootRef 决定单次 path（取过即锁空），
+      // 取数取消防御由 hook 承担；拿到数据后的应用（queueRef + 5 set + remember）留纯 effect。
       const kadBootRef = React.useRef(false)
+      const [kadBootPath, setKadBootPath] = React.useState(null)
       React.useEffect(() => {
         if (kadBootRef.current || !initialKadian) return
         kadBootRef.current = true
-        let cancelled = false
-        ;(async () => {
-          try {
-            const d = await api('/pool/by-kadian?kadian=' + encodeURIComponent(initialKadian) + '&count=1')
-            if (cancelled) return
-            const dq = (d.questions || [])[0] || null
-            queueRef.current = dq ? [dq] : []
-            setQueueLen(0)
-            setQ(dq)
-            setSel(null)
-            setResult(null)
-            if (dq) remember(dq, dq.module || '')
-          } catch { /* 网络失败降级为常规抽题（下方 effect 会跑） */ }
-        })()
-        return () => { cancelled = true }
-      }, [api, initialKadian, remember])
+        setKadBootPath('/pool/by-kadian?kadian=' + encodeURIComponent(initialKadian) + '&count=1')
+      }, [initialKadian])
+      const { data: kadBootData } = useApiData(api, kadBootPath, [], { fallback: null })
+      React.useEffect(() => {
+        if (!kadBootData) return
+        const dq = ((kadBootData as any).questions || [])[0] || null
+        queueRef.current = dq ? [dq] : []
+        setQueueLen(0)
+        setQ(dq)
+        setSel(null)
+        setResult(null)
+        if (dq) remember(dq, dq.module || '')
+      }, [kadBootData])
 
       const submit = async () => {
         if (!q || !sel || busy) return

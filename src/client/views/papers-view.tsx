@@ -212,7 +212,12 @@ import { useApiData } from '../hooks/index.js'
         { transform: (d: any) => (d && d.papers) || [], fallback: [] })
       const catPapers = cat ? ((catPapersData as any) || []) : null
       const [openId, setOpenId] = React.useState(null)
-      const [detail, setDetail] = React.useState(null)
+      // 债务清理：换卷取数迁 useApiData——openId 为空 → path=null 不取数；
+      // fallback 与旧 .catch 逐字等价；detail 派生加 loading 守卫（换卷瞬间 data 仍是旧卷 → null，防陈旧闪烁）。
+      const { data: detailData, loading: detailLoading } = useApiData(api,
+        openId ? '/paper?id=' + encodeURIComponent(openId) : null, [],
+        { fallback: { error: '加载失败' } })
+      const detail: any = (openId && detailLoading) ? null : detailData
       // cycle-27：整卷浏览当前题下标（换卷重置；QwPaperMode browse 态驱动）
       const [browseIdx, setBrowseIdx] = React.useState(0)
       // cycle-30（用户报「真题卷的答案选择交互功能没了」）：browse 态恢复自答对照交互。
@@ -328,27 +333,22 @@ import { useApiData } from '../hooks/index.js'
         setPpDeepLinkApplied(true)
       }, [ppDeepLinkApplied, initialMode, initialPaperId, list])
 
+      // 债务清理：换卷副作用（5 处同步状态重置）留在纯 effect，取数迁 useApiData。
+      // cycle-26 D-2 修复保留：渲染用值不进取数依赖；换卷由 openId 单独驱动，无无限循环。
       React.useEffect(() => {
         if (!openId) return
-        let cancelled = false
         setCollapsedMats({})   // cycle-14：换卷重置材料折叠态（新卷默认全展开）
-        setDetail(null)
         setBrowseIdx(0)   // cycle-27：换卷重置整卷浏览当前题
         setBrowseSel({})   // cycle-30：换卷重置自答对照态（自选 + 揭示）
         setBrowseReveal({})
-        api('/paper?id=' + encodeURIComponent(openId)).then((d: any) => { if (!cancelled) setDetail(d) }).catch(() => { if (!cancelled) setDetail({ error: '加载失败' }) })
-        return () => { cancelled = true }
-        // cycle-26 D-2 修复：detail 曾在依赖数组里——setDetail(d) 触发本 effect 重跑 →
-        // setDetail(null) + 重新 fetch 无限循环（用户感知「一直加载试卷」）。
-        // 渲染用值不进取数依赖；换卷由 openId 单独驱动。
-      }, [openId, api])
+      }, [openId])
 
       if (openId) {
         if (!detail) return <KgLoad label="加载试卷…" />
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => { setOpenId(null); setDetail(null) }}>{'← 返回列表'}</button>
+              <button style={KV_BTN} onClick={() => setOpenId(null)}>{'← 返回列表'}</button>
               {detail.exam ? <span style={KV_TAG}>{detail.exam + ' ' + detail.year}</span> : null}
               {detail.subject ? <span style={KV_TAG}>{detail.subject}</span> : null}
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
@@ -675,7 +675,7 @@ import { useApiData } from '../hooks/index.js'
                 <div
                   key={p.id}
                   style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, cursor: 'pointer', background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
-                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id); setDetail(null) }}
+                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id) }}
                 >
                   <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{p.year || '—'}</span>
                   <span style={{ width: 58, color: 'var(--text-muted)' }}>{p.province || p.exam}</span>

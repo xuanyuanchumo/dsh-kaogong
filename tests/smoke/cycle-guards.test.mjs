@@ -98,7 +98,11 @@ test('C26-01..04 材料双形态 + rewriteImages + 消费链 + 加载死循环�
   const pvSrc26 = pvSrc30
   const kitSrc26 = kitSrc30
   expect(kitSrc26.includes('q.groupMaterial') && kitSrc26.includes('function QwPaperMode') && svSrc33.includes('x.groupMaterial') && /QwPaperMode/.test(pvSrc26) && /mode="practice"/.test(svSrc33) && kitSrc26.includes('wordCount > 500')).toBe(true)
-  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26) && /}, \[openId, api\]\)/.test(pvSrc26)).toBe(true)
+  // 债务清理后：/paper?id 取数迁 useApiData（path 由 openId 派生、deps=[]），
+  // 副作用纯 effect 依赖 [openId]；detail 恒不进取数依赖 → 无无限循环（C26-04 意图不变，形态已更新）。
+  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖（无限循环回归）').toBe(true)
+  expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
+  expect(/\}, \[openId\]\)/.test(pvSrc26), '换卷副作用 effect 依赖应仅 [openId]').toBe(true)
 })
 
 test('C28-01..02 材料段终止于题头 + 专题四区对齐', () => {
