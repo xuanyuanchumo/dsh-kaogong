@@ -390,6 +390,19 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
 })
 
+test('HOOK-12 NativeObsView 13 源主取数已迁 useApiMany（轮询覆写走 override）', () => {
+  const ov = readSrc('src/client/views/obs-view.tsx')
+  const seg = ov.slice(ov.indexOf('export function NativeObsView'), ov.indexOf('/**\n   * 债务清理（BL-UI-06）'))
+  expect(/useApiMany\(api, \[/.test(seg), 'obs 未迁 useApiMany').toBe(true)
+  for (const p of ['/telemetry', '/capabilities', '/huasheng13/trace', '/data-domains', '/cache']) {
+    expect(seg.includes(p), 'obs 缺源: ' + p).toBe(true)
+  }
+  expect((seg.match(/fallbackNull: true/g) || []).length, '弱依赖应 9 处 fallbackNull').toBe(9)
+  expect(seg.includes('domainOverride'), '轮询覆写未走 override state').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'obs 主取数段仍手写 cancelled').toBe(true)
+})
+
 test('HOOK-11 NativeGraphView 双源取数已迁 useApiMany（弱依赖 stats）', () => {
   const gv = readSrc('src/client/views/graph-view.tsx')
   const seg = gv.slice(gv.indexOf('/* ── 自治取数'), gv.indexOf('const raw: any = graphData'))

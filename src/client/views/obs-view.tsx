@@ -15,6 +15,8 @@
 import { h, React, Stat, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints, ObsDataDomainsCard, ObsCacheCard } from './obs-parts.js'
+// 债务清理：13 源主取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
+import { useApiMany } from '../hooks/index.js'
 
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
@@ -730,11 +732,34 @@ interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onReload:
 
 export function NativeObsView({ api, onReload }: ObsViewProps) {
   /* ── hooks：全部在顶部声明，跨渲染数量恒定（R9） ── */
-  const [data, setData] = React.useState(null)
-  const [ins, setIns] = React.useState(null)
-  const [hs, setHs] = React.useState({})
-  const [fetchErr, setFetchErr] = React.useState(null)
-  const [loading, setLoading] = React.useState(true)
+  // 债务清理：13 源手写 cancelled effect 迁 useApiMany —— 原三段 Promise.all（6 主源 /
+  // 3 hs13 / 2 domains+cache）合并为一次并行取数；两主源 telemetry/capabilities 必达，
+  // 其余 11 源弱依赖 fallbackNull（任一失败仅该卡片降级，绝不拖垮面板，与旧 .catch(()=>null) 等价）。
+  const { data: rawData, loading, err: fetchErr } = useApiMany(api, [
+    { key: 'tel', path: '/telemetry' },
+    { key: 'caps', path: '/capabilities' },
+    { key: 'eh', path: '/essay/history', fallbackNull: true },
+    { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
+    { key: 'life', path: '/lifecycle', fallbackNull: true },
+    { key: 'wss', path: '/workspaces', fallbackNull: true },
+    { key: 'trace', path: '/huasheng13/trace', fallbackNull: true },
+    { key: 'coverage', path: '/huasheng13/coverage', fallbackNull: true },
+    { key: 'catalog', path: '/huasheng13/catalog', fallbackNull: true },
+    { key: 'domains', path: '/data-domains', fallbackNull: true },
+    { key: 'cache', path: '/cache', fallbackNull: true },
+  ], [api])
+  // 轮询对 domains 的覆写（BL-UI-06）：保持「仅覆盖 data.domains 单字段」语义，
+  // 用独立 state 存轮询结果；渲染时优先取之（hook 数据仍是首取基线）。
+  const [domainOverride, setDomainOverride] = React.useState(null)
+  const data: any = rawData ? {
+    tel: rawData.tel || {}, caps: rawData.caps || {},
+    life: rawData.life || (rawData.caps && rawData.caps.lifecycle) || null,
+    workspaces: (rawData.wss && rawData.wss.workspaces) || [],
+    domains: domainOverride || rawData.domains || null,
+    cache: rawData.cache || null,
+  } : null
+  const ins: any = { essay: rawData && rawData.eh, exam: rawData && rawData.xh }
+  const hs: any = { trace: rawData && rawData.trace, coverage: rawData && rawData.coverage, catalog: rawData && rawData.catalog }
   const [sortKey, setSortKey] = React.useState('p95')     // p95 | count | p50 | errRate | path
   const [sortAsc, setSortAsc] = React.useState(false)
   const [filter, setFilter] = React.useState('')
@@ -748,50 +773,6 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   const fetchDomains = React.useCallback(async () => {
     try { return await api('/data-domains') } catch { return null }
   }, [api])
-  React.useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    ;(async () => {
-      try {
-        const [tel, caps, eh, xh, life, wss] = await Promise.all([
-          api('/telemetry'),
-          api('/capabilities'),
-          api('/essay/history').catch(() => null),
-          api('/paper/exam/history').catch(() => null),
-          api('/lifecycle').catch(() => null),
-          api('/workspaces').catch(() => null),
-        ])
-        // 方法论链路三源独立分组：任一 null 即该块卡片级降级，绝不拖垮面板（cycle-18 契约）
-        const [hs13Trace, hs13Coverage, hs13Catalog] = await Promise.all([
-          api('/huasheng13/trace').catch(() => null),
-          api('/huasheng13/coverage').catch(() => null),
-          api('/huasheng13/catalog').catch(() => null),
-        ])
-        /**
-         * cycle-61 v9：统一数据层与缓存白盒两源。
-         * 卡片级降级——两者任一不可用不影响既有十源面板（与 hs13 三源同纪律）。
-         */
-        const [domains, cache] = await Promise.all([
-          fetchDomains(),
-          api('/cache').catch(() => null),
-        ])
-        if (cancelled) return
-        setData({
-          tel: tel || {}, caps: caps || {},
-          life: life || (caps && caps.lifecycle) || null,
-          workspaces: (wss && wss.workspaces) || [],
-          domains: domains || null,
-          cache: cache || null,
-        })
-        setIns({ essay: eh, exam: xh })
-        setHs({ trace: hs13Trace, coverage: hs13Coverage, catalog: hs13Catalog })
-        setFetchErr(null)
-      } catch (e) { if (!cancelled) setFetchErr(String((e && (e as Error).message) || e)) }
-      finally { if (!cancelled) setLoading(false) }
-    })()
-    return () => { cancelled = true }
-  }, [api, fetchDomains])
-
   /**
    * 债务清理（BL-UI-06）：后台摄入自动轮询——兑现 dataGate.hintOf 的「本页会自动刷新」承诺。
    * 后端 /api/data-domains 已如实透出 ingesting[]（http.ts:785，paper 域 ingestMode=background/+149s），
@@ -819,7 +800,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
       if (Date.now() - started > 15 * 60 * 1000) { stop(); return }
       const dd = await fetchDomains()
       if (cancelled) { stop(); return }
-      if (dd) setData((prev: any) => prev ? { ...prev, domains: dd } : prev)
+      if (dd) setDomainOverride(dd)
     }, 2000)
     return () => { cancelled = true; stop() }
   }, [ingestingSig, fetchDomains])
