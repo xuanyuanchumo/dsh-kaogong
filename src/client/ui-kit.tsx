@@ -12,8 +12,16 @@ const React = require('react')
 export const h: typeof React.createElement = React.createElement
 export { React }
 
-/** P0-F4：视图标准 api 签名（唯一事实源，字段可选降级由服务端契约保证） */
-export type ViewApi = (p: string, opts?: any) => Promise<any>
+/**
+ * P0-F4：视图标准 api 签名（唯一事实源，字段可选降级由服务端契约保证）
+ *
+ * 研究 28 P1-2：泛型重载——显式 `api<StatsEnvelope>('/stats')` 时下游得到类型；
+ * 不标注时 T 默认 any，与旧签名逐字等价（现有 29 处消费零改动、零运行时产物变化）。
+ * 信封类型定义在 shared/types.ts（client 用 `import type`，verbatimModuleSyntax 完全擦除）。
+ */
+export type ViewApi = {
+  <T = any>(p: string, opts?: any): Promise<T>
+}
 
 /**
  * cycle-25：RichText 图片点击放大 context（question-kit 的 QwZoomHost Provider 写入 openZoom 函数）。

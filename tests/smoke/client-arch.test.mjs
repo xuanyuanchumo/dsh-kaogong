@@ -394,6 +394,21 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
 })
 
+test('TYPE-01 研究28 P1-2：ViewApi 泛型重载 + Partial 信封 + 边界消费 + 零运行时导入', () => {
+  const kit = readSrc('src/client/ui-kit.tsx')
+  const types = readSrc('src/shared/types.ts')
+  const pv = readSrc('src/client/views/plan-view.tsx')
+  // ViewApi 泛型重载（默认 any 保兼容）
+  expect(/<T = any>\(p: string, opts\?: any\): Promise<T>/.test(kit), 'ViewApi 缺泛型重载').toBe(true)
+  // Partial 信封（与服务端字段对齐）
+  expect(/export type StatsEnvelope = Partial</.test(types) && /export type StatusEnvelope = Partial</.test(types), 'Partial 信封缺失').toBe(true)
+  // 边界消费 + import type（编译期擦除）
+  expect(pv.includes('api<SearchEnvelope>') && /import type \{ SearchEnvelope \}/.test(pv), '边界未消费泛型信封').toBe(true)
+  // 运行时产物不得含 shared/types（import type 完全擦除）
+  const bundle = readSrc('dist/client/client.js')
+  expect(!/shared\/types/.test(bundle), 'import type 未擦除（combo 形态污染风险）').toBe(true)
+})
+
 test('HOOK-13 NativePapersView 换卷取数已迁 useApiData（副作用保留纯 effect）', () => {
   const pv = readSrc('src/client/views/papers-view.tsx')
   const seg = pv.slice(pv.indexOf('const [openId, setOpenId]'), pv.indexOf('if (openId) {'))

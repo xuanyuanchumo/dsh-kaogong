@@ -14,6 +14,9 @@
 import { React, Card, KV_TAG, KgLoad, KgErr, KgEmpty, Bar } from '../ui-kit.js'
 import { C_BRAND, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { useApiData, useApiMany } from '../hooks/index.js'
+import type { ViewApi } from '../ui-kit.js'
+// 研究 28 P1-2：边界处用泛型标注检索信封（下游 results 得到类型，不再裸 any；import type 编译期完全擦除）
+import type { SearchEnvelope } from '../../shared/types.js'
 
 /* ══════════════ NativePlanView · 学习计划 ══════════════ */
 
@@ -115,7 +118,7 @@ export function NativePlanView({ api }: PlanViewProps) {
 
 /* ══════════════ NativeSearchView · 知识检索 ══════════════ */
 
-interface SearchViewProps { api: (p: string, opts?: any) => Promise<any> }
+interface SearchViewProps { api: ViewApi }
 
 /**
  * 检索语料源（cycle-49 md 三库 / 花生十三 BM25；cycle-58 加统一池 FTS5 跨源检索）。
@@ -155,7 +158,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         })) : []
         setResults(rows)
       } else {
-        const r = await api('/search?q=' + encodeURIComponent(k))
+        const r = await api<SearchEnvelope>('/search?q=' + encodeURIComponent(k))
         setResults(Array.isArray(r.results) ? r.results : [])
       }
     } catch (e: any) {

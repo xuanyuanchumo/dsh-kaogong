@@ -368,3 +368,33 @@ export interface SearchProvider {
   label: string
   search(query: string, opts?: Record<string, unknown>): SearchEnvelope | Promise<SearchEnvelope>
 }
+
+/* ══ 研究 28 P1-2：高频端点 Partial 信封（类型精度经济路径）══
+ * 纪律：服务端字段全部可选降级是白盒面板的**有意设计**（CLAUDE.md §8），
+ * 故信封一律 Partial——只描出站字段形状，不臆造「必有」。字段逐一对齐真实实现：
+ *   StatsEnvelope  ← srs.ts statsSnapshot
+ *   StatusEnvelope ← http.ts /api/status（信标）
+ * 消费方在明确边界用 `api<T>()` 标注，下游即得到类型；不标注处仍为 any（零破坏）。
+ */
+
+/** /api/stats 学习统计信封（srs.ts:170-198 逐字段对照） */
+export type StatsEnvelope = Partial<{
+  rate: number
+  answered: number
+  correct: number
+  day: number
+  streak: number
+  importedTotal: number
+  days: Array<{ date: string; answered: number; correct: number; rate: number }>
+  mastery: Record<string, { rate: number; confidence: number; mastery: number; answered: number }>
+  wrong: { open: number; mastered: number; total: number }
+}>
+
+/** /api/status 信标信封（http.ts /api/status，仅列 UI 实际消费字段） */
+export type StatusEnvelope = Partial<{
+  app: string
+  port: number
+  pid: number
+  uptimeSec: number
+  repos: { ready: number; total: number }
+}>
