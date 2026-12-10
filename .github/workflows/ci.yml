@@ -6,15 +6,29 @@ on:
   pull_request:
     branches: [develop, main]
 
+# gitkb WF-001：显式最小权限（默认过宽为 error 级违规）。CI 只读源码 + 缓存，
+# 不写 Release / 不推包，故 contents: read 足够（npm 发布仍走 vault_run 手动）。
+permissions:
+  contents: read
+
+# gitkb WF-003：并发控制——同一 ref 的新 push/PR 取消旧运行，避免重复建池与写竞态。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # gitkb WF-005：显式超时（题库克隆 + 建池 + 全量测试，15 分钟上限）。
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      # gitkb WF-002：第三方 action 固定到 commit SHA（防供应链漂移），
+      # SHA 经 gh api 取 tags/v4 真实 commit 对象，非示例值。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0      # 提交信息校验需要完整历史
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
@@ -41,13 +55,13 @@ jobs:
       # 改 CI workflow（注释/步骤顺序）**不会**让 1.9GB 题库缓存失效；
       # 只有题库清单真的变了才重新克隆（单一事实源：清单文件 = 声明）。
       - name: Cache question-bank repos
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/kg-repos
           key: kg-repos-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
 
       - name: Cache built pool
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/kaogong-data
           key: kg-pool-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
