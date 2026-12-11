@@ -1,0 +1,7 @@
+# CODEOWNERS — 目录属主与强制评审（gitkb CO-001/002/003）
+# 规则「最后匹配优先」：通配 `*` 兜底必须写在最前，关键目录随后单独指派。
+# 个人仓库以 owner 本人为属主；若后续引入团队，改为 @org/team（团队须有写权限）。
+* @xuanyuanchumo
+/.github/ @xuanyuanchumo
+/scripts/ @xuanyuanchumo
+/data/ @xuanyuanchumo

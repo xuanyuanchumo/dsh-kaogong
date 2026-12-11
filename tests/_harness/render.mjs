@@ -290,6 +290,7 @@ globalThis.fetch = async (url, opts) => {
     userDataRoot: 'C:/Users/demo/.dsh/kaogong', source: 'user-home',
     reposRoot: { root: 'C:/Users/demo/.dsh/kaogong/repos', source: 'managed-default' },
     pkgResidual: [], pkgDataDir: 'D:/pkg/data',
+    legacyPkgRepos: { exists: false, count: 0, repoKeys: [], sizeHint: null, path: 'D:/pkg/data/repos', hint: null },
     migration: { performed: true, status: 'migrated', movedCount: 4 },
   }) }
   // cycle-21 H5 纸质补录：搜索候选（带 contentSig + matchSource）/批次台账真实形状

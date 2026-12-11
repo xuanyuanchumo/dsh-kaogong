@@ -243,6 +243,16 @@ export function NativeReposView({ api }: NativeReposViewProps) {
         {Array.isArray(dl.pkgResidual) && dl.pkgResidual.length
           ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(245,158,11,.12)', color: C_AMBER }} title="包内仍存有旧数据（迁移失败降级，源数据已保留）">{'包内残留: ' + dl.pkgResidual.join('、')}</span>
           : <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#059669' }}>包内无用户数据 ✓</span>}
+        {/* issue #2 补漏 / 研究 R-A：旧版包内题库本体探测——升级会静默丢失，明示去路（只提示不迁移） */}
+        {dl.legacyPkgRepos && dl.legacyPkgRepos.exists
+          ? <span
+              style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: '#dc2626' }}
+              title={String(dl.legacyPkgRepos.hint || '')}
+              data-kg-legacy-repos="1"
+            >
+              {'⚠ 旧版包内题库 ' + (dl.legacyPkgRepos.count || 0) + ' 个' + (dl.legacyPkgRepos.sizeHint ? '（' + dl.legacyPkgRepos.sizeHint + '）' : '') + ' · 升级会丢失，请到「题库管理」重新克隆'}
+            </span>
+          : null}
       </div> : null}
 
       {/* ① 总览（cycle-20：健康汇总 + 可用空间如实呈现，null 即降级不臆造） */}

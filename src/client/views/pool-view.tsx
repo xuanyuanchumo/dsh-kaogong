@@ -18,6 +18,8 @@
  *   · 所有接口字段缺失即降级，绝不抛错进 ErrorBoundary
  */
 import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } from '../ui-kit.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
 // v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
@@ -478,7 +480,7 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
     <Card title="🔎 单题聚合视图">
       <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
         {/* cycle-49：单题聚合视图不再是死胡同——按知识点/模块一键开练 */}
-        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>✏️ 练此知识点 ›</button> : null}
+        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
         {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>🎯 练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
@@ -605,7 +607,7 @@ function PoolSamplePractice({ questions, api, onPickDetail }: any) {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <span style={KV_TAG}>🎯 第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}</span>
         {onPickDetail && q.canonicalId ? (
-          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>🔍 单题详情</button>
+          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>{[h(KgIcon, { name: 'search', decorative: true }), ' 单题详情']}</button>
         ) : null}
         <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>🔄 重练本轮</button>
       </div>

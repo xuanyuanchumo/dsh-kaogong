@@ -59,6 +59,20 @@ test('SMOKE-DX-06 manifest 声明 /api/data-location 且消费者登记', () => 
   expect(readSrc('src/shared/manifest.ts').includes("path: '/api/data-location'")).toBe(true)
 })
 
+test('SMOKE-DX-07 遗留包内题库探测（R-A：只提示不迁移 + 单一事实源 + 不递归扫盘）', async () => {
+  const d = await h.J('/api/data-location?ws=PROJ_VTEST_DX')
+  // 字段存在、结构完整（开发态无 data/repos → exists=false 的诚实降级）
+  expect(d.legacyPkgRepos && typeof d.legacyPkgRepos.exists === 'boolean', '缺 legacyPkgRepos 探测').toBe(true)
+  expect(Array.isArray(d.legacyPkgRepos.repoKeys) && typeof d.legacyPkgRepos.count === 'number').toBe(true)
+  // 静态守卫：key 来自 REPOS_META 单一事实源；只顶层 readdir（不递归扫 GB 级目录）；零迁移副作用
+  const drSrc = readSrc('src/server/dataRoot.ts')
+  expect(drSrc.includes('detectLegacyPkgRepos') && drSrc.includes('REPOS_META'), '探测未接单一事实源').toBe(true)
+  expect(/readdirSync\(path\)/.test(drSrc), '未按顶层 readdir 探测').toBe(true)
+  expect(!/rmSync\(path/.test(drSrc) && !/cpSync\(path/.test(drSrc), '探测函数含迁移副作用').toBe(true)
+  // 运行时：开发态无 data/repos → exists=false（无误报）
+  expect(d.legacyPkgRepos.exists, '开发态无 data/repos 却报遗留').toBe(false)
+})
+
 test('SMOKE-ISSUE6a isInside 源码为 relative 语义判定（非旧前缀比较）', () => {
   const drSrc = readSrc('src/server/dataRoot.ts')
   expect(/relative\(b,\s*c\)/.test(drSrc) && drSrc.includes("rel === ''")).toBe(true)

@@ -6,11 +6,13 @@
  */
 
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, SourceBadge, KgLoad, KgErr, KgChips, KgEmpty } from '../ui-kit.js'
-import { useKgMem } from '../hooks/index.js'
+import { useApiData, useApiMany, useKgMem } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 
 /* ════════════ cycle-15 专项刷题记忆（/api/memory · 按工作区命名空间隔离）════════════
    三端同步契约：manifest 声明 /api/memory → server/srs.js memoryApi 实现 → 本视图族消费。
@@ -68,37 +70,31 @@ function KgMemBanner(props: KgMemBannerProps) {
       onGo?: (v: string, params?: any) => void
     }
     export function NativeDashboardView({ api, onGo }: NativeDashboardViewProps) {
-      const [payload, setPayload] = React.useState(null)
-      const [err, setErr] = React.useState(null)
-      const [loading, setLoading] = React.useState(true)
-      React.useEffect(() => {
-        let cancelled = false
-        setLoading(true)
-        ;(async () => {
-          try {
-            const [st, stats, papers, eh, xh] = await Promise.all([
-              api('/status'), api('/stats'),
-              api('/papers?_=1').catch(() => ({ total: 0, subjects: [] })),
-              api('/essay/history').catch(() => ({ total: 0, avgRatio: 0 })),
-              api('/paper/exam/history').catch(() => ({ total: 0, avgRate: 0 })),
-            ])
-            const subj = (papers && papers.subjects) || []
-            const extra = {
-              paperTotal: (papers && papers.total) || 0,
-              essayPapers: (subj.find((x: any) => x.subject === '申论') || {}).count || 0,
-              xingcePapers: (subj.find((x: any) => x.subject === '行测') || {}).count || 0,
-              essayCount: (eh && eh.total) || 0, avgEssay: (eh && eh.avgRatio) || 0,
-              examCount: (xh && xh.total) || 0, avgExam: (xh && xh.avgRate) || 0,
-            }
-            if (!cancelled) { setPayload({ st, stats, extra }); setErr(null) }
-          } catch (e) { if (!cancelled) setErr(String((e && (e as Error).message) || e)) }
-          finally { if (!cancelled) setLoading(false) }
-        })()
-        return () => { cancelled = true }
-      }, [api])
+      // 债务清理：5 源手写 cancelled effect 迁 useApiMany（cancelled 防御 + pathsKey 依赖由 hook 统一承担）。
+      // 主源 status/stats 失败即 err（弱依赖不阻塞）；3 个弱依赖 fallbackNull=true（失败时不进 err，
+      // 派生 extra 用 || 默认值兜底——与旧 .catch(() => 默认对象) 逐字等价）。
+      const { data: dApi, loading, err } = useApiMany(api, [
+        { key: 'st', path: '/status' },
+        { key: 'stats', path: '/stats' },
+        { key: 'papers', path: '/papers?_=1', fallbackNull: true },
+        { key: 'eh', path: '/essay/history', fallbackNull: true },
+        { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
+      ], [api])
       if (loading) return <KgLoad flex />
-      if (err || !payload) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
-      const { st, stats, extra } = payload
+      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
+      const st: any = dApi.st || {}
+      const stats: any = dApi.stats || {}
+      const papers: any = dApi.papers
+      const eh: any = dApi.eh
+      const xh: any = dApi.xh
+      const subj = (papers && papers.subjects) || []
+      const extra = {
+        paperTotal: (papers && papers.total) || 0,
+        essayPapers: (subj.find((x: any) => x.subject === '申论') || {}).count || 0,
+        xingcePapers: (subj.find((x: any) => x.subject === '行测') || {}).count || 0,
+        essayCount: (eh && eh.total) || 0, avgEssay: (eh && eh.avgRatio) || 0,
+        examCount: (xh && xh.total) || 0, avgExam: (xh && xh.avgRate) || 0,
+      }
       const rate = stats.rate
       const rc = rate >= 80 ? C_SUCCESS : rate >= 60 ? C_BRAND : rate >= 40 ? C_WARN : C_DANGER
       return (
@@ -288,26 +284,26 @@ function KgMemBanner(props: KgMemBannerProps) {
        * 分区删除后深链不能失效 → 能力下沉到 practice：挂载即调 /api/pool/by-kadian 取一题。
        * 与 practice 常规抽题的区别：按 kadian 精确命中（不是模块加权），且不排队（单题精练）。
        */
+      // 债务清理：一次性深链取数迁 useApiData —— kadBootRef 决定单次 path（取过即锁空），
+      // 取数取消防御由 hook 承担；拿到数据后的应用（queueRef + 5 set + remember）留纯 effect。
       const kadBootRef = React.useRef(false)
+      const [kadBootPath, setKadBootPath] = React.useState(null)
       React.useEffect(() => {
         if (kadBootRef.current || !initialKadian) return
         kadBootRef.current = true
-        let cancelled = false
-        ;(async () => {
-          try {
-            const d = await api('/pool/by-kadian?kadian=' + encodeURIComponent(initialKadian) + '&count=1')
-            if (cancelled) return
-            const dq = (d.questions || [])[0] || null
-            queueRef.current = dq ? [dq] : []
-            setQueueLen(0)
-            setQ(dq)
-            setSel(null)
-            setResult(null)
-            if (dq) remember(dq, dq.module || '')
-          } catch { /* 网络失败降级为常规抽题（下方 effect 会跑） */ }
-        })()
-        return () => { cancelled = true }
-      }, [api, initialKadian, remember])
+        setKadBootPath('/pool/by-kadian?kadian=' + encodeURIComponent(initialKadian) + '&count=1')
+      }, [initialKadian])
+      const { data: kadBootData } = useApiData(api, kadBootPath, [], { fallback: null })
+      React.useEffect(() => {
+        if (!kadBootData) return
+        const dq = ((kadBootData as any).questions || [])[0] || null
+        queueRef.current = dq ? [dq] : []
+        setQueueLen(0)
+        setQ(dq)
+        setSel(null)
+        setResult(null)
+        if (dq) remember(dq, dq.module || '')
+      }, [kadBootData])
 
       const submit = async () => {
         if (!q || !sel || busy) return
@@ -574,7 +570,7 @@ function KgMemBanner(props: KgMemBannerProps) {
               value={kw} onChange={(e: any) => setHikw(e.target.value)} onKeyDown={(e: any) => { if (e.key === 'Enter') doSearch() }}
               placeholder="题干关键词，如「林产品出口」「模态命题」"
               style={{ flex: '1 1 260px', padding: '7px 11px', borderRadius: 9, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : '🔍 搜索候选'}</button>
+            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : [React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选']}</button>
           </div>
           {/* ② 核对候选 */}
           {results ? <div style={{ marginBottom: 8 }}>
@@ -599,14 +595,22 @@ function KgMemBanner(props: KgMemBannerProps) {
                     </div>
                   )
                 })
-              : <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>{'未找到含该关键词的题目——换个更短的关键词试试'}</div>}
+              : results.hint && results.ready === false
+                // 研究 R-C：通道级可解释性——池未就绪/入库中由服务端给出去路与状态，不误报「换个关键词」
+                ? <div data-kg-import-hint="unready" style={{ fontSize: 12, color: C_AMBER, padding: '10px 0', lineHeight: 1.7 }}>
+                    {'⚠ ' + String(results.hint)}
+                    {results.ingesting ? <span style={{ marginLeft: 6, color: 'var(--text-muted)' }}>（数据入库中，稍后重试即可）</span> : null}
+                  </div>
+                : <div data-kg-import-hint="nomatch" style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>
+                    {results.hint ? String(results.hint) : '未找到含该关键词的题目——换个更短的关键词试试'}
+                  </div>}
           </div> : null}
           {/* ③ 补录附加信息 + 提交 */}
           {pickList.length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338ca' }}>{'待补录 ' + pickList.length + ' 题'}</span>
             <input value={srcNote} onChange={(e: any) => setHiSrc(e.target.value)} placeholder="纸质来源（书名·页码，可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : '💾 保存补录'}</button>
+            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录']}</button>
           </div> : null}
           {msg ? <div style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '✓ ' : '⚠ ') + msg.text}</div> : null}
           {/* ④ 批次台账 + 撤销 */}
@@ -638,25 +642,17 @@ function KgMemBanner(props: KgMemBannerProps) {
      * 保留：统计双卡 / SRS 箱位 / 出处标签 / mastered 灰化（cycle-21 形态不变）。
      */
     export function NativeWrongbookView({ api, onGoPractice }: NativeWrongbookViewProps) {
-      const [wb, setWb] = React.useState(null)
-      const [err, setErr] = React.useState(null)
-      const [loading, setLoading] = React.useState(true)
+      // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
+      // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
+      // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
+      const { data: wb, loading, err } = useApiData(api, '/wrong', [])
       const [modFilter, setModFilter] = React.useState('')
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
-      React.useEffect(() => {
-        let cancelled = false
-        setLoading(true)
-        api('/wrong')
-          .then((d: any) => { if (!cancelled) { setWb(d); setErr(null) } })
-          .catch((e: any) => { if (!cancelled) setErr(String((e && e.message) || e)) })
-          .finally(() => { if (!cancelled) setLoading(false) })
-        return () => { cancelled = true }
-      }, [api])
       if (loading) return <KgLoad flex />
       if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" />
-      const { wrong, summary } = wb
+      const { wrong, summary } = wb as any
       const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()

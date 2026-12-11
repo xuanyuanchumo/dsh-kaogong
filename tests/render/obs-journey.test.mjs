@@ -152,3 +152,51 @@ test('RENDER-O-17: 统一缓存卡渲染（域命中率/失效图/订阅者）+ 
   expect(txt.includes('失效图') || txt.includes('订阅者'), '缓存白盒缺可解释字段').toBe(true)
   expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, '缓存卡渲染降级').toBe(0)
 })
+
+test('RENDER-O-18: 后台入库自动轮询——ingesting 态经 2s 轮询到达 ready 自动刷新（无手动刷新）', async () => {
+  const fullFetch = globalThis.fetch
+  let domainCalls = 0
+  try {
+    // 先切走再切回，令 obs-view 重挂载并吃到新的 mock（挂载时 paper 域 ingesting=true）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    await act(async () => { dashBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/data-domains')) {
+        domainCalls++
+        // 首取（挂载）：paper 入库中；轮询第二次起：就绪（模拟后台摄入完成）
+        const ingesting = domainCalls === 1
+        return { json: async () => ({
+          domains: [
+            { id: 'paper', label: '真题卷', desc: '1683 套真题卷', ready: !ingesting, ingesting, sources: ['gwy-zhenti'], views: ['papers'], available: true, details: [] },
+            { id: 'question', label: '练习题', desc: '模块化练习题', ready: true, ingesting: false, sources: ['xingcezhenti'], views: ['practice'], available: true, details: [] },
+          ],
+          contracts: { problems: [], consistent: true },
+          quality: { fresh: true, hint: null },
+          pending: ingesting ? [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }] : [],
+          ingesting: ingesting ? [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }] : [],
+          ready: ingesting ? 1 : 2, total: 2,
+        }) }
+      }
+      return fullFetch(url, opts)
+    }
+    const obsBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('可观测'))
+    await act(async () => { obsBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    const before = JSON.stringify(tr.toJSON())
+    expect(before.includes('入库中'), '首次未渲染入库中态').toBe(true)
+    expect(domainCalls, '首取未发生').toBeGreaterThanOrEqual(1)
+    // 不点任何刷新按钮，等待 2s 轮询触发（放大到 3s 留调度余量）
+    await act(async () => { await new Promise(r => setTimeout(r, 2800)) })
+    const after = JSON.stringify(tr.toJSON())
+    expect(domainCalls, '轮询未重新请求 /api/data-domains').toBeGreaterThanOrEqual(2)
+    expect(after.includes('2/2 就绪'), '轮询后未自动刷新为就绪态').toBe(true)
+    // 停表验证：再等一个周期，请求数不再增长（ingesting 清空）
+    const callsAtReady = domainCalls
+    await act(async () => { await new Promise(r => setTimeout(r, 2300)) })
+    expect(domainCalls, 'ingesting 清空后轮询未停止').toBe(callsAtReady)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})

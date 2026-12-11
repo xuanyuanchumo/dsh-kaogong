@@ -15,6 +15,8 @@ import { NativePracticeView, NativeTuxingView } from './study-view.js'
 import { NativeHuasheng13View } from './huasheng13-view.js'
 // cycle-25：题目渲染接入统一组件域（QwQuestionCard 七段卡 / 答题卡 / QwZoomHost 图片放大宿主）
 import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-kit.js'
+// 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
+import { useApiData } from '../hooks/index.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
@@ -194,26 +196,28 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const [filters, setFilters] = React.useState({ subject: initialSubject || '', year: '', province: '' })
       // T-019：按考点看卷
       const [mode, setMode] = React.useState('year')
-      const [cats, setCats] = React.useState([])
       const [cat, setCat] = React.useState('')
-      const [catPapers, setCatPapers] = React.useState(null)
-
-      React.useEffect(() => {
-        if (mode !== 'topic' || cats.length) return
-        // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
-        api('/pool/kadians?limit=30').then((d: any) => setCats(d.list || [])).catch(() => {})
-      }, [mode, cats.length, api])
-
-      React.useEffect(() => {
-        if (!cat) { setCatPapers(null); return }
-        // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
-        api('/pool/papers-by-kadian?category=' + encodeURIComponent(cat))
-          .then((d: any) => setCatPapers(d.papers || []))
-          .catch(() => setCatPapers([]))
-      }, [cat, api])
-      const [list, setList] = React.useState(null)
+      // 债务清理：两处条件取数迁 useApiData（path=null 即条件不取数，与旧 effect 的
+      // `if (...) return` 等价；cancelled 防御/错误收敛由 hook 统一承担）。
+      // ① 考点目录：仅 topic 模式取一次（deps=[] 不重取；path=null 时 data 保持 null → cats=[]）
+      // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
+      const { data: catsData } = useApiData(api,
+        mode === 'topic' ? '/pool/kadians?limit=30' : null, [],
+        { transform: (d: any) => (d && d.list) || [], fallback: [] })
+      const cats: any[] = (catsData as any) || []
+      // ② 按考点看卷：cat 为空 → path=null（派生 catPapers=null，等价旧 setCatPapers(null)）
+      // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
+      const { data: catPapersData } = useApiData(api,
+        cat ? '/pool/papers-by-kadian?category=' + encodeURIComponent(cat) : null, [cat],
+        { transform: (d: any) => (d && d.papers) || [], fallback: [] })
+      const catPapers = cat ? ((catPapersData as any) || []) : null
       const [openId, setOpenId] = React.useState(null)
-      const [detail, setDetail] = React.useState(null)
+      // 债务清理：换卷取数迁 useApiData——openId 为空 → path=null 不取数；
+      // fallback 与旧 .catch 逐字等价；detail 派生加 loading 守卫（换卷瞬间 data 仍是旧卷 → null，防陈旧闪烁）。
+      const { data: detailData, loading: detailLoading } = useApiData(api,
+        openId ? '/paper?id=' + encodeURIComponent(openId) : null, [],
+        { fallback: { error: '加载失败' } })
+      const detail: any = (openId && detailLoading) ? null : detailData
       // cycle-27：整卷浏览当前题下标（换卷重置；QwPaperMode browse 态驱动）
       const [browseIdx, setBrowseIdx] = React.useState(0)
       // cycle-30（用户报「真题卷的答案选择交互功能没了」）：browse 态恢复自答对照交互。
@@ -309,12 +313,12 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const mats = (detail && detail.materials) || []
       const allCollapsed = mats.length > 0 && mats.every((m: any) => collapsedMats[m.no])
 
-      React.useEffect(() => {
-        let cancelled = false
-        const qs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
-        api('/papers?_=1' + qs).then((d: any) => { if (!cancelled) setList(d) }).catch(() => { if (!cancelled) setList({ papers: [], total: 0 }) })
-        return () => { cancelled = true }
-      }, [filters, api])
+      // 债务清理：卷列表取数迁 useApiData（fallback {papers:[],total:0} 与旧 .catch 逐字等价；
+      // path 由 filters 内容序列化——filters 是对象状态，字符串化后内容变化即重取，引用变化不重取）。
+      const listQs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
+      const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
+        fallback: { papers: [], total: 0 },
+      })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
       // 守纪律：仅在卷列表就绪、initialPaperId 命中列表时开考；依赖精确（list/initialMode/initialPaperId），
@@ -329,27 +333,22 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
         setPpDeepLinkApplied(true)
       }, [ppDeepLinkApplied, initialMode, initialPaperId, list])
 
+      // 债务清理：换卷副作用（5 处同步状态重置）留在纯 effect，取数迁 useApiData。
+      // cycle-26 D-2 修复保留：渲染用值不进取数依赖；换卷由 openId 单独驱动，无无限循环。
       React.useEffect(() => {
         if (!openId) return
-        let cancelled = false
         setCollapsedMats({})   // cycle-14：换卷重置材料折叠态（新卷默认全展开）
-        setDetail(null)
         setBrowseIdx(0)   // cycle-27：换卷重置整卷浏览当前题
         setBrowseSel({})   // cycle-30：换卷重置自答对照态（自选 + 揭示）
         setBrowseReveal({})
-        api('/paper?id=' + encodeURIComponent(openId)).then((d: any) => { if (!cancelled) setDetail(d) }).catch(() => { if (!cancelled) setDetail({ error: '加载失败' }) })
-        return () => { cancelled = true }
-        // cycle-26 D-2 修复：detail 曾在依赖数组里——setDetail(d) 触发本 effect 重跑 →
-        // setDetail(null) + 重新 fetch 无限循环（用户感知「一直加载试卷」）。
-        // 渲染用值不进取数依赖；换卷由 openId 单独驱动。
-      }, [openId, api])
+      }, [openId])
 
       if (openId) {
         if (!detail) return <KgLoad label="加载试卷…" />
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => { setOpenId(null); setDetail(null) }}>{'← 返回列表'}</button>
+              <button style={KV_BTN} onClick={() => setOpenId(null)}>{'← 返回列表'}</button>
               {detail.exam ? <span style={KV_TAG}>{detail.exam + ' ' + detail.year}</span> : null}
               {detail.subject ? <span style={KV_TAG}>{detail.subject}</span> : null}
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
@@ -676,7 +675,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 <div
                   key={p.id}
                   style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, cursor: 'pointer', background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
-                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id); setDetail(null) }}
+                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id) }}
                 >
                   <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{p.year || '—'}</span>
                   <span style={{ width: 58, color: 'var(--text-muted)' }}>{p.province || p.exam}</span>
@@ -844,32 +843,25 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      */
     interface TopicMethodViewProps { api: ViewApi }
     export function TopicMethodView({ api }: TopicMethodViewProps) {
-      const [topics, setTopics] = React.useState(null)          // 方法论目录（10 主题）
       const [open, setOpen] = React.useState('')                // 当前展开的方法论主题
       const [contents, setContents] = React.useState({})        // 主题正文缓存 { [topic]: content }
       const [busy, setBusy] = React.useState(false)
-      const [picks, setPicks] = React.useState(null)            // 母题/易错点精选
       const [pickOpen, setPickOpen] = React.useState(-1)
 
-      React.useEffect(() => {
-        let cancelled = false
-        api('/methods').then((d: any) => { if (!cancelled) setTopics(d && Array.isArray(d.topics) ? d.topics : []) }).catch(() => { if (!cancelled) setTopics([]) })
-        return () => { cancelled = true }
-      }, [api])
-
-      React.useEffect(() => {
-        let cancelled = false
-        // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
-        // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
-        api('/pool/questions?count=20&source=naoku&has=mother,pitfalls')
-          .then((d: any) => {
-            if (cancelled) return
-            const qs = (d && d.questions) || []
-            setPicks(qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6))
-          })
-          .catch(() => { if (!cancelled) setPicks([]) })
-        return () => { cancelled = true }
-      }, [api])
+      // 债务清理：两处单端点取数迁 useApiData（与旧手写 effect 逐字等价——
+      // 成功路径 transform 派生、异常/缺字段 fallback []，cancelled 防御由 hook 统一承担）。
+      // hook 仍在组件顶部、数量恒定（R9）；本组件后续无早退 return。
+      const { data: topics } = useApiData(api, '/methods', [], {
+        transform: (d: any) => (d && Array.isArray(d.topics) ? d.topics : []), fallback: [],
+      })
+      // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
+      // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
+      const { data: picks } = useApiData(api, '/pool/questions?count=20&source=naoku&has=mother,pitfalls', [], {
+        transform: (d: any) => {
+          const qs = (d && d.questions) || []
+          return qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6)
+        }, fallback: [],
+      })
 
       const openTopic = async (label: string) => {
         if (open === label) { setOpen(''); return }

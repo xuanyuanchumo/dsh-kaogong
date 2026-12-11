@@ -63,9 +63,13 @@ test('C29-02/03 展示契约细项：纯函数防御 ≥2 + 隐藏隔离键', ()
   expect(hostSrc29.includes("k === 'workspace'")).toBe(true)
 })
 
-test('C26-04 加载死循环根治：详情 effect 依赖不含 detail', () => {
+test('C26-04 加载死循环根治：详情取数依赖不含 detail', () => {
   const pvSrc26 = readSrc('src/client/views/papers-view.tsx')
-  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26) && /}, \[openId, api\]\)/.test(pvSrc26)).toBe(true)
+  // 债务清理形态：/paper?id 迁 useApiData（path 由 openId 派生、deps=[]），副作用纯 effect 依赖 [openId]。
+  // C26-04 意图（detail 不进取数依赖 → 无无限循环）不变，仅形态断言更新（教训④）。
+  expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖').toBe(true)
+  expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
+  expect(/\}, \[openId\]\)/.test(pvSrc26), '副作用 effect 依赖应仅 [openId]').toBe(true)
 })
 
 test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx classic/React 引入纪律', () => {
@@ -273,6 +277,15 @@ test('SPLIT-01 obs-parts 分层文件含两个纯展示块', () => {
   expect(/React\.use(State|Effect|Memo)/.test(parts)).toBe(false)
 })
 
+test('SPLIT-01b BL-UI-04 O-A 外提数据域/缓存两卡（零 hook，obs-view 真组件挂载）', () => {
+  const parts = readSrc('src/client/views/obs-parts.tsx')
+  const obs = readSrc('src/client/views/obs-view.tsx')
+  expect(/export function ObsDataDomainsCard/.test(parts) && /export function ObsCacheCard/.test(parts), '纯展示块未外提').toBe(true)
+  expect(/React\.use(State|Effect|Memo)/.test(parts), 'parts 文件含 hook').toBe(false)
+  expect(obs.includes('h(ObsDataDomainsCard,') && obs.includes('h(ObsCacheCard,'), 'obs-view 未真组件挂载').toBe(true)
+  expect(!/function ObsDataDomainsCard/.test(obs) && !/function ObsCacheCard/.test(obs), 'obs-view 残留重复定义').toBe(true)
+})
+
 test('SPLIT-02 obs-view 不再定义已外提符号，改为 import', () => {
   const obs = readSrc('src/client/views/obs-view.tsx')
   expect(/function ObsGlassCard/.test(obs)).toBe(false)
@@ -286,6 +299,30 @@ test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
 })
 
 // ── ICON 守卫（emoji 图标→SVG 系统，先红后绿）──
+test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + save）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const pv = readSrc('src/client/views/pool-view.tsx')
+  // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 → aria-hidden）
+  expect(sv.includes("React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选'"), '搜索候选按钮未替换').toBe(true)
+  expect(sv.includes("React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录'"), '保存补录按钮未替换').toBe(true)
+  expect(pv.includes("h(KgIcon, { name: 'practice', decorative: true }), ' 练此知识点"), '练此知识点按钮未替换').toBe(true)
+  expect(pv.includes("h(KgIcon, { name: 'search', decorative: true }), ' 单题详情'"), '单题详情按钮未替换').toBe(true)
+  // 两个文件均 import KgIcon（views/ 下相对路径）
+  for (const [label, src] of [['study', sv], ['pool', pv]]) {
+    expect(src.includes("from '../components/primitives/KgIcon.js'"), label + ' 未 import KgIcon').toBe(true)
+  }
+})
+
+test('ICON-06 扩展图标集覆盖高频语义（研究28 P0-1 第二批基建）', () => {
+  const src = readSrc('src/client/components/primitives/KgIcon.tsx')
+  expect(/export type KgIconName/.test(src)).toBe(true)
+  for (const key of ['alert', 'check-circle', 'info', 'flame', 'save', 'image', 'hourglass', 'rocket', 'download', 'refresh', 'eye', 'puzzle', 'chart-bar', 'file-text', 'compass', 'radio', 'dices']) {
+    expect(src.includes("'" + key + "'") || src.includes(key + ':'), '缺图标 key: ' + key).toBe(true)
+  }
+  // a11y 双态：decorative 走 aria-hidden，语义走 role=img + aria-label（ICON-02 已守卫，此处锁定不回退）
+  expect(src.includes("'aria-hidden': 'true'") && src.includes("'aria-label': label || name"), 'a11y 双态回退').toBe(true)
+})
+
 test('ICON-01 view-registry icon 字段全为语义 key（无 emoji）', () => {
   const src = readSrc('src/client/view-registry.ts')
   const icons = [...src.matchAll(/icon: '([^']+)'/g)].map(m => m[1])
@@ -379,4 +416,156 @@ test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
   expect(!!line, '--text-faint 定义缺失').toBe(true)
   expect(/#[0-9a-f]{6}/i.test(line.replace(/.*\?\s*/, '')), '暗色值非 hex').toBe(true)
   expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
+})
+
+test('TYPE-01 研究28 P1-2：ViewApi 泛型重载 + Partial 信封 + 边界消费 + 零运行时导入', () => {
+  const kit = readSrc('src/client/ui-kit.tsx')
+  const types = readSrc('src/shared/types.ts')
+  const pv = readSrc('src/client/views/plan-view.tsx')
+  // ViewApi 泛型重载（默认 any 保兼容）
+  expect(/<T = any>\(p: string, opts\?: any\): Promise<T>/.test(kit), 'ViewApi 缺泛型重载').toBe(true)
+  // Partial 信封（与服务端字段对齐）
+  expect(/export type StatsEnvelope = Partial</.test(types) && /export type StatusEnvelope = Partial</.test(types), 'Partial 信封缺失').toBe(true)
+  // 边界消费 + import type（编译期擦除）
+  expect(pv.includes('api<SearchEnvelope>') && /import type \{ SearchEnvelope \}/.test(pv), '边界未消费泛型信封').toBe(true)
+  // 运行时产物不得含 shared/types（import type 完全擦除）
+  const bundle = readSrc('dist/client/client.js')
+  expect(!/shared\/types/.test(bundle), 'import type 未擦除（combo 形态污染风险）').toBe(true)
+})
+
+test('HOOK-13 NativePapersView 换卷取数已迁 useApiData（副作用保留纯 effect）', () => {
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  const seg = pv.slice(pv.indexOf('const [openId, setOpenId]'), pv.indexOf('if (openId) {'))
+  expect(/useApiData\(api,/.test(seg) && seg.includes("'/paper?id='"), '换卷取数未迁 useApiData').toBe(true)
+  expect(seg.includes('detailLoading') && seg.includes('(openId && detailLoading) ? null : detailData'), 'loading 防陈旧闪烁守卫缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '换卷段仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-14 NativePracticeView 一次性深链取数已迁 useApiData（kadBootRef 门控）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const seg = sv.slice(sv.indexOf('const kadBootRef'), sv.indexOf('const submit ='))
+  expect(/useApiData\(api, kadBootPath/.test(seg) && seg.includes("'/pool/by-kadian?kadian='"), '深链取数未迁 useApiData').toBe(true)
+  expect(seg.includes('kadBootRef.current = true') && seg.includes('setKadBootPath'), '一次性门控缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '深链段仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-12 NativeObsView 13 源主取数已迁 useApiMany（轮询覆写走 override）', () => {
+  const ov = readSrc('src/client/views/obs-view.tsx')
+  const seg = ov.slice(ov.indexOf('export function NativeObsView'), ov.indexOf('/**\n   * 债务清理（BL-UI-06）'))
+  expect(/useApiMany\(api, \[/.test(seg), 'obs 未迁 useApiMany').toBe(true)
+  for (const p of ['/telemetry', '/capabilities', '/huasheng13/trace', '/data-domains', '/cache']) {
+    expect(seg.includes(p), 'obs 缺源: ' + p).toBe(true)
+  }
+  expect((seg.match(/fallbackNull: true/g) || []).length, '弱依赖应 9 处 fallbackNull').toBe(9)
+  expect(seg.includes('domainOverride'), '轮询覆写未走 override state').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'obs 主取数段仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-11 NativeGraphView 双源取数已迁 useApiMany（弱依赖 stats）', () => {
+  const gv = readSrc('src/client/views/graph-view.tsx')
+  const seg = gv.slice(gv.indexOf('/* ── 自治取数'), gv.indexOf('const raw: any = graphData'))
+  expect(/useApiMany\(apiFn, \[/.test(seg), '图谱未迁 useApiMany').toBe(true)
+  expect(seg.includes("key: 'graph', path: '/graph'") && seg.includes("key: 'stats', path: '/stats', fallbackNull: true"), '双源/fallbackNull 形态缺失').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '图谱仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fallbackNull）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const seg = sv.slice(sv.indexOf('export function NativeDashboardView'), sv.indexOf('if (loading)', sv.indexOf('export function NativeDashboardView')))
+  expect(/useApiMany\(api, \[/.test(seg), '仪表盘未迁 useApiMany').toBe(true)
+  for (const p of ['/status', '/stats', '/papers?_=1', '/essay/history', '/paper/exam/history']) {
+    expect(seg.includes(p), '仪表盘缺源: ' + p).toBe(true)
+  }
+  expect((seg.match(/fallbackNull: true/g) || []).length, '弱依赖应 3 处 fallbackNull').toBe(3)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '仪表盘仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容驱动 path）', () => {
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  expect(/useApiData\(api, '\/papers\?_=1' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)
+  expect(/fallback: \{ papers: \[\], total: 0 \}/.test(pv), '卷列表 fallback 语义缺失').toBe(true)
+  // 该段零手写 cancelled（用稳定锚点切到深链 effect 之前）
+  const seg = pv.slice(pv.indexOf('// 债务清理：卷列表取数迁 useApiData'), pv.indexOf('// cycle-深链融合：exam 别名路由'))
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '卷列表段仍手写 cancelled').toBe(true)
+})
+
+test('HOOK-08 useApiData 新选项契约锁（transform/fallback/path=null/{error}/cancelled）', () => {
+  const src = readSrc('src/client/hooks/useApiData.ts')
+  // path=null 条件取数（本轮两处条件取数迁移依赖此语义）
+  expect(src.includes('if (!path) { setLoading(false); return }'), 'path=null 不取数语义缺失').toBe(true)
+  // transform：成功响应派生
+  expect(src.includes('opt?.transform ? opt.transform(d) : d'), 'transform 派生分支缺失').toBe(true)
+  // fallback：异常/{error} 降级值（hasOwnProperty 判据，避免 falsy 值误判）
+  expect(src.includes("Object.prototype.hasOwnProperty.call(opt, 'fallback')"), 'fallback 判据缺失（falsy 值会误判）').toBe(true)
+  expect(src.includes('setData(hasFallback ? opt!.fallback : null)'), 'fallback 写入分支缺失').toBe(true)
+  // {error} 响应未指定 fallback 时保持旧语义（err 收敛 + data=null）
+  expect(src.includes("setErr(String(d.error)); setData(null)"), '{error} 旧语义回归风险').toBe(true)
+  // cancelled 防御 + cleanup（R7 跨代竞态）
+  expect(/let cancelled = false/.test(src) && /return \(\) => \{ cancelled = true \}/.test(src), 'cancelled cleanup 缺失').toBe(true)
+  // 向后兼容：不传新选项时 setErr 收敛语义仍在
+  expect(src.includes('else setErr(String((e && e.message) || e))'), '异常 err 收敛语义缺失').toBe(true)
+})
+
+test('HOOK-07 NativeMethodView 主取数已迁 useApiData（dual-cancelled 收敛）', () => {
+  const pv = readSrc('src/client/views/plan-view.tsx')
+  expect(/useApiData\(api, '\/methods'/.test(pv), 'NativeMethodView 主取数未迁 useApiData').toBe(true)
+  expect(/transform:.*exists/.test(pv) && /fallback: \[\]/.test(pv), 'transform/fallback 形态缺失').toBe(true)
+  // 主取数块（/methods 的 useApiData 调用处到深链 effect 之前）不得手写 dual-cancelled；
+  // 深链 effect 自身保留单一 cancelled 属正当（R7 竞态面已从 dual 收敛为 single）
+  const mainSeg = pv.slice(pv.indexOf('export function NativeMethodView'), pv.indexOf('// 深链自动展开'))
+  const code = mainSeg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect((code.match(/let cancelled/g) || []).length, '主取数块应零手写 cancelled').toBe(0)
+  // 深链 effect 仅一处 cancelled（原 dual-guard 已消除）
+  const deepSeg = pv.slice(pv.indexOf('// 深链自动展开'), pv.indexOf('const open = React.useCallback'))
+  expect((deepSeg.match(/let cancelled/g) || []).length, '深链 effect 应仅一处 cancelled').toBe(1)
+})
+
+test('HOOK-06 NativePapersView 两处条件取数已迁 useApiData（零手写 cancelled 于该段）', () => {
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  // 仅断言「按考点看卷」这一段（原两处 effect 所在：mode/cat 声明之后、卷列表声明之前）
+  // 收口纪律：用稳定的顶层声明行号切点，不依赖被迁移掉的旧变量名（曾因 list 声明被迁走 → indexOf=-1 假红）
+  const seg = pv.slice(pv.indexOf("const [mode, setMode]"), pv.indexOf("// 债务清理：卷列表取数迁 useApiData"))
+  expect(/useApiData\(api,/.test(seg), '两处条件取数未迁 useApiData').toBe(true)
+  const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '条件取数段仍手写 cancelled').toBe(true)
+  // path=null 条件取数纪律（cat 为空不请求）
+  expect(seg.includes("mode === 'topic' ?") && seg.includes("cat ?"), '条件取数 path 未做 null 门控').toBe(true)
+})
+
+test('HOOK-05b TopicMethodView 两处单端点取数已迁 useApiData（零手写 cancelled）', () => {
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  const lines = pv.split(/\r?\n/)
+  const start = lines.findIndex(l => /export function TopicMethodView/.test(l))
+  expect(start >= 0, 'TopicMethodView 缺失').toBe(true)
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*(export )?function |^\s*interface /.test(lines[i])) { end = i; break }
+  }
+  const body = lines.slice(start, end).join('\n')
+  const code = body.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect((body.match(/useApiData\(/g) || []).length, 'TopicMethodView 应有 2 处 useApiData').toBe(2)
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'TopicMethodView 仍手写 cancelled 代码').toBe(true)
+})
+
+test('HOOK-05 NativeWrongbookView 单端点取数已迁 useApiData（零手写 cancelled）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  // 抽出 NativeWrongbookView 函数体到下一个顶层声明（批次收口用顶层声明行号切点，不做括号平衡推断——教训㉙）
+  const lines = sv.split(/\r?\n/)
+  const start = lines.findIndex(l => /export function NativeWrongbookView/.test(l))
+  expect(start >= 0, 'NativeWrongbookView 缺失').toBe(true)
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*(export )?function |^\s*interface /.test(lines[i])) { end = i; break }
+  }
+  const body = lines.slice(start, end).join('\n')
+  expect(/useApiData\(api, '\/wrong'/.test(body), 'Wrongbook 未迁 useApiData').toBe(true)
+  // 只判真实代码形态（let cancelled / cancelled = true），不误伤「cancelled 防御」等注释文字
+  const code = body.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'Wrongbook 仍手写 cancelled 代码').toBe(true)
 })

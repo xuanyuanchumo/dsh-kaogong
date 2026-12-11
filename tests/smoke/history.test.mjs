@@ -49,7 +49,6 @@ test('SMOKE-HIST-02..06 补录 wrong 全旅程（入库/隔离/幂等/撤销/清
   const r1 = await P2(H('/entries'), { entries: [
     { contentSig: cand.contentSig, question: cand, result: 'wrong', source: '测试书·p12' },
   ] })
-  console.log('[dbg9] r1.accepted=' + (r1 && r1.accepted) + ' · ws=' + CX)
   expect(r1 && r1.accepted === 1 && !!r1.batchId).toBe(true)
   expect(r1.acceptedItems && r1.acceptedItems[0].result === 'wrong').toBe(true)
   const wrongUrl = base + '/api/wrong?ws=' + CX
@@ -128,6 +127,18 @@ test('SMOKE-HIST-13 补录搜索通道 2 走统一池真搜索（随机假搜索
   // 负向：不得再用 getRandomQuestions 随机抽题当搜索兜底（CLAUDE.md C33 教训）
   const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')  // 去注释后判定
   expect(/getRandomQuestions\s*\(/.test(code), '随机假搜索复辟').toBe(false)
+})
+
+test('SMOKE-HIST-14 补录空结果三态可解释性（研究 R-C：服务端 hint + 客户端消费）', () => {
+  const apiSrc = fs.readFileSync(new URL('../../src/server/historyApi.ts', import.meta.url), 'utf-8')
+  const uiSrc = fs.readFileSync(new URL('../../src/client/views/study-view.tsx', import.meta.url), 'utf-8')
+  // 服务端：三态字段齐备（未就绪/入库中/无命中各有 hint）
+  expect(apiSrc.includes("hint: '输入题干关键词（≥2 字）'"), '缺空关键词提示').toBe(true)
+  expect(apiSrc.includes('ready: false, fallback: true, ingesting:'), '缺未就绪/入库中状态字段').toBe(true)
+  expect(apiSrc.includes('hint: g.hint'), '缺数据门 hint 透出').toBe(true)
+  // 客户端：消费 hint（unready 警告态 + nomatch 兜底态），不再一刀切「换个关键词」
+  expect(uiSrc.includes('data-kg-import-hint="unready"') && uiSrc.includes('data-kg-import-hint="nomatch"'), '客户端缺三态分支').toBe(true)
+  expect(uiSrc.includes('results.hint') && uiSrc.includes('results.ready === false') && uiSrc.includes('results.ingesting'), '客户端未消费服务端状态字段').toBe(true)
 })
 
 /* ══ cycle-61 v9：统一错题与补录层 ══ */

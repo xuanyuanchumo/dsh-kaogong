@@ -148,3 +148,24 @@ test('C18-08: 白盒「📖 方法论链路」卡（三源齐请求 + 热力条 
   expect(t.includes('缺口'), 'C18-08 未展示缺口清单').toBe(true)
   expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length).toBe(0)
 })
+
+test('C18-09: 方法论「另见」附区（TopicMethodView）hook 迁移后取数渲染（十主题+母题精选，零降级）', async () => {
+  // 前序用例可能已切到可观测，重进专题枢纽 → 方法论分区（属性锚定）
+  const topicBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('专题'))
+  await act(async () => { topicBtn.props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+  const hubTab = tr.root.findAll(n => n.props && n.props['data-kg-hub-tab'] === 'method')
+  await act(async () => { hubTab[0].props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+  // 展开默认折叠的「另见」区（挂载 TopicMethodView —— 两处取数迁 useApiData 后首次渲染）
+  const toggle = tr.root.findAll(n => n.props && n.props['data-kg-hub-legacy'])
+  expect(toggle.length, 'C18-09 未找到「另见」折叠开关').toBeGreaterThan(0)
+  await act(async () => { toggle[0].props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 140)) })
+  const t = JSON.stringify(tr.toJSON())
+  // 方法论目录（/api/methods transform topics → 主题卡）
+  expect(t.includes('行测') && t.includes('申论') && t.includes('公基'), 'C18-09 十主题目录未渲染（transform 迁移回归）').toBe(true)
+  // 母题精选卡容器（/pool/questions 迁移后至少不降级；harness mock 无 dims → 空态卡）
+  expect(t.includes('母题思维') || t.includes('母题精选'), 'C18-09 母题精选区未渲染').toBe(true)
+  expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'C18-09 迁移后渲染降级').toBe(0)
+})
