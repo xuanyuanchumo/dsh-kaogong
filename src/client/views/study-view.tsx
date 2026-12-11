@@ -11,6 +11,8 @@ import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/pri
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 
 /* ════════════ cycle-15 专项刷题记忆（/api/memory · 按工作区命名空间隔离）════════════
    三端同步契约：manifest 声明 /api/memory → server/srs.js memoryApi 实现 → 本视图族消费。
@@ -568,7 +570,7 @@ function KgMemBanner(props: KgMemBannerProps) {
               value={kw} onChange={(e: any) => setHikw(e.target.value)} onKeyDown={(e: any) => { if (e.key === 'Enter') doSearch() }}
               placeholder="题干关键词，如「林产品出口」「模态命题」"
               style={{ flex: '1 1 260px', padding: '7px 11px', borderRadius: 9, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : '🔍 搜索候选'}</button>
+            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : [React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选']}</button>
           </div>
           {/* ② 核对候选 */}
           {results ? <div style={{ marginBottom: 8 }}>
@@ -608,7 +610,7 @@ function KgMemBanner(props: KgMemBannerProps) {
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338ca' }}>{'待补录 ' + pickList.length + ' 题'}</span>
             <input value={srcNote} onChange={(e: any) => setHiSrc(e.target.value)} placeholder="纸质来源（书名·页码，可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : '💾 保存补录'}</button>
+            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录']}</button>
           </div> : null}
           {msg ? <div style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '✓ ' : '⚠ ') + msg.text}</div> : null}
           {/* ④ 批次台账 + 撤销 */}

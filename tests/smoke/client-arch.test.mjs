@@ -299,6 +299,30 @@ test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
 })
 
 // ── ICON 守卫（emoji 图标→SVG 系统，先红后绿）──
+test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + save）', () => {
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const pv = readSrc('src/client/views/pool-view.tsx')
+  // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 → aria-hidden）
+  expect(sv.includes("React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选'"), '搜索候选按钮未替换').toBe(true)
+  expect(sv.includes("React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录'"), '保存补录按钮未替换').toBe(true)
+  expect(pv.includes("h(KgIcon, { name: 'practice', decorative: true }), ' 练此知识点"), '练此知识点按钮未替换').toBe(true)
+  expect(pv.includes("h(KgIcon, { name: 'search', decorative: true }), ' 单题详情'"), '单题详情按钮未替换').toBe(true)
+  // 两个文件均 import KgIcon（views/ 下相对路径）
+  for (const [label, src] of [['study', sv], ['pool', pv]]) {
+    expect(src.includes("from '../components/primitives/KgIcon.js'"), label + ' 未 import KgIcon').toBe(true)
+  }
+})
+
+test('ICON-06 扩展图标集覆盖高频语义（研究28 P0-1 第二批基建）', () => {
+  const src = readSrc('src/client/components/primitives/KgIcon.tsx')
+  expect(/export type KgIconName/.test(src)).toBe(true)
+  for (const key of ['alert', 'check-circle', 'info', 'flame', 'save', 'image', 'hourglass', 'rocket', 'download', 'refresh', 'eye', 'puzzle', 'chart-bar', 'file-text', 'compass', 'radio', 'dices']) {
+    expect(src.includes("'" + key + "'") || src.includes(key + ':'), '缺图标 key: ' + key).toBe(true)
+  }
+  // a11y 双态：decorative 走 aria-hidden，语义走 role=img + aria-label（ICON-02 已守卫，此处锁定不回退）
+  expect(src.includes("'aria-hidden': 'true'") && src.includes("'aria-label': label || name"), 'a11y 双态回退').toBe(true)
+})
+
 test('ICON-01 view-registry icon 字段全为语义 key（无 emoji）', () => {
   const src = readSrc('src/client/view-registry.ts')
   const icons = [...src.matchAll(/icon: '([^']+)'/g)].map(m => m[1])
