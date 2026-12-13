@@ -561,7 +561,7 @@ function KgMemBanner(props: KgMemBannerProps) {
 
       const pickList = Object.values(picks)
       return (
-        <Card title="📥 纸质刷题补录（把纸上的对错记进系统）">
+        <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 纸质刷题补录（把纸上的对错记进系统）']}>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
             {'① 输入题干关键词搜现有题库 → ② 核对候选（题干/选项/来源）→ ③ 标记 已做对/已做错/结果未知 → ④ 保存（错题自动进错题本，同批次可撤销）。原始日期未知可留空。'}
           </div>
@@ -570,7 +570,7 @@ function KgMemBanner(props: KgMemBannerProps) {
               value={kw} onChange={(e: any) => setHikw(e.target.value)} onKeyDown={(e: any) => { if (e.key === 'Enter') doSearch() }}
               placeholder="题干关键词，如「林产品出口」「模态命题」"
               style={{ flex: '1 1 260px', padding: '7px 11px', borderRadius: 9, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : [React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选']}</button>
+            <button style={{ ...KV_BTN, padding: '7px 14px' }} onClick={doSearch} disabled={busy}>{busy ? '…' : [React.createElement(KgIcon, { key: 'ic', name: 'search', decorative: true }), ' 搜索候选']}</button>
           </div>
           {/* ② 核对候选 */}
           {results ? <div style={{ marginBottom: 8 }}>
@@ -610,7 +610,7 @@ function KgMemBanner(props: KgMemBannerProps) {
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338ca' }}>{'待补录 ' + pickList.length + ' 题'}</span>
             <input value={srcNote} onChange={(e: any) => setHiSrc(e.target.value)} placeholder="纸质来源（书名·页码，可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
-            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录']}</button>
+            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 保存补录']}</button>
           </div> : null}
           {msg ? <div style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '✓ ' : '⚠ ') + msg.text}</div> : null}
           {/* ④ 批次台账 + 撤销 */}

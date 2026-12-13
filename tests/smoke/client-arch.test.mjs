@@ -303,14 +303,29 @@ test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + sav
   const sv = readSrc('src/client/views/study-view.tsx')
   const pv = readSrc('src/client/views/pool-view.tsx')
   // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 → aria-hidden）
-  expect(sv.includes("React.createElement(KgIcon, { name: 'search', decorative: true }), ' 搜索候选'"), '搜索候选按钮未替换').toBe(true)
-  expect(sv.includes("React.createElement(KgIcon, { name: 'save', decorative: true }), ' 保存补录'"), '保存补录按钮未替换').toBe(true)
-  expect(pv.includes("h(KgIcon, { name: 'practice', decorative: true }), ' 练此知识点"), '练此知识点按钮未替换').toBe(true)
-  expect(pv.includes("h(KgIcon, { name: 'search', decorative: true }), ' 单题详情'"), '单题详情按钮未替换').toBe(true)
+  // key 可有（消除 React list key 警告），守卫按「name + decorative + 文案」语义锚定
+  expect(/KgIcon, \{[^}]*name: 'search'[^}]*decorative: true[^}]*\}\), ' 搜索候选/.test(sv), '搜索候选按钮未替换').toBe(true)
+  expect(/KgIcon, \{[^}]*name: 'save'[^}]*decorative: true[^}]*\}\), ' 保存补录/.test(sv), '保存补录按钮未替换').toBe(true)
+  expect(/KgIcon, \{[^}]*name: 'practice'[^}]*decorative: true[^}]*\}\), ' 练此知识点/.test(pv), '练此知识点按钮未替换').toBe(true)
+  expect(/KgIcon, \{[^}]*name: 'search'[^}]*decorative: true[^}]*\}\), ' 单题详情/.test(pv), '单题详情按钮未替换').toBe(true)
   // 两个文件均 import KgIcon（views/ 下相对路径）
   for (const [label, src] of [['study', sv], ['pool', pv]]) {
     expect(src.includes("from '../components/primitives/KgIcon.js'"), label + ' 未 import KgIcon').toBe(true)
   }
+})
+
+test('ICON-07 Card 标题结构性 emoji 换 SVG（title 放宽 ReactNode + key 防警告）', () => {
+  const card = readSrc('src/client/components/primitives/Card.tsx')
+  const pv = readSrc('src/client/views/papers-view.tsx')
+  const sv = readSrc('src/client/views/study-view.tsx')
+  const rv = readSrc('src/client/views/repos-view.tsx')
+  expect(/interface CardProps \{ title\?: any;/.test(card), 'Card.title 未放宽为 ReactNode').toBe(true)
+  // 6 处 papers 标题 + study 补录 + repos 一键安装：均 kg icon + 文案、无残留 emoji 前缀
+  expect((pv.match(/Card title=\{\[React\.createElement\(KgIcon/g) || []).length, 'papers Card 标题替换不足').toBeGreaterThanOrEqual(6)
+  expect(sv.includes("name: 'save', decorative: true }), ' 纸质刷题补录"), 'study 补录标题未替换').toBe(true)
+  expect(rv.includes("name: 'rocket', decorative: true }), ' 一键安装必选包"), 'repos 安装标题未替换').toBe(true)
+  // 数组 children 必带 key（React list key 警告防线）
+  expect(/KgIcon, \{ key: 'ic'/.test(pv) && /KgIcon, \{ key: 'ic'/.test(sv), '数组图标缺 key（React 警告）').toBe(true)
 })
 
 test('ICON-06 扩展图标集覆盖高频语义（研究28 P0-1 第二批基建）', () => {

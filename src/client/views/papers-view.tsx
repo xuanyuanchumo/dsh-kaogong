@@ -17,6 +17,8 @@ import { NativeHuasheng13View } from './huasheng13-view.js'
 import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 // 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
 import { useApiData } from '../hooks/index.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
@@ -425,7 +427,7 @@ import { useApiData } from '../hooks/index.js'
               // 与 practice 同构（选中即揭示）；解析/答案来自 /api/paper 已下发数据（纯客户端判分）。
               (() => {
                 const lq = detail && Array.isArray(detail.questions) ? detail.questions[learnIdx] : null
-                if (!lq) return <Card title="🎓 学习模式"><KgEmpty text="本题卷无题目" /></Card>
+                if (!lq) return <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'graduation-cap', decorative: true }), ' 学习模式']}><KgEmpty text="本题卷无题目" /></Card>
                 const lCorrect = typeof lq.correctAnswer === 'string' ? lq.correctAnswer.toUpperCase() : (typeof lq.answer === 'string' && /^[A-D]$/.test(lq.answer.toUpperCase()) ? lq.answer.toUpperCase() : null)
                 const lIsCorrect = learnSel != null && lCorrect != null && learnSel === lCorrect
                 const hasOpts = lq.options && Object.keys(lq.options).length > 0
@@ -486,7 +488,7 @@ import { useApiData } from '../hooks/index.js'
             ) : paperMode === 'answer' ? (
               // ── 📝 答题模式（复用 exam 域；未开始给引导，交卷后给报告+解析）──
               !answerExam && !answerReport ? (
-                <Card title="📝 答题模式（未开始）">
+                <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 答题模式（未开始）']}>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
                     {'点击上方「▶ 开始作答」进入限时答题：' + ((detail.questions || []).length) + ' 题 · 行测 ' + 120 + ' 分钟 / 申论 ' + 150 + ' 分钟'}
                     <br />{'作答中答案不下发（防作弊）；交卷后服务端判分，错题逐题显示卷面答案与解析。'}
@@ -511,7 +513,7 @@ import { useApiData } from '../hooks/index.js'
                         <Bar pct={m.rate} color={m.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : m.rate >= 50 ? undefined : 'linear-gradient(135deg,#ef4444,#f87171)'} />
                       </div>)}
                   </Card>
-                  <Card title="📝 逐题回顾（含卷面答案与解析）">
+                  <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 逐题回顾（含卷面答案与解析）']}>
                     {answerQ ? (
                       <QwZoomHost children={
                         <QwPaperMode
@@ -561,7 +563,7 @@ import { useApiData } from '../hooks/index.js'
             ) : (
               // ── 📖 全卷模式（cycle-30 自答对照，原形态不变）──
               <>
-            <Card title="📝 题目与参考答案（整卷模式：材料区 · 题目区 · 切换区 · 答题卡区）">
+            <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 题目与参考答案（整卷模式：材料区 · 题目区 · 切换区 · 答题卡区）']}>
               {/* cycle-27：整卷模式接入 QwPaperMode browse 态——整卷由单题组合成，
                   材料区随当前题组切换（无组材料的题隐藏）、只读答题卡跳转、题间导航。
                   （cycle-26 D-2 修复的 openId/detail 取数 effect 不动；browseMode 为纯 UI 状态） */}
@@ -786,7 +788,7 @@ import { useApiData } from '../hooks/index.js'
             </div>)}
         </div>
       </Card>
-        : <Card title="🚀 练习入口"><KgEmpty text="专题数据暂不可用 — 可直接使用上方分区练习" /></Card>
+        : <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'rocket', decorative: true }), ' 练习入口']}><KgEmpty text="专题数据暂不可用 — 可直接使用上方分区练习" /></Card>
 
       // 专题列表（按 kind 分组）
       const topics = cur ? (cur.topics || []) : []
@@ -936,7 +938,7 @@ import { useApiData } from '../hooks/index.js'
 
       return (
         <div>
-          <Card title="📖 方法论技巧（kaogong-skill 十主题）">
+          <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'method', decorative: true }), ' 方法论技巧（kaogong-skill 十主题）']}>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               {'行测 / 申论 / 职测 / 综应 / 公基 / 公文 / 面试 / 时政 / 报考 / 复盘 十大主题备考方法论，点击主题展开全文。'}
             </div>

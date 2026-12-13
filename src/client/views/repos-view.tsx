@@ -13,6 +13,8 @@
 import { React, Stat, Card, KV_TAG, KV_BTN, KgLoad } from '../ui-kit.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 
 /** tier 元数据（颜色/文案/排序；与 server REPOS_META.tier 词表同源） */
 const RP_TIERS: any = {
@@ -294,7 +296,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
 
       {/* ③ 一键必选（cycle-20 G2：真·一键——单次请求交给服务端队列，UI 显示批次进度） */}
       {!requiredReady
-        ? <Card title="🚀 一键安装必选包">
+        ? <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'rocket', decorative: true }), ' 一键安装必选包']}>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
               {'缺失必选：' + (sum.requiredMissing || []).join('、') + ' —— 装完即可用刷题 / 方法论 / 图推三大核心视图'}
             </div>
