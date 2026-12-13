@@ -4,6 +4,7 @@ declare const h: any
 import { RichText } from '../primitives/RichText.js'
 import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../../components/primitives/ui-tokens.js'
 import { KV_TAG } from '../primitives/KgChips.js'
+import { KgIcon } from '../primitives/KgIcon.js'
 
     /**
      * R14：复杂度治理辅助——把「选项渲染 / 标注块 / 标签行」三处高频重复
@@ -32,20 +33,21 @@ import { KV_TAG } from '../primitives/KgChips.js'
         h('div', { style: { width: 24, height: 24, borderRadius: '50%', background: st.badge, color: st.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 } }, label),
         h('div', { style: { flex: 1, minWidth: 0 } }, body))
     }
-    /** 五维标注块：kind ∈ analysis/kadian/reasoning/fastest/pitfalls/mother */
+    /** 五维标注块：kind ∈ analysis/kadian/reasoning/fastest/pitfalls/mother
+     *  icon 为 KgIcon 语义 key（全量 emoji 清理，no-emoji-icons）。 */
     export const DIM_META = {
-      analysis: { icon: '📖', title: '解析', color: '#64748b', border: 'rgba(148,163,184,.4)' },
-      kadian: { icon: '🎯', title: '考点定位', color: C_BRAND, border: C_BRAND },
-      reasoning: { icon: '🧠', title: '解题推理链', color: '#0ea5e9', border: '#0ea5e9' },
-      fastest: { icon: '⚡', title: '最快解法（考场用）', color: C_WARN, border: C_WARN },
-      pitfalls: { icon: '⚠️', title: '易错点', color: C_DANGER, border: C_DANGER },
-      mother: { icon: '🧩', title: '母题思维', color: '#8b5cf6', border: '#8b5cf6' },
+      analysis: { icon: 'method', title: '解析', color: '#64748b', border: 'rgba(148,163,184,.4)' },
+      kadian: { icon: 'topics', title: '考点定位', color: C_BRAND, border: C_BRAND },
+      reasoning: { icon: 'graph', title: '解题推理链', color: '#0ea5e9', border: '#0ea5e9' },
+      fastest: { icon: 'alert', title: '最快解法（考场用）', color: C_WARN, border: C_WARN },
+      pitfalls: { icon: 'alert', title: '易错点', color: C_DANGER, border: C_DANGER },
+      mother: { icon: 'puzzle', title: '母题思维', color: '#8b5cf6', border: '#8b5cf6' },
     }
     export function DimBlock({ kind, text }: any) {
       const m = (DIM_META as Record<string, any>)[kind]
       if (!m || !text) return null
       return h('div', { style: { marginBottom: 10, padding: 12, background: 'rgba(148,163,184,.07)', borderRadius: 10, borderLeft: '3px solid ' + m.border } },
-        h('div', { style: { fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: m.color } }, m.icon + ' ' + m.title),
+        h('div', { style: { fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: m.color } }, h(KgIcon, { name: m.icon, decorative: true }), ' ' + m.title),
         h(RichText, { text }))
     }
     /** 标签行 */
