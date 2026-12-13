@@ -480,7 +480,7 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
     <Card title="🔎 单题聚合视图">
       <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
         {/* cycle-49：单题聚合视图不再是死胡同——按知识点/模块一键开练 */}
-        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
+        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { key: 'ic', name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
         {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>🎯 练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
@@ -607,7 +607,7 @@ function PoolSamplePractice({ questions, api, onPickDetail }: any) {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <span style={KV_TAG}>🎯 第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}</span>
         {onPickDetail && q.canonicalId ? (
-          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>{[h(KgIcon, { name: 'search', decorative: true }), ' 单题详情']}</button>
+          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>{[h(KgIcon, { key: 'ic', name: 'search', decorative: true }), ' 单题详情']}</button>
         ) : null}
         <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>🔄 重练本轮</button>
       </div>
