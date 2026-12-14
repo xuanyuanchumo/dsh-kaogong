@@ -31,9 +31,9 @@ afterAll(() => {
   if (tr) { try { tr.unmount() } catch { /* 已卸载 */ } }
 })
 
-test('C15-04: 刷题记忆横幅 → 一键跳回上次的模块与原题', async () => {
+test('C15-04: 刷题记忆横幅 一键跳回上次的模块与原题', async () => {
   await mp.enterHubTab('practice')
-  const backBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '← 模块')
+  const backBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '模块')
   if (backBtn) { await act(async () => { backBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
   let t = JSON.stringify(tr.toJSON())
   expect(t.includes('上次练到「判断推理」'), 'C15 刷题记忆横幅缺失').toBe(true)
@@ -103,7 +103,7 @@ test('C15-06 + C22-IMG + C23-MAT: 刷题记忆跳回 + 解析出图 + 材料块'
   await act(async () => { await new Promise(r => setTimeout(r, 150)) })
   const json23 = tr.toJSON()
   const s23 = JSON.stringify(json23)
-  expect(s23.includes('📄 材料'), 'C23-MAT 材料块徽章缺失').toBe(true)
+  expect(s23.includes('材料'), 'C23-MAT 材料块徽章缺失').toBe(true)
   // 材料正文（groupMaterial）——practice 走 QwPaperMode 四区，正文在该区渲染。
   // ⚠️ 材料含 kgimg:// 占位 → RichText 会把文本切成「文本段 + <img> 段」，
   // 故正文断言用较短的可识别片段（不跨图片切点）。
@@ -142,7 +142,7 @@ test('C16-01: 题库管理面板（关于本项目 + 分级卡片 + 批量/单�
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   const afterBatch = globalThis.__kgFetchLog.slice(before).join(' ')
   expect(afterBatch.includes('/api/repos/install-batch'), 'C21 批量按钮未触发请求').toBe(true)
-  const installBtn = allBtns.find(b => String(b.props.children).includes('⬇ 安装'))
+  const installBtn = allBtns.find(b => String(b.props.children).includes('安装'))
   expect(!!installBtn, 'C16 单仓库安装按钮缺失').toBe(true)
   const before2 = globalThis.__kgFetchLog.length
   await act(async () => { installBtn.props.onClick() })
@@ -174,7 +174,7 @@ test('C22-03: 数据位置白盒卡（用户数据根/来源/迁移状态/包内
   await act(async () => { rpBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 120)) })
   const t = JSON.stringify(tr.toJSON())
-  for (const k of ['数据安全', '用户数据根', '迁移: migrated', '包内无用户数据 ✓']) {
+  for (const k of ['数据安全', '用户数据根', '迁移: migrated', '包内无用户数据 ']) {
     expect(t.includes(k), 'C22-03 数据位置白盒卡缺「' + k + '」').toBe(true)
   }
 })
@@ -191,7 +191,7 @@ test('R-A: 旧版包内题库探测提示（只在 exists 时出现 + 给出去�
         legacyPkgRepos: {
           exists: true, count: 2, repoKeys: ['gwy-zhenti', 'xingcezhenti'], sizeHint: '约 967MB',
           path: 'D:/pkg/data/repos',
-          hint: '检测到旧版包内题库 2 个（约 967MB）；升级替换包目录会丢失这些题库。请到「📦 题库管理」一键重新克隆到用户数据根。',
+          hint: '检测到旧版包内题库 2 个（约 967MB）；升级替换包目录会丢失这些题库。请到「题库管理」一键重新克隆到用户数据根。',
         },
         migration: { performed: true, status: 'migrated', movedCount: 4 },
       }) }
@@ -214,7 +214,7 @@ test('R-A: 旧版包内题库探测提示（只在 exists 时出现 + 给出去�
   }
 })
 
-test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤销入口）交互零降级', async () => {
+test('C22-02: 纸质补录四步旅程（搜索核对标记保存+撤销入口）交互零降级', async () => {
   /**
    * cycle-63：深度题库分区删除后，纸质补录卡的位置在**错题本工作台**内
    * （cycle-33 把错题本重写成复习工作台时就把补录卡嵌进去了），需点「📥 纸质刷题补录」展开。
@@ -240,7 +240,7 @@ test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤�
   t = JSON.stringify(tr.toJSON())
   expect(t.includes('能够正确描述2017年A市间接经济价值占比的统计图是'), 'C22-02 候选卡未渲染').toBe(true)
   expect(t.includes('深度题库'), 'C22-02 候选来源徽章缺失').toBe(true)
-  const wrongBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '✗ 已做错')
+  const wrongBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '已做错')
   await act(async () => { wrongBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 30)) })
   t = JSON.stringify(tr.toJSON())
@@ -251,7 +251,7 @@ test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤�
   t = JSON.stringify(tr.toJSON())
   expect(t.includes('已补录 1 题'), 'C22-02 保存反馈缺失').toBe(true)
   expect(t.includes('错题已进错题本'), 'C22-02 统计隔离提示缺失').toBe(true)
-  expect(t.includes('↩ 撤销此批'), 'C22-02 批次撤销入口缺失').toBe(true)
+  expect(t.includes('撤销此批'), 'C22-02 批次撤销入口缺失').toBe(true)
 })
 
 test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显示服务端 hint，非误导性换词）', async () => {
@@ -262,7 +262,7 @@ test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显�
       if (u.includes('/api/history/search')) return { json: async () => ({
         keyword: '不存在的生僻词', list: [], total: 0, sourceTier: 'pool',
         ready: false, fallback: true, ingesting: true,
-        hint: '真题库数据正在入库（源：gwy-zhenti）——通常 1~3 分钟完成，本页会自动刷新；也可到「🗄️ 统一题库」查看进度。',
+        hint: '真题库数据正在入库（源：gwy-zhenti）——通常 1~3 分钟完成，本页会自动刷新；也可到「统一题库」查看进度。',
       }) }
       return fullFetch(url, opts)
     }

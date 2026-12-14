@@ -52,7 +52,7 @@ export function NativePlanView({ api }: PlanViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>🗓 学习计划</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>学习计划</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {phases.length + ' 阶段 · ' + days.length + ' 天模板（study-plan.md 事实源）'}
           {sched ? ' · 智能排程已按画像重排侧重' : ''}
@@ -60,7 +60,7 @@ export function NativePlanView({ api }: PlanViewProps) {
       </div>
       {/* 画像摘要（排程域透出的可解释字段；缺则整卡隐藏） */}
       {profile ? (
-        <Card title="🎯 画像侧重（弱点 × 积压，1/(rate+0.15) 同源模型）">
+        <Card title="画像侧重（弱点 积压，1/(rate+0.15) 同源模型）">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>
             {(profile.focus || []).slice(0, 6).map((f: any, i: number) => (
               <div key={String(f.module) + i} style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
@@ -169,7 +169,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>🔎 知识检索</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>知识检索</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {source === 'md' ? 'sakib / kaogong-skill / developer2gwy 三库全文（DFS 限深 3 · 命中上限 15）'
             : source === 'hs13' ? '花生十三体系 25 篇语料全文（BM25 · 只裁尾留首）'
@@ -267,11 +267,11 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>📖 方法参考</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>方法参考</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>kaogong-skill 十主题参考文档（行测/申论/职测/公基…）</span>
         {/* cycle-49：两套方法论视图连通——去专题枢纽的花生十三体系主区（不删本页，避免移除已交付能力） */}
         {onGo ? <button className="kg-navbtn" style={{ marginLeft: 'auto', fontSize: 11, padding: '4px 10px' }}
-          onClick={() => onGo('topics', { tab: 'method' })}>🎯 去专题·方法论主区 ›</button> : null}
+          onClick={() => onGo('topics', { tab: 'method' })}>去专题·方法论主区 ›</button> : null}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {(topics || []).map((t: any) => (

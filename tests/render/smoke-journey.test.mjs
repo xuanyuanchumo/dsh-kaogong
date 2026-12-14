@@ -24,13 +24,13 @@ afterAll(() => {
 
 const HUB = async (tabId) => { await mp.enterHubTab(tabId) }
 
-test('旅程：专题枢纽→刷题分区渲染模块选择面板', async () => {
+test('旅程：专题枢纽刷题分区渲染模块选择面板', async () => {
   await HUB('practice')
   const text2 = JSON.stringify(mp.tr.toJSON())
   expect(text2.includes('选择练习模块'), text2.slice(0, 120)).toBe(true)
 })
 
-test('旅程：选模块→抽题渲染题干', async () => {
+test('旅程：选模块抽题渲染题干', async () => {
   const modCards = mp.tr.root.findAll(el => el.props && typeof el.props.onClick === 'function' && el.props.style && String(el.props.style.cursor) === 'pointer')
   const modCard = [...modCards].reverse().find(el => mp.textOf(el.props.children).includes('判断推理'))
   expect(!!modCard, '未找到判断推理模块卡片').toBe(true)
@@ -39,7 +39,7 @@ test('旅程：选模块→抽题渲染题干', async () => {
   expect(JSON.stringify(mp.tr.toJSON()).includes('测试题干')).toBe(true)
 })
 
-test('旅程：选项选择→提交→就地判分+解析', async () => {
+test('旅程：选项选择提交就地判分+解析', async () => {
   // 旧判据逐字等价：选项是 div（onClick）且文本以 A 开头（walkPropsText 取首字符串）；
   // 提交按钮 children 含「提交判分」；判分反馈 /回答正确|回答错误/ + 解析
   function walkPropsText(children) {
@@ -111,7 +111,7 @@ test('RENDER-POOL-34c: 单题聚合详情（五维标注 + 出处清单 + 关系
 
 test('RENDER-N-02: 对话窗口瘦身（KaogongTabHome 精简引导体挂载）', async () => {
   // 回 dashboard（RESET）：GHOST 段的回导航语义
-  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('📊 仪表盘'))
+  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
   if (dBtn) { await act(async () => { dBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
   const t = JSON.stringify(mp.tr.toJSON())
   expect(t.includes('考公学习') || t.includes('仪表盘')).toBe(true)

@@ -34,7 +34,7 @@ let results = 0, failed = 0
 const ok = (name, cond, detail = '') => {
   results++
   if (!cond) failed++
-  console.log(`${cond ? '✅' : '❌'} ${name}${cond ? '' : ' — ' + detail}`)
+  console.log(`${cond ? '' : ''} ${name}${cond ? '' : ' — ' + detail}`)
 }
 
 // ── 隔离环境（必须在 import 插件产物之前设置）──────────────────────
@@ -64,10 +64,10 @@ try {
   //   A. _dshcli/node_modules 不存在 → 合理跳过（keyless CI 环境）
   //   B. 目录存在但 require 失败 → 真实回归（依赖损坏/路径错），必须变红
   if (fs.existsSync(path.join(DSH_CLI_ROOT, 'node_modules', '@deepseek-ai', 'cordis'))) {
-    console.error(`❌ Cordis Loader 依赖存在但加载失败（真实回归）：${e.message}`)
+    console.error(`Cordis Loader 依赖存在但加载失败（真实回归）：${e.message}`)
     process.exit(1)
   }
-  console.error(`⚠️  跳过 Loader 测试：开发期 Cordis 包不存在（${e.message}）`)
+  console.error(`跳过 Loader 测试：开发期 Cordis 包不存在（${e.message}）`)
   console.error('   本测试需要开发期 Cordis 包；CI keyless 环境若缺失属预期，本地应有 _dshcli/node_modules。')
   process.exit(0)
 }

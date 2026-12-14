@@ -104,7 +104,7 @@ test('RENDER-P-18: 按考点模式（两处条件取数迁 useApiData 后）真�
   }
 })
 
-test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点选 B→对照揭示→重做）', async () => {
+test('RENDER-PP-30: browse 态自答对照全旅程（选卷下一题点选 B对照揭示重做）', async () => {
   // 回全部卷（清省份过滤语义——重新进入真题卷）
   const ppBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
   await act(async () => { ppBtn.props.onClick() })
@@ -117,8 +117,8 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
   const t0 = JSON.stringify(tr.toJSON())
   expect(t0.includes('整卷浏览'), 'QwPaperMode browse 未挂载').toBe(true)
   // 跳到第 2 题（行测选择题，带卷面答案 B）
-  const nextBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '下一题 →')
-  expect(!!nextBtn, '切换区「下一题 →」缺失').toBe(true)
+  const nextBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '下一题 ')
+  expect(!!nextBtn, '切换区「下一题 」缺失').toBe(true)
   await act(async () => { nextBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
   // 点选项 B 记录自选（语义按钮 onClick 行扁平文本定位；F3 后 OptionRow 为 button）
@@ -148,7 +148,7 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
   expect(t1.includes('重做此题'), '揭示后重做入口缺失').toBe(true)
   expect(t1.includes('解析文本'), '揭示后答案解析段未展开').toBe(true)
   // 重做 → 回未揭示态
-  const redo = tr.root.findAllByType('button').find(b => String(b.props.children) === '↺ 重做此题')
+  const redo = tr.root.findAllByType('button').find(b => String(b.props.children) === '重做此题')
   await act(async () => { redo.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 30)) })
   const t2 = JSON.stringify(tr.toJSON())
@@ -156,8 +156,8 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
 })
 
 test('RENDER-PP-31: browse 未对照态解析/参考答案完整显示（占位语义收敛到 practice）', async () => {
-  const prevBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '← 上一题')
-  expect(!!prevBtn, '切换区「← 上一题」缺失').toBe(true)
+  const prevBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '上一题')
+  expect(!!prevBtn, '切换区「上一题」缺失').toBe(true)
   await act(async () => { prevBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
   const tUnrevealed = JSON.stringify(tr.toJSON())

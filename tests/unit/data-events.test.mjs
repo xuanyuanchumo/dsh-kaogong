@@ -13,7 +13,7 @@ import {
 } from '../../dist/server/dataEvents.js'
 import { createCache, INVALIDATION_GRAPH, CACHE_DOMAINS } from '../../dist/server/cache.js'
 
-test('EVENT-01 广播 → 缓存沿失效图级联清理（写一次清一族）', () => {
+test('EVENT-01 广播 缓存沿失效图级联清理（写一次清一族）', () => {
   resetDataEvents()
   const c = createCache()
   bindCache(c)

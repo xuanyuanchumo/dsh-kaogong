@@ -143,7 +143,7 @@ test('SMOKE-HIST-14 补录空结果三态可解释性（研究 R-C：服务端 h
 
 /* ══ cycle-61 v9：统一错题与补录层 ══ */
 
-test('C61-REV-01 错题本读路径库优先：判分答错 → /api/wrong 立刻可见', async () => {
+test('C61-REV-01 错题本读路径库优先：判分答错 /api/wrong 立刻可见', async () => {
   const ws = 'PROJ_C61REV_A'
   const qs = await J(base, `/api/questions?module=判断推理&count=1&ws=${ws}`)
   const q = (qs.questions || [])[0]

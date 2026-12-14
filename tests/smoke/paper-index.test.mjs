@@ -29,7 +29,7 @@ const REPO_ROOT = process.env.KG_REPOS_DIR
 let idx1 = null, idx2 = null, dt1 = -1, dt2 = -1, err1 = null
 const had = fs.existsSync(IDX)
 
-test('R-P-03 快照 v2 门 + R-P-01 索引确定性（备份→伪快照→重建→还原 全链）', async () => {
+test('R-P-03 快照 v2 门 + R-P-01 索引确定性（备份伪快照重建还原 全链）', async () => {
   if (had) fs.copyFileSync(IDX, BAK)
   try {
     // 写入 schemaVersion=1 伪快照 → 必须弃用并现场重建

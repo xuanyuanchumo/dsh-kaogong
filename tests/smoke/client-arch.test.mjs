@@ -38,7 +38,8 @@ test('独立端口防线：clientError 兜底 + 回调整体 try 包裹', () => 
 test('cycle-14 材料逐份折叠：双视图状态 + 总开关 + 字数提示 + 联动自动展开', () => {
   const papersView = readSrc('src/client/views/papers-view.tsx')
   expect((papersView.match(/collapsedMats/g) || []).length >= 6 && (papersView.match(/toggleMat/g) || []).length >= 4).toBe(true)
-  expect(papersView.includes("'▼ 全部展开'") && papersView.includes("'▲ 全部收起'") && papersView.includes("'▼ 展开全部材料")).toBe(true)
+  // 全量 emoji 清理后前缀箭头已移除（BL-UI-10）；语义锚定保留
+  expect(papersView.includes("'全部展开'") && papersView.includes("'全部收起'") && papersView.includes("'展开全部材料")).toBe(true)
   expect(papersView.includes("约 ' + wordCount + ' 字") && papersView.includes('· 已折叠')).toBe(true)
   expect(/jumpToMaterial[\s\S]{0,220}setCollapsedMats\(\(m: any\) => \(m\[no\] \? \{ \.\.\.m, \[no\]: false \} : m\)\)/.test(papersView)).toBe(true)
 })
@@ -66,7 +67,7 @@ test('C29-02/03 展示契约细项：纯函数防御 ≥2 + 隐藏隔离键', ()
 test('C26-04 加载死循环根治：详情取数依赖不含 detail', () => {
   const pvSrc26 = readSrc('src/client/views/papers-view.tsx')
   // 债务清理形态：/paper?id 迁 useApiData（path 由 openId 派生、deps=[]），副作用纯 effect 依赖 [openId]。
-  // C26-04 意图（detail 不进取数依赖 → 无无限循环）不变，仅形态断言更新（教训④）。
+  // C26-04 意图（detail 不进取数依赖 无无限循环）不变，仅形态断言更新（教训④）。
   expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖').toBe(true)
   expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
   expect(/\}, \[openId\]\)/.test(pvSrc26), '副作用 effect 依赖应仅 [openId]').toBe(true)
@@ -86,7 +87,7 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   expect(root.filter(f => f.isFile()).every(f => CLIENT_ROOT_ALLOW.includes(f.name))).toBe(true)
   expect(root.filter(f => f.isDirectory()).map(f => f.name)).toContain('hooks');
   // cycle-48：hooks barrel 形态守卫——禁 export-from 带源形态（bundler 剥皮不认，
-  // 残留孤立 from 行且函数体不进依赖图 → 组件 undefined）
+  // 残留孤立 from 行且函数体不进依赖图 组件 undefined）
   const barrel = readSrc('src/client/hooks/index.ts')
   expect(/^export \{ useApiData, useApiMany, useChannel, useKgMem \}$/m.test(barrel) && !/^export [\w{}, $]+ from/m.test(barrel), 'barrel 必须用 import+独立 export（禁 export-from）').toBe(true)
   expect(fs.readdirSync(path.join(REPO, 'src', 'client', 'views')).every(f => f.endsWith('.tsx'))).toBe(true)
@@ -298,11 +299,11 @@ test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
   expect(parts.includes("from './obs-view.js'")).toBe(false)
 })
 
-// ── ICON 守卫（emoji 图标→SVG 系统，先红后绿）──
+// ── ICON 守卫（emoji 图标SVG 系统，先红后绿）──
 test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + save）', () => {
   const sv = readSrc('src/client/views/study-view.tsx')
   const pv = readSrc('src/client/views/pool-view.tsx')
-  // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 → aria-hidden）
+  // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 aria-hidden）
   // key 可有（消除 React list key 警告），守卫按「name + decorative + 文案」语义锚定
   expect(/KgIcon, \{[^}]*name: 'search'[^}]*decorative: true[^}]*\}\), ' 搜索候选/.test(sv), '搜索候选按钮未替换').toBe(true)
   expect(/KgIcon, \{[^}]*name: 'save'[^}]*decorative: true[^}]*\}\), ' 保存补录/.test(sv), '保存补录按钮未替换').toBe(true)
@@ -336,6 +337,27 @@ test('ICON-06 扩展图标集覆盖高频语义（研究28 P0-1 第二批基建�
   }
   // a11y 双态：decorative 走 aria-hidden，语义走 role=img + aria-label（ICON-02 已守卫，此处锁定不回退）
   expect(src.includes("'aria-hidden': 'true'") && src.includes("'aria-label': label || name"), 'a11y 双态回退').toBe(true)
+})
+
+test('ICON-08 零界面 emoji 守卫：src/client 界面可见文本（剔除注释）不得含 emoji/符号字形', () => {
+  // 全量清理后的回归防线（BL-UI-10）。口径：全 pictograph + 箭头/几何符号；
+  // 剔除注释（// 与 /* */）后仍不得出现——注释不在守护范围（用户明确「仅界面可见」）。
+  const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{25A0}-\u{25FF}\u{FE0F}\u{2700}-\u{27BF}\u{00D7}\u{2713}\u{2717}\u{25CF}\u{25CB}]/u
+  const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '')
+  const dir = new URL('../../src/client/', import.meta.url)
+  const hits = []
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = new URL(e.name + (e.isDirectory() ? '/' : ''), d)
+      if (e.isDirectory()) walk(p)
+      else if (/\.(tsx?|jsx?)$/.test(e.name)) {
+        const lines = stripComments(fs.readFileSync(p, 'utf8')).split(/\r?\n/)
+        lines.forEach((l, i) => { const m = l.match(EMOJI); if (m) hits.push(path.relative(new URL('../../', import.meta.url).pathname.replace(/^\//, ''), p.pathname.replace(/^\//, '')) + ':' + (i + 1) + ' [' + m[0] + ']') })
+      }
+    }
+  }
+  walk(dir)
+  expect(hits, '界面可见 emoji 回退:\n' + hits.slice(0, 10).join('\n')).toEqual([])
 })
 
 test('ICON-01 view-registry icon 字段全为语义 key（无 emoji）', () => {
@@ -544,7 +566,7 @@ test('HOOK-07 NativeMethodView 主取数已迁 useApiData（dual-cancelled 收�
 test('HOOK-06 NativePapersView 两处条件取数已迁 useApiData（零手写 cancelled 于该段）', () => {
   const pv = readSrc('src/client/views/papers-view.tsx')
   // 仅断言「按考点看卷」这一段（原两处 effect 所在：mode/cat 声明之后、卷列表声明之前）
-  // 收口纪律：用稳定的顶层声明行号切点，不依赖被迁移掉的旧变量名（曾因 list 声明被迁走 → indexOf=-1 假红）
+  // 收口纪律：用稳定的顶层声明行号切点，不依赖被迁移掉的旧变量名（曾因 list 声明被迁走 indexOf=-1 假红）
   const seg = pv.slice(pv.indexOf("const [mode, setMode]"), pv.indexOf("// 债务清理：卷列表取数迁 useApiData"))
   expect(/useApiData\(api,/.test(seg), '两处条件取数未迁 useApiData').toBe(true)
   const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')

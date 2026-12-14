@@ -75,9 +75,9 @@ test('问题端点开关（可点、不降级）', async () => {
   }
 })
 
-test('RENDER-O-11: 能力流三列图渲染（注册→生产→消费 SVG + 贝塞尔链接）', () => {
+test('RENDER-O-11: 能力流三列图渲染（注册生产消费 SVG + 贝塞尔链接）', () => {
   const obsText = JSON.stringify(tr.toJSON())
-  expect(obsText.includes('能力流 · 注册→生产→消费')).toBe(true)
+  expect(obsText.includes('能力流 · 注册生产消费')).toBe(true)
   const svgs = tr.root.findAll(n => n.type === 'svg')
   const flowSvg = svgs.find(s => s.findAll(n => n.type === 'path').length > 0)
   expect(!!flowSvg, '流动图 SVG（含链接 path）未渲染').toBe(true)
@@ -97,9 +97,9 @@ test('RENDER-O-13: 能力对账表三态灯列 + 三态筛选 chips 渲染', () 
     tr.root.findAllByType('button').some(b => /未消费/.test(String(b.props.children)))).toBe(true)
 })
 
-test('RENDER-O-14: 生命周期事件泳道热力格渲染（阶段 × 14 天网格 ≥60 rect）', () => {
+test('RENDER-O-14: 生命周期事件泳道热力格渲染（阶段 14 天网格 ≥60 rect）', () => {
   const obsText = JSON.stringify(tr.toJSON())
-  expect(obsText.includes('事件泳道 · 阶段 × 近 14 天')).toBe(true)
+  expect(obsText.includes('事件泳道 · 阶段 近 14 天')).toBe(true)
   const svgs = tr.root.findAll(n => n.type === 'svg')
   const laneSvg = svgs.find(s => s.findAll(n => n.type === 'rect').length >= 60)
   expect(!!laneSvg, '泳道热力格 SVG 未渲染').toBe(true)

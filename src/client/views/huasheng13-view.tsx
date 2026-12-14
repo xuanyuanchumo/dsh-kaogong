@@ -37,11 +37,11 @@ import { hs13Num, Hs13Markdown, Hs13Snippet } from './huasheng13-md.js';
 /* ═══════════════════ 常量（全部 hs13 前缀） ═══════════════════ */
 /** 五分区定义（顺序即展示顺序；label 带 emoji 与既有导航口径一致） */
 const HS13_SECTIONS = [
-    { id: 'overview', label: '🧭 体系总览' },
-    { id: 'catalog', label: '📚 目录浏览' },
-    { id: 'search', label: '🔍 检索' },
-    { id: 'practice', label: '✏️ 配套练习' },
-    { id: 'trace', label: '📡 白盒链路' },
+    { id: 'overview', label: '体系总览' },
+    { id: 'catalog', label: '目录浏览' },
+    { id: 'search', label: '检索' },
+    { id: 'practice', label: '配套练习' },
+    { id: 'trace', label: '白盒链路' },
 ];
 /** 检索快捷词（花生十三体系的高频方法名，点一下即搜，降低上手成本） */
 const HS13_QUICK_SEARCH = ['截位直除', '假设分配', '415 份数', 'ABRX', '图形推理', '大作文'];
@@ -102,7 +102,7 @@ function hs13AnswerKey(answer: any) {
     const m = /^[\s*"「『]*([A-Da-d])(?![\u4e00-\u9fa5A-Za-z])/.exec(String(answer == null ? '' : answer));
     return m ? m[1].toUpperCase() : '';
 }
-/** 模块色兜底链：接口 color → 主题变量（不新增色板） */
+/** 模块色兜底链：接口 color 主题变量（不新增色板） */
 function hs13ColorOf(m: any) {
     const c = m && typeof m.color === 'string' ? m.color : '';
     return c || 'var(--brand,#6366f1)';
@@ -122,18 +122,18 @@ function hs13CatalogGroups(cat: any): any[] {
             if (e && e.file)
                 docs.push({ file: String(e.file), title: e.title || e.file, desc: e.desc || '', chars: e.chars, tables: e.tables, formulas: e.formulas, kind: 'example' });
         }
-        out.push({ id: String(m.id || ''), label: m.label || m.id || '模块', icon: m.icon || '📄', color: hs13ColorOf(m), docs });
+        out.push({ id: String(m.id || ''), label: m.label || m.id || '模块', icon: m.icon || '', color: hs13ColorOf(m), docs });
     }
     const strat: any[] = (cat && Array.isArray(cat.strategy) ? cat.strategy : [])
         .filter((d: any) => d && d.file)
         .map((d: any) => ({ file: String(d.file), title: d.title || d.file, desc: d.desc || '', chars: d.chars, tables: d.tables, formulas: d.formulas, kind: 'strategy' }));
     if (strat.length)
-        out.push({ id: '__strategy', label: '跨模块策略', icon: '🧭', color: C_BRAND, docs: strat });
+        out.push({ id: '__strategy', label: '跨模块策略', icon: '', color: C_BRAND, docs: strat });
     const exs: any[] = (cat && Array.isArray(cat.examples) ? cat.examples : [])
         .filter((d: any) => d && d.file)
         .map((d: any) => ({ file: String(d.file), title: d.title || d.file, desc: d.desc || '', chars: d.chars, tables: d.tables, formulas: d.formulas, kind: 'example' }));
     if (exs.length)
-        out.push({ id: '__examples', label: '真题示例', icon: '🏆', color: C_SUCCESS, docs: exs });
+        out.push({ id: '__examples', label: '真题示例', icon: '', color: C_SUCCESS, docs: exs });
     return out;
 }
 /**
@@ -172,7 +172,7 @@ function Hs13Donut(props: Hs13DonutProps) {
                     transform={'rotate(-90 ' + mid + ' ' + mid + ')'} />
                 <text x={mid} y={mid + 1} textAnchor="middle" dominantBaseline="middle"
                     fontSize={size / 6} fontWeight={800} fill={color} fontFamily="inherit">
-                    {/* 用 hs13FmtPct 统一口径（0.9756 → 97.6%）：此前 Math.round 得 98%，
+                    {/* 用 hs13FmtPct 统一口径（0.9756 97.6%）：此前 Math.round 得 98%，
                         与页面其他覆盖率文案（97.6%）不一致，白盒读数会互相打脸。 */}
                     {hs13FmtPct(pct)}</text>
             </svg>
@@ -200,7 +200,7 @@ function Hs13ModuleCard(props: Hs13ModuleCardProps) {
         }} onClick={pick ? () => pick(m) : undefined}>
             <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: color }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span style={{ fontSize: 19, lineHeight: 1 }}>{m.icon || '📄'}</span>
+                <span style={{ fontSize: 19, lineHeight: 1 }}>{m.icon || ''}</span>
                 <span style={{ fontWeight: 800, fontSize: 13.5 }}>{m.label || m.id || '模块'}</span>
                 <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, color: color }}>{pct.toFixed(0) + '%'}</span>
             </div>
@@ -208,11 +208,11 @@ function Hs13ModuleCard(props: Hs13ModuleCardProps) {
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
                 <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(99,102,241,.10)', color: '#4f46e5' }}>{'权重 ' + (hs13Num(m.weight) || 1)}</span>
                 <span style={{ ...KV_TAG, fontSize: 10 }}>{'⏱ ' + (hs13Num(m.targetMinutes) || 0) + ' 分'}</span>
-                <span style={{ ...KV_TAG, fontSize: 10 }}>{'🎯 ' + (hs13Num(m.targetQuestions) || 0) + ' 题'}</span>
+                <span style={{ ...KV_TAG, fontSize: 10 }}>{'' + (hs13Num(m.targetQuestions) || 0) + ' 题'}</span>
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 7 }}>{'语料 ' + present + '/' + docs.length + ' 篇' + (exs.length ? ' · 练习 ' + exs.length + ' 套' : '')}</div>
             {cov ? <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>{'表格 ' + (hs13Num(cov.tables) || 0) + ' · 公式 ' + (hs13Num(cov.formulas) || 0) + ' · ' + hs13FmtChars(cov.chars)}</div> : null}
-            {pick ? <div style={{ fontSize: 10.5, color: color, fontWeight: 700, marginTop: 7 }}>查看目录 →</div> : null}
+            {pick ? <div style={{ fontSize: 10.5, color: color, fontWeight: 700, marginTop: 7 }}>查看目录 </div> : null}
         </div>
     );
 }
@@ -270,18 +270,18 @@ function Hs13Overview(props: Hs13OverviewProps) {
                 background: 'linear-gradient(135deg,rgba(99,102,241,.08),rgba(20,184,166,.06))',
                 border: '1px solid rgba(99,102,241,.22)',
             }}>
-                <span style={{ fontWeight: 800, fontSize: 13 }}>📖 花生十三体系方法论</span>
+                <span style={{ fontWeight: 800, fontSize: 13 }}>花生十三体系方法论</span>
                 {meta.version ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'v' + meta.version}</span> : null}
                 <span style={{ ...KV_TAG }}>{'语料 ' + available + '/' + docCount + ' 篇'}</span>
                 {meta.builtAt ? <span style={{ ...KV_TAG, fontSize: 10 }}>{'索引 ' + hs13FmtTime(meta.builtAt)}</span> : null}
-                {meta.degraded ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: C_AMBER }}>⚠ 索引降级（部分语料未命中）</span> : null}
+                {meta.degraded ? <span style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: C_AMBER }}>索引降级（部分语料未命中）</span> : null}
                 {meta.upstream ? <a href={String(meta.upstream)} target="_blank" rel="noreferrer noopener"
-                    style={{ ...KV_BTN, marginLeft: 'auto', textDecoration: 'none', fontSize: 10.5 }}>上游语料 ↗</a> : null}
+                    style={{ ...KV_BTN, marginLeft: 'auto', textDecoration: 'none', fontSize: 10.5 }}>上游语料 </a> : null}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
-            {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ 覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err + '（服务可用时自动恢复）'}</div> : null}
+            {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
             {/* ── 覆盖率环 + 量化卡 ── */}
-            <Card title="📊 体系覆盖率">
+            <Card title="体系覆盖率">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12, alignItems: 'center' }}>
                     <Hs13Donut pct={overall} size={104} color="var(--brand,#6366f1)">
                         <div>
@@ -295,7 +295,7 @@ function Hs13Overview(props: Hs13OverviewProps) {
                     <Stat v={covMods.reduce((a: any, m: any) => a + (hs13Num(m.tables) || 0), 0)} l="表格数" color={C_SUCCESS} />
                 </div>
             </Card>
-            {/* ── 六模块卡网格（auto-fit → <720px 自然单列）── */}
+            {/* ── 六模块卡网格（auto-fit <720px 自然单列）── */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 12, marginBottom: 14 }}>
                 {mods.length
                     ? mods.map((m: any, i: any) => <Hs13ModuleCard {...{ key: 'hs13mod' + i }} m={m} cov={covById[String(m.id)] || null}
@@ -303,7 +303,7 @@ function Hs13Overview(props: Hs13OverviewProps) {
                     : <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{cat ? '目录暂无可展示的模块' : '正在读取方法论目录…'}</div>}
             </div>
             {/* ── 缺口清单（有则列，无则一句「无缺口」）── */}
-            <Card title="🧩 覆盖缺口">
+            <Card title="覆盖缺口">
                 {gaps.length
                     ? <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                         {gaps.slice(0, 24).map((g: any, i: any) => <div {...{ key: 'hs13gap' + i }}
@@ -311,7 +311,7 @@ function Hs13Overview(props: Hs13OverviewProps) {
                             {'· ' + String(g.label || g.module || '模块') + '：' + String(g.detail || '')}
                         </div>)}
                     </div>
-                    : <div style={{ fontSize: 11.5, color: '#059669' }}>✓ 六模块语料维度齐全，无覆盖缺口</div>}
+                    : <div style={{ fontSize: 11.5, color: '#059669' }}>六模块语料维度齐全，无覆盖缺口</div>}
             </Card>
         </div>
     );
@@ -354,10 +354,10 @@ function Hs13DocReader(props: Hs13DocReaderProps) {
         return () => { dead = true; };
     }, [api, file]);
     if (!file) {
-        return <Card title="📄 全文阅读"><div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '20px 0', textAlign: 'center' }}>← 从左侧目录选择一篇语料</div></Card>;
+        return <Card title="全文阅读"><div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '20px 0', textAlign: 'center' }}>从左侧目录选择一篇语料</div></Card>;
     }
     if (err) {
-        return <Card title={'📄 ' + file}><div style={{ fontSize: 12, color: C_AMBER }}>{'⚠ ' + err}</div><div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }}>请到「📦 题库管理」安装或重装必选包 huasheng13</div></Card>;
+        return <Card title={'' + file}><div style={{ fontSize: 12, color: C_AMBER }}>{'' + err}</div><div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }}>请到「题库管理」安装或重装必选包 huasheng13</div></Card>;
     }
     if (!doc) {
         return <KgLoad label="读取语料…" pad={30} />;
@@ -452,12 +452,12 @@ function Hs13Catalog(props: Hs13CatalogProps) {
             </div>
         </div>
     );
-    /** 右栏：全文（key 含 file → 切文档即重挂载重新取数，父 hook 链恒定） */
+    /** 右栏：全文（key 含 file 切文档即重挂载重新取数，父 hook 链恒定） */
     const right = <div><Hs13DocReader {...{ key: 'hs13doc-' + sel }} api={api} file={sel} /></div>;
     return (
         <div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err + '（服务可用时自动恢复）'}</div> : null}
-            {/* 两栏：auto-fit 280px → <720px 单列堆叠，>=720px 并排两栏（无需 JS 媒体查询） */}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err + '（服务可用时自动恢复）'}</div> : null}
+            {/* 两栏：auto-fit 280px <720px 单列堆叠，>=720px 并排两栏（无需 JS 媒体查询） */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 14, alignItems: 'start' }}>{left}{right}</div>
         </div>
     );
@@ -527,8 +527,8 @@ function Hs13Search(props: Hs13SearchProps) {
                     style={{ ...KV_BTN, borderRadius: 20, padding: '2px 11px', fontSize: 11 }}
                     onClick={() => { setQ(w); run(w); }}>{w}</button>)}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
-            {res && res.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ 检索降级：' + String(res.error || '索引未就绪')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err}</div> : null}
+            {res && res.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'检索降级：' + String(res.error || '索引未就绪')}</div> : null}
             {/* 结果摘要行：took 毫秒必显（性能可感知），置信度提示不丢结果只提示 */}
             {res && !res.degraded ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, fontSize: 11 }}>
                 <span style={{ color: 'var(--text-muted)' }}>{'「' + String(res.query || q) + '」命中 ' + results.length + ' 篇 · ' + hs13Fmt2(res.took) + ' ms'}</span>
@@ -541,7 +541,7 @@ function Hs13Search(props: Hs13SearchProps) {
             {res && !results.length && !busy
                 ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '16px 0' }}>{String(res.note || '未找到匹配语料')}</div>
                 : null}
-            {!res && !busy ? <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>BM25 全文检索内置 25 篇语料：中文按字符 bigram + 单字双粒度切分，title×3 / heading×2 / 正文×1 加权。</div> : null}
+            {!res && !busy ? <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '10px 0' }}>BM25 全文检索内置 25 篇语料：中文按字符 bigram + 单字双粒度切分，title3 / heading2 / 正文1 加权。</div> : null}
             {/* 结果列表 */}
             {results.length
                 ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -566,7 +566,7 @@ function Hs13Search(props: Hs13SearchProps) {
                                 </div>)}
                                 {!(Array.isArray(r.snippets) && r.snippets.length) && r.highlight
                                     ? <Hs13Snippet text={String(r.highlight)} terms={r.terms} /> : null}
-                                <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 7 }}>{on ? '▾ 收起全文' : '▸ 展开全文'}{Array.isArray(r.terms) && r.terms.length ? ' · 命中词：' + r.terms.slice(0, 8).join(' / ') : ''}</div>
+                                <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 7 }}>{on ? '收起全文' : '展开全文'}{Array.isArray(r.terms) && r.terms.length ? ' · 命中词：' + r.terms.slice(0, 8).join(' / ') : ''}</div>
                             </div>
                         );
                     })}
@@ -655,7 +655,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
     const mk = cur ? String(cur.index) : '';
     const st = (mk && marks[mk]) || {};
     const answerKey = cur ? hs13AnswerKey(cur.answer) : '';
-    // ★ answerIsLetter 分支判据：只有「标注可判 + 有字母答案 + 选项非空」才走自动判分
+    // answerIsLetter 分支判据：只有「标注可判 + 有字母答案 + 选项非空」才走自动判分
     const canAuto = hs13CanAutoGrade(cur);
     const optCount = cur && Array.isArray(cur.options) ? cur.options.length : 0;
     const revealed = !!st.revealed;
@@ -726,16 +726,16 @@ function Hs13Practice(props: Hs13PracticeProps) {
                         onClick={() => pickFileChip(f.file)}>{f.label || f.title}</button>)
                     : <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>练习清单读取中…</span>}
                 <button style={{ ...KV_BTN, marginLeft: 'auto', fontSize: 11 }}
-                    onClick={() => { setMarks({}); setNonce((n: any) => n + 1); }}>↻ 重新抽题</button>
+                    onClick={() => { setMarks({}); setNonce((n: any) => n + 1); }}>重新抽题</button>
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
-            {data && data.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + String(data.error || '语料缺失，练习不可用')}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err}</div> : null}
+            {data && data.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + String(data.error || '语料缺失，练习不可用')}</div> : null}
             {data && data.note ? <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'ℹ ' + String(data.note)}</div> : null}
             {!items.length && !err && data
                 ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '14px 0' }}>该语料没有可抽取的练习题，试试其他练习集。</div>
                 : null}
             {!data && !err ? <KgLoad label="抽取练习题…" pad={26} /> : null}
-            {cur ? <Card title={'✏️ ' + String(cur.title || '练习 ' + (idx + 1))}>
+            {cur ? <Card title={'' + String(cur.title || '练习 ' + (idx + 1))}>
                 {/* 题头元信息 */}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 9 }}>
                     <span style={{ ...KV_TAG, fontSize: 10 }}>{'第 ' + (idx + 1) + ' / ' + items.length + ' 题'}</span>
@@ -754,34 +754,34 @@ function Hs13Practice(props: Hs13PracticeProps) {
                 {/* ── 操作区：两条互斥路径 ── */}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12, alignItems: 'center' }}>
                     {canAuto
-                        // ① 自动判分：提交判分（选了才可点）→ 已判分后显示下一题
+                        // ① 自动判分：提交判分（选了才可点）已判分后显示下一题
                         ? (revealed
-                            ? <span style={{ fontSize: 12, fontWeight: 800, color: isRight ? '#059669' : '#dc2626' }}>{isRight ? '✓ 回答正确' : '✗ 回答错误（正确答案 ' + (answerKey || '—') + '）'}</span>
+                            ? <span style={{ fontSize: 12, fontWeight: 800, color: isRight ? '#059669' : '#dc2626' }}>{isRight ? '回答正确' : '回答错误（正确答案 ' + (answerKey || '—') + '）'}</span>
                             : <button style={{ ...KV_BTN, padding: '7px 16px', fontWeight: 700, ...(st.chosen ? { borderColor: C_BRAND, color: '#4f46e5' } : {}) }}
                                 onClick={() => { if (st.chosen)
                                     patchMark(mk, { revealed: true }); }}>{st.chosen ? '提交判分' : '请先选择一项'}</button>)
                         // ② 自评路径：查看解析 / 我答对了 / 我没答对（绝不渲染空壳选择题）
                         : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                             <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700 }}
-                                onClick={() => patchMark(mk, { revealed: !revealed })}>{revealed ? '▾ 收起解析' : '▸ 查看解析'}</button>
+                                onClick={() => patchMark(mk, { revealed: !revealed })}>{revealed ? '收起解析' : '查看解析'}</button>
                             <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'right' ? { borderColor: C_SUCCESS, color: '#059669', background: 'rgba(16,185,129,.09)' } : {}) }}
-                                onClick={() => patchMark(mk, { self: 'right', revealed: true })}>✓ 我答对了</button>
+                                onClick={() => patchMark(mk, { self: 'right', revealed: true })}>我答对了</button>
                             <button style={{ ...KV_BTN, padding: '7px 14px', fontWeight: 700, ...(selfMark === 'wrong' ? { borderColor: C_DANGER, color: '#dc2626', background: 'rgba(239,68,68,.08)' } : {}) }}
-                                onClick={() => patchMark(mk, { self: 'wrong', revealed: true })}>✗ 我没答对</button>
+                                onClick={() => patchMark(mk, { self: 'wrong', revealed: true })}>我没答对</button>
                             {selfMark ? <span style={{ fontSize: 11.5, fontWeight: 700, color: selfMark === 'right' ? '#059669' : '#dc2626' }}>{selfMark === 'right' ? '已记为答对' : '已记为答错'}</span> : null}
                         </div>}
                     {/* 翻页 */}
                     <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                         <button style={{ ...KV_BTN, fontSize: 11 }}
-                            onClick={() => setIdx((n: any) => Math.max(0, n - 1))}>← 上一题</button>
+                            onClick={() => setIdx((n: any) => Math.max(0, n - 1))}>上一题</button>
                         <button style={{ ...KV_BTN, fontSize: 11 }}
-                            onClick={() => setIdx((n: any) => Math.min(items.length - 1, n + 1))}>下一题 →</button>
+                            onClick={() => setIdx((n: any) => Math.min(items.length - 1, n + 1))}>下一题 </button>
                     </span>
                 </div>
                 {/* ── 判分后：解析 + 易错点（纯展示，无 alert 角色）── */}
                 {showVerdict ? <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed rgba(148,163,184,.35)' }}>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
-                        <span style={{ fontSize: 11.5, fontWeight: 800, color: '#4f46e5' }}>📖 解析</span>
+                        <span style={{ fontSize: 11.5, fontWeight: 800, color: '#4f46e5' }}>解析</span>
                         {/* 答案原文：非字母形态也如实展示（它是解析结论，不是判分依据） */}
                         {String(cur.answer || '')
                             ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(99,102,241,.10)', color: '#4338ca' }}>{'答案：' + String(cur.answer)}</span>
@@ -791,7 +791,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
                         ? <Hs13Markdown src={String(cur.analysis)} />
                         : <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>（该题未附解析正文）</div>}
                     {cur.pitfalls ? <div style={{ marginTop: 8, padding: '8px 11px', borderRadius: 9, background: 'rgba(239,68,68,.06)', borderLeft: '3px solid rgba(239,68,68,.5)' }}>
-                        <div style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', marginBottom: 3 }}>⚠️ 易错点</div>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', marginBottom: 3 }}>易错点</div>
                         <div style={{ fontSize: 11.5, lineHeight: 1.75, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{String(cur.pitfalls)}</div>
                     </div> : null}
                 </div> : null}
@@ -855,10 +855,10 @@ function Hs13Trace(props: Hs13TraceProps) {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>本域调用计数（按工作区分槽隔离，?ws= 互不污染）</span>
                 <button style={{ ...KV_BTN, padding: '4px 12px', fontWeight: 700 }}
-                    onClick={() => setNonce((n: any) => n + 1)}>↻ 刷新</button>
+                    onClick={() => setNonce((n: any) => n + 1)}>刷新</button>
                 {tr && tr.at ? <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{'采样 ' + hs13FmtTime(tr.at)}</span> : null}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'⚠ ' + err}</div> : null}
+            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err}</div> : null}
             {!tr && !err ? <KgLoad label="读取链路追踪…" pad={26} /> : null}
             {/* 量化卡 */}
             {tr ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10, marginBottom: 14 }}>
@@ -869,7 +869,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                 <Stat v={hs13Num(tr.docs && tr.docs.distinct)} l="被读语料" color="#8b5cf6" />
             </div> : null}
             {/* 端点表（命中 / p50 / p95 / 最近调用） */}
-            {tr ? <Card title="📡 端点命中与延迟">
+            {tr ? <Card title="端点命中与延迟">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                     {epRows.map((r) => <div {...{ key: 'hs13ep' + r.path }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11.5 }}>
@@ -886,7 +886,7 @@ function Hs13Trace(props: Hs13TraceProps) {
             </Card> : null}
             {/* 检索与语料 */}
             {tr ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 14, alignItems: 'start' }}>
-                <Card title="🔍 检索统计">
+                <Card title="检索统计">
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5 }}>
                         {hs13Kv('总检索', hs13Num(s.total))}
                         {hs13Kv('命中 / 未命中', hs13Num(s.hit) + ' / ' + hs13Num(s.miss))}
@@ -895,7 +895,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                     </div>
                     <div style={{ marginTop: 10 }}><Bar pct={hs13Clamp01(s.hitRate) * 100} color={C_SUCCESS} /></div>
                 </Card>
-                <Card title="📚 语料读取分布">
+                <Card title="语料读取分布">
                     {Object.keys(reads).length
                         ? <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
                             {Object.keys(reads).slice(0, 12).map((f) => <div {...{ key: 'hs13rd' + f }} style={{ display: 'flex', gap: 8 }}>
@@ -906,33 +906,33 @@ function Hs13Trace(props: Hs13TraceProps) {
                         : <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>本次尚无单篇全文读取记录（进「目录浏览」点一篇即可产生）</div>}
                     <div style={{ marginTop: 10, fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.7 }}>{'索引源 ' + String(corpus.source || 'none') + ' · 构建 ' + hs13Fmt2(corpus.buildMs) + ' ms'
                         + (corpus.snapshotPresent ? ' · 快照已落盘' : ' · 无快照')
-                        + (corpus.degraded ? ' · ⚠ 降级' : '')}</div>
+                        + (corpus.degraded ? ' · 降级' : '')}</div>
                     {/* cycle-30（T-031 清偿）：语料更新提示——版本/更新时间 + 跳题库管理入口（不重复造安装器） */}
                     {corpus.updateHint ? <div style={{ marginTop: 6, fontSize: 10.5, lineHeight: 1.7, color: corpus.updateHint.stale ? C_AMBER : 'var(--text-faint)' }}>
                         {'语料版本：最后变更 ' + String(corpus.updateHint.lastChangedAt || '—') + '（' + (corpus.updateHint.lastChangedDaysAgo || 0) + ' 天前）'}
-                        {corpus.updateHint.stale ? ' · ⚠ 超过 30 天未更新' : ''}
+                        {corpus.updateHint.stale ? ' · 超过 30 天未更新' : ''}
                         <span style={{ marginLeft: 6, cursor: 'pointer', color: '#4f46e5', fontWeight: 700 }}
                             onClick={() => { try { if (typeof props.onGo === 'function') props.onGo('repos', {}) } catch {} }}
-                            title="打开题库管理检查语料更新（pull 即可，fixtureHash 自动失效快照）">{'→ 去题库管理更新'}</span>
+                            title="打开题库管理检查语料更新（pull 即可，fixtureHash 自动失效快照）">{'去题库管理更新'}</span>
                     </div> : null}
                 </Card>
             </div> : null}
             {/* 声明对账（白盒假阳性守卫） */}
-            {tr && decl.endpoints ? <Card title="🧾 声明对账（路由 ↔ CAPABILITIES.endpoints）">
+            {tr && decl.endpoints ? <Card title="声明对账（路由 / CAPABILITIES.endpoints）">
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
                     <span style={{
                         ...KV_TAG, fontSize: 10,
                         background: decl.allDeclared ? 'rgba(16,185,129,.12)' : 'rgba(239,68,68,.12)',
                         color: decl.allDeclared ? '#059669' : '#dc2626',
-                    }}>{decl.allDeclared ? '✓ 六端点全部已声明' : '✗ 存在未声明端点'}</span>
+                    }}>{decl.allDeclared ? '六端点全部已声明' : '存在未声明端点'}</span>
                     <span style={{ ...KV_TAG, fontSize: 10 }}>{'声明总数 ' + hs13Num(decl.declaredTotal)}</span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    {(Array.isArray(decl.endpoints) ? decl.endpoints : []).map((d: any, i: any) => <div {...{ key: 'hs13dc' + i }}>{(d && d.declared ? '✓ ' : '✗ ') + String((d && d.path) || '')}</div>)}
+                    {(Array.isArray(decl.endpoints) ? decl.endpoints : []).map((d: any, i: any) => <div {...{ key: 'hs13dc' + i }}>{(d && d.declared ? '' : '') + String((d && d.path) || '')}</div>)}
                 </div>
             </Card> : null}
             {/* 最近调用流 */}
-            {tr ? <Card title={'🧵 最近调用流（环形缓冲尾部 ' + recent.length + ' 条）'}>
+            {tr ? <Card title={'最近调用流（环形缓冲尾部 ' + recent.length + ' 条）'}>
                 {recent.length
                     ? <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 260, overflowY: 'auto' }}>
                         {recent.slice().reverse().map((ev: any, i: any) => <div {...{ key: 'hs13ev' + i }}
@@ -967,7 +967,7 @@ function hs13Kv(k: any, v: any) {
  * 花生十三体系主视图（左栏「考公学习」面板的一级视图，id = 'huasheng13'）。
  *
  * 分区采用「懒挂载 + 常驻 + display:none 隐藏」模式（与专题枢纽同构）：
- * 首次进入某分区才挂载，切走不卸载 → 状态不丢、不重复请求；父组件 hook 数恒定。
+ * 首次进入某分区才挂载，切走不卸载 状态不丢、不重复请求；父组件 hook 数恒定。
  * 带 data-kg-hs13-tab 锚点供测试定位（分区是组件内 tab，非路由）。
  */
 /** NativeHuasheng13View props（initialSection 供宿主路由注入口） */
@@ -976,7 +976,7 @@ export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
     const api = props && props.api;
     const [sec, setSec] = React.useState(String((props && props.initialSection) || 'overview'));
     const [visited, setVisited] = React.useState({ overview: true });
-    // 跨分区跳转参数：总览点模块 → 目录浏览定位到该模块；检索/练习共用同一注入口
+    // 跨分区跳转参数：总览点模块 目录浏览定位到该模块；检索/练习共用同一注入口
     const [catalogSeed, setCatalogSeed] = React.useState({ moduleId: '', file: '' });
     const visit = (id: any) => {
         setSec(id);
@@ -998,7 +998,7 @@ export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
                 onClick={() => visit(tb.id)}>{tb.label}</button>)}
         </div>
     );
-    // 非当前分区 display:none 隐藏（保持挂载 → 状态不丢，R9：hook 链恒定）
+    // 非当前分区 display:none 隐藏（保持挂载 状态不丢，R9：hook 链恒定）
     const wrap = (id: any, node: any) => <div {...{ key: 'hs13w-' + id }} style={sec === id ? undefined : { display: 'none' }}>{node}</div>;
     return (
         <div {...{ 'data-kg-hs13-root': '1' }}>

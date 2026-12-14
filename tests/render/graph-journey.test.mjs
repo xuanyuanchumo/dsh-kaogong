@@ -48,7 +48,7 @@ test('RENDER-G-11/11b: 着色模式按钮组（六模式）+ 社区切换零降�
 
 test('RENDER-G-12: 图例卡（节点/边类型过滤 chips）渲染', () => {
   const gText = JSON.stringify(tr.toJSON())
-  expect(gText.includes('🎨 图例与过滤')).toBe(true)
+  expect(gText.includes('图例与过滤')).toBe(true)
   expect(gText.includes('边类型（点击显隐）')).toBe(true)
 })
 
@@ -95,10 +95,10 @@ test('RENDER-G-15: 键盘提示 + 快捷键真实生效（l 切换布局；Esc �
 
 test('RENDER-G-16: 图谱着色/导出/键盘全交互序列 canvas stub 零降级', () => {
   expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length).toBe(0)
-  expect(JSON.stringify(tr.toJSON()).includes('🕸️ 交互图谱')).toBe(true)
+  expect(JSON.stringify(tr.toJSON()).includes('交互图谱')).toBe(true)
 })
 
-test('C15-01/02: 布局三态轮换（force→layered→circular→force）+ 流动粒子开关', async () => {
+test('C15-01/02: 布局三态轮换（forcelayeredcircularforce）+ 流动粒子开关', async () => {
   const lb = () => tr.root.findAllByType('button').find(b => String(b.props.children).includes('布局：'))
   expect(!!lb(), 'C15 布局按钮缺失').toBe(true)
   const seq = [String(lb().props.children)]
@@ -108,7 +108,7 @@ test('C15-01/02: 布局三态轮换（force→layered→circular→force）+ 流
     seq.push(String(lb().props.children))
   }
   expect(seq[0] !== seq[1] && seq[1] !== seq[2] && seq[2] !== seq[3] && seq[3] === seq[0],
-    '布局三态轮换异常: ' + seq.join(' → ')).toBe(true)
+    '布局三态轮换异常: ' + seq.join(' ')).toBe(true)
 })
 
 test('C15-03: 白盒三件套（延迟阶梯/吞吐象限/完成度环）渲染且零降级', async () => {
@@ -117,7 +117,7 @@ test('C15-03: 白盒三件套（延迟阶梯/吞吐象限/完成度环）渲染�
   await act(async () => { oBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 90)) })
   const obsText = JSON.stringify(tr.toJSON())
-  for (const k of ['延迟分位阶梯', '吞吐 × 延迟四象限', 'SLO 200ms', '/7 阶段']) {
+  for (const k of ['延迟分位阶梯', '吞吐 延迟四象限', 'SLO 200ms', '/7 阶段']) {
     expect(obsText.includes(k), 'C15 白盒三件套缺失: ' + k).toBe(true)
   }
   expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length).toBe(0)

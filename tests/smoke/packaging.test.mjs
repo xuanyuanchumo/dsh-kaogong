@@ -25,9 +25,9 @@ function readClientBundle(reason) {
   if (/^import[ \t]/m.test(txt)) {
     try {
       const r = spawnSync(process.execPath, ['scripts/bundle-client.mjs'], { cwd: REPO })
-      console.log(`ℹ️ combo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
+      console.log(`ℹcombo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
       txt = fs.readFileSync(CLIENT_BUNDLE, 'utf-8')
-    } catch (e) { console.log(`ℹ️ combo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
+    } catch (e) { console.log(`ℹcombo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
   }
   return txt
 }
@@ -106,7 +106,7 @@ test('R28 本地调试 overlay 不得入包（含绝对路径会污染他人环�
   expect(filesList.some(f => /cordis\.local\.yml$/.test(String(f)))).toBe(false)
 })
 
-test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明→实体双查）', () => {
+test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明实体双查）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   expect(filesList.some(f => String(f).replace(/^\.\//, '') === 'data/study-plan.md'), '白名单未声明').toBe(true)
   // cycle-60 R12：只查声明会漏「文件被删但白名单还在」——本次实测 data/study-plan.md 曾被删除而无守卫报警。
@@ -123,7 +123,7 @@ test('R28b files 白名单中的具体文件条目必须实体存在（目录/�
   expect(missing, '白名单声明但实体缺失').toEqual([])
 })
 
-test('R28 npm pack 实测：含 patch + 不含语料/overlay（声明→实体零断链）', () => {
+test('R28 npm pack 实测：含 patch + 不含语料/overlay（声明实体零断链）', () => {
   // packNames null = npm 不可用等环境性失败（继承旧文件的诚实失败语义——不静默跳过）
   expect(packNames, 'npm pack --dry-run --json 可执行').not.toBeNull()
   const norm = (s) => String(s).replace(/^\.\//, '')
@@ -181,7 +181,7 @@ test('R11-GUARD-04 当前 dist/client/client.js 为 combo factory 形态', () =>
 
 test('R11-GUARD-05 assert-combo 能识别中段 export（cycle-60 R13 假绿洞修复）', () => {
   const guard = readSrc('scripts/assert-combo.mjs')
-  // 只认行首 export 会漏 `/** doc */export function f`（与注释同行）→ 宿主 SyntaxError 而守卫假绿
+  // 只认行首 export 会漏 `/** doc */export function f`（与注释同行）宿主 SyntaxError 而守卫假绿
   expect(guard.includes('midLineExport'), '缺中段 export 判据').toBe(true)
   expect(/midLineExport/.test(guard.slice(guard.indexOf('const bad ='))), '中段判据未参与 bad 组合').toBe(true)
   // 判据必须能命中真实污染形态

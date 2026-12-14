@@ -89,7 +89,7 @@ test('C33-01..04 补录真题卷通道 + 溯源元数据 + 错题本工作台', 
   expect(histSrc33.includes('SELECT canonical_id, paper, region, year, seq, path FROM question_source'), '缺出处溯源').toBe(true)
   expect(svSrc33.includes('setModFilter') && svSrc33.includes("stateFilter === 'open'") && svSrc33.includes('当前筛选无条目')).toBe(true)
   expect(svSrc33.includes('<KgHistoryImport api={api} />') && svSrc33.includes('data-kg-wb-srs') && svSrc33.includes('data-kg-wb-import')).toBe(true)
-  expect(svSrc33.includes('setExpanded') && svSrc33.includes('📥 纸质补录')).toBe(true)
+  expect(svSrc33.includes('setExpanded') && svSrc33.includes('纸质补录')).toBe(true) // emoji 前缀已清理
 })
 
 test('C26-01..04 材料双形态 + rewriteImages + 消费链 + 加载死循环根治', () => {
@@ -99,7 +99,7 @@ test('C26-01..04 材料双形态 + rewriteImages + 消费链 + 加载死循环�
   const kitSrc26 = kitSrc30
   expect(kitSrc26.includes('q.groupMaterial') && kitSrc26.includes('function QwPaperMode') && svSrc33.includes('x.groupMaterial') && /QwPaperMode/.test(pvSrc26) && /mode="practice"/.test(svSrc33) && kitSrc26.includes('wordCount > 500')).toBe(true)
   // 债务清理后：/paper?id 取数迁 useApiData（path 由 openId 派生、deps=[]），
-  // 副作用纯 effect 依赖 [openId]；detail 恒不进取数依赖 → 无无限循环（C26-04 意图不变，形态已更新）。
+  // 副作用纯 effect 依赖 [openId]；detail 恒不进取数依赖 无无限循环（C26-04 意图不变，形态已更新）。
   expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖（无限循环回归）').toBe(true)
   expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
   expect(/\}, \[openId\]\)/.test(pvSrc26), '换卷副作用 effect 依赖应仅 [openId]').toBe(true)

@@ -35,7 +35,7 @@ test('§4 工作区隔离 + 判分记录（PROJ_A 记录 · PROJ_B 零污染）'
   expect(pb.answered || 0).toBe(0)
 })
 
-test('§11 SRS 闭环：答错入本(box=1) → 回炉 → 升箱 → 掌握 → 移除 → 统计', async () => {
+test('§11 SRS 闭环：答错入本(box=1) 回炉 升箱 掌握 移除 统计', async () => {
   const W = ''    // h.JW/PW 自动带 ws=PROJ_VTEST_SRS
   // 取一道"干净"错题：循环抽题直到 stem 不在错题本（同文件重复题会致签名计数>1，flaky 根因）
   // cycle-29 加固：空响应/错误响应防御——抽题器偶发 {error} 时跳过本轮而非裸崩
@@ -61,7 +61,7 @@ test('§11 SRS 闭环：答错入本(box=1) → 回炉 → 升箱 → 掌握 →
   const r1 = await h.PW(`/api/check${W}`, { question: rq, answer: rq.correctAnswer })
   expect(r1.wrongEvent?.type === 'promoted' && r1.wrongEvent.box === 2, '回炉答对升箱').toBe(true)
   const r2 = await h.PW(`/api/check${W}`, { question: rq, answer: rq.correctAnswer })
-  expect(r2.wrongEvent?.type === 'mastered', '连对2次+箱≥3 → 掌握').toBe(true)
+  expect(r2.wrongEvent?.type === 'mastered', '连对2次+箱≥3 掌握').toBe(true)
   const rm = await h.PW(`/api/wrong/remove${W}`, { sig: rq.sig })
   expect(rm.removed === 1, '错题可移除').toBe(true)
   const stats = await h.JW(`/api/stats${W}`)

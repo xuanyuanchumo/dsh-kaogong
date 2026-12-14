@@ -45,14 +45,14 @@ beforeAll(async () => {
 
 afterAll(() => { if (tr) { try { tr.unmount() } catch {} } })
 
-test('ISINT-01 统一检索区有「🖼 图片搜题」展开入口（无独立视图）', async () => {
+test('ISINT-01 统一检索区有「图片搜题」展开入口（无独立视图）', async () => {
   const t = snap()
   expect(t.includes('跨源统一检索'), '未渲染跨源统一检索卡').toBe(true)
-  expect(t.includes('🖼 图片搜题'), '检索区无图片搜题入口').toBe(true)
+  expect(t.includes('图片搜题'), '检索区无图片搜题入口').toBe(true)
 })
 
 test('ISINT-02 展开后有「使用模型」开关 + provider/model 切换入口', async () => {
-  const b = btns().find(x => txt(x.props.children).includes('🖼 图片搜题'))
+  const b = btns().find(x => txt(x.props.children).includes('图片搜题'))
   expect(!!b, '图片搜题按钮不存在').toBe(true)
   await click(b, 120)
   const t = snap()

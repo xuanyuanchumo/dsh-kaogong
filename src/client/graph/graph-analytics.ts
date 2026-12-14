@@ -26,18 +26,18 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
 
     /** 节点类型元数据降级副本（与服务端 NODE_META 同构；服务端下发时以服务端为准） */
     export const GRAPH_NODE_META: any = {
-      plugin: { label: '插件', color: C_BRAND, icon: '📦', layer: 0 },
-      lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '🔁', layer: 1 },
-      entry: { label: '入口', color: '#8b5cf6', icon: '🚪', layer: 1 },
-      channel: { label: '通道', color: '#14b8a6', icon: '🔌', layer: 1 },
-      view: { label: '视图', color: C_WARN, icon: '🖥', layer: 2 },
-      endpoint: { label: '端点', color: '#3b82f6', icon: '🔗', layer: 2 },
-      tool: { label: '工具', color: '#ec4899', icon: '🧰', layer: 2 },
-      domain: { label: '数据域', color: C_SUCCESS, icon: '🗂', layer: 3 },
-      repo: { label: '仓库', color: '#64748b', icon: '📚', layer: 4 },
-      module: { label: '模块', color: '#84cc16', icon: '🧩', layer: 5 },
-      method: { label: '方法论', color: '#a855f7', icon: '📖', layer: 5 },
-      phase: { label: '阶段', color: '#f97316', icon: '📅', layer: 5 },
+      plugin: { label: '插件', color: C_BRAND, icon: '', layer: 0 },
+      lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '', layer: 1 },
+      entry: { label: '入口', color: '#8b5cf6', icon: '', layer: 1 },
+      channel: { label: '通道', color: '#14b8a6', icon: '', layer: 1 },
+      view: { label: '视图', color: C_WARN, icon: '', layer: 2 },
+      endpoint: { label: '端点', color: '#3b82f6', icon: '', layer: 2 },
+      tool: { label: '工具', color: '#ec4899', icon: '', layer: 2 },
+      domain: { label: '数据域', color: C_SUCCESS, icon: '', layer: 3 },
+      repo: { label: '仓库', color: '#64748b', icon: '', layer: 4 },
+      module: { label: '模块', color: '#84cc16', icon: '', layer: 5 },
+      method: { label: '方法论', color: '#a855f7', icon: '', layer: 5 },
+      phase: { label: '阶段', color: '#f97316', icon: '', layer: 5 },
       day: { label: '日', color: C_MUTED, icon: '·', layer: 6 },
     }
     /** 边类型元数据降级副本（与服务端 EDGE_META 同构） */
@@ -205,7 +205,7 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
       { id: 'betweenness', label: '中介', tip: '按中介中心性渐变着色' },
       { id: 'degree', label: '度', tip: '按节点度数渐变着色' },
       // cycle-21 W2 学习画像叠加（T-026）：模块掌握率弱→强渐变；模块/端点/视图三类节点生效
-      { id: 'mastery', label: '掌握度', tip: '按「我的模块正确率」弱→强着色（红=弱区）' },
+      { id: 'mastery', label: '掌握度', tip: '按「我的模块正确率」弱强着色（红=弱区）' },
     ]
 
     /** hex → [r,g,b]（解析失败返回 null，调用方必须兜底；不抛错） */

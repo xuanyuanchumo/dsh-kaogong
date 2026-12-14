@@ -43,7 +43,7 @@ test('C49-A3: manifest 消费声明对齐运行态（pool/questions 含 ui:pract
 
 /* ── B. 死胡同打通守卫 ── */
 
-test('C59-B0: exam→papers answer 深链别名路由（17 路由含 exam，papers 具备双深链 props）', () => {
+test('C59-B0: exampapers answer 深链别名路由（17 路由含 exam，papers 具备双深链 props）', () => {
   const client = readSrc('src/client/client.tsx')
   const papers = readSrc('src/client/views/papers-view.tsx')
   // API 视图契约：exam 仍在统一 onGo 出口的 17 项路由内（别名路由形态）
@@ -80,10 +80,10 @@ test('C49-B2: 仪表盘薄弱模块/空态一键开练 + 计划日跳计划', ()
   expect(s.includes("onGo('practice')"), '空态「去刷题」按钮缺失').toBe(true)
 })
 
-test('C49-B3: 统一库数据链打通（未就绪→题库管理，单题→练知识点/模块）', () => {
+test('C49-B3: 统一库数据链打通（未就绪题库管理，单题练知识点/模块）', () => {
   const p = readSrc('src/client/views/pool-view.tsx')
   expect(p.includes("onGo('repos')"), '库未就绪「去题库管理」出口缺失').toBe(true)
-  expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 → 深链改 practice）').toBe(true)
+  expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 深链改 practice）').toBe(true)
   expect(p.includes("onGo('practice', { module: d.module })"), '单题「练此模块」出口缺失').toBe(true)
   // practice 消费 initialKadian 深链（cycle-63：原 deepbank 能力下沉）
   const s = readSrc('src/client/views/study-view.tsx')

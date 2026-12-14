@@ -64,7 +64,7 @@ test('SMOKE-S2-03/05 判分双写静态守卫（saveProgress 权威 + putStudyEv
   expect(pdbSrc.includes('progress json 仍是统计/错题本') && pdbSrc.includes('只写表，不改读路径')).toBe(true)
 })
 
-test('SMOKE-S2-04 学习事件流水运行时（判分 → study_event +1，白盒可观测；无题跳过三态）', async () => {
+test('SMOKE-S2-04 学习事件流水运行时（判分 study_event +1，白盒可观测；无题跳过三态）', async () => {
   const q = await h.J('/api/questions?module=判断推理&count=1&ws=PROJ_VTEST_DD2')
   const q0 = (q.questions || [])[0]
   if (!q0) return expect(true).toBe(true)  // 无题可抽 → 跳过（旧文件同语义）

@@ -29,7 +29,7 @@ export function ObsGlassCard(props: any) {
 /** 慢端点 TOP 卡片（p95 降序，纯展示；从 NativeObsView 外提，行为零变化） */
 export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
   if (!Array.isArray(topSlow) || topSlow.length === 0) return null
-  return h(ObsGlassCard, { title: '🐌 慢端点 TOP（p95 降序）', accent: C_WARN },
+  return h(ObsGlassCard, { title: '慢端点 TOP（p95 降序）', accent: C_WARN },
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       topSlow.slice(0, 6).map((r: any) => h('div', {
         key: String(r.path),
@@ -50,11 +50,11 @@ export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
  */
 export function ObsDataDomainsCard({ domains: dd }: any) {
   if (!dd || !Array.isArray(dd.domains) || !dd.domains.length) {
-    return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵', accent: '#0ea5e9' },
+    return h(ObsGlassCard, { title: '数据域就绪矩阵', accent: '#0ea5e9' },
       h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '数据域端点未就绪（/api/data-domains）—— 服务可用，仅该卡片降级'))
   }
   const readyN = dd.domains.filter((d: any) => d.ready).length
-  return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵 · ' + readyN + '/' + dd.domains.length + ' 就绪（单一 .kaogong.db）', accent: '#0ea5e9' },
+  return h(ObsGlassCard, { title: '数据域就绪矩阵 · ' + readyN + '/' + dd.domains.length + ' 就绪（单一 .kaogong.db）', accent: '#0ea5e9' },
     h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8, marginBottom: 10 } },
       dd.domains.map((d: any) => h('div', {
         key: String(d.id),
@@ -81,7 +81,7 @@ export function ObsDataDomainsCard({ domains: dd }: any) {
     dd.pending && dd.pending.length
       ? h('div', { style: { fontSize: 10.5, color: C_AMBER, lineHeight: 1.7 } },
           '待装/待建：' + dd.pending.map((p: any) => `${p.label}（${(p.sources || []).join('/')}）`).join('；') +
-          ' —— 到「📦 题库管理」安装后在「🗄️ 统一题库」重建即可')
+          ' —— 到「题库管理」安装后在「统一题库」重建即可')
       : null,
     dd.quality && dd.quality.hint
       ? h('div', { style: { fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6 } }, String(dd.quality.hint))
@@ -91,11 +91,11 @@ export function ObsDataDomainsCard({ domains: dd }: any) {
 /** 统一缓存白盒卡（BL-UI-04 O-A，零 hook 纯展示；命中率/快照/失效图/订阅者） */
 export function ObsCacheCard({ cache: ck }: any) {
   if (!ck || !Array.isArray(ck.domains)) {
-    return h(ObsGlassCard, { title: '⚡ 统一缓存', accent: C_BRAND },
+    return h(ObsGlassCard, { title: '统一缓存', accent: C_BRAND },
       h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '缓存端点未就绪（/api/cache）—— 服务可用，仅该卡片降级'))
   }
   const active = ck.domains.filter((d: any) => (d.hits + d.misses) > 0)
-  return h(ObsGlassCard, { title: '⚡ 统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: C_BRAND },
+  return h(ObsGlassCard, { title: '统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: C_BRAND },
     active.length
       ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
           active.slice(0, 10).map((d: any) => h('div', { key: String(d.domain), style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 } },
@@ -106,7 +106,7 @@ export function ObsCacheCard({ cache: ck }: any) {
               (d.snapshot ? ' · 快照' : '') + ' · ' + d.entries + ' 槽'))))
       : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)' } }, '尚无缓存访问（未访问过的域不臆造命中率——hits/misses 均为 0）'),
     h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 8, lineHeight: 1.7 } },
-      '失效图：' + Object.keys(ck.invalidationGraph || {}).map(k => k + '→' + (ck.invalidationGraph[k] || []).join('/')).join('；')),
+      '失效图：' + Object.keys(ck.invalidationGraph || {}).map(k => k + '' + (ck.invalidationGraph[k] || []).join('/')).join('；')),
     h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.7 } },
       '本地快照订阅者：' + ((ck.subscribers || []).join(' · ') || '无')))
 }

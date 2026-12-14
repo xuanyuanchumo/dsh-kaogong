@@ -22,7 +22,7 @@ afterAll(async () => {
   if (h) await h.close()
 })
 
-test('T-018 行测题配图：含图卷 → URL 改写 → 二进制可加载', async () => {
+test('T-018 行测题配图：含图卷 URL 改写 二进制可加载', async () => {
   const xc = ((await h.J('/api/papers?subject=行测')).papers || []).find(x => x.imageCount > 0)
   if (!xc) return expect(true).toBe(true)  // 无含图卷（环境降级，旧文件同语义）
   const pd = await h.J(`/api/paper?id=${encodeURIComponent(xc.id)}`)
@@ -78,11 +78,11 @@ test('v1.7.1 专题树：行测/申论分频道 + 练习入口 + entry 指向', 
   const caps = await h.J('/api/capabilities')
   const viewSet = new Set((caps.views || []).map(v => v.id))
   const bad = []
-  for (const e of (xcCh.entries || [])) if (!viewSet.has(e.view)) bad.push('entry:' + e.label + '→' + e.view)
-  for (const e of (slCh.entries || [])) if (!viewSet.has(e.view)) bad.push('entry:' + e.label + '→' + e.view)
+  for (const e of (xcCh.entries || [])) if (!viewSet.has(e.view)) bad.push('entry:' + e.label + '' + e.view)
+  for (const e of (slCh.entries || [])) if (!viewSet.has(e.view)) bad.push('entry:' + e.label + '' + e.view)
   for (const tp of (topicTree.topics || [])) {
     const v = tp && tp.entry && tp.entry.view
-    if (v && !viewSet.has(v)) bad.push('topic:' + tp.title + '→' + v)
+    if (v && !viewSet.has(v)) bad.push('topic:' + tp.title + '' + v)
   }
   expect(bad, '专题入口/题型指向了不存在的视图: ' + bad.join(', ')).toEqual([])
 })

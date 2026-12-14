@@ -90,8 +90,8 @@ export const kgStorage = {
       render() {
         if (this.state.err) {
           return h('div', { className: 'kg-load', role: 'alert' },
-            '⚠️ 面板渲染降级（宿主 GUI 不受影响）: ' + this.state.err,
-            h('button', { className: 'kg-navbtn', onClick: () => this.setState({ err: null }) }, '↻ 重试'))
+            '面板渲染降级（宿主 GUI 不受影响）: ' + this.state.err,
+            h('button', { className: 'kg-navbtn', onClick: () => this.setState({ err: null }) }, '重试'))
         }
         return this.props.children
       }

@@ -98,15 +98,15 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <button style={KV_BTN} onClick={() => { setExam(null); setReport(null) }}>{'← 换一套卷'}</button>
+              <button style={KV_BTN} onClick={() => { setExam(null); setReport(null) }}>{'换一套卷'}</button>
             </div>
-            <Card title={'📊 模考报告 · ' + report.subject + ' ' + report.year}>
+            <Card title={'模考报告 · ' + report.subject + ' ' + report.year}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 38, fontWeight: 800, color }}>{pct + '%'}</span>
                 <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>{'答 ' + report.answered + ' 题 · 对 ' + report.correct + ' 题 · 正确率 ' + report.rate + '%'}</span>
                 <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>{'用时 ' + fmt(report.elapsedSec || 0)}</span>
               </div>
-              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>{'🎯 模块得分分布（弱→强）'}</div>
+              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>{'模块得分分布（弱强）'}</div>
               {(report.modules || []).map((m: any) =>
                 <div key={m.type} style={{ marginBottom: 9 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
@@ -116,9 +116,9 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                   <Bar pct={m.rate} color={m.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : m.rate >= 50 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
                 </div>)}
             </Card>
-            <Card title={'❌ 错题清单（' + wrongList.length + ' 题）'}>
+            <Card title={'错题清单（' + wrongList.length + ' 题）'}>
               {wrongRows}
-              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: C_SUCCESS }}>{'🎉 全对！'}</div> : null}
+              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: C_SUCCESS }}>{'全对！'}</div> : null}
             </Card>
           </div>
         )
@@ -176,7 +176,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       return (
         <div>
           <Card title="⏱ 行测整卷模考（真实考场计时）">
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'选一套卷 → 限时作答（行测 120 分钟）→ 交卷得模块得分分布与错题清单'}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'选一套卷 限时作答（行测 120 分钟）交卷得模块得分分布与错题清单'}</div>
             {!papers ? <KgLoad label="加载卷库…" /> : null}
             {listRows ? <div style={{ maxHeight: '56vh', overflowY: 'auto' }}>{listRows}</div> : null}
           </Card>
@@ -350,7 +350,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => setOpenId(null)}>{'← 返回列表'}</button>
+              <button style={KV_BTN} onClick={() => setOpenId(null)}>{'返回列表'}</button>
               {detail.exam ? <span style={KV_TAG}>{detail.exam + ' ' + detail.year}</span> : null}
               {detail.subject ? <span style={KV_TAG}>{detail.subject}</span> : null}
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
@@ -358,7 +358,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
             </div>
             {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" /> : null}
             {/* cycle-14：给定材料逐份折叠——每份材料头部可点击折叠/展开（含字数提示），另有「全部展开/收起」总开关 */}
-            {(detail.materials || []).length > 0 ? <Card title="📄 给定材料">
+            {(detail.materials || []).length > 0 ? <Card title="给定材料">
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
                 <button
                   style={KV_BTN}
@@ -367,7 +367,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                     for (const m of mats) next[m.no] = !allCollapsed
                     return next
                   })}
-                >{allCollapsed ? '▼ 展开全部材料（' + mats.length + ' 份）' : '▲ 收起全部材料'}</button>
+                >{allCollapsed ? '展开全部材料（' + mats.length + ' 份）' : '收起全部材料'}</button>
                 <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠/展开该份材料'}</span>
               </div>
               {detail.materials.map((m: any) => {
@@ -380,7 +380,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                       onClick={() => toggleMat(m.no)}
                       title={isCollapsed ? '展开材料 ' + m.no : '折叠材料 ' + m.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
+                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
                       <span>{'材料 ' + m.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
@@ -397,29 +397,29 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                 style={{ ...KV_BTN, ...(paperMode === 'browse' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('browse')}
                 data-kg-paper-mode="browse"
-              >{'📖 全卷模式'}</button>
+              >{'全卷模式'}</button>
               <button
                 style={{ ...KV_BTN, ...(paperMode === 'answer' ? { background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('answer')}
                 data-kg-paper-mode="answer"
-              >{'📝 答题模式'}</button>
+              >{'答题模式'}</button>
               <button
                 style={{ ...KV_BTN, ...(paperMode === 'learn' ? { background: 'linear-gradient(135deg,#10b981,#059669)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('learn')}
                 data-kg-paper-mode="learn"
-              >{'🎓 学习模式'}</button>
+              >{'学习模式'}</button>
               {paperMode === 'answer' && !answerExam ? (
                 <button
                   style={{ ...KV_BTN, background: 'linear-gradient(135deg,#10b981,#059669)', color: '#fff', border: 0, fontWeight: 700 }}
                   disabled={answerBusy}
                   onClick={startAnswerMode}
                   data-kg-answer-start="1"
-                >{answerBusy ? '加载试卷…' : '▶ 开始作答（限时 ' + ((detail.subject === '申论' ? 150 : 120)) + ' 分钟）'}</button>
+                >{answerBusy ? '加载试卷…' : '开始作答（限时 ' + ((detail.subject === '申论' ? 150 : 120)) + ' 分钟）'}</button>
               ) : null}
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
                 {paperMode === 'browse' ? '全卷模式：逐题浏览卷面答案与解析（自答对照）'
-                  : paperMode === 'learn' ? '学习模式：单题作答 → 立即判分出答案与解析 → 下一题（节奏自控）'
-                  : '答题模式：限时作答 → 服务端判分 → 错题解析（answer 剥离防作弊）'}
+                  : paperMode === 'learn' ? '学习模式：单题作答 立即判分出答案与解析 下一题（节奏自控）'
+                  : '答题模式：限时作答 服务端判分 错题解析（answer 剥离防作弊）'}
               </span>
             </div>
             {paperMode === 'learn' ? (
@@ -460,26 +460,26 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                     {learnReveal && lCorrect ? (
                       <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <span style={{ ...KV_TAG, background: lIsCorrect ? 'rgba(16,185,129,.14)' : 'rgba(239,68,68,.14)', color: lIsCorrect ? '#059669' : '#dc2626', fontWeight: 700 }}>
-                          {lIsCorrect ? '✅ 回答正确（卷面：' + lCorrect + '）' : '❌ 回答错误 · 卷面答案：' + lCorrect}
+                          {lIsCorrect ? '回答正确（卷面：' + lCorrect + '）' : '回答错误 · 卷面答案：' + lCorrect}
                         </span>
                         <button
                           style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700 }}
                           disabled={learnIdx >= (detail.questions || []).length - 1}
                           onClick={() => { setLearnIdx((i: any) => i + 1); setLearnSel(null); setLearnReveal(false) }}
                           data-kg-learn-next="1"
-                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '下一题 →'}</button>
-                        <button style={KV_BTN} onClick={() => { setLearnSel(null); setLearnReveal(false) }}>{'↺ 重做此题'}</button>
+                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '下一题 '}</button>
+                        <button style={KV_BTN} onClick={() => { setLearnSel(null); setLearnReveal(false) }}>{'重做此题'}</button>
                       </div>
                     ) : !hasOpts ? (
                       // 申论形态题（无选项）：学习模式不支持在线判分，引导全卷模式 + 跳下一题（防死路）
                       <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-faint)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <span>{'本题为主观题（无选项），学习模式不支持在线判分 —— 请切「📖 全卷模式」查看材料与参考答案'}</span>
+                        <span>{'本题为主观题（无选项），学习模式不支持在线判分 —— 请切「全卷模式」查看材料与参考答案'}</span>
                         <button
                           style={KV_BTN}
                           disabled={learnIdx >= (detail.questions || []).length - 1}
                           onClick={() => { setLearnIdx((i: any) => i + 1); setLearnSel(null); setLearnReveal(false) }}
                           data-kg-learn-skip="1"
-                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '跳过此题 →'}</button>
+                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '跳过此题 '}</button>
                       </div>
                     ) : null}
                   </div>
@@ -490,19 +490,19 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
               !answerExam && !answerReport ? (
                 <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 答题模式（未开始）']}>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
-                    {'点击上方「▶ 开始作答」进入限时答题：' + ((detail.questions || []).length) + ' 题 · 行测 ' + 120 + ' 分钟 / 申论 ' + 150 + ' 分钟'}
+                    {'点击上方「开始作答」进入限时答题：' + ((detail.questions || []).length) + ' 题 · 行测 ' + 120 + ' 分钟 / 申论 ' + 150 + ' 分钟'}
                     <br />{'作答中答案不下发（防作弊）；交卷后服务端判分，错题逐题显示卷面答案与解析。'}
-                    <br />{'中途切回「📖 全卷模式」不会清空作答记录；换卷才会重置。'}
+                    <br />{'中途切回「全卷模式」不会清空作答记录；换卷才会重置。'}
                   </div>
                 </Card>
               ) : answerReport ? (
                 // 交卷报告（复用 exam 域判分结果；解析逐题揭示走 detail.questions.analysis）
                 <div>
-                  <Card title={'📊 答题报告 · ' + (answerReport.subject || detail.subject) + ' ' + (answerReport.year || detail.year)}>
+                  <Card title={'答题报告 · ' + (answerReport.subject || detail.subject) + ' ' + (answerReport.year || detail.year)}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? C_SUCCESS : (answerReport.rate || 0) >= 50 ? C_BRAND : C_WARN }}>{(answerReport.rate || 0) + '%'}</span>
                       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'答 ' + answerReport.answered + ' 题 · 对 ' + answerReport.correct + ' 题 · 用时 ' + fmtAnswerClock(answerReport.elapsedSec || 0)}</span>
-                      <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'↺ 再来一次'}</button>
+                      <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'再来一次'}</button>
                     </div>
                     {(answerReport.modules || []).map((m: any) =>
                       <div key={m.type} style={{ marginBottom: 8 }}>
@@ -593,7 +593,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                       data-kg-browse-reveal="1"
                     >{browseSelected ? '对照答案（卷面：' + browseCorrect + '）' : '直接看答案（卷面：' + browseCorrect + '）'}</button>
                   ) : (
-                    <button style={KV_BTN} onClick={() => setBrowseReveal((m: any) => ({ ...m, [curQ.no]: false }))}>{'↺ 重做此题'}</button>
+                    <button style={KV_BTN} onClick={() => setBrowseReveal((m: any) => ({ ...m, [curQ.no]: false }))}>{'重做此题'}</button>
                   )}
                   <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'点选项=记录自选 · 对照后绿=自选正确 / 红=错答 · 答案与解析自动展开'}</span>
                 </div>
@@ -607,7 +607,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
 
       return (
         <div>
-          <Card title={'📚 真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
+          <Card title={'真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
             {/* T-019 浏览模式：按科目/年份 或 按考点反查 */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'浏览'}</span>
@@ -701,14 +701,14 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
      * 切换分区不重挂载、不丢状态、不重复请求（R9：子视图一律 h() 挂载，父 hook 数恒定）。
      */
     const TOPIC_HUB_TABS = [
-      { id: 'overview', label: '🧭 总览' },
-      { id: 'practice', label: '✏️ 行测刷题' },
-      { id: 'tuxing', label: '🔷 图形推理' },
+      { id: 'overview', label: '总览' },
+      { id: 'practice', label: '行测刷题' },
+      { id: 'tuxing', label: '图形推理' },
       // cycle-63（用户要求）：深度题库分区已删除——数据层与语义完全并入统一池后，
       // 「按模块/按 kadian 抽题」在「✏️ 行测刷题」与「🗄 统一题库」都能完成，
       // 独立分区只剩重复入口价值。视图组件与路由登记同步移除。
-      { id: 'essay', label: '✍️ 申论' },
-      { id: 'method', label: '📖 方法论' },
+      { id: 'essay', label: '申论' },
+      { id: 'method', label: '方法论' },
     ]
 
     interface NativeTopicsViewProps {
@@ -774,7 +774,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       )
 
       // 频道内的练习入口（cur 缺席时降级为提示，绝不抛错）
-      const entriesCard = cur ? <Card title={'🚀 ' + cur.name + '练习入口'}>
+      const entriesCard = cur ? <Card title={'' + cur.name + '练习入口'}>
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{cur.desc}</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10 }}>
           {(cur.entries || []).map((e: any, i: any) =>
@@ -811,7 +811,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                   {t2.papers ? <span style={{ ...KV_TAG, fontSize: 10 }}>{t2.papers + ' 套'}</span> : null}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>{t2.desc || ''}</div>
-                <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{'开始练习 →'}</div>
+                <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{'开始练习 '}</div>
               </div>)}
           </div>
         </Card>)
@@ -882,7 +882,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       const methodGrid = topics === null
         ? <KgLoad label="加载方法论目录…" />
         : topics.length === 0
-          ? <div style={{ fontSize: 12, color: C_WARN }}>{'⚠️ 方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
+          ? <div style={{ fontSize: 12, color: C_WARN }}>{'方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
           : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
               {topics.map((tp: any) =>
                 <div
@@ -890,23 +890,23 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                   style={{ border: '1.5px solid rgba(148,163,184,.25)', borderRadius: 12, padding: 13, cursor: 'pointer', textAlign: 'center', background: open === tp.label ? 'rgba(99,102,241,.07)' : 'rgba(148,163,184,.04)' }}
                   onClick={() => openTopic(String(tp.label))}
                 >
-                  <div style={{ fontWeight: 800, fontSize: 13 }}>{'📖 ' + tp.label}</div>
+                  <div style={{ fontWeight: 800, fontSize: 13 }}>{'' + tp.label}</div>
                   <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 4 }}>{open === tp.label ? '点击收起' : '点击展开全文'}</div>
                 </div>)}
             </div>
 
       // 展开的方法论正文（RichText 渲染 markdown）
       const methodDetail = open && contents[open]
-        ? <Card title={'📖 ' + open + ' · 方法论全文'}>
+        ? <Card title={'' + open + ' · 方法论全文'}>
             <RichText text={String(contents[open])} fontSize={12.5} maxHeight={'48vh' as any} />
           </Card>
-        : open ? <Card title={'📖 ' + open}><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy ? '加载正文…' : '正文暂缺'}</div></Card> : null
+        : open ? <Card title={'' + open}><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy ? '加载正文…' : '正文暂缺'}</div></Card> : null
 
       // ② 母题思维 / 易错点精选卡
       const pickCards = picks === null
         ? <KgLoad label="加载母题精选…" />
         : picks.length === 0
-          ? <Card title="🧩 母题思维 / 易错点精选">
+          ? <Card title="母题思维 / 易错点精选">
               <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
                 {'深度题库未就绪（需 Node ≥ 22.19 内置 node:sqlite 且 GongkaoNaoku 分片存在），母题精选暂缺。'}
                 <div style={{ marginTop: 6, color: '#4f46e5' }}>{'可先阅读上方方法论；或在左栏面板「深度题库」分区练习（那里有未掌握时的回落方案）。'}</div>
@@ -922,16 +922,16 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                     <div style={{ display: 'flex', gap: 5, marginBottom: 5, flexWrap: 'wrap' }}>
                       <span style={KV_TAG}>{q.module || '深度标注'}</span>
                       {q.type ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
-                      {q.mother ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{'🧩 母题'}</span> : null}
-                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'⚠️ 易错'}</span> : null}
+                      {q.mother ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{'母题'}</span> : null}
+                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'易错'}</span> : null}
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.6 }}>{String(q.kadian || q.stem || '').slice(0, 56) + (String(q.kadian || q.stem || '').length > 56 ? '…' : '')}</div>
-                    <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ▲' : '展开详情 ▼'}</div>
+                    <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ' : '展开详情 '}</div>
                   </div>
                   {pickOpen === i ? <div style={{ border: '1.5px solid rgba(139,92,246,.35)', borderTop: 0, borderRadius: '0 0 12px 12px', padding: 12, background: 'rgba(139,92,246,.04)' }}>
                     {q.stem ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>{'题干'}</div><RichText text={String(q.stem).slice(0, 400)} fontSize={11.5} maxHeight={160} /></div> : null}
-                    {q.mother ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: '#8b5cf6', marginBottom: 3 }}>{'🧩 母题思维'}</div><RichText text={q.mother} fontSize={11.5} maxHeight={200} /></div> : null}
-                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: C_DANGER, marginBottom: 3 }}>{'⚠️ 易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
+                    {q.mother ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: '#8b5cf6', marginBottom: 3 }}>{'母题思维'}</div><RichText text={q.mother} fontSize={11.5} maxHeight={200} /></div> : null}
+                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: C_DANGER, marginBottom: 3 }}>{'易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
                   </div> : null}
                 </div>)}
             </div>
@@ -945,7 +945,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
             {methodGrid}
           </Card>
           {methodDetail}
-          <Card title="🧩 母题思维 / 易错点精选（深度题库标注）">
+          <Card title="母题思维 / 易错点精选（深度题库标注）">
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               {'从 GongkaoNaoku 27506 题的五维标注中精选带「母题思维 / 易错点」的真题，点击卡片展开题干与标注全文。'}
             </div>
@@ -981,10 +981,10 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
               className="kg-navbtn"
               data-kg-hub-legacy="1"
               onClick={() => setShowLegacy((v: any) => !v)}
-            >{(showLegacy ? '▾ ' : '▸ ') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
+            >{(showLegacy ? '' : '') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
             <div style={{ fontSize: 11, color: 'var(--text-faint)', margin: '4px 0 0' }}>
               {'（这一部分是外部仓库内容：kaogong-skill 十主题 + GongkaoNaoku 母题精选；'}
-              {'上方花生十三体系同样需要先在「📦 题库管理」安装必选包 huasheng13，未装时上方会显示安装引导）'}
+              {'上方花生十三体系同样需要先在「题库管理」安装必选包 huasheng13，未装时上方会显示安装引导）'}
             </div>
             {showLegacy ? <TopicMethodView {...{ key: 'topic-method-legacy' }} api={api} /> : null}
           </div>
@@ -1071,10 +1071,10 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <button style={KV_BTN} onClick={() => { setResult(null); setAnswer(''); if (cur) writeDraft(cur, '') }}>{'← 重新作答'}</button>
+              <button style={KV_BTN} onClick={() => { setResult(null); setAnswer(''); if (cur) writeDraft(cur, '') }}>{'重新作答'}</button>
               <button style={KV_BTN} onClick={() => { if (cur) writeDraft(cur, ''); setCur(null); setResult(null); setAnswer('') }}>{'换一题'}</button>
             </div>
-            <Card title="📊 评分结果">
+            <Card title="评分结果">
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 14 }}>
                 <span style={{ fontSize: 40, fontWeight: 800, color }}>{result.score}</span>
                 <span style={{ fontSize: 16, color: 'var(--text-muted)' }}>{'/ ' + result.max}</span>
@@ -1089,15 +1089,15 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                   </div>)}
               </div>
               <div style={{ marginBottom: 12 }}>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>{'💬 批改建议'}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>{'批改建议'}</div>
                 {(result.feedback || []).map((f: any, i: any) => <div key={i} style={{ fontSize: 12.5, lineHeight: 1.7 }}>{'• ' + f}</div>)}
               </div>
               {(result.hitTerms || []).length > 0 ? <div style={{ marginBottom: 10 }}>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'✅ 已覆盖采分点'}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'已覆盖采分点'}</div>
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.hitTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{t}</span>)}</div>
               </div> : null}
               {(result.missingTerms || []).length > 0 ? <div>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'⚠️ 可能遗漏的要点'}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'可能遗漏的要点'}</div>
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.missingTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: C_WARN }}>{t}</span>)}</div>
               </div> : null}
             </Card>
@@ -1109,7 +1109,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'← 返回题目列表'}</button>
+              <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'返回题目列表'}</button>
               <span style={KV_TAG}>{cur.year + ' ' + cur.exam + ' ' + cur.paperType}</span>
               {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cur.score + ' 分'}</span> : null}
             </div>
@@ -1153,9 +1153,9 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
               </div> : null}
             </Card>
             {/* v1.7 给定材料阅读区（可折叠；考场必须先读材料）；cycle-14：逐份折叠——材料 N 标题可点击单独折叠/展开 */}
-            <Card title={'📄 给定材料' + (paperDetail && paperDetail.materials ? '（' + paperDetail.materials.length + ' 段）' : '')}>
+            <Card title={'给定材料' + (paperDetail && paperDetail.materials ? '（' + paperDetail.materials.length + ' 段）' : '')}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button style={KV_BTN} onClick={() => setShowMaterials((v: any) => !v)}>{showMaterials ? '▲ 收起材料' : '▼ 展开材料（' + ((paperDetail && paperDetail.materials) || []).length + ' 段）'}</button>
+                <button style={KV_BTN} onClick={() => setShowMaterials((v: any) => !v)}>{showMaterials ? '收起材料' : '展开材料（' + ((paperDetail && paperDetail.materials) || []).length + ' 段）'}</button>
                 {showMaterials && paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? (() => {
                   const mats = paperDetail.materials
                   const allCollapsed = mats.every((mm: any) => collapsedMats[mm.no])
@@ -1166,7 +1166,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                       for (const mm of mats) next[mm.no] = !allCollapsed
                       return next
                     })}
-                  >{allCollapsed ? '▼ 全部展开' : '▲ 全部收起'}</button>
+                  >{allCollapsed ? '全部展开' : '全部收起'}</button>
                 })() : null}
                 {paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠 · 阅读材料后在下方作答区作答'}</span> : null}
               </div>
@@ -1194,7 +1194,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                       onClick={() => toggleMat(mm.no)}
                       title={isCollapsed ? '展开材料 ' + mm.no : '折叠材料 ' + mm.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
+                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
                       <span>{'材料 ' + mm.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
@@ -1207,7 +1207,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                 行测选择题在 QwQuestionCard 里点选项即可（browse 态记录自选 + 对照判色），
                 再给一个空 textarea 既无语义也误导用户「这题要写作文」。
                 判据：无限选项（无 A-D）或带 requirement（申论作答要求）→ 主观题。 */}
-            {(hasEssayForm(cur)) ? <Card title="✍️ 你的作答（离线评分，无需模型）">
+            {(hasEssayForm(cur)) ? <Card title="你的作答（离线评分，无需模型）">
               <textarea
                 value={answer} onChange={e => { setAnswer(e.target.value); writeDraft(cur, e.target.value) }}
                 placeholder="在此作答…建议分条（一、二、三 或 1. 2. 3.），要点覆盖权重最高（50%）"
@@ -1216,7 +1216,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
                 <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px', fontSize: 13, fontWeight: 700 }} disabled={busy || !answer.trim()} onClick={submit}>{busy ? '评分中…' : '提交评分'}</button>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{answer.replace(/\s/g, '').length + ' 字'}</span>
-                <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'💾 草稿已本地暂存，误关不丢'}</span>
+                <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'草稿已本地暂存，误关不丢'}</span>
               </div>
             </Card> : null}
           </div>
@@ -1225,7 +1225,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
 
       return (
         <div>
-          <Card title={'✍️ 申论练习' + (list ? '（' + (list.questions || []).length + ' 题）' : '')}>
+          <Card title={'申论练习' + (list ? '（' + (list.questions || []).length + ' 题）' : '')}>
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
               {['', '概括', '分析', '对策', '应用文', '大作文'].map(t =>
                 <button
