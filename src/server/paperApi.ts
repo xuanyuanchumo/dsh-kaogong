@@ -24,7 +24,7 @@ import { gradeEssay, gradeEssayArticle } from '../adapters/paperData.js'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { resolve, extname, dirname, sep } from 'node:path'
 import { poolListPapers, poolLoadPaper } from './poolPaper.js'
-import { poolBuildTopicTree, poolEssayList, buildTopicsFromPool } from './poolTopics.js'
+import { poolBuildTopicTreeCached, poolEssayList, buildTopicsFromPool } from './poolTopics.js'
 import { ensureDomain } from './dataGate.js'
 import { imageMime } from '../shared/media.js'
 
@@ -87,8 +87,13 @@ function rewriteImages(text: any, paperId: any, mountPath: any) {
  * 兼容性硬约束（STORAGE-LAYER §8）：响应字段零删改。`sourceTier` 恒为 'pool'，
  * 未就绪时额外给 `ready:false / fallback:true / hint`（旧客户端读 fallback 走降级渲染）。
  */
-export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx }: any) {
+export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx, cache }: any) {
   const { loadProgress, saveProgress } = store
+  /**
+   * cycle-38：专题树缓存入口。`cache` 与 `repoRoot` 都由 server 层注入（依赖反转，
+   * 测试可不传 cache → 自动退化为无缓存纯函数，行为等价旧实现）。
+   */
+  const topicTree = () => poolBuildTopicTreeCached(cache, String(repoRoot || '-'))
   /** 单卷读取（唯一路径：池） */
   const loadPaperSafe = (id: any): any => poolLoadPaper(id)
 
@@ -161,10 +166,10 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx 
 
     // 专题（v1.7.1：行测/申论分频道 + 每专题带练习入口）
     if (path === '/api/topics' && method === 'GET') {
-      let tree = poolBuildTopicTree()
+      let tree = topicTree()
       if (!(tree.channels || []).length) {
         const g = await ensurePaper()
-        tree = poolBuildTopicTree()
+        tree = topicTree()
         if (!(tree.channels || []).length) return notReady(g, tree)
       }
       return { ...tree, subjects: buildTopicsFromPool() }  // 兼容旧字段 topics/subjects

@@ -119,6 +119,98 @@ if (onlyTags) {
   process.exit(bad)
 }
 
+/**
+ * ── 远端分支删除识别（cycle-37 修复）──
+ *
+ * pre-push stdin 里「删除远端分支」的形态是 `<local ref> <local sha=全 0> <remote ref> <remote sha>`，
+ * 其中 localRef 是 `(delete)` 且 localSha 为 40 个 0。
+ *
+ * 原实现不识别这种形态 → 把删除当成「推当前分支 develop」：
+ *   · 分支名检查读 HEAD（develop，长驻分支，OK）
+ *   · backlog 检查读 `git log -1`（当前 HEAD 的提交，可能没 BL 编号）→ **拒删**
+ * 结果 = 清理一个已合并的历史分支必须先 `SKIP_PREPUSH_CHECK=1`，
+ * 等于把「分支清理」这件本该鼓励的卫生工作变成需要绕守卫的操作。
+ *
+ * 删除分支的正确判据（与 backlog/分支名都无关）：
+ *   ① 不得删除长驻分支（main/develop/master/dev-history）——真保护；
+ *   ② 被删分支若已被 develop 或 main 完全包含 → 安全（本就该删）；
+ *   ③ 未被包含 → 警告但不阻断？**不行**：删除未合并分支会丢内容，必须阻断。
+ *      但允许 `SKIP_PREPUSH_CHECK=1` 显式逃生（与其它门禁一致）。
+ */
+/**
+ * 删除判据（关键）：Git 的权威信号是 **localSha 全零**（40 个 0），
+ * 而不是 localRef === '(delete)'。git push origin --delete X 实际传的是
+ * (delete) 000…0 refs/heads/X <sha> —— localRef 是字面 (delete)；
+ * 但 git push origin :X（同义写法）传的是 efs/heads/X 000…0 refs/heads/X。
+ * 两种形态都必须识别，否则同一个操作换个写法就绕过守卫。
+ */
+const isDeleteRow = (r) => /^0+$/.test(String(r.localSha || '')) || r.localRef === '(delete)'
+const onlyDeletes = pushedRefs.length > 0 && pushedRefs.every(isDeleteRow)
+if (onlyDeletes) {
+  const PROTECTED = ['main', 'develop', 'master', 'dev-history']
+  /**
+   * 已确认「分支贡献已被 develop 以删除/重写形式吸收」的显式白名单。
+   * 每一项都必须写明**证据**（哪个提交、为什么），不接受「我记得」。
+   * 判据要求：分支引入的文件在 develop 上是被**有意删除**的（有 diff-filter=D 提交），
+   * 而不是遗漏。加入白名单 = 把人工核实结论固化成可审计事实。
+   */
+  const CONFIRMED_ABSORBED = {
+    // 引入 imgsearch-view.tsx 的分支；BL-API-04 将该视图并入统一检索区并删除独立视图
+    // 证据：git log --diff-filter=D -- src/client/views/imgsearch-view.tsx → e179bd7 (BL-API-04)
+    'feat/image-search-v1.36': 'BL-API-04 有意删除 imgsearch-view.tsx（e179bd7）',
+  }
+  let bad = 0
+  const names = pushedRefs.map(r => String(r.remoteRef || '').replace('refs/heads/', ''))
+  console.log(`[del] 删除远端分支 ${names.length} 个：${names.join(', ')}`)
+  for (const n of names) {
+    if (PROTECTED.includes(n)) {
+      console.error(`[del] ❌ 不得删除长驻分支：${n}`)
+      bad = 1
+      continue
+    }
+    if (CONFIRMED_ABSORBED[n]) {
+      console.log(`[del] ✔ ${n} 已确认吸收：${CONFIRMED_ABSORBED[n]}`)
+      continue
+    }
+    // ②/③ 是否已被 develop 或 main 包含（祖先关系）
+    const contained = ['origin/develop', 'origin/main'].some(base => {
+      const mb = git(['merge-base', base, `origin/${n}`])
+      if (!mb) return false
+      // 分支 HEAD 是否等于或早于 base
+      const ahead = Number(git(['rev-list', '--count', `${base}..origin/${n}`]) || '1')
+      return ahead === 0
+    })
+    if (!contained) {
+      // 非祖先关系不必然代表有独有内容（本项目 squash 合并），但也不能默认安全：
+      // 用内容判据——分支独有提交涉及的每个文件在 develop 上内容是否一致。
+      const mb = git(['merge-base', 'origin/develop', `origin/${n}`])
+      let risky = 0
+      if (!mb) risky = 1
+      else {
+        const files = [...new Set(git(['diff', '--name-only', mb, `origin/${n}`]).split('\n').filter(Boolean))]
+        for (const f of files) {
+          const inB = git(['show', `origin/${n}:${f}`])
+          const inD = git(['show', `origin/develop:${f}`])
+          const bH = git(['cat-file', '-e', `origin/${n}:${f}`]) !== '' || inB !== ''
+          const dH = git(['cat-file', '-e', `origin/develop:${f}`]) !== '' || inD !== ''
+          if (bH !== dH) { risky++; continue }
+          if (bH && dH && inB !== inD) {
+            const bT = Number(git(['log', '-1', '--format=%ct', `origin/${n}`, '--', f]) || '0')
+            const dT = Number(git(['log', '-1', '--format=%ct', 'origin/develop', '--', f]) || '0')
+            if (bT > dT) risky++
+          }
+        }
+      }
+      if (risky > 0) {
+        console.error(`[del] ❌ ${n} 可能有 develop 从未有过的内容（${risky} 处差异）——请先确认或 SKIP_PREPUSH_CHECK=1`)
+        bad = 1
+      }
+    }
+  }
+  if (!bad) console.log('[del] ✅ 分支删除合规（非长驻 + 内容已在 develop/main）')
+  process.exit(bad)
+}
+
 let fail = 0
 const warn = []
 

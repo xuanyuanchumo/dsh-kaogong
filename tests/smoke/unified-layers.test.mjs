@@ -121,7 +121,13 @@ test('C60-08 真题卷端点：单次 loadPaperSafe 收口 + 池读层（v9：�
   // v9：唯一读路径 = 池；md(loadPaper) 只在适配层摄入期出现，运行期零 md 读
   expect(/loadPaper\(repoRoot/.test(api), '运行期仍回落 md 直读').toBe(false)
   expect(api.includes('ensureDomain(\'paper\'') || api.includes("ensureDomain('paper'"), '缺按需摄入门的端点').toBe(true)
-  expect(http.includes('paperApi: makePaperApi({ repoRoot: root, store, dataCtx })')).toBe(true)
+  // cycle-38：改为语义断言——必须含三个必需注入，**允许新增可选注入**（如 cache: kgCache）。
+  // 原精确字面量断言让「加一个可选依赖」就假红（形态守卫与实现耦合，教训④推广）。
+  const mpa = (http.match(/paperApi: makePaperApi\(\{[^}]*\}\)/) || [''])[0]
+  expect(mpa.length > 0, '未找到 makePaperApi 装配点').toBe(true)
+  for (const k of ['repoRoot: root', 'store', 'dataCtx']) {
+    expect(mpa.includes(k), 'makePaperApi 缺必需注入 ' + k).toBe(true)
+  }
   // 读层 shape 对齐：材料的 body→text、题 q_no→no、reference/requirement/score 全字段
   expect(reader.includes('poolListPapers') && reader.includes('poolLoadPaper')).toBe(true)
   expect(reader.includes('body text FROM paper_material') && reader.includes('related_materials relatedMaterials')).toBe(true)
@@ -172,7 +178,9 @@ test('C60-11 专题/申论列表：从 paper/question 派生（v9：无 buildPap
   const topics = readSrc('src/server/poolTopics.ts')
   // v9：两个端点唯一读路径 = 池
   expect(api.includes('poolEssayList(wantType, limit)')).toBe(true)
-  expect(api.includes('let tree = poolBuildTopicTree()')).toBe(true)
+  // cycle-38：允许走缓存变体（poolBuildTopicTreeCached）——断言的是"从池派生"这一语义，
+  // 不是"必须调用无缓存版本"（后者会让接缓存就假红）。
+  expect(/let tree = (poolBuildTopicTree|topicTree)\(\)/.test(api), '专题树未从池派生').toBe(true)
   // 旧 md 直读已删除
   expect(/buildPaperIndex\(repoRoot/.test(api), 'buildPaperIndex 运行期直读复辟').toBe(false)
   expect(/buildTopicTree\(repoRoot/.test(api), 'buildTopicTree 运行期直读复辟').toBe(false)

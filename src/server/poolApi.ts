@@ -1188,8 +1188,37 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     }
     if (!picked.length) return { error: '统一池内无可用题' }
     const file = picked[0] && picked[0].paperFile ? String(picked[0].paperFile) : 'pool'
-    // v9：配额计划随响应透出（白盒/测试可直接断言「每层拿到多少名额」）
-    return { file, count: picked.length, questions: picked, quota: { total: n, plan, layers: ['material', 'image', 'dims', 'fallback'] } }
+    /**
+     * cycle-38（参数一致性·教训㊼ 同族）：**请求量 / 采纳量 / 实际上限 / 是否被截断**四者分开透出。
+     *
+     * ── 问题（实测）──
+     * 客户端请求 `count=999` → 服务端 `Math.min(50, …)` 静默截到 50，
+     * 而该模块只有 42 题可选 → 实返 42。响应里只有 `count: 42`，
+     * **没有任何字段能区分「被上限截断」与「库内就只有这么多」**：
+     *   · 判断推理 请求 50 → 返回 42（库里就 42 题）→ 用户以为丢了 8 题
+     *   · 任意模块 请求 999 → 返回 50（被上限截断）→ 用户以为库很小
+     * 两者在响应上完全同形，前端只能瞎猜（教训㊼：截断两侧各写一个数字）。
+     *
+     * ── 修法 ──
+     * 透出 `requested`（原始请求量，未清洗）、`capped`（是否被 50 上限截断）、
+     * `available`（本次实际可选总量 = 采纳数，即「库内有的」），
+     * 三者的关系可被前端与测试机器校验：
+     *   requested → [1..50] 上限截断 → n → 受库内库存约束 → picked.length
+     * 保留 `count` 与 `quota` 原字段（向后兼容，零破坏）。
+     */
+    const requestedRaw = Number(count)
+    const requested = Number.isFinite(requestedRaw) ? requestedRaw : 1
+    const capped = requested > 50
+    return {
+      file,
+      count: picked.length,
+      questions: picked,
+      quota: { total: n, plan, layers: ['material', 'image', 'dims', 'fallback'] },
+      // —— 透明化三件套（新增，向后兼容）——
+      requested,
+      capped,
+      available: picked.length,
+    }
   }
 
   return {
