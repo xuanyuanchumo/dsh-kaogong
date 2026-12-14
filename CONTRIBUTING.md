@@ -29,7 +29,9 @@
 ```
 
 - `type`：`feat` / `fix` / `docs` / `refactor` / `perf` / `test` / `chore` / `cycle`
-- `scope`：模块名（pool / graph / ui / server / smoke / docs …）
+- `scope`：模块名（pool / graph / ui / server / smoke / docs / data / a11y …）。
+  **单一事实源是 `scripts/git-hooks/commit-msg.mjs` 的 `SCOPES` 数组**——本行只是举例，
+  新增业务域时改那个数组（钩子只警告不阻断，但"建议列表与实际使用长期不一致"就是文案漂移）。
 - `subject`：祈使句、≤72 字符、中文或英文均可（本项目以中文为主）
 
 示例：
