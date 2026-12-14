@@ -107,7 +107,7 @@ test('SMOKE-KGDB-11 content_fp 家族富字段回填接入 rebuild 且幂等计�
   expect(upsert.includes('export function backfillContentFpFamilies'), '家族回填 helper 缺失').toBe(true)
   // 幂等计数：只在确有空位时才 UPDATE（否则 changes 数不幂等）
   expect(upsert.includes('if (!need) continue'), '幂等计数守卫缺失').toBe(true)
-  // 接入 rebuild 且在 FTS 重建之前（回填改 kadian → FTS 需基于最终文本）
+  // 接入 rebuild 且在 FTS 重建之前（回填改 kadian FTS 需基于最终文本）
   expect(pingSrc.includes('backfillContentFpFamilies(db)')).toBe(true)
   const callAt = pingSrc.indexOf('backfillContentFpFamilies(db)')
   const ftsAt = pingSrc.indexOf('rebuildFts(db)')
@@ -135,7 +135,7 @@ test('SMOKE-KGDB-13 cf 修复实测数字留档（1895 零丢失 + merge 981→9
 // ── cycle-59 学习事件统计口径：NULL 判定不得拉低正确率 ──
 test('SMOKE-KGDB-14 studyEventStats 正确率分母只算有判定行（NULL 口径修正）', () => {
   const pdb = readSrc('src/adapters/poolDb.ts')
-  // 分母 COUNT(is_correct) 与分子 SUM(is_correct) 口径一致（旧 COUNT(*) 含 NULL 行 → 低估）
+  // 分母 COUNT(is_correct) 与分子 SUM(is_correct) 口径一致（旧 COUNT(*) 含 NULL 行 低估）
   expect(pdb.includes('COUNT(is_correct) judged, COUNT(*) c, SUM(is_correct) ok'), '判定口径未修正').toBe(true)
   expect(pdb.includes('rate: Number(r.judged) ? Math.round(Number(r.ok || 0) / Number(r.judged) * 100) : null'), '正确率分母仍用总数').toBe(true)
   // 白盒降级字段齐备 + count 兼容别名

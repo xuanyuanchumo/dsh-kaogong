@@ -86,8 +86,8 @@ test('PSQ-02 第 2 题（行测选择题）七段齐全：编号/题型/题干/�
     expect(t.includes(L), `PSQ-02 选项 ${L} 未渲染`).toBe(true)
   }
   // 2 题型（模块 chip + 类型 chip）
-  expect(t.includes('📕') && t.includes('判断推理'), 'PSQ-02 模块 chip 未渲染').toBe(true)
-  expect(t.includes('🏷') && t.includes('单项选择题'), 'PSQ-02 类型 chip 未渲染').toBe(true)
+  expect(t.includes('') && t.includes('判断推理'), 'PSQ-02 模块 chip 未渲染').toBe(true)
+  expect(t.includes('') && t.includes('单项选择题'), 'PSQ-02 类型 chip 未渲染').toBe(true)
   // 6 答案（cycle-62 修复点：QwPaperMode 原先只传 answer → 答案行永不显示）
   expect(/答案[：:]\s*B/.test(t),
     'PSQ-02 答案行未渲染（QwPaperMode 只透传 answer，服务端发 correctAnswer）').toBe(true)

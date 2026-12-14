@@ -75,9 +75,9 @@ test('问题端点开关（可点、不降级）', async () => {
   }
 })
 
-test('RENDER-O-11: 能力流三列图渲染（注册→生产→消费 SVG + 贝塞尔链接）', () => {
+test('RENDER-O-11: 能力流三列图渲染（注册生产消费 SVG + 贝塞尔链接）', () => {
   const obsText = JSON.stringify(tr.toJSON())
-  expect(obsText.includes('能力流 · 注册→生产→消费')).toBe(true)
+  expect(obsText.includes('能力流 · 注册生产消费')).toBe(true)
   const svgs = tr.root.findAll(n => n.type === 'svg')
   const flowSvg = svgs.find(s => s.findAll(n => n.type === 'path').length > 0)
   expect(!!flowSvg, '流动图 SVG（含链接 path）未渲染').toBe(true)
@@ -90,6 +90,43 @@ test('RENDER-O-12: 量化四卡渲染（SLO 达成率/错误预算/遥测样本/
   expect(missQ, '量化卡缺失').toEqual([])
 })
 
+/**
+ * cycle-35 R31（度量口径假阴性·教训㉖ 同族）：能力健康度曾把「未消费率」按 0.30 权重计入，
+ * 而「未消费」= 本进程还没访问过的端点（时间与用户行为的函数），冷启打开面板即恒得约 71 分
+ * → 面板对完全正常的插件持续告警。
+ *
+ * 本守卫同时固化两件事：
+ *   ① 未消费必须以「信息项（不计分）」的措辞出现，不得再出现在健康分的派生口径里；
+ *   ② 健康度副标题只列 孤儿/漂移/错误 三率（计入项），不列「未消费」。
+ * 负向验证：把 uncRate 重新加回公式或副标题，本断言必须变红。
+ */
+test('RENDER-O-12b: 能力健康度不计未消费（口径=孤儿/漂移/错误），未消费降级为信息项', () => {
+  const obsText = JSON.stringify(tr.toJSON())
+  expect(obsText.includes('信息项（不计分）'), '未消费必须显式标注为不计分信息项').toBe(true)
+  expect(obsText.includes('孤儿.40/漂移.30/错误.30'), '健康度权重口径必须与实现同源声明').toBe(true)
+  // 反例：旧口径文本不得回归
+  expect(obsText.includes('.30/.30/.20/.20'), '旧四率口径残留').toBe(false)
+  expect(/能力健康度[\s\S]{0,120}未消费/.test(obsText), '未消费不得出现在健康分派生口径中').toBe(false)
+})
+
+/**
+ * RENDER-O-12c（cycle-35 · 守卫自身修复）：上一条只锚定**文案**，把公式改回含 uncRate 的旧四率
+ * 形态时它仍全绿 —— 文案与计算脱钩 = 假守卫（教训㊲「断言与源码漂移同罪」的镜像形态：
+ * 断言对准了叙述而没对准行为）。本守卫改为**数值断言**：
+ *
+ * 用 harness mock 的实测输入（orphan 0/2、drift 0/2、err 1/8、unc 1/2）算两种口径：
+ *   新（不计未消费）: 100×(.40×1 + .30×1 + .30×(1−0.125)) = 96.2 → 显示 "96.2"
+ *   旧（含未消费）  : 100×(.30×1 + .30×0.5 + .20×1 + .20×0.875) = 82.5 → 显示 "82.5"
+ * 两者相差 13.7 分，断言渲染出的健康度必须等于新口径值，且不得等于旧口径值。
+ * 负向验证：把公式回退为旧四率，本断言必须变红（已实测）。
+ */
+test('RENDER-O-12c: 能力健康度数值按新口径渲染（未消费入公式即红）', () => {
+  const obsText = JSON.stringify(tr.toJSON())
+  // 新口径期望值（由 mock 输入解析计算，非硬编码猜测）
+  expect(obsText.includes('96.2'), '能力健康度数值应为新口径 96.2').toBe(true)
+  expect(obsText.includes('82.5'), '旧口径 82.5 不得出现（未消费被计分）').toBe(false)
+})
+
 test('RENDER-O-13: 能力对账表三态灯列 + 三态筛选 chips 渲染', () => {
   const obsText = JSON.stringify(tr.toJSON())
   expect(obsText.includes('注册·生产·消费')).toBe(true)
@@ -97,9 +134,9 @@ test('RENDER-O-13: 能力对账表三态灯列 + 三态筛选 chips 渲染', () 
     tr.root.findAllByType('button').some(b => /未消费/.test(String(b.props.children)))).toBe(true)
 })
 
-test('RENDER-O-14: 生命周期事件泳道热力格渲染（阶段 × 14 天网格 ≥60 rect）', () => {
+test('RENDER-O-14: 生命周期事件泳道热力格渲染（阶段 14 天网格 ≥60 rect）', () => {
   const obsText = JSON.stringify(tr.toJSON())
-  expect(obsText.includes('事件泳道 · 阶段 × 近 14 天')).toBe(true)
+  expect(obsText.includes('事件泳道 · 阶段 近 14 天')).toBe(true)
   const svgs = tr.root.findAll(n => n.type === 'svg')
   const laneSvg = svgs.find(s => s.findAll(n => n.type === 'rect').length >= 60)
   expect(!!laneSvg, '泳道热力格 SVG 未渲染').toBe(true)
@@ -151,4 +188,52 @@ test('RENDER-O-17: 统一缓存卡渲染（域命中率/失效图/订阅者）+ 
   // 失效图与订阅者是可解释字段（架构事实可观测）
   expect(txt.includes('失效图') || txt.includes('订阅者'), '缓存白盒缺可解释字段').toBe(true)
   expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, '缓存卡渲染降级').toBe(0)
+})
+
+test('RENDER-O-18: 后台入库自动轮询——ingesting 态经 2s 轮询到达 ready 自动刷新（无手动刷新）', async () => {
+  const fullFetch = globalThis.fetch
+  let domainCalls = 0
+  try {
+    // 先切走再切回，令 obs-view 重挂载并吃到新的 mock（挂载时 paper 域 ingesting=true）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    await act(async () => { dashBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/data-domains')) {
+        domainCalls++
+        // 首取（挂载）：paper 入库中；轮询第二次起：就绪（模拟后台摄入完成）
+        const ingesting = domainCalls === 1
+        return { json: async () => ({
+          domains: [
+            { id: 'paper', label: '真题卷', desc: '1683 套真题卷', ready: !ingesting, ingesting, sources: ['gwy-zhenti'], views: ['papers'], available: true, details: [] },
+            { id: 'question', label: '练习题', desc: '模块化练习题', ready: true, ingesting: false, sources: ['xingcezhenti'], views: ['practice'], available: true, details: [] },
+          ],
+          contracts: { problems: [], consistent: true },
+          quality: { fresh: true, hint: null },
+          pending: ingesting ? [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }] : [],
+          ingesting: ingesting ? [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }] : [],
+          ready: ingesting ? 1 : 2, total: 2,
+        }) }
+      }
+      return fullFetch(url, opts)
+    }
+    const obsBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('可观测'))
+    await act(async () => { obsBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    const before = JSON.stringify(tr.toJSON())
+    expect(before.includes('入库中'), '首次未渲染入库中态').toBe(true)
+    expect(domainCalls, '首取未发生').toBeGreaterThanOrEqual(1)
+    // 不点任何刷新按钮，等待 2s 轮询触发（放大到 3s 留调度余量）
+    await act(async () => { await new Promise(r => setTimeout(r, 2800)) })
+    const after = JSON.stringify(tr.toJSON())
+    expect(domainCalls, '轮询未重新请求 /api/data-domains').toBeGreaterThanOrEqual(2)
+    expect(after.includes('2/2 就绪'), '轮询后未自动刷新为就绪态').toBe(true)
+    // 停表验证：再等一个周期，请求数不再增长（ingesting 清空）
+    const callsAtReady = domainCalls
+    await act(async () => { await new Promise(r => setTimeout(r, 2300)) })
+    expect(domainCalls, 'ingesting 清空后轮询未停止').toBe(callsAtReady)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
 })

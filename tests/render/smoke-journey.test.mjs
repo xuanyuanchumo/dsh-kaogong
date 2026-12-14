@@ -24,13 +24,13 @@ afterAll(() => {
 
 const HUB = async (tabId) => { await mp.enterHubTab(tabId) }
 
-test('旅程：专题枢纽→刷题分区渲染模块选择面板', async () => {
+test('旅程：专题枢纽刷题分区渲染模块选择面板', async () => {
   await HUB('practice')
   const text2 = JSON.stringify(mp.tr.toJSON())
   expect(text2.includes('选择练习模块'), text2.slice(0, 120)).toBe(true)
 })
 
-test('旅程：选模块→抽题渲染题干', async () => {
+test('旅程：选模块抽题渲染题干', async () => {
   const modCards = mp.tr.root.findAll(el => el.props && typeof el.props.onClick === 'function' && el.props.style && String(el.props.style.cursor) === 'pointer')
   const modCard = [...modCards].reverse().find(el => mp.textOf(el.props.children).includes('判断推理'))
   expect(!!modCard, '未找到判断推理模块卡片').toBe(true)
@@ -39,7 +39,7 @@ test('旅程：选模块→抽题渲染题干', async () => {
   expect(JSON.stringify(mp.tr.toJSON()).includes('测试题干')).toBe(true)
 })
 
-test('旅程：选项选择→提交→就地判分+解析', async () => {
+test('旅程：选项选择提交就地判分+解析', async () => {
   // 旧判据逐字等价：选项是 div（onClick）且文本以 A 开头（walkPropsText 取首字符串）；
   // 提交按钮 children 含「提交判分」；判分反馈 /回答正确|回答错误/ + 解析
   function walkPropsText(children) {
@@ -111,8 +111,40 @@ test('RENDER-POOL-34c: 单题聚合详情（五维标注 + 出处清单 + 关系
 
 test('RENDER-N-02: 对话窗口瘦身（KaogongTabHome 精简引导体挂载）', async () => {
   // 回 dashboard（RESET）：GHOST 段的回导航语义
-  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('📊 仪表盘'))
+  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
   if (dBtn) { await act(async () => { dBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
   const t = JSON.stringify(mp.tr.toJSON())
   expect(t.includes('考公学习') || t.includes('仪表盘')).toBe(true)
+})
+
+test('HOOK-10b: 仪表盘五源取数迁 useApiMany 后真渲染（弱依赖资源总览零降级）', async () => {
+  const dBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+  expect(!!dBtn, '未找到「仪表盘」导航按钮').toBe(true)
+  await act(async () => { dBtn.props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+  const t = JSON.stringify(mp.tr.toJSON())
+  // 主源：资源仓库 15/15 + 累计答题 10 + 正确率 60%
+  expect(t.includes('15/15') && t.includes('累计答题') && t.includes('60%'), '仪表盘主源未渲染').toBe(true)
+  // 弱依赖：资源总览由 /papers + /essay/history 派生（fallbackNull 后 || 兜底仍要出卡）
+  expect(t.includes('资源总览') && t.includes('真题卷总数') && t.includes('申论均分率'), '仪表盘资源总览未渲染（弱依赖迁移回归）').toBe(true)
+  expect(mp.tr.root.findAll(n => n.props && n.props.role === 'alert').length, '仪表盘渲染降级').toBe(0)
+})
+
+test('HOOK-07b: 方法参考视图（NativeMethodView）主取数迁 useApiData 后真渲染零降级', async () => {
+  // 找到方法参考一级导航（幽灵视图补齐后可达）
+  const mBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).includes('方法参考'))
+  expect(!!mBtn, '未找到「方法参考」导航按钮').toBe(true)
+  await act(async () => { mBtn.props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+  let t = JSON.stringify(mp.tr.toJSON())
+  // /api/methods 经 transform 过滤 exists → 主题标签渲染（3 个 mock 主题）
+  expect(t.includes('行测') && t.includes('申论') && t.includes('公基'), '主题标签未渲染（transform 迁移回归）').toBe(true)
+  // 点主题 → /method?topic= 取正文（open 回调，保持原语义）
+  const topicBtn = mp.tr.root.findAllByType('button').find(b => String(b.props.children).trim() === '行测')
+  expect(!!topicBtn, '未找到「行测」主题标签').toBe(true)
+  await act(async () => { topicBtn.props.onClick() })
+  await act(async () => { await new Promise(r => setTimeout(r, 90)) })
+  t = JSON.stringify(mp.tr.toJSON())
+  expect(t.includes('截位直除'), '主题正文未渲染').toBe(true)
+  expect(mp.tr.root.findAll(n => n.props && n.props.role === 'alert').length, '方法参考渲染降级').toBe(0)
 })

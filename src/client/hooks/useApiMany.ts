@@ -7,8 +7,8 @@
  *
  * ⚠️ React 纪律（C24-06）：全组合唯一 require('react') 在 ui-kit——本模块经
  * `import { React } from '../ui-kit.js'` 获取（combo factory 闭包可见）。
- * ⚠️ 兼容纪律：现有视图保持手写形态不动（工作正常），本 hooks 供**新增代码与新拆
- * 子组件**使用；迁移逐视图进行（每批走 npm run test:all 全量兜底）。
+ * 迁移状态：plan-view 主取数已迁 useApiMany（cycle-48）；其余多源视图按语义逐批收敛，
+ * 每批迁移走 npm run test:all 全量兜底（pathsKey 内容序列化守 stale/无限重取）。
  */
 import { React } from '../ui-kit.js'
 

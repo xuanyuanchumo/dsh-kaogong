@@ -58,8 +58,8 @@ export function graphNeighborRows(id: any, edges: any[], nodeIndex: any, edgeMet
     for (const e of edges) {
       if (!e) continue
       let other: any = null, dir = ''
-      if (String(e.source) === String(id)) { other = e.target; dir = '→出' }
-      else if (String(e.target) === String(id)) { other = e.source; dir = '←入' }
+      if (String(e.source) === String(id)) { other = e.target; dir = '出' }
+      else if (String(e.target) === String(id)) { other = e.source; dir = '入' }
       if (other == null) continue
       const key = String(other) + '|' + String(e.rel || '')
       if (seen[key]) continue

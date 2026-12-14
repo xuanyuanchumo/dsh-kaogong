@@ -42,7 +42,7 @@ test('SMOKE-KGDB-02b SAME_AS 边无自环', async () => {
   expect(loops.length, loops.length + ' 自环').toBe(0)
 })
 
-test('SMOKE-KGDB-03 关系覆盖：kadian 边 ≥ 池内 naoku 题数×0.99（源内 100% 口径）', async () => {
+test('SMOKE-KGDB-03 关系覆盖：kadian 边 ≥ 池内 naoku 题数0.99（源内 100% 口径）', async () => {
   if (!poolReady) return expect(true).toBe(true)
   const st = poolStatus.stats || {}
   const kadianEdges = (st.relTypes || []).find(r => r.type === 'BELONGS_TO')

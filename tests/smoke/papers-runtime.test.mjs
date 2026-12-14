@@ -30,6 +30,29 @@ test('真题卷索引可用（>1000 套）+ 科目聚合含申论与行测', asy
   expect((papers.subjects || []).some(s => s.subject === '行测')).toBe(true)
 })
 
+/**
+ * cycle-35 R30（教训㊼ 复发固化）：截断口径只能有一个事实源。
+ * 旧实现 `LIMIT 2000` 且 `total = out.length` —— 卷数超上限时 total 与真实总数脱钩，
+ * 且没有任何 truncated 信号，UI 直接把它当「共多少套」渲染（数字永远停在 2000）。
+ * 断言口径：total 必须是真实总数（≥ 返回数），并显式透出 returned/truncated/limit 三件套，
+ * 且 `truncated === (total > returned)`——两者不得各写一个数字。
+ */
+test('R30 截断口径：total=真实总数 / returned / truncated 三件套自洽', async () => {
+  const papers = await h.J('/api/papers')
+  expect(typeof papers.total).toBe('number')
+  expect(typeof papers.returned).toBe('number')
+  expect(typeof papers.truncated).toBe('boolean')
+  expect(typeof papers.limit).toBe('number')
+  expect(papers.returned, 'returned 必须等于实际返回条数').toBe(papers.papers.length)
+  expect(papers.total, 'total 不得小于返回数').toBeGreaterThanOrEqual(papers.returned)
+  expect(papers.truncated, 'truncated 必须由 total>returned 派生').toBe(papers.total > papers.returned)
+  // 筛选条件下的 total 也必须由同一 COUNT 口径给出（不得回落到返回数）
+  const xc = await h.J('/api/papers?subject=行测')
+  expect(xc.total).toBeGreaterThanOrEqual(xc.returned)
+  expect(xc.truncated).toBe(xc.total > xc.returned)
+  expect(xc.total, '筛选后 total 必须小于全量 total').toBeLessThan(papers.total)
+})
+
 test('单卷详情含题目 + 申论卷含给定材料 + 题目含参考答案', async () => {
   const papers = await h.J('/api/papers')
   const one = papers.papers.find(p => p.subject === '申论' && p.questionCount > 0) || papers.papers[0]

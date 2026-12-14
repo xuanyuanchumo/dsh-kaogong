@@ -18,6 +18,8 @@
  *   · 所有接口字段缺失即降级，绝不抛错进 ErrorBoundary
  */
 import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } from '../ui-kit.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
 // v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
@@ -88,14 +90,14 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
   const stats = st.stats || null
   const registry = st.registry || []
   return (
-    <Card title="🗄️ 统一库状态">
+    <Card title="统一库状态">
       {!st.ready ? (
         <div style={{ fontSize: 11, color: C_AMBER, lineHeight: 1.7 }}>
           {st.hint || '统一池未就绪'}
           <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button style={KV_BTN} disabled={busy} onClick={onRebuild}>{busy ? '⏳ 重建中…' : '🔨 立即重建'}</button>
+            <button style={KV_BTN} disabled={busy} onClick={onRebuild}>{busy ? '⏳ 重建中…' : '立即重建'}</button>
             {/* cycle-49：数据链打通——库空的根因常是「仓库未安装」，一键去题库管理而非让用户猜 */}
-            {onGo ? <button style={KV_BTN} onClick={() => onGo('repos')}>📦 去题库管理安装数据 ›</button> : null}
+            {onGo ? <button style={KV_BTN} onClick={() => onGo('repos')}>去题库管理安装数据 ›</button> : null}
           </div>
         </div>
       ) : (
@@ -109,7 +111,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
           </div>
           <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginBottom: 8 }}>
             构建于 {poolTime(st.builtAt) || '—'} · schema v{st.schemaVersion ?? '—'} · 快照 {health && health.snapshotMs != null ? health.snapshotMs + 'ms' : '—'}
-            <button style={{ ...KV_BTN, marginLeft: 8 }} disabled={busy} onClick={onRebuild}>{busy ? '⏳ 重建中…' : '🔨 重建'}</button>
+            <button style={{ ...KV_BTN, marginLeft: 8 }} disabled={busy} onClick={onRebuild}>{busy ? '⏳ 重建中…' : '重建'}</button>
           </div>
           {/* 源注册表（可扩展性的可见面：新增源自动出现，本视图零改动） */}
           {registry.length ? (
@@ -118,7 +120,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {registry.map((r: any) => (
                   <span key={r.id} style={{ ...KV_TAG, background: r.available ? 'rgba(16,185,129,.12)' : 'rgba(148,163,184,.14)', color: r.available ? '#059669' : 'var(--text-muted)' }}>
-                    {r.available ? '●' : '○'} {r.label || r.id}
+                    {r.available ? '' : ''} {r.label || r.id}
                   </span>
                 ))}
               </div>
@@ -143,7 +145,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
                 {health.relTypes.map((r: any) => (
                   <span key={r.type} style={{ ...KV_TAG, background: (r.color || 'var(--text-faint)') + '18', color: r.color || 'var(--text-muted)' }}
                     title={r.desc + (r.known ? '' : '（未在词表登记——新增关系类型请先在服务端 REL_TYPE_META 登记）')}>
-                    {r.label || r.type} {r.count}{r.known ? '' : ' ⚠'}
+                    {r.label || r.type} {r.count}{r.known ? '' : ' '}
                   </span>
                 ))}
               </div>
@@ -228,11 +230,11 @@ function poolAggregateImageHits(rows: any[]): any[] {
 }
 
 /**
- * 🖼 图片搜题子区（并入「跨源统一检索」卡，不设独立视图——用户 2026-11-28 反馈）。
+ * 图片搜题子区（并入「跨源统一检索」卡，不设独立视图——用户 2026-11-28 反馈）。
  *
  * 一等控件：**是否使用模型开关** + **provider/model 切换入口**。
- * · 未启用模型 / 未选模型 → 不假装用了 AI：给出明确提示，检索按钮不可用；
- * · 启用并选好模型 → 上传图片 → analyze（结构化抽取）→ match → onHits 回调喂给统一检索结果区。
+ * · 未启用模型 / 未选模型 不假装用了 AI：给出明确提示，检索按钮不可用；
+ * · 启用并选好模型 上传图片 analyze（结构化抽取）match onHits 回调喂给统一检索结果区。
  * 全部字段视为可选、失败结构化降级（卡片级，绝不 role="alert"）。
  */
 /** v1.38：模型选择本地记忆键（UI 偏好走 kgStorage 门面，静默降级；useModel 开关默认关且不持久化） */
@@ -392,17 +394,17 @@ function PoolImageSearch({ api, onHits }: any) {
               onClick={() => setKind(k)}>{k === 'auto' ? '自动判断' : k === 'ziliao' ? '资料分析' : '图形推理'}</button>
           ))}
         </div>
-        <button style={KV_BTN} disabled={busy || !useModel} onClick={run}>{busy ? '⏳ 识别中…' : '🖼 识别并搜图'}</button>
+        <button style={KV_BTN} disabled={busy || !useModel} onClick={run}>{busy ? '⏳ 识别中…' : '识别并搜图'}</button>
       </div>
       {extraction ? (
         <div style={{ marginTop: 7, fontSize: 10.5, lineHeight: 1.7, background: 'rgba(16,185,129,.07)', borderRadius: 6, padding: '6px 8px' }}>
-          <div>📝 题干：{String(extraction.stem || '—').slice(0, 160)}</div>
-          {extraction.chartData ? <div>📊 图表数据：{String(extraction.chartData).slice(0, 160)}</div> : null}
-          {extraction.figureFeatures ? <div>🔷 图形特征：{String(extraction.figureFeatures).slice(0, 160)}</div> : null}
-          <div>🏷 判断：{extraction.module || '—'} · {extraction.kind || '—'}</div>
+          <div>题干：{String(extraction.stem || '—').slice(0, 160)}</div>
+          {extraction.chartData ? <div>图表数据：{String(extraction.chartData).slice(0, 160)}</div> : null}
+          {extraction.figureFeatures ? <div>图形特征：{String(extraction.figureFeatures).slice(0, 160)}</div> : null}
+          <div>判断：{extraction.module || '—'} · {extraction.kind || '—'}</div>
         </div>
       ) : null}
-      {msg ? <div style={{ marginTop: 6, fontSize: 10.5, color: C_AMBER }}>⚠ {msg}</div> : null}
+      {msg ? <div style={{ marginTop: 6, fontSize: 10.5, color: C_AMBER }}>{msg}</div> : null}
       {!useModel ? <div style={{ marginTop: 6, fontSize: 9.5, color: 'var(--text-faint,#94a3b8)' }}>默认关闭模型：纯离线检索不受影响；开启后可上传题目图片，由宿主模型读图并在统一题库中匹配原题。</div> : null}
     </div>
   )
@@ -454,10 +456,10 @@ function PoolAddWrongBtn({ d, api }: any) {
       else { setState('err'); setMsg(String((out && (out.error || out.rejected?.[0]?.reason)) || '加入失败')) }
     } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
   }, [api, d])
-  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>📕 {msg}</span>
+  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
   return (
     <span>
-      <button style={KV_BTN} disabled={state === 'busy'} onClick={add}>📕 {state === 'busy' ? '加入中…' : '加入错题本'}</button>
+      <button style={KV_BTN} disabled={state === 'busy'} onClick={add}>{state === 'busy' ? '加入中…' : '加入错题本'}</button>
       {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER, marginLeft: 6 }}>{msg}</span> : null}
     </span>
   )
@@ -475,11 +477,11 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
   const answer = String(d.answer || d.correctAnswer || '').trim()
   const no = d.no || d.number || ''
   return (
-    <Card title="🔎 单题聚合视图">
+    <Card title="单题聚合视图">
       <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
         {/* cycle-49：单题聚合视图不再是死胡同——按知识点/模块一键开练 */}
-        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>✏️ 练此知识点 ›</button> : null}
-        {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>🎯 练此模块 ›</button> : null}
+        {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { key: 'ic', name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
+        {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
       </div>
@@ -509,7 +511,7 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
         </div>
       ) : null}
       {/* ⑤ 答案 */}
-      {answer ? <div style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>✅ 正确答案：{answer}</div> : null}
+      {answer ? <div style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>正确答案：{answer}</div> : null}
       {/* ⑥ 解析（放宽到 3000 字） */}
       {d.analysis ? (
         <details style={{ marginBottom: 8 }}>
@@ -603,11 +605,11 @@ function PoolSamplePractice({ questions, api, onPickDetail }: any) {
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-        <span style={KV_TAG}>🎯 第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}</span>
+        <span style={KV_TAG}>第 {idx + 1}/{qs.length} 题 · 已答 {stat.done} · 对 {stat.right}</span>
         {onPickDetail && q.canonicalId ? (
-          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>🔍 单题详情</button>
+          <button style={KV_BTN} onClick={() => onPickDetail(q.canonicalId)}>{[h(KgIcon, { key: 'ic', name: 'search', decorative: true }), ' 单题详情']}</button>
         ) : null}
-        <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>🔄 重练本轮</button>
+        <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={reset}>重练本轮</button>
       </div>
       <QwZoomHost children={
         <QwPaperMode
@@ -633,20 +635,20 @@ function PoolSamplePractice({ questions, api, onPickDetail }: any) {
       } />
       {!hasOptions ? (
         <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.08)', borderRadius: 8, padding: '7px 10px', marginTop: 8 }}>
-          ⚠ 主观题（无选项）暂不支持在线判分。
-          <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={next}>{idx < qs.length - 1 ? '跳过此题 →' : '已是最后一题'}</button>
+          主观题（无选项）暂不支持在线判分。
+          <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={next}>{idx < qs.length - 1 ? '跳过此题 ' : '已是最后一题'}</button>
         </div>
       ) : !answered ? (
         sel ? <button className="kg-navbtn on" style={{ marginTop: 8, padding: '8px 18px', borderRadius: 10 }} disabled={busy} onClick={submit}>
-          {busy ? '判分中…' : '✅ 提交判分'}
+          {busy ? '判分中…' : '提交判分'}
         </button> : <div style={{ fontSize: 11, color: 'var(--text-faint,#94a3b8)', marginTop: 8 }}>选择一个选项后提交</div>
       ) : (
         <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: correct ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.08)', fontSize: 12 }}>
-          <span style={{ color: correct ? '#059669' : '#dc2626', fontWeight: 700 }}>{correct ? '✅ 回答正确' : '❌ 回答错误'}</span>
+          <span style={{ color: correct ? '#059669' : '#dc2626', fontWeight: 700 }}>{correct ? '回答正确' : '回答错误'}</span>
           {' · 你的答案 ' + sel + ' · 正确答案 ' + String(rightAnswer || '—')}
           {idx < qs.length - 1
-            ? <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={next}>下一题 →</button>
-            : <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={reset}>🎉 本轮完成 · 再来一轮</button>}
+            ? <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={next}>下一题 </button>
+            : <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={reset}>本轮完成 · 再来一轮</button>}
         </div>
       )}
     </div>
@@ -818,12 +820,12 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* 错误条：字段级降级，绝不 role="alert"（避免误报为致命） */}
-      {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>⚠ {err}</div> : null}
+      {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>{err}</div> : null}
 
       <PoolStatusCard st={st} onRebuild={doRebuild} busy={busy} onGo={onGo} />
 
       {/* 检索区 */}
-      <Card title="🔍 跨源统一检索">
+      <Card title="跨源统一检索">
         {results && results.tookMs != null ? <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6 }}><span style={KV_TAG}>{results.tookMs}ms · {results.engine || '—'}</span></div> : null}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
@@ -834,10 +836,10 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
             style={{ flex: 1, minWidth: 200, fontSize: 11.5, padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)' }}
           />
           <button style={KV_BTN} disabled={searching} onClick={doSearch}>{searching ? '⏳ 检索中…' : '检索'}</button>
-          <button style={KV_BTN} disabled={busy} onClick={doSample}>🎲 分层抽题</button>
+          <button style={KV_BTN} disabled={busy} onClick={doSample}>分层抽题</button>
           {/* 图片搜题并入统一检索区（用户反馈：不设独立视图）——与文本检索共用下方结果渲染 */}
           <button style={{ ...KV_BTN, opacity: imgOpen ? 1 : .75 }} onClick={() => setImgOpen((v: any) => !v)}>
-            🖼 图片搜题{imgOpen ? ' ▲' : ' ▼'}
+            图片搜题{imgOpen ? ' ' : ' '}
           </button>
         </div>
         {imgOpen ? <PoolImageSearch api={api} onHits={(r: any) => { if (aliveRef.current) setResults(r) }} /> : null}
@@ -864,7 +866,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
       {/* 抽题结果：融合为单一练习卡（v1.38b）——同一批题只呈现一次；
           原题干列表删去，导航栏由 QwPaperMode 答题卡承担，单题详情入口并入卡头。 */}
       {sampled && sampled.questions && sampled.questions.length ? (
-        <Card title="🎲 分层抽题">
+        <Card title="分层抽题">
           <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginBottom: 6 }}>
             候选 {sampled.candidates ?? '—'} 题 · 策略：{sampled.strategy || '—'}（权重复用 SRS 的 1/(rate+0.15)，与错题本同源）
           </div>
@@ -876,7 +878,7 @@ export function NativePoolView({ api, initialModule, initialCategory = '', initi
 
       <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', lineHeight: 1.7 }}>
         统一题库是**派生层**：全部内容可从上游重建（上游仓库只读，永不修改）。
-        统一身份 = qid 优先 → fp 次之 → 内容哈希兜底；同一道题在多源出现时合并为一条并列出 N 处出处。
+        统一身份 = qid 优先，fp 次之，内容哈希兜底；同一道题在多源出现时合并为一条并列出 N 处出处。
       </div>
     </div>
   )

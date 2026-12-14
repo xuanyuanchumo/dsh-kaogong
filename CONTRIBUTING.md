@@ -16,7 +16,6 @@
 | `feature/*` | 功能/修复分支 | `feature/<ISSUE>-<slug>`（ISSUE 大写域+序号，slug 小写连字符 3–40）；从 `develop` 切出 → PR 回 `develop` |
 | `release/*` | 发布准备分支 | `release/<x.y>`；从 `develop` 切出 → 冻结期只修 bug → PR 回 `main` + 回灌 `develop` |
 | `hotfix/*` | 线上紧急修复 | `hotfix/<ISSUE>-<slug>`；从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
-| `hotfix/*` | 线上紧急修复 | 从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
 
 **硬规则**
 1. 禁止直接向 `main` push 功能提交；禁止向 `develop` force-push。
@@ -30,7 +29,9 @@
 ```
 
 - `type`：`feat` / `fix` / `docs` / `refactor` / `perf` / `test` / `chore` / `cycle`
-- `scope`：模块名（pool / graph / ui / server / smoke / docs …）
+- `scope`：模块名（pool / graph / ui / server / smoke / docs / data / a11y …）。
+  **单一事实源是 `scripts/git-hooks/commit-msg.mjs` 的 `SCOPES` 数组**——本行只是举例，
+  新增业务域时改那个数组（钩子只警告不阻断，但"建议列表与实际使用长期不一致"就是文案漂移）。
 - `subject`：祈使句、≤72 字符、中文或英文均可（本项目以中文为主）
 
 示例：

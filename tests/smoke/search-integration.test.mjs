@@ -15,7 +15,7 @@ const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, '')
 test('SEARCHINT-01 图片搜题并入 pool-view，无独立视图入口', () => {
   const pool = readSrc('src/client/views/pool-view.tsx')
   expect(pool.includes('PoolImageSearch'), 'pool-view 未集成 PoolImageSearch').toBe(true)
-  expect(pool.includes('🖼 图片搜题'), '检索区无图片搜题展开入口').toBe(true)
+  expect(pool.includes('图片搜题'), '检索区无图片搜题展开入口').toBe(true)
   expect(!fs.existsSync(new URL('../../src/client/views/imgsearch-view.tsx', import.meta.url)), '独立 imgsearch 视图未删除').toBe(true)
   const client = readSrc('src/client/client.tsx')
   expect(client.includes('NativeImgSearchView') || client.includes("imgsearch:"), 'client 仍残留 imgsearch 路由').toBe(false)

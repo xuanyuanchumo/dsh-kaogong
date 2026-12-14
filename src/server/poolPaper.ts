@@ -44,11 +44,27 @@ export function poolListPapers(filters: any = {}): any {
   if (filters.q) { where.push('(paper_id LIKE ? OR subject LIKE ?)'); args.push('%' + filters.q + '%', '%' + filters.q + '%') }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
   let papers: any[] = []
+  /**
+   * 截断口径（cycle-35 R30 · 教训㊼ 复发）：`LIMIT 2000` 曾让 `total` 直接等于**返回条数**，
+   * 于是「卷数 > 2000」时 total 与真实总数脱钩，且没有任何 `truncated` 信号——
+   * UI 把服务端返回的 total 当「共多少套」渲染（真题卷库（N 套）），N 会永远停在 2000。
+   * 修法：`total` 由独立的 `COUNT(*)` 派生（真实总数），返回集单独截断并显式透出
+   * `truncated`（= 总数 > 返回数）与 `limit`（当前上限，供 UI 解释为什么只看到这么多）。
+   * 纪律：分页/截断的「共多少」只能有一个事实源，客户端不得二次裁剪后再自报数字。
+   */
+  const LIST_LIMIT = 2000
+  let total = 0
+  try {
+    // ⚠️ 必须传 ...args：漏传时带筛选的 COUNT 会因绑定参数个数不符抛错，
+    // 被 catch 吞成 total=0，而返回集仍是 739 条 → total<truncated 自相矛盾（R30 守卫实测抓到）。
+    const c = db.prepare(`SELECT COUNT(*) c FROM paper ${w}`).get(...args) as any
+    total = c && c.c != null ? Number(c.c) : 0
+  } catch { total = 0 }
   try {
     papers = db.prepare(`SELECT paper_id id, exam, region, province, year, subject, paper_type paperType,
       question_count questionCount, parsed_question_count parsedQuestionCount, image_count imageCount,
       verified, source, nature, rel_path relPath
-      FROM paper ${w} ORDER BY year DESC, paper_id LIMIT 2000`).all(...args) as any[]
+      FROM paper ${w} ORDER BY year DESC, paper_id LIMIT ${LIST_LIMIT}`).all(...args) as any[]
   } catch { papers = [] }
   // facet 从 paper 表派生（与 aggregateIndex 同口径，码点排序确定性）
   const bySubject = new Map<string, any>()
@@ -76,7 +92,17 @@ export function poolListPapers(filters: any = {}): any {
   })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   // verified 转布尔（loadPaper/listPapers 口径）；sourceTier 让白盒一眼看出数据来自池
   const out = papers.map(p => ({ ...p, verified: !!p.verified, sourceTier: 'pool' }))
-  return { papers: out, total: out.length, subjects, provinces, sourceTier: 'pool' }
+  // 截断三件套：total=真实总数（COUNT 派生，非返回数）、returned=本次返回数、truncated=是否被截断。
+  // facets（subjects/provinces）从**返回集**派生——它们本就用于「在当前筛选下继续收窄」，
+  // 与返回集同域才有意义；真实总量由 total 单独承担，两者不同源是有意设计，注释即契约。
+  return {
+    papers: out,
+    total,
+    returned: out.length,
+    truncated: total > out.length,
+    limit: LIST_LIMIT,
+    subjects, provinces, sourceTier: 'pool',
+  }
 }
 
 /** 单卷详情（与 loadPaper 同 shape：{id,exam,region,year,subject,...,materials,questions}） */

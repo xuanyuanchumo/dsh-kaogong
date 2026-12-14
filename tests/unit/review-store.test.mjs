@@ -31,7 +31,7 @@ afterAll(() => {
 
 const WS = 'unit-ws-1'
 
-test('REV-01 库优先读：库有行 → tier=db 且字段形态与 progress.wrongBook 一致', () => {
+test('REV-01 库优先读：库有行 tier=db 且字段形态与 progress.wrongBook 一致', () => {
   store.upsertWrongEntry(WS, {
     sig: 's1', module: '判断推理', stem: '题干1', options: { A: '1' }, correctAnswer: 'B',
     wrongCount: 2, box: 1, consecutive: 0, mastered: false, lastAt: 1000,
@@ -49,14 +49,14 @@ test('REV-01 库优先读：库有行 → tier=db 且字段形态与 progress.wr
   expect(w.lapses).toBe(2)
 })
 
-test('REV-02 库空 → JSON 降级（老数据不丢），tier=json 可观测', () => {
+test('REV-02 库空 JSON 降级（老数据不丢），tier=json 可观测', () => {
   const read = store.readWrongBook('never-mirrored-ws', [{ sig: 'old', module: 'm', stem: 's', lastAt: 5 }])
   expect(read.tier).toBe('json')
   expect(read.dbRows).toBe(0)
   expect(read.list[0].sig).toBe('old')
 })
 
-test('REV-03 库空且无 JSON → tier=none 空列表（不臆造数据）', () => {
+test('REV-03 库空且无 JSON tier=none 空列表（不臆造数据）', () => {
   const read = store.readWrongBook('empty-ws', [])
   expect(read.list).toEqual([])
   expect(read.tier).toBe('db')     // 库可用且该 ws 无行 → db（不是 json/none 的歧义）
@@ -105,7 +105,7 @@ test('REV-07 诊断分桶：按模块聚合 + 掌握率（无数据不臆造 0%�
   expect(d.byKadian.some(k => k.kadian === '增长率')).toBe(true)
 })
 
-test('REV-08 补录批次：写 → 读 tier=db；撤销软删后仍可查（审计痕迹）', () => {
+test('REV-08 补录批次：写 读 tier=db；撤销软删后仍可查（审计痕迹）', () => {
   const ws = 'unit-ws-5'
   const batch = { batchId: 'imp-u1', at: 100, source: '书', total: 1, accepted: 1, status: 'active' }
   expect(store.writeImportBatch(ws, batch, [{ sig: 'i1', module: 'm', stem: 's', result: 'wrong' }])).toBe(true)

@@ -39,12 +39,12 @@ beforeAll(async () => {
 
 afterAll(() => { if (tr) { try { tr.unmount() } catch {} } })
 
-test('PP38-01 点🎲分层抽题 → 抽题结果融为单一练习卡（题干不重复）', async () => {
+test('PP38-01 点分层抽题 抽题结果融为单一练习卡（题干不重复）', async () => {
   const sample = btns().find(b => txt(b.props.children).includes('分层抽题'))
   expect(!!sample, '分层抽题按钮不存在').toBe(true)
   await click(sample, 300)
   const t = snap()
-  expect(t.includes('🎲 分层抽题'), '抽题结果卡片未渲染').toBe(true)
+  expect(t.includes('分层抽题'), '抽题结果卡片未渲染').toBe(true)
   expect(t.includes('答题卡'), '练习卡未渲染（答题卡导航即抽题列表）').toBe(true)
   expect(t.includes('抽到的统一池题目'), '抽到的题未渲染').toBe(true)
   // 融合判据：题干在同一张卡里只出现一次（旧实现「列表 + 练习区」出现两遍）
@@ -56,7 +56,7 @@ test('PP38-01 点🎲分层抽题 → 抽题结果融为单一练习卡（题干
   expect(t.includes('候选'), '抽题元信息丢失').toBe(true)
 })
 
-test('PP38-02 选选项 → 提交判分 → 揭示对错与正确答案（真实交互）', async () => {
+test('PP38-02 选选项 提交判分 揭示对错与正确答案（真实交互）', async () => {
   // 选项在 QwPaperMode 的 OptionRow 里，找到「选项甲」对应可点节点
   const all = []
   const walk = (n) => {

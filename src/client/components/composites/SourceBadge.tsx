@@ -60,9 +60,9 @@ import { C_BRAND, C_DANGER, C_WARN } from '../../components/primitives/ui-tokens
             key: 'src-' + id,
             title: tip || (m ? m.label : id),
             style: { ...KV_TAG, background: (m ? m.color : '#64748b') + '14', color: m ? m.color : '#64748b' },
-          }, '📌 ' + (m ? m.label : id))
+          }, '' + (m ? m.label : id))
         }),
-        ids.length > 1 ? h('span', { style: { ...KV_TAG, background: 'rgba(148,163,184,.14)', color: '#64748b' }, title: '同一道题在多个外源题库中出现' }, '×' + ids.length + ' 源') : null,
+        ids.length > 1 ? h('span', { style: { ...KV_TAG, background: 'rgba(148,163,184,.14)', color: '#64748b' }, title: '同一道题在多个外源题库中出现' }, '' + ids.length + ' 源') : null,
         vol.length ? h('span', { style: KV_TAG, title: vol[0] }, vol.join(' · ')) : null,
         extra || null)
     }

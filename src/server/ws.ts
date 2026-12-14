@@ -16,10 +16,45 @@ export function makeWsStore(progressDir: any) {
     return `${slug || 'ws'}-${hash}`
   }
   function progressFile(raw: any) { return join(progressDir, `${wsKey(raw)}.json`) }
+
+  /**
+   * cycle-36（历史脏数据归一）：把 `byModule` 中**非白名单的键**并入 `未分类`。
+   *
+   * ── 为什么读取侧也要归一 ──
+   * 写入侧已在 `/api/check` 加白名单（新数据不会再产生脏键），但**历史数据已经落盘**：
+   * 生产实测 `default-7505d64a.json` 的 byModule 含脏键 `x`（1 题）。只修写入侧
+   * = 老用户永远看到那个脏模块，且它会持续参与弱点加权与智能排程（用户的
+   * 「最薄弱模块」可能是个叫 `x` 的东西）。
+   *
+   * ── 为什么不写回磁盘 ──
+   * 读取侧只做**内存归一**，不触发写盘：① 读路径有副作用会让「只是看一眼」变成写操作，
+   * 与我们自己的「白盒查询不得有副作用」纪律冲突；② 下一次真实 saveProgress 会自然持久化
+   * 归一后的结果，无需专门的迁移代码（惰性迁移，零额外状态）。
+   *
+   * ── 计数守恒 ──
+   * 并入而非丢弃：`answered`/`correct` 必须等于各模块之和，否则统计面板自相矛盾（教训㊼）。
+   */
+  const MODULE_WHITELIST = new Set(['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析', '未分类'])
+  function normalizeByModule(p: any): any {
+    const bm = p && p.byModule
+    if (!bm || typeof bm !== 'object') return p
+    const keys = Object.keys(bm)
+    if (!keys.some(k => !MODULE_WHITELIST.has(k))) return p   // 快路径：无脏键直接返回原对象
+    const out: any = {}
+    for (const k of keys) {
+      const dst = MODULE_WHITELIST.has(k) ? k : '未分类'
+      const s = bm[k] || {}
+      const cur = out[dst] || { answered: 0, correct: 0 }
+      cur.answered += Number(s.answered) || 0
+      cur.correct += Number(s.correct) || 0
+      out[dst] = cur
+    }
+    return Object.assign({}, p, { byModule: out })
+  }
   function loadProgress(raw: any): any {
     try {
       const j = JSON.parse(readFileSync(progressFile(raw), 'utf-8'))
-      if (j && typeof j === 'object') return { day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {}, ...j }
+      if (j && typeof j === 'object') return normalizeByModule({ day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {}, ...j })
     } catch { /* 损坏文件走默认 */ }
     return { day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {} }
   }

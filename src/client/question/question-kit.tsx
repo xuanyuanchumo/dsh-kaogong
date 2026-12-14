@@ -114,7 +114,7 @@ export function QwNumberBadge({ no, score, flagged, onToggleFlag }: QwNumberBadg
             title={flagged ? '取消标记本题' : '标记本题（答题卡黄点）'}
             onClick={onToggleFlag}
             style={{ cursor: 'pointer', fontSize: 14, lineHeight: 1, userSelect: 'none' }}
-          >{flagged ? '🚩' : '🏳️'}</span>
+          >{flagged ? '' : ''}</span>
         : null}
     </span>
   )
@@ -139,8 +139,8 @@ export function QwTypeTag({ q }: QwTypeTagProps) {
   if (!q.type && !q.module) return null
   return (
     <span style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
-      {q.module ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'📕 ' + String(q.module)}</span> : null}
-      {q.type ? <span style={{ ...KV_TAG, background: 'rgba(14,165,233,.1)', color: '#0284c7' }}>{'🏷 ' + String(q.type)}</span> : null}
+      {q.module ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + String(q.module)}</span> : null}
+      {q.type ? <span style={{ ...KV_TAG, background: 'rgba(14,165,233,.1)', color: '#0284c7' }}>{'' + String(q.type)}</span> : null}
     </span>
   )
 }
@@ -171,8 +171,8 @@ export function QwMaterial({ text, matRef: materialRef, collapsed, onToggle }: Q
         onClick={toggle}
         title={isCollapsed ? '展开材料' : '折叠材料'}
       >
-        <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
-        <span>{'📄 材料'}</span>
+        <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
+        <span>{'材料'}</span>
         {materialRef ? <span style={{ fontWeight: 400, fontSize: 10.5, color: '#64748b' }}>{String(materialRef).slice(0, 40)}</span> : null}
         <span style={{ fontWeight: 400, fontSize: 10.5, color: C_MUTED }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>
       </div>
@@ -273,7 +273,7 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
       {/* 答案行：practice 揭示后 / single 浏览态（answerOf 为宿主显式覆盖值，优先） */}
       {answerOf || answerText ? (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'✅ 答案：' + (answerOf || answerText)}</span>
+          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'答案：' + (answerOf || answerText)}</span>
         </div>
       ) : null}
       {/* 五维标注（统一走 DimBlock 语义色板） */}
@@ -286,14 +286,14 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
       {/* 深度题库平铺解析（dims 缺 analysis 时回落） */}
       {!d.analysis && q.analysis ? (
         <div style={{ marginBottom: 10, padding: 12, background: 'rgba(148,163,184,.07)', borderRadius: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#64748b' }}>{'📖 解析'}</div>
+          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#64748b' }}>{'解析'}</div>
           <RichText text={q.analysis} />
         </div>
       ) : null}
       {/* 申论参考答案（<details> 折叠，保 papers 契约形态） */}
       {q.reference ? (
         <details style={{ fontSize: 12, lineHeight: 1.75 }}>
-          <summary style={{ cursor: 'pointer', color: C_BRAND, fontWeight: 600, fontSize: 12 }}>{'▸ 参考答案'}</summary>
+          <summary style={{ cursor: 'pointer', color: C_BRAND, fontWeight: 600, fontSize: 12 }}>{'参考答案'}</summary>
           <div style={{ marginTop: 8, padding: 10, background: 'rgba(148,163,184,.08)', borderRadius: 8 }}><RichText text={q.reference} /></div>
         </details>
       ) : null}
@@ -335,9 +335,9 @@ export function QwExamNavigator({ questions, answers, flags, current, onJump }: 
     <div style={{ padding: 12, border: '1px solid rgba(148,163,184,.2)', borderRadius: 12, background: 'var(--surface-card,#fff)', marginBottom: 12 }}>
       {/* 头部：进度统计 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'🗂 答题卡'}</span>
+        <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'答题卡'}</span>
         <span style={{ fontSize: 11.5, color: '#64748b' }}>{'已答 ' + answeredCount + '/' + total + '（' + pct + '%）'}</span>
-        <span style={{ fontSize: 10.5, color: C_MUTED }}>{'🚩 标记 ' + ((flags && flags.size) || 0)}</span>
+        <span style={{ fontSize: 10.5, color: C_MUTED }}>{'标记 ' + ((flags && flags.size) || 0)}</span>
         <span style={{ fontSize: 10.5, color: C_MUTED, marginLeft: 'auto' }}>{'灰=未答 · 蓝=已答 · 黄=标记 · 描边=当前'}</span>
       </div>
       {/* 网格：每题一格，四态着色（确定性遍历：题目顺序即网格顺序） */}
@@ -496,7 +496,7 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
           此处统一放顶部：exam 宿主原形态即顶部，browse 新增也置顶保持一致性） */}
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'🗂 答题卡'}</span>
+          <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'答题卡'}</span>
           <button style={{ ...KV_BTN, fontSize: 10.5, padding: '2px 8px' }} onClick={() => setNavCollapsed((v: any) => !v)}>
             {navCollapsed ? '展开答题卡' : '收起答题卡'}
           </button>
@@ -511,7 +511,7 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
         {groupMaterial ? (
           <div key={qwMatKey(groupMaterial)} style={wide ? { width: '38%', flexShrink: 0 } : { marginBottom: 10 }}>
             <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 4 }}>
-              {'📄 题组材料 · 共 ' + groupCount + ' 题用此材料 · 本组第 ' + groupPos + '/' + groupCount + ' 题'}
+              {'题组材料 · 共 ' + groupCount + ' 题用此材料 · 本组第 ' + groupPos + '/' + groupCount + ' 题'}
               {/* 组边界提示：下一题是否仍在同组（首/尾题特别标注，用户可预期材料区即将隐藏/切换） */}
               {current + 1 < questions.length && questions[current + 1].groupMaterial === q.groupMaterial ? '' : current > 0 && questions[current - 1].groupMaterial === q.groupMaterial ? ' · 下一题换材料' : ''}
             </div>
@@ -564,8 +564,8 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
       </div>
       {/* 区3 题目切换区（上一题/下一题 + 位置指示；render 锚点文本「← 上一题」「下一题 →」保留） */}
       <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
-        <button style={KV_BTN} disabled={current <= 0} onClick={() => onJump(Math.max(0, current - 1))}>{'← 上一题'}</button>
-        <button style={KV_BTN} disabled={current >= questions.length - 1} onClick={() => onJump(Math.min(questions.length - 1, current + 1))}>{'下一题 →'}</button>
+        <button style={KV_BTN} disabled={current <= 0} onClick={() => onJump(Math.max(0, current - 1))}>{'上一题'}</button>
+        <button style={KV_BTN} disabled={current >= questions.length - 1} onClick={() => onJump(Math.min(questions.length - 1, current + 1))}>{'下一题 '}</button>
         <span style={{ marginLeft: 'auto', fontSize: 11.5, color: '#64748b' }}>{(current + 1) + ' / ' + questions.length}</span>
       </div>
     </div>

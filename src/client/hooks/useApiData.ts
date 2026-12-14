@@ -7,8 +7,13 @@
  *
  * ⚠️ React 纪律（C24-06）：全组合唯一 require('react') 在 ui-kit——本模块经
  * `import { React } from '../ui-kit.js'` 获取（combo factory 闭包可见）。
- * ⚠️ 兼容纪律：现有视图保持手写形态不动（工作正常），本 hooks 供**新增代码与新拆
- * 子组件**使用；迁移逐视图进行（每批走 npm run test:all 全量兜底）。
+ * 迁移状态：原 10 处手写 cancelled **全部收敛**（NativeWrongbookView、TopicMethodView ×2、
+ * NativeMethodView 主取数、NativePapersView 列表+换卷、NativeDashboardView 5 源、NativeGraphView 双源、
+ * NativeObsView 13 源、NativePracticeView 一次性深链；多源迁 useApiMany、单源迁 useApiData）；
+ * 另迁 2 处非 cancelled 条件取数（papers kadians/papers-by-kadian）。views/ 仅存 2 处合法 single-guard
+ * （obs 轮询、plan 深链），不计入债务。副作用型迁移要点：papers 换卷拆纯 effect[openId]+loading 守卫，
+ * study 一次性 ref 门控 path+数据应用 effect。
+ * 每批迁移走 npm run test:all 全量兜底。
  */
 import { React } from '../ui-kit.js'
 
@@ -21,7 +26,8 @@ import { React } from '../ui-kit.js'
  * @param opt     label（错误消息前缀）/ fallbackNull（请求失败时 data 置 null 而非进 err）
  */
 
-export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, path: string | null, deps: any[], opt?: { label?: string, fallbackNull?: boolean }) {
+export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, path: string | null, deps: any[],
+  opt?: { label?: string, fallbackNull?: boolean, fallback?: any, transform?: (d: any) => any }) {
   const [data, setData] = React.useState(null)
   const [loading, setLoading] = React.useState(!!path)
   const [err, setErr] = React.useState('')
@@ -31,14 +37,27 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
     setLoading(true)
     setErr('')
     ;(async () => {
+      /**
+       * 债务清理：新增两个**向后兼容**的可选项，让「成功路径有派生 / 失败路径有降级值」
+       * 的手写 effect 可行为等价迁移（否则 fallbackNull 只能置 null，会改变空态语义）：
+       *  - transform：对成功响应做派生（如 `d.topics` / 过滤切片），等价于旧 .then 内的处理；
+       *  - fallback：异常（含 `{error}` 响应）时写入的降级值（如 `[]`），等价于旧 .catch。
+       * 不传这两个选项时语义与旧版逐字一致（plan-view / NativeWrongbookView 已验证）。
+       */
+      const hasFallback = !!(opt && Object.prototype.hasOwnProperty.call(opt, 'fallback'))
+      const useFallback = () => { setData(hasFallback ? opt!.fallback : null); setErr('') }
       try {
         const d = await fetcher(path)
         if (cancelled) return
-        if (d && d.error) { setErr(String(d.error)); setData(null) }
-        else { setData(d); setErr('') }
+        if (d && d.error) {
+          // 未指定 fallback 时保持旧语义（err 收敛、data=null）；指定 fallback 时走降级值（旧手写 .catch 形态）
+          if (hasFallback) useFallback()
+          else { setErr(String(d.error)); setData(null) }
+        } else { setData(opt?.transform ? opt.transform(d) : d); setErr('') }
       } catch (e: any) {
         if (!cancelled) {
-          if (opt?.fallbackNull) setData(null)
+          if (hasFallback) useFallback()
+          else if (opt?.fallbackNull) setData(null)
           else setErr(String((e && e.message) || e))
         }
       } finally {

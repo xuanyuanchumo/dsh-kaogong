@@ -60,7 +60,7 @@ function hs13BlockStart(line: any) {
     return false;
 }
 /**
- * markdown → 块级 token 数组（零依赖手写；复杂度 O(n)，n = 行数）。
+ * markdown 块级 token 数组（零依赖手写；复杂度 O(n)，n = 行数）。
  * 支持的块：标题(#1-6) / 段落 / 无序列表 / 有序列表 / 表格 / 代码围栏 / 引用 / 分隔线。
  * CRLF 先归一（语料历史是 CRLF，不归一会让表头判定全部失败）。
  */
@@ -193,7 +193,7 @@ function hs13EscapeRe(s: any) {
 }
 /**
  * 命中高亮切分：按 terms 里任一子串切段，返回 [{hit, v}]。
- * terms 是服务端 BM25 的 token（中文 bigram + 单字），可能重叠 → 交替匹配即可，
+ * terms 是服务端 BM25 的 token（中文 bigram + 单字），可能重叠 交替匹配即可，
  * 视觉上仍正确（不会重复叠加样式）。空 terms 原样返回单段，调用方无需分支。
  */
 function hs13HighlightParts(text: any, terms: any) {
@@ -222,7 +222,7 @@ function hs13HighlightParts(text: any, terms: any) {
     return out;
 }
 /**
- * 行内 markdown → React 节点数组：**加粗** / `行内代码` / ![alt](src) 图片。
+ * 行内 markdown React 节点数组：**加粗** / `行内代码` / ![alt](src) 图片。
  * 必须用 h() 生成元素（不能拼 HTML 字符串，服务端不注入 HTML 就是为了避免 XSS 面）。
  */
 function hs13Inline(text: any, keyBase: any) {

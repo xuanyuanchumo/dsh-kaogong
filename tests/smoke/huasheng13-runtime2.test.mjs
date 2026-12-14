@@ -136,7 +136,7 @@ test('HS13-08 命中计数单调递增 + 全文读取按 file 分键 + 环形缓
   const t1 = await h.J(HU('/trace'))
   expect(hitsOf(t1, '/api/huasheng13/search') === searchBefore + 1 &&
     hitsOf(t1, '/api/huasheng13/doc') === docBefore + 2,
-    `search ${searchBefore}→${hitsOf(t1, '/api/huasheng13/search')} doc ${docBefore}→${hitsOf(t1, '/api/huasheng13/doc')}`).toBe(true)
+    `search ${searchBefore}${hitsOf(t1, '/api/huasheng13/search')} doc ${docBefore}${hitsOf(t1, '/api/huasheng13/doc')}`).toBe(true)
   expect(!!t1.docs && !!t1.docs.reads && typeof t1.docs.reads['ziliao-fenxi'] === 'number' &&
     t1.docs.reads['ziliao-fenxi'] >= 2).toBe(true)
   expect(!!t1.ring && (t1.ring.recentCap === 200 || typeof t1.ring.recentCap === 'number') &&

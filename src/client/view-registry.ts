@@ -55,8 +55,8 @@ export interface ViewMeta {
 export const VIEW_META: ViewMeta[] = [
   // ── 学习 ──
   { id: 'dashboard', label: '仪表盘', icon: 'dashboard', group: 'learn', order: 10, domain: 'question', desc: '学习概览：累计答题/正确率/计划进度/待消灭错题/近期趋势' },
-  { id: 'plan', label: '计划', icon: 'plan', group: 'learn', order: 20, domain: 'question', desc: '30 天学习计划日历 + 智能排程侧重（弱点×积压画像）' },
-  { id: 'exam', label: '模考', icon: 'exam', group: 'learn', order: 30, domain: 'paper', desc: '整卷模考（papers 的 answer 深链别名：选卷→计时→交卷→报告）' },
+  { id: 'plan', label: '计划', icon: 'plan', group: 'learn', order: 20, domain: 'question', desc: '30 天学习计划日历 + 智能排程侧重（弱点积压画像）' },
+  { id: 'exam', label: '模考', icon: 'exam', group: 'learn', order: 30, domain: 'paper', desc: '整卷模考（papers 的 answer 深链别名：选卷计时交卷报告）' },
   // ── 题库 ──
   { id: 'papers', label: '真题卷', icon: 'papers', group: 'bank', order: 10, domain: 'paper', desc: '1683 套真题卷：三模式（答题/学习/全卷）+ 材料 + 参考答案' },
   { id: 'topics', label: '专题', icon: 'topics', group: 'bank', order: 20, domain: 'paper', desc: '趋势枢纽：行测/申论专题 + 练习/图推/深度题库/方法论分区入口' },

@@ -462,7 +462,7 @@ import { C_BRAND, C_MUTED, C_WARN } from '../components/primitives/ui-tokens.js'
               const mst = o && o.masteryMap && (n.type === 'module' || n.type === 'endpoint' || n.type === 'view')
                 ? (o.masteryMap[String(n.label || '')] || o.masteryMap[String(n.id || '')]) : null
               const line3 = mst && typeof mst.rate === 'number'
-                ? '🎯 掌握率 ' + mst.rate + '%' + (typeof mst.answered === 'number' ? ' · ' + mst.answered + ' 题' : '')
+                ? '掌握率 ' + mst.rate + '%' + (typeof mst.answered === 'number' ? ' · ' + mst.answered + ' 题' : '')
                 : ''
               ctx.font = '700 11.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif'
               const w1 = ctx.measureText(line1).width

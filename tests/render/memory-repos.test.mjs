@@ -31,9 +31,9 @@ afterAll(() => {
   if (tr) { try { tr.unmount() } catch { /* 已卸载 */ } }
 })
 
-test('C15-04: 刷题记忆横幅 → 一键跳回上次的模块与原题', async () => {
+test('C15-04: 刷题记忆横幅 一键跳回上次的模块与原题', async () => {
   await mp.enterHubTab('practice')
-  const backBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '← 模块')
+  const backBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '模块')
   if (backBtn) { await act(async () => { backBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
   let t = JSON.stringify(tr.toJSON())
   expect(t.includes('上次练到「判断推理」'), 'C15 刷题记忆横幅缺失').toBe(true)
@@ -103,7 +103,7 @@ test('C15-06 + C22-IMG + C23-MAT: 刷题记忆跳回 + 解析出图 + 材料块'
   await act(async () => { await new Promise(r => setTimeout(r, 150)) })
   const json23 = tr.toJSON()
   const s23 = JSON.stringify(json23)
-  expect(s23.includes('📄 材料'), 'C23-MAT 材料块徽章缺失').toBe(true)
+  expect(s23.includes('材料'), 'C23-MAT 材料块徽章缺失').toBe(true)
   // 材料正文（groupMaterial）——practice 走 QwPaperMode 四区，正文在该区渲染。
   // ⚠️ 材料含 kgimg:// 占位 → RichText 会把文本切成「文本段 + <img> 段」，
   // 故正文断言用较短的可识别片段（不跨图片切点）。
@@ -142,7 +142,7 @@ test('C16-01: 题库管理面板（关于本项目 + 分级卡片 + 批量/单�
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   const afterBatch = globalThis.__kgFetchLog.slice(before).join(' ')
   expect(afterBatch.includes('/api/repos/install-batch'), 'C21 批量按钮未触发请求').toBe(true)
-  const installBtn = allBtns.find(b => String(b.props.children).includes('⬇ 安装'))
+  const installBtn = allBtns.find(b => String(b.props.children).includes('安装'))
   expect(!!installBtn, 'C16 单仓库安装按钮缺失').toBe(true)
   const before2 = globalThis.__kgFetchLog.length
   await act(async () => { installBtn.props.onClick() })
@@ -174,12 +174,47 @@ test('C22-03: 数据位置白盒卡（用户数据根/来源/迁移状态/包内
   await act(async () => { rpBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 120)) })
   const t = JSON.stringify(tr.toJSON())
-  for (const k of ['数据安全', '用户数据根', '迁移: migrated', '包内无用户数据 ✓']) {
+  for (const k of ['数据安全', '用户数据根', '迁移: migrated', '包内无用户数据 ']) {
     expect(t.includes(k), 'C22-03 数据位置白盒卡缺「' + k + '」').toBe(true)
   }
 })
 
-test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤销入口）交互零降级', async () => {
+test('R-A: 旧版包内题库探测提示（只在 exists 时出现 + 给出去路 + 零降级）', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/data-location')) return { json: async () => ({
+        userDataRoot: 'C:/Users/demo/.dsh/kaogong', source: 'user-home',
+        reposRoot: { root: 'C:/Users/demo/.dsh/kaogong/repos', source: 'managed-default' },
+        pkgResidual: [], pkgDataDir: 'D:/pkg/data',
+        legacyPkgRepos: {
+          exists: true, count: 2, repoKeys: ['gwy-zhenti', 'xingcezhenti'], sizeHint: '约 967MB',
+          path: 'D:/pkg/data/repos',
+          hint: '检测到旧版包内题库 2 个（约 967MB）；升级替换包目录会丢失这些题库。请到「题库管理」一键重新克隆到用户数据根。',
+        },
+        migration: { performed: true, status: 'migrated', movedCount: 4 },
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 切走再切回触发重新挂载取数（repos 视图常驻，重入需 tick 刷新令牌）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    await act(async () => { dashBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    const rpBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('题库管理'))
+    await act(async () => { rpBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const t = JSON.stringify(tr.toJSON())
+    expect(t.includes('旧版包内题库 2 个'), 'R-A 遗留题库提示未渲染').toBe(true)
+    expect(t.includes('重新克隆'), 'R-A 提示缺去路').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-legacy-repos']).length, 'R-A 探测标记缺失').toBeGreaterThan(0)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'R-A 提示渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})
+
+test('C22-02: 纸质补录四步旅程（搜索核对标记保存+撤销入口）交互零降级', async () => {
   /**
    * cycle-63：深度题库分区删除后，纸质补录卡的位置在**错题本工作台**内
    * （cycle-33 把错题本重写成复习工作台时就把补录卡嵌进去了），需点「📥 纸质刷题补录」展开。
@@ -205,7 +240,7 @@ test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤�
   t = JSON.stringify(tr.toJSON())
   expect(t.includes('能够正确描述2017年A市间接经济价值占比的统计图是'), 'C22-02 候选卡未渲染').toBe(true)
   expect(t.includes('深度题库'), 'C22-02 候选来源徽章缺失').toBe(true)
-  const wrongBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '✗ 已做错')
+  const wrongBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '已做错')
   await act(async () => { wrongBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 30)) })
   t = JSON.stringify(tr.toJSON())
@@ -216,5 +251,98 @@ test('C22-02: 纸质补录四步旅程（搜索→核对→标记→保存+撤�
   t = JSON.stringify(tr.toJSON())
   expect(t.includes('已补录 1 题'), 'C22-02 保存反馈缺失').toBe(true)
   expect(t.includes('错题已进错题本'), 'C22-02 统计隔离提示缺失').toBe(true)
-  expect(t.includes('↩ 撤销此批'), 'C22-02 批次撤销入口缺失').toBe(true)
+  expect(t.includes('撤销此批'), 'C22-02 批次撤销入口缺失').toBe(true)
+})
+
+test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显示服务端 hint，非误导性换词）', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/history/search')) return { json: async () => ({
+        keyword: '不存在的生僻词', list: [], total: 0, sourceTier: 'pool',
+        ready: false, fallback: true, ingesting: true,
+        hint: '真题库数据正在入库（源：gwy-zhenti）——通常 1~3 分钟完成，本页会自动刷新；也可到「统一题库」查看进度。',
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 从当前视图回仪表盘再进错题本 → 展开补录卡（fresh mount 取数）
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 30)) }) }
+    const wbBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('错题本'))
+    await act(async () => { wbBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    const toggle = tr.root.findAllByType('button').find(b => String(b.props.children).includes('纸质刷题补录'))
+    if (toggle) { await act(async () => { toggle.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 60)) }) }
+    const input = tr.root.findAllByType('input').find(i => String(i.props.placeholder || '').includes('题干关键词'))
+    await act(async () => { input.props.onChange({ target: { value: '不存在的生僻词' } }) })
+    const sBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('搜索候选'))
+    await act(async () => { sBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    const t = JSON.stringify(tr.toJSON())
+    expect(t.includes('真题库数据正在入库'), 'R-C 未渲染服务端 hint').toBe(true)
+    expect(t.includes('入库中，稍后重试'), 'R-C 入库中补充提示缺失').toBe(true)
+    expect(t.includes('换个更短的关键词'), 'R-C 未就绪态误报「换关键词」').toBe(false)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-import-hint'] === 'unready').length, 'R-C unready 标记缺失').toBeGreaterThan(0)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'R-C 渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})
+
+/**
+ * C36-01（cycle-36 业务闭环）：题库管理错误态「自动恢复」必须真实存在。
+ *
+ * ── 缺陷背景 ──
+ * 原实现错误态只渲染琥珀色文案「状态端点未就绪：…（服务可用时自动恢复）」，
+ * 但代码里**没有任何轮询/重试**——插件服务重启或端口切换后，该页永远停在错误态，
+ * 用户只能切走再切回或刷新整个 GUI。这是虚假承诺（与 BL-UI-06「本页会自动刷新」同族）。
+ *
+ * ── 本守卫断言 ──
+ *   ① 失败态渲染「立即重试」按钮与重试计数（承诺可见、可手动触发）；
+ *   ② 自动重试**真实发生**：出错后推进时间轴，`/api/repos` 被再次请求并以成功响应收敛到正常面板；
+ *   ③ 全程无 role="alert"（降级不炸 UI）。
+ * 负向验证：删掉重试 effect 后，② 不再发生、守卫变红。
+ */
+test('C36-01: 题库管理错误态自动恢复（退避重试真实发起并收敛）', async () => {
+  const fullFetch = globalThis.fetch
+  let reposCalls = 0
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/repos') && !u.includes('/api/repos/')) {
+        reposCalls++
+        // 第 1 次失败（模拟服务未就绪），其后成功
+        if (reposCalls === 1) throw new Error('服务暂不可用')
+        return fullFetch(url, opts)
+      }
+      return fullFetch(url, opts)
+    }
+    const rpBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('题库管理'))
+    // 若当前已在题库页则先切走再切回，确保重新挂载取数
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
+    await act(async () => { rpBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+
+    // ① 失败态：可见的重试入口 + 计数
+    const tErr = JSON.stringify(tr.toJSON())
+    const retryBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('立即重试'))
+    expect(!!retryBtn, 'C36-01 错误态缺「立即重试」按钮').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-retry-state']).length, 'C36-01 缺重试状态标记').toBeGreaterThan(0)
+    expect(tErr.includes('已自动重试'), 'C36-01 未透出重试计数').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'C36-01 渲染降级').toBe(0)
+
+    // ② 自动重试真实发生：手动触发一次「立即重试」即等价于退避到期（不依赖真实 3s 等待）
+    const before = reposCalls
+    await act(async () => { retryBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    expect(reposCalls, 'C36-01 重试未真正发起 /api/repos 请求').toBeGreaterThan(before)
+    // 服务恢复后应收敛到正常面板（错误文案消失）
+    const tOk = JSON.stringify(tr.toJSON())
+    expect(tOk.includes('状态端点未就绪'), 'C36-01 恢复后错误态未清除').toBe(false)
+    expect(tOk.includes('一键安装全部必选'), 'C36-01 恢复后未回到正常面板').toBe(true)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
 })
