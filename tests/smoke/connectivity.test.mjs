@@ -187,3 +187,77 @@ test('C54-01: useApiMany 把 paths 内容键纳入 effect 依赖（消除 stale 
   // 负向：不得退回「仅 deps」的旧形态（stale data 根因）
   expect(/\}, deps\)\s*\n\s*return \{ data, loading, err \}/.test(hook), '旧 deps-only 依赖回归').toBe(false)
 })
+
+/**
+ * PERF-TOPICS-01（cycle-38 性能修复守卫）
+ *
+ * ── 缺陷背景 ──
+ * `/api/topics` 每次请求重跑 5 条全表扫描（87,434 行）：
+ *   kadian 覆盖 186ms · module GROUP BY 218ms · catCounts UNION ALL+GROUP BY 517ms
+ *   → 实测 849ms（生产首访 10.1s）。而 `CACHE_DOMAINS.stats` 域早已存在
+ *   （ttl=0 永不过期、由写入事件失效）却**没有消费方**——能力建好没人用。
+ *
+ * ── 本守卫固化四条不变量 ──
+ *   ① 必须走缓存：存在 poolBuildTopicTreeCached，且 cache 缺失时退化为纯函数；
+ *   ② 缓存键必须含 root（跨数据根隔离，R20 教训：先列全可变输入维度）；
+ *   ③ 不得含 ws（专题树不读租户字段）——但源码里必须写明「若将来加 per-ws 字段须把 ws 加进键」；
+ *   ④ 失效必须走既有 stats 域（question/paper 事件级联），不得自建第二套失效。
+ */
+test('PERF-TOPICS-01 专题树走缓存（键含 root · 无 cache 退化 · 走既有失效链）', () => {
+  const src = readSrc('src/server/poolTopics.ts')
+  // ① 缓存入口存在，且无 cache 时退化
+  expect(/export function poolBuildTopicTreeCached/.test(src), '缺缓存入口').toBe(true)
+  expect(/if \(!cache \|\| typeof cache\.get !== 'function'\) return buildTopicTreeUncached\(\)/.test(src),
+    '无 cache 时未退化为纯函数').toBe(true)
+  // ② 键必须含 root
+  expect(/domain: 'stats'/.test(src), '未使用既有 stats 域').toBe(true)
+  expect(/root: rootFp/.test(src), '缓存键缺 root 维度（跨数据根污染）').toBe(true)
+  // ③ 键不得含 ws（当前专题树无租户字段）——只看 dims 字面量，注释里提到 ws 是正确的
+  const dimsLine = (src.match(/const dims = \{[^}]*\}/) || [''])[0]
+  expect(dimsLine.length > 0, '未找到 dims 定义').toBe(true)
+  expect(/\bws\b/.test(dimsLine), '缓存键不应含 ws: ' + dimsLine).toBe(false)
+  expect(/若将来往 topics 里加任何 per-ws 字段/.test(src), '缺「加 per-ws 字段须同步加 ws 进键」契约注释').toBe(true)
+  // ④ 失效走既有链：源码不得自建 invalidate 调用（应由事件驱动）
+  expect(/cache\.invalidate/.test(src), 'poolTopics 不应自行 invalidate（应由数据事件驱动）').toBe(false)
+  // ⑤ server 层必须真的把 cache 注入（否则能力空转）
+  const api = readSrc('src/server/paperApi.ts')
+  expect(/topicTree = \(\) => poolBuildTopicTreeCached\(cache/.test(api), 'paperApi 未接入缓存入口').toBe(true)
+  const http = readSrc('src/server/http.ts')
+  expect(/makePaperApi\(\{[^}]*cache: kgCache/.test(http), 'http 层未注入 kgCache').toBe(true)
+})
+/**
+ * TRANSPARENT-01（cycle-38 · 抽题截断透明化守卫，教训㊼ 同族）
+ *
+ * ── 缺陷背景 ──
+ * 客户端 `count=999` → 服务端 `Math.min(50, …)` 静默截到 50，
+ * 而模块库存可能更少 → 实返 42。响应只有 `count: 42`，
+ * **无法区分「被 50 上限截断」与「库里就这么多」**：
+ *   · 判断推理 请求 50 → 返 42（库里 42 题）
+ *   · 任意模块 请求 999 → 返 50（被上限截断）
+ * 两者响应同形，前端只能瞎猜。
+ *
+ * ── 本守卫 ──
+ *   ① 响应必须含 requested / capped / available 三字段；
+ *   ② `capped === (requested > 50)` —— 由同一常量派生，不得各写一个判据；
+ *   ③ `available === count`（本次实际给出量）；
+ *   ④ 中间层（repoData.getRandomQuestions）必须透传——否则字段在下游被静默丢弃
+ *      （本轮实测踩到：poolApi 加了字段，响应里没有，因为 repoData 逐字段重建对象）。
+ */
+test('TRANSPARENT-01 抽题截断三件套（requested/capped/available）且中间层透传', () => {
+  const pdb = readSrc('src/server/poolApi.ts')
+  const rd = readSrc('src/adapters/repoData.ts')
+  // ① 三字段都在返回体
+  for (const f of ['requested', 'capped', 'available']) {
+    expect(new RegExp('\\b' + f + '\\b').test(pdb), 'poolApi 缺字段 ' + f).toBe(true)
+  }
+  // ② capped 必须由 50 上限派生（与 Math.min(50,...) 同源）
+  expect(/Math\.min\(50,\s*Math\.max\(1,/.test(pdb), '上限常量应为 50').toBe(true)
+  expect(/const capped = requested > 50/.test(pdb), 'capped 未由同一常量 50 派生').toBe(true)
+  // ③ available = picked.length
+  expect(/available: picked\.length/.test(pdb), 'available 未等于实返量').toBe(true)
+  // ④ 中间层必须透传（关键：逐字段重建对象会静默丢新字段）
+  for (const f of ['requested', 'capped', 'available']) {
+    expect(new RegExp('r\\.' + f + ' !== undefined \\? \\{ ' + f + ': r\\.' + f).test(rd),
+      'repoData 未透传 ' + f + '（新字段在中间层被丢弃）').toBe(true)
+  }
+})
