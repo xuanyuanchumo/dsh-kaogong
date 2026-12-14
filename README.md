@@ -1,11 +1,11 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.37.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.41.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-6366f1)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
 [![offline-first](https://img.shields.io/badge/offline-100%25-10b981)](#-快速开始3-步)
 [![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-6366f1)](https://github.com/topics/dsh-plugin)
-[![tests](https://img.shields.io/badge/tests-vitest%20411%20%C3%97%2050%20files-10b981)](#-开发与验证)
+[![tests](https://img.shields.io/badge/tests-vitest%20508%20%C3%97%2062%20files-10b981)](#-开发与验证)
 
 > **一句话**：把 **16 个**优秀开源考公仓库整合为 [DeepSeek Harness](https://github.com/deepseek-ai)（DSH）宿主内的**原生**学习平台 ——
 > 刷题 / SRS 错题本 / 真题卷 / 整卷模考 / 申论评改 / **花生十三体系方法论** / 可交互知识图谱 / 白盒可观测，**完全离线可用**。
@@ -58,7 +58,7 @@
 | 项 | 要求 | 说明 |
 |---|---|---|
 | Node.js | **≥ 22.19** | 与 DSH 宿主一致；统一题库池使用内置 `node:sqlite` |
-| DSH 宿主 | `>=0.2.0-rc.2 <0.2.1-0` \|\| `>=0.2.1-rc.0 <0.3.0-0` \|\| `>=0.3.0-rc.0 <0.4.0-0` | `package.json` 的 `peerDependencies` / `engines.dsh` 已声明（兼容闸门可校验） |
+| DSH 宿主 | `>=0.2.0-rc.2` \|\| `>=0.2.1-rc.0` \|\| `>=0.2.2-rc.0` \|\| `>=0.3.0-rc.0`（**只设下界，不设上界**） | `package.json` 的 `engines.dsh`（宿主唯一判定源）与 `peerDependencies` 逐字同源。不设上界的原因：宿主 `app-boot` 以 `includePrerelease:true` 求值，`<0.4.0-0` 会排除整个 0.4 系列——**未验证 ≠ 不兼容**，宿主升级不该导致拒装。已实测兼容 0.2.1-rc.5 与 0.3.0-rc.1 |
 | **`git`** | 任意近期版本 | **题库管理靠 `git` 浅克隆下载数据**（`repoManager.ts` 的 `spawn('git', …, { windowsHide: true })`）；无 git 时安装会受控报错而不会崩宿主 |
 | 磁盘 | 必选约 **360MB**，全量约 **2.2GB** | 按需分层安装，可选包不必一次拉全 |
 | 网络 | 首次装数据需可访问 GitHub | 国内建议配镜像代理 |
@@ -353,7 +353,7 @@ src/
 
 ```bash
 npm run build        # tsc 类型门 → scripts/bundle-client.mjs 合并 25 模块为宿主单 combo → assert-combo 终检
-npm run test:all     # 单命令全链：build → 真实 Cordis Loader e2e（17 断言，三层隔离）→ vitest 分域 411 断言
+npm run test:all     # 单命令全链：build → 真实 Cordis Loader e2e（17 断言，三层隔离）→ vitest 分域 508 断言
                      # tests/ 分域体系：unit（纯函数直测）/ smoke（多域端点契约+静态守卫）/ render（多旅程真实 React）/ e2e（loader）
                      # 覆盖：SRS 闭环/图谱算法确定性/题库管理/方法论 HS13/工具展示契约/打包卫生 R28/
                      # 真题卷三模式/白盒面板/记忆横幅/数据外置/补录旅程/重建安全 C61——旧 4173 行双单文件已分域退役
@@ -384,8 +384,8 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 
 **能力事实（维护者可对代码核对）**：**82** 个 HTTP 端点 · **6** 个宿主工具 · **17** 个视图 ·
 **16** 个上游仓库（按需安装）· 统一题库池 **86,454** 题 / **229,732** 出处行 / **141,121** 解析版本 ·
-测试 **vitest 473 断言 × 60 分域文件**（`npm run test:all`）。以上数字由 `src/shared/manifest.ts`（单一事实源）
-与 `docs/facts.json`（文档事实源，`node scripts/docs/gen-facts.mjs` 自动生成）实测得出，不随文案改动。
+测试 **vitest 508 断言 × 62 分域文件**（`npm run test:all` 实测）。端点/工具/视图数来自 `src/shared/manifest.ts`（单一事实源）
+与 `docs/facts.json`（`node scripts/docs/gen-facts.mjs` 自动生成）；**测试数字不进 facts**——唯一质量门是 `npm run test:all` 的退出码（见 `gen-facts.mjs` 头部说明）。
 
 ## ⚖️ 许可与免责
 

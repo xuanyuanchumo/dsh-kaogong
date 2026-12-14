@@ -96,8 +96,8 @@ test('QRF-03b 来源必须细到具体外源题库（禁读错字段落到 pool 
   expect(poolApiSrc.includes('function mergeSources'), '缺 mergeSources 归一（多源会刷屏）').toBe(true)
   // 前端徽章必须消费 sources[]（逐个列出外源库）
   expect(kitSrc.includes('sources: q.sources'), 'QwQuestionCard 未透传 sources[] 给徽章').toBe(true)
-  const uiKit = fs.readFileSync(path.join(REPO, 'src/client/ui-kit.tsx'), 'utf8')
-  expect(uiKit.includes('sources') && uiKit.includes("s !== 'pool'"), 'SourceBadge 未消费 sources[] / 未剥 pool 泛值').toBe(true)
+  const badgeSrc = fs.readFileSync(path.join(REPO, 'src/client/components/composites/SourceBadge.tsx'), 'utf8')
+  expect(badgeSrc.includes('sources') && badgeSrc.includes("s !== 'pool'"), 'SourceBadge 未消费 sources[] / 未剥 pool 泛值').toBe(true)
 })
 
 test('QRF-04 sampleQuestions 的 SELECT 必须取 seq（否则题号无从透出）', () => {
@@ -157,4 +157,47 @@ test('QRF-08 材料段同时兼容 groupMaterial 与 material（双源兜底）'
   const call = kitSrc.slice(at, at + 180)
   expect(call.includes('groupMaterial'), 'QwMaterial 未读 groupMaterial（单题卡材料永不显示）').toBe(true)
   expect(call.includes('material'), '需保留 material 回落（真题卷/旧快照形态）').toBe(true)
+})
+
+/**
+ * C37-01（BL-DATA-02 研究 31 §5 方案 A）：选项图降级提示必须按题干语义分类。
+ *
+ * ── 背景（实测）──
+ * 1895 道图推题里「选项=纯字母」有 1573 道，但其中约 **44% 的题干根本没有描述图形**
+ * （文字类题，选项本就是文字 ABCD）。对这些题提示「选项配图未收录」是假告警——
+ * 让用户以为数据损坏，实际一切正常（教训㉖：不适用维度不该产生告警文案）。
+ *
+ * ── 为什么用源码级判据而非 UI 旅程 ──
+ * 本判据是**纯分类逻辑**，挂在练习视图的内部渲染里；用 UI 旅程测它需要穿过
+ * 「专题枢纽 → 分区 → 模块卡 → 抽题」四跳，任一跳的 UI 重构都会让守卫假红
+ * （教训④：形态守卫必须跟导航重构同步）。改为直接对判据正则做行为断言：
+ * 同一函数对两类题干的判定必须不同——这才是缺陷的本质。
+ *
+ * 负向验证：把判据改回 `lettersOnly && (stemHasImg || isTuxingType)`（无题干语义项），
+ * 则文字类题干会被判为"需提示"，本断言变红。
+ */
+test('C37-01: 选项图提示按题干语义分类（文字题干不误报）', () => {
+  const src = readSrc('src/client/views/study-view.tsx')
+  // ① 判据必须存在且包含题干语义项
+  const m = src.match(/const stemDescribesFigure\s*=\s*(\/.*?\/[a-z]*)\.test\(/)
+  expect(!!m, '未找到 stemDescribesFigure 判据').toBe(true)
+  const re = eval(m[1])   // 取出正则字面量本身
+  // ② 行为断言：图形类题干命中，文字类题干不命中
+  const figStems = [
+    '请从所给的四个选项中，选择最合适的一个填入问号处，使之呈现一定的规律性：',
+    '从所给四个选项中，选择最合适的一个填入问号处，使之呈现一定规律性：',
+    '把下面的六个图形分为两类，使每一类图形都有各自的共同特征或规律，分类正确的一项是：',
+  ]
+  const textStems = [
+    '下列词语中，没有错别字的一项是（　　）',
+    '根据材料，下列说法正确的是（　　）',
+    '这段文字意在说明（　　）',
+  ]
+  for (const s of figStems) expect(re.test(s), '图形类题干未被识别: ' + s.slice(0, 20)).toBe(true)
+  for (const s of textStems) expect(re.test(s), '文字类题干被误判为图形题: ' + s.slice(0, 20)).toBe(false)
+  // ③ 渲染必须用合成判据（不得回退到只看 lettersOnly + 图片/题型）
+  expect(/needOptImgHint\s*=\s*lettersOnly\s*&&\s*\([^)]*stemDescribesFigure/.test(src),
+    '提示条件未纳入题干语义（假告警会复发）').toBe(true)
+  // ④ 旧的原始条件不得回归
+  expect(/\{\(lettersOnly && \(stemHasImg \|\| isTuxingType\)\)/.test(src), '渲染回退到无题干语义的旧条件').toBe(false)
 })

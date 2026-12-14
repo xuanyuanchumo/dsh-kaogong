@@ -19,6 +19,7 @@
  */
 
 import { React, entries, RichText, OptionRow, DimBlock, SourceBadge, KV_TAG, KV_BTN } from '../ui-kit.js'
+import { C_BRAND, C_MUTED, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { QwLightbox } from './question-lightbox.js'
 
 /* ══════════════ Lightbox 宿主（context 驱动，全组件域共享单实例） ══════════════ */
@@ -107,13 +108,13 @@ export function QwNumberBadge({ no, score, flagged, onToggleFlag }: QwNumberBadg
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
       <span style={{ width: 30, height: 30, borderRadius: '50%', background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13.5, flexShrink: 0 }}>{String(n == null ? '?' : n)}</span>
-      {typeof score === 'number' && score > 0 ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{score + ' 分'}</span> : null}
+      {typeof score === 'number' && score > 0 ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{score + ' 分'}</span> : null}
       {typeof onToggleFlag === 'function'
         ? <span
             title={flagged ? '取消标记本题' : '标记本题（答题卡黄点）'}
             onClick={onToggleFlag}
             style={{ cursor: 'pointer', fontSize: 14, lineHeight: 1, userSelect: 'none' }}
-          >{flagged ? '🚩' : '🏳️'}</span>
+          >{flagged ? '' : ''}</span>
         : null}
     </span>
   )
@@ -138,8 +139,8 @@ export function QwTypeTag({ q }: QwTypeTagProps) {
   if (!q.type && !q.module) return null
   return (
     <span style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
-      {q.module ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'📕 ' + String(q.module)}</span> : null}
-      {q.type ? <span style={{ ...KV_TAG, background: 'rgba(14,165,233,.1)', color: '#0284c7' }}>{'🏷 ' + String(q.type)}</span> : null}
+      {q.module ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + String(q.module)}</span> : null}
+      {q.type ? <span style={{ ...KV_TAG, background: 'rgba(14,165,233,.1)', color: '#0284c7' }}>{'' + String(q.type)}</span> : null}
     </span>
   )
 }
@@ -170,10 +171,10 @@ export function QwMaterial({ text, matRef: materialRef, collapsed, onToggle }: Q
         onClick={toggle}
         title={isCollapsed ? '展开材料' : '折叠材料'}
       >
-        <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
-        <span>{'📄 材料'}</span>
+        <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
+        <span>{'材料'}</span>
         {materialRef ? <span style={{ fontWeight: 400, fontSize: 10.5, color: '#64748b' }}>{String(materialRef).slice(0, 40)}</span> : null}
-        <span style={{ fontWeight: 400, fontSize: 10.5, color: '#94a3b8' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>
+        <span style={{ fontWeight: 400, fontSize: 10.5, color: C_MUTED }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>
       </div>
       {!isCollapsed ? <RichText text={body} fontSize={12.5} /> : null}
     </div>
@@ -190,7 +191,7 @@ export function QwStem({ q }: QwStemProps) {
   return (
     <div style={{ marginBottom: 10 }}>
       <RichText text={body} fontSize={14} />
-      {q.requirement ? <div style={{ fontSize: 11.5, color: '#f59e0b', marginTop: 6 }}>{'作答要求：' + String(q.requirement)}</div> : null}
+      {q.requirement ? <div style={{ fontSize: 11.5, color: C_WARN, marginTop: 6 }}>{'作答要求：' + String(q.requirement)}</div> : null}
     </div>
   )
 }
@@ -217,8 +218,8 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
     return <div>{opts.map(([L, txt]) => {
       const isRight = revealed && typeof right === 'string' && right.toUpperCase() === L.toUpperCase()
       return (
-        <div key={L} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 12px', marginTop: 6, border: '1.5px solid ' + (isRight ? '#10b981' : 'rgba(148,163,184,.22)'), background: isRight ? 'rgba(16,185,129,.07)' : 'transparent', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
-          <div style={{ width: 24, height: 24, borderRadius: '50%', background: isRight ? '#10b981' : 'rgba(148,163,184,.15)', color: isRight ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>{L}</div>
+        <div key={L} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 12px', marginTop: 6, border: '1.5px solid ' + (isRight ? C_SUCCESS : 'rgba(148,163,184,.22)'), background: isRight ? 'rgba(16,185,129,.07)' : 'transparent', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
+          <div style={{ width: 24, height: 24, borderRadius: '50%', background: isRight ? C_SUCCESS : 'rgba(148,163,184,.15)', color: isRight ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>{L}</div>
           <div style={{ flex: 1, minWidth: 0 }}>{String(txt || '').includes('![') || String(txt || '').includes('kgimg://') ? <RichText text={String(txt)} fontSize={13} /> : String(txt)}</div>
         </div>
       )
@@ -232,7 +233,7 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
       if (right.toUpperCase() === L.toUpperCase()) state = 'right'
       else if (selected === L) state = 'wrong'
     }
-    return <OptionRow {...({ key: L, label: L, text: String(text || ''), state, disabled, onClick: () => { if (!disabled && typeof onSelect === 'function') onSelect(L) } } as any)} />
+    return <OptionRow key={L} label={L} text={String(text || '')} state={state} disabled={disabled} onClick={() => { if (!disabled && typeof onSelect === 'function') onSelect(L) }} />
   })}</div>
 }
 
@@ -265,14 +266,14 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
   // browse/single 是「看卷面答案」场景（hideBeforeAnswer=false）：解析/参考答案未揭示也完整
   // 渲染（对照按钮只控制判色不控制内容隐藏，cycle-31 修复的语义只对浏览场景成立）。
   if (!revealed && hideBeforeAnswer) {
-    return <div style={{ marginTop: 10, fontSize: 11.5, color: '#94a3b8' }}>{'提交作答后显示答案与解析'}</div>
+    return <div style={{ marginTop: 10, fontSize: 11.5, color: C_MUTED }}>{'提交作答后显示答案与解析'}</div>
   }
   return (
     <div style={{ marginTop: 10 }}>
       {/* 答案行：practice 揭示后 / single 浏览态（answerOf 为宿主显式覆盖值，优先） */}
       {answerOf || answerText ? (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'✅ 答案：' + (answerOf || answerText)}</span>
+          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'答案：' + (answerOf || answerText)}</span>
         </div>
       ) : null}
       {/* 五维标注（统一走 DimBlock 语义色板） */}
@@ -285,14 +286,14 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
       {/* 深度题库平铺解析（dims 缺 analysis 时回落） */}
       {!d.analysis && q.analysis ? (
         <div style={{ marginBottom: 10, padding: 12, background: 'rgba(148,163,184,.07)', borderRadius: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#64748b' }}>{'📖 解析'}</div>
+          <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#64748b' }}>{'解析'}</div>
           <RichText text={q.analysis} />
         </div>
       ) : null}
       {/* 申论参考答案（<details> 折叠，保 papers 契约形态） */}
       {q.reference ? (
         <details style={{ fontSize: 12, lineHeight: 1.75 }}>
-          <summary style={{ cursor: 'pointer', color: '#6366f1', fontWeight: 600, fontSize: 12 }}>{'▸ 参考答案'}</summary>
+          <summary style={{ cursor: 'pointer', color: C_BRAND, fontWeight: 600, fontSize: 12 }}>{'参考答案'}</summary>
           <div style={{ marginTop: 8, padding: 10, background: 'rgba(148,163,184,.08)', borderRadius: 8 }}><RichText text={q.reference} /></div>
         </details>
       ) : null}
@@ -334,10 +335,10 @@ export function QwExamNavigator({ questions, answers, flags, current, onJump }: 
     <div style={{ padding: 12, border: '1px solid rgba(148,163,184,.2)', borderRadius: 12, background: 'var(--surface-card,#fff)', marginBottom: 12 }}>
       {/* 头部：进度统计 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'🗂 答题卡'}</span>
+        <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'答题卡'}</span>
         <span style={{ fontSize: 11.5, color: '#64748b' }}>{'已答 ' + answeredCount + '/' + total + '（' + pct + '%）'}</span>
-        <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{'🚩 标记 ' + ((flags && flags.size) || 0)}</span>
-        <span style={{ fontSize: 10.5, color: '#94a3b8', marginLeft: 'auto' }}>{'灰=未答 · 蓝=已答 · 黄=标记 · 描边=当前'}</span>
+        <span style={{ fontSize: 10.5, color: C_MUTED }}>{'标记 ' + ((flags && flags.size) || 0)}</span>
+        <span style={{ fontSize: 10.5, color: C_MUTED, marginLeft: 'auto' }}>{'灰=未答 · 蓝=已答 · 黄=标记 · 描边=当前'}</span>
       </div>
       {/* 网格：每题一格，四态着色（确定性遍历：题目顺序即网格顺序） */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))', gap: 6 }}>
@@ -495,7 +496,7 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
           此处统一放顶部：exam 宿主原形态即顶部，browse 新增也置顶保持一致性） */}
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'🗂 答题卡'}</span>
+          <span style={{ fontWeight: 700, fontSize: 12.5 }}>{'答题卡'}</span>
           <button style={{ ...KV_BTN, fontSize: 10.5, padding: '2px 8px' }} onClick={() => setNavCollapsed((v: any) => !v)}>
             {navCollapsed ? '展开答题卡' : '收起答题卡'}
           </button>
@@ -510,7 +511,7 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
         {groupMaterial ? (
           <div key={qwMatKey(groupMaterial)} style={wide ? { width: '38%', flexShrink: 0 } : { marginBottom: 10 }}>
             <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 4 }}>
-              {'📄 题组材料 · 共 ' + groupCount + ' 题用此材料 · 本组第 ' + groupPos + '/' + groupCount + ' 题'}
+              {'题组材料 · 共 ' + groupCount + ' 题用此材料 · 本组第 ' + groupPos + '/' + groupCount + ' 题'}
               {/* 组边界提示：下一题是否仍在同组（首/尾题特别标注，用户可预期材料区即将隐藏/切换） */}
               {current + 1 < questions.length && questions[current + 1].groupMaterial === q.groupMaterial ? '' : current > 0 && questions[current - 1].groupMaterial === q.groupMaterial ? ' · 下一题换材料' : ''}
             </div>
@@ -563,8 +564,8 @@ export function QwPaperMode({ questions, current, onJump, mode = 'exam', paperMe
       </div>
       {/* 区3 题目切换区（上一题/下一题 + 位置指示；render 锚点文本「← 上一题」「下一题 →」保留） */}
       <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
-        <button style={KV_BTN} disabled={current <= 0} onClick={() => onJump(Math.max(0, current - 1))}>{'← 上一题'}</button>
-        <button style={KV_BTN} disabled={current >= questions.length - 1} onClick={() => onJump(Math.min(questions.length - 1, current + 1))}>{'下一题 →'}</button>
+        <button style={KV_BTN} disabled={current <= 0} onClick={() => onJump(Math.max(0, current - 1))}>{'上一题'}</button>
+        <button style={KV_BTN} disabled={current >= questions.length - 1} onClick={() => onJump(Math.min(questions.length - 1, current + 1))}>{'下一题 '}</button>
         <span style={{ marginLeft: 'auto', fontSize: 11.5, color: '#64748b' }}>{(current + 1) + ' / ' + questions.length}</span>
       </div>
     </div>

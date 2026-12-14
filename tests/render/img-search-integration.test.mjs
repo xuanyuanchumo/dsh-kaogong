@@ -45,14 +45,14 @@ beforeAll(async () => {
 
 afterAll(() => { if (tr) { try { tr.unmount() } catch {} } })
 
-test('ISINT-01 统一检索区有「🖼 图片搜题」展开入口（无独立视图）', async () => {
+test('ISINT-01 统一检索区有「图片搜题」展开入口（无独立视图）', async () => {
   const t = snap()
   expect(t.includes('跨源统一检索'), '未渲染跨源统一检索卡').toBe(true)
-  expect(t.includes('🖼 图片搜题'), '检索区无图片搜题入口').toBe(true)
+  expect(t.includes('图片搜题'), '检索区无图片搜题入口').toBe(true)
 })
 
 test('ISINT-02 展开后有「使用模型」开关 + provider/model 切换入口', async () => {
-  const b = btns().find(x => txt(x.props.children).includes('🖼 图片搜题'))
+  const b = btns().find(x => txt(x.props.children).includes('图片搜题'))
   expect(!!b, '图片搜题按钮不存在').toBe(true)
   await click(b, 120)
   const t = snap()
@@ -66,8 +66,12 @@ test('ISINT-03 检索结果七段渲染（题号/选项/答案/材料）', async
   const qInput = inputs().find(x => String(x.props.placeholder || '').includes('关键词'))
   expect(!!qInput, '检索输入框不存在').toBe(true)
   await act(async () => { qInput.props.onChange({ target: { value: '图形推理' } }) })
-  await wait(50)
-  const searchBtn = btns().find(x => txt(x.props.children).trim() === '检索')
+  // 等两帧：确保 doSearch 的 useCallback 闭包已捕获新 q（TestRenderer 时序比浏览器慢）
+  await wait(100)
+  await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+  // 「检索」文本有两处（视图徽标/真实按钮），取最后一个 = 统一检索区的检索按钮
+  const searchBtns = btns().filter(x => txt(x.props.children).trim() === '检索')
+  const searchBtn = searchBtns[searchBtns.length - 1]
   await click(searchBtn, 250)
   const hit = clickables().find(x => txt(x.props.children).includes('从所给的四个选项中'))
   expect(!!hit, '检索命中行不存在（pool/search mock 未生效？）').toBe(true)

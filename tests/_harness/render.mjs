@@ -39,16 +39,26 @@ const { act } = TestRenderer
 
 let pass = 0, fail = 0
 const captured = {}   // 宿主席位捕获（模块级——try 块内赋值）
-const ok = (name) => { console.log('✅ ' + name); pass++ }
-const bad = (name, e) => { console.log('❌ ' + name + ' — ' + ((e && e.message) || e)); fail++ }
+const ok = (name) => { console.log('' + name); pass++ }
+const bad = (name, e) => { console.log('' + name + ' — ' + ((e && e.message) || e)); fail++ }
 
 
 
-const store = { view: null }
-globalThis.localStorage = { getItem: () => store.view, setItem: (_k, v) => { store.view = v } }
+// v1.38：localStorage stub 升级为按 key 的 Map（cycle-52 kgStorage 门面 + 模型记忆键需要多键并存）。
+// 旧单槽 store 会让 kgStorage.get('kg-imgsearch-model') 读到视图偏好串 → JSON.parse 失败静默降级
+// ——测试再也测不到「模型记忆恢复」这一行为，故按 key 隔离。
+const store = new Map([['kg-native-view', null]])
+globalThis.localStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { store.set(k, v) },
+  removeItem: (k) => { store.delete(k) },
+  clear: () => store.clear(),
+}
+globalThis.__kgStore = store   // 供测试预置记忆（如模型选择）
 globalThis.__kgFetchLog = []   // RENDER-P-01：记录全部 fetch URL（断言省份 chip 触发带参请求）
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts) => {
   const u = String(url)
+  const method = String((opts && opts.method) || 'GET').toUpperCase()
   globalThis.__kgFetchLog.push(u)
   if (u.includes('/api/stats')) return { json: async () => ({ rate: 60, answered: 10, day: 1, streak: 2, importedTotal: 0, wrong: { open: 1, mastered: 0 }, mastery: { '判断推理': { rate: 55, confidence: 0.5, mastery: 28, answered: 10 }, '资料分析': { rate: 85, confidence: 0.9, mastery: 77, answered: 20 } } }) }
   if (u.includes('/api/status')) return { json: async () => ({ app: 'dsh-kaogong', port: 8400, repos: { ready: 15, total: 15 }, uptimeSec: 5 }) }
@@ -134,7 +144,7 @@ globalThis.fetch = async (url) => {
     // 深度题库视图有自己的断言驱动题（C22-IMG 图片 / C23-MAT 材料），按 module 过滤。
     if (/[?&]source=naoku/.test(u)) return deepbankPoolQuestions(u)
     return {
-      count: 1, candidates: 500, strategy: '模块弱点（SRS 1/(rate+0.15)）× 多出处加成',
+      count: 1, candidates: 500, strategy: '模块弱点（SRS 1/(rate+0.15)）多出处加成',
       questions: [{
         id: 'q:mock:pool#1', canonicalId: 'q:mock:pool#1',
         no: 1, number: 1,
@@ -159,13 +169,13 @@ globalThis.fetch = async (url) => {
     stem: '从所给的四个选项中，选择最合适的一个填入问号处',
     options: { A: '选项甲', B: '选项乙', C: '选项丙', D: '选项丁' },
     answer: 'C', analysis: '元素组成相同，考虑数量规律。',
-    dims: { reasoning: '第1步：元素组成不同', fastest: '⚡ 做和法', pitfalls: '- ⚠ 只看黑球', mother: '🧩 母题', askModel: '', doubt: '' },
+    dims: { reasoning: '第1步：元素组成不同', fastest: '做和法', pitfalls: '- 只看黑球', mother: '母题', askModel: '', doubt: '' },
     sources: [{ source_id: 'naoku', paper: '2024年甘肃卷', region: '甘肃', year: '2024' }, { source_id: 'xingcezhenti', paper: '甘肃卷', region: '甘肃', year: '2024' }],
     relations: [{ rel_type: 'BELONGS_TO', src_id: 'q:10204454', dst_id: '图形推理' }, { rel_type: 'APPEARS_IN', dst_id: '2024年甘肃卷' }],
   }) }
   // 阶段 4 图片搜题（并入统一检索区）：provider/model 清单 + 结构化抽取 + 命中（canonicalId 供 PoolDetail 复用）
   if (u.includes('/api/img-search/models')) return { json: async () => (
-    /\/api\/img-search\/models/.test(u) && u.includes('POST')
+    method === 'POST'
       ? { ok: true, models: [{ id: 'vision-pro', name: 'Vision Pro', vision: true }] }
       : { ok: true, providers: [{ id: 'deepseek-official', name: 'DeepSeek' }] }
   ) }
@@ -196,7 +206,7 @@ globalThis.fetch = async (url) => {
     metrics: { V: 3, E: 2, density: 0.333, components: 1, orphans: [] },
     rank: [{ id: 'plugin:kaogong', pr: 0.45 }, { id: 'view:dashboard', pr: 0.3 }],
     health: { total: 96, factors: {}, weights: {} },
-    nodeMeta: { plugin: { label: '插件', color: '#6366f1', icon: '📦', layer: 0 }, view: { label: '视图', color: '#f59e0b', icon: '🖥', layer: 2 }, endpoint: { label: '端点', color: '#3b82f6', icon: '🔗', layer: 2 } },
+    nodeMeta: { plugin: { label: '插件', color: '#6366f1', icon: '', layer: 0 }, view: { label: '视图', color: '#f59e0b', icon: '', layer: 2 }, endpoint: { label: '端点', color: '#3b82f6', icon: '', layer: 2 } },
     edgeMeta: { produces: { label: '生产', color: '#3b82f6' }, registers: { label: '注册', color: '#6366f1' } },
     analytics: {
       degree: { 'plugin:kaogong': { in: 0, out: 2, total: 2 }, 'view:dashboard': { in: 1, out: 0, total: 1 }, 'endpoint:/api/stats': { in: 1, out: 0, total: 1 } },
@@ -235,7 +245,7 @@ globalThis.fetch = async (url) => {
       { id: 'pool', label: '统一题库', desc: '跨源统一池', ready: true, ingesting: false, ingestMode: 'background', sources: ['naoku'], views: ['pool'], available: true, details: [{ table: 'question', where: '', min: 1, rows: 86534, ok: true }] },
     ],
     contracts: { problems: [], consistent: true },
-    quality: { fresh: false, hint: '统一池数据为旧版本（cf 污染/低 schema/图推覆盖不足）——建议在「🗄️ 统一题库」重建' },
+    quality: { fresh: false, hint: '统一池数据为旧版本（cf 污染/低 schema/图推覆盖不足）——建议在「统一题库」重建' },
     pending: [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }],
     ingesting: [{ id: 'paper', label: '真题卷', sources: ['gwy-zhenti'] }],
     ready: 5, total: 6,
@@ -280,6 +290,7 @@ globalThis.fetch = async (url) => {
     userDataRoot: 'C:/Users/demo/.dsh/kaogong', source: 'user-home',
     reposRoot: { root: 'C:/Users/demo/.dsh/kaogong/repos', source: 'managed-default' },
     pkgResidual: [], pkgDataDir: 'D:/pkg/data',
+    legacyPkgRepos: { exists: false, count: 0, repoKeys: [], sizeHint: null, path: 'D:/pkg/data/repos', hint: null },
     migration: { performed: true, status: 'migrated', movedCount: 4 },
   }) }
   // cycle-21 H5 纸质补录：搜索候选（带 contentSig + matchSource）/批次台账真实形状
@@ -392,7 +403,7 @@ globalThis.fetch = async (url) => {
      * 纪律同 cycle-62：**mock 必须照抄服务端出站形状**，否则测的是 mock 不是产品。
      */
     channels: [
-      { id: 'xingce', name: '行测', icon: '📐', desc: '统一池 87434 题 + 真题卷 739 套',
+      { id: 'xingce', name: '行测', icon: '', desc: '统一池 87434 题 + 真题卷 739 套',
         entries: [
           { label: '刷题（SRS）', view: 'practice', params: {} },
           { label: '统一题库（按考点/来源检索）', view: 'pool', params: {} },
@@ -405,7 +416,7 @@ globalThis.fetch = async (url) => {
           { id: 'xc:cat:片段阅读', channel: '行测', kind: 'category', title: '片段阅读', desc: '统一池 6396 题（跨源去重 · 五维标注 · 可反查出处）', questionCount: 6396, entry: { view: 'practice', params: { category: '片段阅读' } } },
           { id: 'xc:cat:图形推理', channel: '行测', kind: 'category', title: '图形推理', desc: '统一池 4795 题', questionCount: 4795, entry: { view: 'tuxing', params: {} } },
         ] },
-      { id: 'shenlun', name: '申论', icon: '✍️', desc: '944 套', entries: [{ label: '申论练习', view: 'essay', params: {} }], topics: [{ id: 'sl:概括', channel: '申论', kind: 'essay-type', title: '申论 · 概括', desc: '采分点制', entry: { view: 'essay', params: { type: '概括' } } }] },
+      { id: 'shenlun', name: '申论', icon: '', desc: '944 套', entries: [{ label: '申论练习', view: 'essay', params: {} }], topics: [{ id: 'sl:概括', channel: '申论', kind: 'essay-type', title: '申论 · 概括', desc: '采分点制', entry: { view: 'essay', params: { type: '概括' } } }] },
     ],
     stats: { paperTotal: 1683, essayPapers: 944, xingcePapers: 739, naokuTotal: 27506 },
     topics: [{ id: 'subject:申论', kind: 'subject', title: '申论', desc: '944 套', years: [2026] }],
@@ -433,13 +444,13 @@ globalThis.fetch = async (url) => {
   if (u.includes('/api/huasheng13/catalog')) return { json: async () => ({
     meta: { id: 'huasheng13', label: '花生十三体系', docCount: 25, available: 25, degraded: false, missingCount: 0, missing: [], orphans: [], dirMismatch: [], builtAt: Date.now(), indexSource: 'disk', buildMs: 26 },
     modules: [
-      { id: 'ziliao', label: '资料分析', icon: '📊', color: '#0ea5e9', weight: 1.15, targetMinutes: 28, targetQuestions: 20,
+      { id: 'ziliao', label: '资料分析', icon: '', color: '#0ea5e9', weight: 1.15, targetMinutes: 28, targetQuestions: 20,
         docs: [
           { file: 'ziliao-fenxi', title: 'ABRX 四要素体系', desc: '互推关系', chars: 6103, tables: 4, formulas: 72, sections: 31, present: true },
           { file: 'ziliao-susuan', title: '三大速算方法', desc: '截位直除 · 415 份数', chars: 4051, tables: 6, formulas: 60, sections: 41, present: true },
         ],
         examples: [{ file: 'ziliao-lianxi', title: '资料分析练习 10 题', desc: '', chars: 2954, tables: 0, formulas: 39, sections: 12, present: true }] },
-      { id: 'shuliang', label: '数量关系', icon: '🔢', color: '#8b5cf6', weight: 1.0, targetMinutes: 30, targetQuestions: 15,
+      { id: 'shuliang', label: '数量关系', icon: '', color: '#8b5cf6', weight: 1.0, targetMinutes: 30, targetQuestions: 15,
         docs: [{ file: 'shuliang-guanxi', title: '全题型解法', desc: '隔板法', chars: 5000, tables: 3, formulas: 40, sections: 25, present: true }],
         examples: [{ file: 'shuliang-lianxi', title: '数量关系练习 18 题', desc: '', chars: 3000, tables: 0, formulas: 30, sections: 20, present: true }] },
     ],
@@ -449,12 +460,12 @@ globalThis.fetch = async (url) => {
   if (u.includes('/api/huasheng13/coverage')) return { json: async () => ({
     overall: 0.9756, expectedDims: 41, presentDims: 40,
     modules: [
-      { id: 'ziliao', label: '资料分析', icon: '📊', color: '#0ea5e9', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 15, formulas: 138, chars: 13107, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
-      { id: 'shuliang', label: '数量关系', icon: '🔢', color: '#8b5cf6', coverage: 1, docCount: 2, presentDocs: 2, examples: 1, tables: 5, formulas: 40, chars: 8000, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
-      { id: 'yanyu', label: '言语理解', icon: '📖', color: '#f59e0b', coverage: 0.889, docCount: 3, presentDocs: 3, examples: 1, tables: 3, formulas: 0, chars: 9000, dims: { formula: true, table: true, example: true }, missing: ['yanyu-zhuanxiang 缺公式'], files: [] },
-      { id: 'panduan', label: '判断推理', icon: '🧩', color: '#10b981', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 4, formulas: 5, chars: 11000, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
-      { id: 'changshi', label: '常识判断', icon: '🌍', color: '#0ea5e9', coverage: 1, docCount: 2, presentDocs: 2, examples: 0, tables: 2, formulas: 0, chars: 7000, dims: { formula: false, table: true, example: false }, missing: [], files: [] },
-      { id: 'shenlun', label: '申论', icon: '✍️', color: '#ef4444', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 2, formulas: 0, chars: 12000, dims: { formula: false, table: true, example: true }, missing: [], files: [] },
+      { id: 'ziliao', label: '资料分析', icon: '', color: '#0ea5e9', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 15, formulas: 138, chars: 13107, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
+      { id: 'shuliang', label: '数量关系', icon: '', color: '#8b5cf6', coverage: 1, docCount: 2, presentDocs: 2, examples: 1, tables: 5, formulas: 40, chars: 8000, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
+      { id: 'yanyu', label: '言语理解', icon: '', color: '#f59e0b', coverage: 0.889, docCount: 3, presentDocs: 3, examples: 1, tables: 3, formulas: 0, chars: 9000, dims: { formula: true, table: true, example: true }, missing: ['yanyu-zhuanxiang 缺公式'], files: [] },
+      { id: 'panduan', label: '判断推理', icon: '', color: '#10b981', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 4, formulas: 5, chars: 11000, dims: { formula: true, table: true, example: true }, missing: [], files: [] },
+      { id: 'changshi', label: '常识判断', icon: '', color: '#0ea5e9', coverage: 1, docCount: 2, presentDocs: 2, examples: 0, tables: 2, formulas: 0, chars: 7000, dims: { formula: false, table: true, example: false }, missing: [], files: [] },
+      { id: 'shenlun', label: '申论', icon: '', color: '#ef4444', coverage: 1, docCount: 3, presentDocs: 3, examples: 1, tables: 2, formulas: 0, chars: 12000, dims: { formula: false, table: true, example: true }, missing: [], files: [] },
     ],
     gaps: [
       { module: 'yanyu', label: '言语理解', kind: 'dimension', detail: 'yanyu-zhuanxiang 缺公式' },
@@ -474,7 +485,7 @@ globalThis.fetch = async (url) => {
     },
     searches: { total: 5, hit: 5, miss: 0, empty: 1, hitRate: 1 },
     docs: { reads: { 'ziliao-fenxi': 2 }, distinct: 1 },
-    recent: [{ at: Date.now() - 1000, kind: 'search', detail: '截位直除 → 7/25 条 (high)', ms: 16.49 }],
+    recent: [{ at: Date.now() - 1000, kind: 'search', detail: '截位直除 7/25 条 (high)', ms: 16.49 }],
     ring: { recentCap: 200, recentLen: 1, latCap: 100, slotsCap: 24, slots: 1 },
     declaration: {
       endpoints: [
@@ -496,7 +507,7 @@ globalThis.fetch = async (url) => {
     return { json: async () => ({
       file: f, title: f === 'ziliao-fenxi' ? 'ABRX 四要素体系' : f === 'ziliao-susuan' ? '三大速算方法' : '全题型解法',
       moduleId: f === 'shuliang-guanxi' ? 'shuliang' : 'ziliao', kind: 'doc', desc: '',
-      markdown: '# ABRX 四要素体系\n\n## 一、ABRX 关系\n\n现期 A = 基期 B × (1 + 增长率 R)\n\n| 要素 | 含义 |\n|---|---|\n| A | 现期 |\n| B | 基期 |\n\n- 截位直除\n- 假设分配\n',
+      markdown: '# ABRX 四要素体系\n\n## 一、ABRX 关系\n\n现期 A = 基期 B (1 + 增长率 R)\n\n| 要素 | 含义 |\n|---|---|\n| A | 现期 |\n| B | 基期 |\n\n- 截位直除\n- 假设分配\n',
       chars: 8013, tables: 4, formulas: 72, sections: 31, sectionCount: 31, weight: 6.9,
       path: 'references/' + f + '.md', degraded: false,
     }) }

@@ -55,7 +55,56 @@ test('RENDER-P-01: 省份 chips 渲染（facet 驱动）且点击触发 ?provinc
   expect(!!hit, '点击省份 chip 未触发带 province 参数的请求').toBe(true)
 })
 
-test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点选 B→对照揭示→重做）', async () => {
+test('RENDER-P-18: 按考点模式（两处条件取数迁 useApiData 后）真渲染零降级', async () => {
+  const fullFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      // 覆写 fetch 时需自行记录（harness 全局 fetch 才自动 push __kgFetchLog）
+      globalThis.__kgFetchLog.push(u)
+      if (u.includes('/api/pool/kadians')) return { json: async () => ({
+        list: [
+          { k: '图形推理', kadian: '图形推理', category: '判断推理', count: 120 },
+          { k: '比重', kadian: '资料分析 / 比重', category: '资料分析', count: 88 },
+        ],
+      }) }
+      if (u.includes('/api/pool/papers-by-kadian')) return { json: async () => ({
+        papers: [
+          { id: 'paper-k1', exam: '国考', year: '2024', questionCount: 130 },
+          { id: 'paper-k2', exam: '浙江', year: '2023', questionCount: 120 },
+        ],
+      }) }
+      return fullFetch(url, opts)
+    }
+    // 回真题卷视图（清省份过滤）
+    const ppBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
+    await act(async () => { ppBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    // 切「按考点」→ 触发 /pool/kadians（useApiData path 条件取数）
+    globalThis.__kgFetchLog.length = 0
+    const topicBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('按考点'))
+    expect(!!topicBtn, '未找到「按考点」切换按钮').toBe(true)
+    await act(async () => { topicBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const reqs = globalThis.__kgFetchLog.join(' ')
+    expect(reqs.includes('/api/pool/kadians'), '切按考点未触发 /pool/kadians（path 条件取数失效）').toBe(true)
+    let t = JSON.stringify(tr.toJSON())
+    expect(t.includes('图形推理') && t.includes('比重'), '考点 chips 未渲染（transform 迁移回归）').toBe(true)
+    // 点一个考点 → /pool/papers-by-kadian（cat 条件取数）
+    const chip = tr.root.findAllByType('button').find(b => String(b.props.children).includes('图形推理'))
+    await act(async () => { chip.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    const reqs2 = globalThis.__kgFetchLog.join(' ')
+    expect(reqs2.includes('/api/pool/papers-by-kadian'), '点考点未触发 /pool/papers-by-kadian').toBe(true)
+    t = JSON.stringify(tr.toJSON())
+    expect(t.includes('2 套卷含该考点'), '按考点卷列表未渲染').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, '按考点模式渲染降级').toBe(0)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})
+
+test('RENDER-PP-30: browse 态自答对照全旅程（选卷下一题点选 B对照揭示重做）', async () => {
   // 回全部卷（清省份过滤语义——重新进入真题卷）
   const ppBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
   await act(async () => { ppBtn.props.onClick() })
@@ -68,11 +117,11 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
   const t0 = JSON.stringify(tr.toJSON())
   expect(t0.includes('整卷浏览'), 'QwPaperMode browse 未挂载').toBe(true)
   // 跳到第 2 题（行测选择题，带卷面答案 B）
-  const nextBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '下一题 →')
-  expect(!!nextBtn, '切换区「下一题 →」缺失').toBe(true)
+  const nextBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '下一题 ')
+  expect(!!nextBtn, '切换区「下一题 」缺失').toBe(true)
   await act(async () => { nextBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
-  // 点选项 B 记录自选（div onClick 行扁平文本定位）
+  // 点选项 B 记录自选（语义按钮 onClick 行扁平文本定位；F3 后 OptionRow 为 button）
   function optText(node, depth) {
     if (depth > 6 || !node) return ''
     let s = ''
@@ -84,7 +133,7 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
     }
     return s
   }
-  const optRows = tr.root.findAll(n => n.type === 'div' && typeof n.props.onClick === 'function')
+  const optRows = tr.root.findAll(n => (n.type === 'div' || n.type === 'button') && typeof n.props.onClick === 'function')
   const optB = optRows.find(r => optText(r, 0) === 'B选项B' || optText(r, 0).includes('选项B'))
   expect(!!optB, 'browse 态选项不可点（interactive/onSelect 转发断裂）').toBe(true)
   await act(async () => { optB.props.onClick() })
@@ -99,7 +148,7 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
   expect(t1.includes('重做此题'), '揭示后重做入口缺失').toBe(true)
   expect(t1.includes('解析文本'), '揭示后答案解析段未展开').toBe(true)
   // 重做 → 回未揭示态
-  const redo = tr.root.findAllByType('button').find(b => String(b.props.children) === '↺ 重做此题')
+  const redo = tr.root.findAllByType('button').find(b => String(b.props.children) === '重做此题')
   await act(async () => { redo.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 30)) })
   const t2 = JSON.stringify(tr.toJSON())
@@ -107,8 +156,8 @@ test('RENDER-PP-30: browse 态自答对照全旅程（选卷→下一题→点�
 })
 
 test('RENDER-PP-31: browse 未对照态解析/参考答案完整显示（占位语义收敛到 practice）', async () => {
-  const prevBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '← 上一题')
-  expect(!!prevBtn, '切换区「← 上一题」缺失').toBe(true)
+  const prevBtn = tr.root.findAllByType('button').find(b => String(b.props.children) === '上一题')
+  expect(!!prevBtn, '切换区「上一题」缺失').toBe(true)
   await act(async () => { prevBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 60)) })
   const tUnrevealed = JSON.stringify(tr.toJSON())
@@ -160,7 +209,7 @@ test('RENDER-PP-32: 三模式切换 + 学习模式单题判分旅程 + 答题模
     if (node.children && Array.isArray(node.children)) { for (const ch of node.children) { if (typeof ch === 'string') s += ch; else if (ch && typeof ch === 'object') s += lrText(ch, depth + 1) } }
     return s
   }
-  const lRows = tr.root.findAll(n => n.type === 'div' && typeof n.props.onClick === 'function')
+  const lRows = tr.root.findAll(n => (n.type === 'div' || n.type === 'button') && typeof n.props.onClick === 'function')
   const optA = lRows.find(r => lrText(r, 0) === 'A选项A' || lrText(r, 0).includes('选项A'))
   expect(!!optA, '学习模式选项不可点').toBe(true)
   await act(async () => { optA.props.onClick() })
@@ -207,4 +256,54 @@ test('RENDER-PP-59: exam 别名路由——点「⏱ 模考」入口选卷直入
   await act(async () => { submitBtn.props.onClick() })
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   expect(JSON.stringify(tr.toJSON()).includes('答题报告'), '交卷后报告未渲染').toBe(true)
+})
+/**
+ * RENDER-P-33（cycle-35 R30）：卷列表截断如实告知。
+ *
+ * 服务端声明 truncated 时必须渲染「仅显示前 N 套（共 M 套）」，且 N/M 只能来自服务端字段；
+ * 未声明 truncated 时该提示必须不出现（不得凭返回条数臆造截断——教训㊼：
+ * 分页/截断的「共多少」只能有一个事实源）。
+ *
+ * 实现方式：fresh mount + 覆写 fetch 注入两种响应形状，各自独立渲染后断言，
+ * 不复用前序测试的视图状态（避免常驻视图重入带来的陈旧态）。
+ */
+async function mountWithPapers(payload) {
+  const fullFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('/api/papers')) return { json: async () => payload }
+    return fullFetch(url, opts)
+  }
+  try {
+    const fresh = await mountPanel()
+    const btn = fresh.tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
+    if (!btn) throw new Error('未找到「真题卷」导航按钮')
+    await act(async () => { btn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    return JSON.stringify(fresh.tr.toJSON())
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+}
+
+const P33_ONE_PAPER = [{ id: 'p1', exam: '国考', year: 2025, subject: '行测', paperType: '副省级', province: '全国', questionCount: 130, verified: true }]
+const P33_FACETS = {
+  subjects: [{ subject: '行测', count: 1 }],
+  provinces: [{ name: '全国', total: 1, minYear: 2025, maxYear: 2025, subjects: { 行测: 1 } }],
+}
+
+test('RENDER-P-33a: truncated=true 时渲染截断提示且数字取自服务端 total/returned', async () => {
+  const text = await mountWithPapers({
+    total: 2600, returned: 2000, truncated: true, limit: 2000,
+    papers: P33_ONE_PAPER, ...P33_FACETS,
+  })
+  expect(text.includes('仅显示前 2000 套'), '截断提示未渲染 returned').toBe(true)
+  expect(text.includes('共 2600 套'), '截断提示未使用服务端 total').toBe(true)
+})
+
+test('RENDER-P-33b: truncated=false 时不出现截断提示（不得凭返回条数臆造）', async () => {
+  const text = await mountWithPapers({
+    total: 1, returned: 1, truncated: false, limit: 2000,
+    papers: P33_ONE_PAPER, ...P33_FACETS,
+  })
+  expect(text.includes('仅显示前'), '未截断态不应出现截断提示').toBe(false)
 })

@@ -6,6 +6,8 @@
 // cycle-52：申论草稿 localStorage 收敛到 kgStorage 门面
 // cycle-52 续：手写加载/错误/空态收拢到 ui-kit 三态基建（KgLoad/KgErr/KgEmpty，C44 纪律）
 import { React, entries, Stat, Bar, Card, RichText, KV_TAG, KV_BTN, KgLoad, KgErr, KgEmpty, KgChips, kgStorage } from '../ui-kit.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
+import type { ViewApi } from '../ui-kit.js'
 // cycle-13 专题枢纽：行测刷题 / 图形推理 / 深度题库 三个既有视图嵌入本页分区（R9：h() 挂载）
 import { NativePracticeView, NativeTuxingView } from './study-view.js'
 // cycle-18：专题枢纽「📖 方法论」分区直接挂花生十三体系（语料由「📦 题库管理」安装到数据根）。
@@ -13,11 +15,15 @@ import { NativePracticeView, NativeTuxingView } from './study-view.js'
 import { NativeHuasheng13View } from './huasheng13-view.js'
 // cycle-25：题目渲染接入统一组件域（QwQuestionCard 七段卡 / 答题卡 / QwZoomHost 图片放大宿主）
 import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-kit.js'
+// 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
+import { useApiData } from '../hooks/index.js'
+// 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
+import { KgIcon } from '../components/primitives/KgIcon.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
     /** T-016 整卷模考：计时作答 → 交卷 → 模块得分分布 */
-    interface NativeExamViewProps { api: any }
+    interface NativeExamViewProps { api: ViewApi }
     export function NativeExamView({ api }: NativeExamViewProps) {
       const [papers, setPapers] = React.useState(null)
       const [exam, setExam] = React.useState(null)
@@ -77,7 +83,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       // ── 分支 1：交卷报告 ──
       if (report) {
         const pct = report.totalScore ? Math.round(report.scored / report.totalScore * 100) : report.rate
-        const color = pct >= 75 ? '#10b981' : pct >= 50 ? '#6366f1' : '#f59e0b'
+        const color = pct >= 75 ? C_SUCCESS : pct >= 50 ? C_BRAND : C_WARN
         const wrongList = (report.detail || []).filter((d: any) => !d.isCorrect)
         const wrongRows = wrongList.slice(0, 30).map((d: any) =>
           <div
@@ -86,21 +92,21 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
           >
             <span style={{ ...KV_TAG, minWidth: 52 }}>{'第' + d.no + '题'}</span>
             <span style={{ flex: 1, color: 'var(--text-muted)' }}>{d.type || ''}</span>
-            <span style={{ color: '#ef4444' }}>{'你 ' + (d.mine || '—')}</span>
-            <span style={{ color: '#10b981' }}>{'对 ' + (d.right || '?')}</span>
+            <span style={{ color: C_DANGER }}>{'你 ' + (d.mine || '—')}</span>
+            <span style={{ color: C_SUCCESS }}>{'对 ' + (d.right || '?')}</span>
           </div>)
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <button style={KV_BTN} onClick={() => { setExam(null); setReport(null) }}>{'← 换一套卷'}</button>
+              <button style={KV_BTN} onClick={() => { setExam(null); setReport(null) }}>{'换一套卷'}</button>
             </div>
-            <Card title={'📊 模考报告 · ' + report.subject + ' ' + report.year}>
+            <Card title={'模考报告 · ' + report.subject + ' ' + report.year}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 38, fontWeight: 800, color }}>{pct + '%'}</span>
                 <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>{'答 ' + report.answered + ' 题 · 对 ' + report.correct + ' 题 · 正确率 ' + report.rate + '%'}</span>
                 <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>{'用时 ' + fmt(report.elapsedSec || 0)}</span>
               </div>
-              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>{'🎯 模块得分分布（弱→强）'}</div>
+              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>{'模块得分分布（弱强）'}</div>
               {(report.modules || []).map((m: any) =>
                 <div key={m.type} style={{ marginBottom: 9 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
@@ -110,9 +116,9 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   <Bar pct={m.rate} color={m.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : m.rate >= 50 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
                 </div>)}
             </Card>
-            <Card title={'❌ 错题清单（' + wrongList.length + ' 题）'}>
+            <Card title={'错题清单（' + wrongList.length + ' 题）'}>
               {wrongRows}
-              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: '#10b981' }}>{'🎉 全对！'}</div> : null}
+              {wrongList.length === 0 ? <div style={{ fontSize: 12, color: C_SUCCESS }}>{'全对！'}</div> : null}
             </Card>
           </div>
         )
@@ -129,7 +135,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             <div>
               {/* 顶部状态条：倒计时/卷源/交卷保留（「已答 x/y」由答题卡头部统计承担，避免双事实源） */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: left < 300 ? '#ef4444' : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmt(left)}</span>
+                <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: left < 300 ? C_DANGER : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmt(left)}</span>
                 <span style={KV_TAG}>{exam.subject + ' ' + exam.year}</span>
                 <button
                   style={{ ...KV_BTN, marginLeft: 'auto', background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, padding: '6px 16px' }}
@@ -160,7 +166,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               key={pp.id}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
             >
-              <span style={{ width: 46, fontWeight: 700, color: '#6366f1' }}>{pp.year}</span>
+              <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{pp.year}</span>
               <span style={{ flex: 1 }}>{pp.exam + ' · ' + pp.paperType}</span>
               <span style={{ color: 'var(--text-muted)', fontSize: 11.5, marginRight: 8 }}>{pp.questionCount + ' 题'}</span>
               <button style={{ ...KV_BTN, padding: '3px 12px' }} disabled={busy} onClick={() => start(pp.id)}>{'开始模考'}</button>
@@ -170,7 +176,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       return (
         <div>
           <Card title="⏱ 行测整卷模考（真实考场计时）">
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'选一套卷 → 限时作答（行测 120 分钟）→ 交卷得模块得分分布与错题清单'}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'选一套卷 限时作答（行测 120 分钟）交卷得模块得分分布与错题清单'}</div>
             {!papers ? <KgLoad label="加载卷库…" /> : null}
             {listRows ? <div style={{ maxHeight: '56vh', overflowY: 'auto' }}>{listRows}</div> : null}
           </Card>
@@ -180,7 +186,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
     /** 真题卷库 */
     interface NativePapersViewProps {
-      api: any
+      api: ViewApi
       initialSubject?: any
       /** cycle-深链融合：exam 别名路由直达答题模式（深链命中卷时自动开考） */
       initialMode?: 'answer'
@@ -192,26 +198,28 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const [filters, setFilters] = React.useState({ subject: initialSubject || '', year: '', province: '' })
       // T-019：按考点看卷
       const [mode, setMode] = React.useState('year')
-      const [cats, setCats] = React.useState([])
       const [cat, setCat] = React.useState('')
-      const [catPapers, setCatPapers] = React.useState(null)
-
-      React.useEffect(() => {
-        if (mode !== 'topic' || cats.length) return
-        // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
-        api('/pool/kadians?limit=30').then((d: any) => setCats(d.list || [])).catch(() => {})
-      }, [mode, cats.length, api])
-
-      React.useEffect(() => {
-        if (!cat) { setCatPapers(null); return }
-        // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
-        api('/pool/papers-by-kadian?category=' + encodeURIComponent(cat))
-          .then((d: any) => setCatPapers(d.papers || []))
-          .catch(() => setCatPapers([]))
-      }, [cat, api])
-      const [list, setList] = React.useState(null)
+      // 债务清理：两处条件取数迁 useApiData（path=null 即条件不取数，与旧 effect 的
+      // `if (...) return` 等价；cancelled 防御/错误收敛由 hook 统一承担）。
+      // ① 考点目录：仅 topic 模式取一次（deps=[] 不重取；path=null 时 data 保持 null → cats=[]）
+      // cycle-62 收敛：/naoku/categories → /pool/kadians（响应含 k + kadian + category 超集）
+      const { data: catsData } = useApiData(api,
+        mode === 'topic' ? '/pool/kadians?limit=30' : null, [],
+        { transform: (d: any) => (d && d.list) || [], fallback: [] })
+      const cats: any[] = (catsData as any) || []
+      // ② 按考点看卷：cat 为空 → path=null（派生 catPapers=null，等价旧 setCatPapers(null)）
+      // cycle-62 收敛：/naoku/papers → /pool/papers-by-kadian
+      const { data: catPapersData } = useApiData(api,
+        cat ? '/pool/papers-by-kadian?category=' + encodeURIComponent(cat) : null, [cat],
+        { transform: (d: any) => (d && d.papers) || [], fallback: [] })
+      const catPapers = cat ? ((catPapersData as any) || []) : null
       const [openId, setOpenId] = React.useState(null)
-      const [detail, setDetail] = React.useState(null)
+      // 债务清理：换卷取数迁 useApiData——openId 为空 → path=null 不取数；
+      // fallback 与旧 .catch 逐字等价；detail 派生加 loading 守卫（换卷瞬间 data 仍是旧卷 → null，防陈旧闪烁）。
+      const { data: detailData, loading: detailLoading } = useApiData(api,
+        openId ? '/paper?id=' + encodeURIComponent(openId) : null, [],
+        { fallback: { error: '加载失败' } })
+      const detail: any = (openId && detailLoading) ? null : detailData
       // cycle-27：整卷浏览当前题下标（换卷重置；QwPaperMode browse 态驱动）
       const [browseIdx, setBrowseIdx] = React.useState(0)
       // cycle-30（用户报「真题卷的答案选择交互功能没了」）：browse 态恢复自答对照交互。
@@ -307,12 +315,12 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const mats = (detail && detail.materials) || []
       const allCollapsed = mats.length > 0 && mats.every((m: any) => collapsedMats[m.no])
 
-      React.useEffect(() => {
-        let cancelled = false
-        const qs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
-        api('/papers?_=1' + qs).then((d: any) => { if (!cancelled) setList(d) }).catch(() => { if (!cancelled) setList({ papers: [], total: 0 }) })
-        return () => { cancelled = true }
-      }, [filters, api])
+      // 债务清理：卷列表取数迁 useApiData（fallback {papers:[],total:0} 与旧 .catch 逐字等价；
+      // path 由 filters 内容序列化——filters 是对象状态，字符串化后内容变化即重取，引用变化不重取）。
+      const listQs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
+      const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
+        fallback: { papers: [], total: 0 },
+      })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
       // 守纪律：仅在卷列表就绪、initialPaperId 命中列表时开考；依赖精确（list/initialMode/initialPaperId），
@@ -327,27 +335,22 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
         setPpDeepLinkApplied(true)
       }, [ppDeepLinkApplied, initialMode, initialPaperId, list])
 
+      // 债务清理：换卷副作用（5 处同步状态重置）留在纯 effect，取数迁 useApiData。
+      // cycle-26 D-2 修复保留：渲染用值不进取数依赖；换卷由 openId 单独驱动，无无限循环。
       React.useEffect(() => {
         if (!openId) return
-        let cancelled = false
         setCollapsedMats({})   // cycle-14：换卷重置材料折叠态（新卷默认全展开）
-        setDetail(null)
         setBrowseIdx(0)   // cycle-27：换卷重置整卷浏览当前题
         setBrowseSel({})   // cycle-30：换卷重置自答对照态（自选 + 揭示）
         setBrowseReveal({})
-        api('/paper?id=' + encodeURIComponent(openId)).then((d: any) => { if (!cancelled) setDetail(d) }).catch(() => { if (!cancelled) setDetail({ error: '加载失败' }) })
-        return () => { cancelled = true }
-        // cycle-26 D-2 修复：detail 曾在依赖数组里——setDetail(d) 触发本 effect 重跑 →
-        // setDetail(null) + 重新 fetch 无限循环（用户感知「一直加载试卷」）。
-        // 渲染用值不进取数依赖；换卷由 openId 单独驱动。
-      }, [openId, api])
+      }, [openId])
 
       if (openId) {
         if (!detail) return <KgLoad label="加载试卷…" />
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => { setOpenId(null); setDetail(null) }}>{'← 返回列表'}</button>
+              <button style={KV_BTN} onClick={() => setOpenId(null)}>{'返回列表'}</button>
               {detail.exam ? <span style={KV_TAG}>{detail.exam + ' ' + detail.year}</span> : null}
               {detail.subject ? <span style={KV_TAG}>{detail.subject}</span> : null}
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
@@ -355,7 +358,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             </div>
             {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" /> : null}
             {/* cycle-14：给定材料逐份折叠——每份材料头部可点击折叠/展开（含字数提示），另有「全部展开/收起」总开关 */}
-            {(detail.materials || []).length > 0 ? <Card title="📄 给定材料">
+            {(detail.materials || []).length > 0 ? <Card title="给定材料">
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
                 <button
                   style={KV_BTN}
@@ -364,7 +367,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     for (const m of mats) next[m.no] = !allCollapsed
                     return next
                   })}
-                >{allCollapsed ? '▼ 展开全部材料（' + mats.length + ' 份）' : '▲ 收起全部材料'}</button>
+                >{allCollapsed ? '展开全部材料（' + mats.length + ' 份）' : '收起全部材料'}</button>
                 <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠/展开该份材料'}</span>
               </div>
               {detail.materials.map((m: any) => {
@@ -373,11 +376,11 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 return (
                   <div key={m.no} style={{ marginBottom: 14, paddingBottom: isCollapsed ? 0 : 10, borderBottom: '1px dashed rgba(148,163,184,.18)' }}>
                     <div
-                      style={{ fontWeight: 700, fontSize: 12, color: '#6366f1', marginBottom: 4, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+                      style={{ fontWeight: 700, fontSize: 12, color: C_BRAND, marginBottom: 4, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
                       onClick={() => toggleMat(m.no)}
                       title={isCollapsed ? '展开材料 ' + m.no : '折叠材料 ' + m.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
+                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
                       <span>{'材料 ' + m.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
@@ -394,29 +397,29 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 style={{ ...KV_BTN, ...(paperMode === 'browse' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('browse')}
                 data-kg-paper-mode="browse"
-              >{'📖 全卷模式'}</button>
+              >{'全卷模式'}</button>
               <button
                 style={{ ...KV_BTN, ...(paperMode === 'answer' ? { background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('answer')}
                 data-kg-paper-mode="answer"
-              >{'📝 答题模式'}</button>
+              >{'答题模式'}</button>
               <button
                 style={{ ...KV_BTN, ...(paperMode === 'learn' ? { background: 'linear-gradient(135deg,#10b981,#059669)', color: '#fff', border: 0, fontWeight: 700 } : {}) }}
                 onClick={() => setPaperMode('learn')}
                 data-kg-paper-mode="learn"
-              >{'🎓 学习模式'}</button>
+              >{'学习模式'}</button>
               {paperMode === 'answer' && !answerExam ? (
                 <button
                   style={{ ...KV_BTN, background: 'linear-gradient(135deg,#10b981,#059669)', color: '#fff', border: 0, fontWeight: 700 }}
                   disabled={answerBusy}
                   onClick={startAnswerMode}
                   data-kg-answer-start="1"
-                >{answerBusy ? '加载试卷…' : '▶ 开始作答（限时 ' + ((detail.subject === '申论' ? 150 : 120)) + ' 分钟）'}</button>
+                >{answerBusy ? '加载试卷…' : '开始作答（限时 ' + ((detail.subject === '申论' ? 150 : 120)) + ' 分钟）'}</button>
               ) : null}
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
                 {paperMode === 'browse' ? '全卷模式：逐题浏览卷面答案与解析（自答对照）'
-                  : paperMode === 'learn' ? '学习模式：单题作答 → 立即判分出答案与解析 → 下一题（节奏自控）'
-                  : '答题模式：限时作答 → 服务端判分 → 错题解析（answer 剥离防作弊）'}
+                  : paperMode === 'learn' ? '学习模式：单题作答 立即判分出答案与解析 下一题（节奏自控）'
+                  : '答题模式：限时作答 服务端判分 错题解析（answer 剥离防作弊）'}
               </span>
             </div>
             {paperMode === 'learn' ? (
@@ -424,7 +427,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               // 与 practice 同构（选中即揭示）；解析/答案来自 /api/paper 已下发数据（纯客户端判分）。
               (() => {
                 const lq = detail && Array.isArray(detail.questions) ? detail.questions[learnIdx] : null
-                if (!lq) return <Card title="🎓 学习模式"><KgEmpty text="本题卷无题目" /></Card>
+                if (!lq) return <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'graduation-cap', decorative: true }), ' 学习模式']}><KgEmpty text="本题卷无题目" /></Card>
                 const lCorrect = typeof lq.correctAnswer === 'string' ? lq.correctAnswer.toUpperCase() : (typeof lq.answer === 'string' && /^[A-D]$/.test(lq.answer.toUpperCase()) ? lq.answer.toUpperCase() : null)
                 const lIsCorrect = learnSel != null && lCorrect != null && learnSel === lCorrect
                 const hasOpts = lq.options && Object.keys(lq.options).length > 0
@@ -432,7 +435,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   <div>
                     <div style={{ display: 'flex', gap: 10, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span style={KV_TAG}>{'学习进度 ' + (learnIdx + 1) + '/' + (detail.questions || []).length}</span>
-                      <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'已答 ' + learnAnsweredCount + ' · 对 ' + learnCorrectCount}</span>
+                      <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'已答 ' + learnAnsweredCount + ' · 对 ' + learnCorrectCount}</span>
                       <span style={{ fontSize: 10.5, color: 'var(--text-faint)', marginLeft: 'auto' }}>{'选中即判分揭示（不可改选）· 节奏自控'}</span>
                     </div>
                     <QwZoomHost children={
@@ -457,26 +460,26 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     {learnReveal && lCorrect ? (
                       <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <span style={{ ...KV_TAG, background: lIsCorrect ? 'rgba(16,185,129,.14)' : 'rgba(239,68,68,.14)', color: lIsCorrect ? '#059669' : '#dc2626', fontWeight: 700 }}>
-                          {lIsCorrect ? '✅ 回答正确（卷面：' + lCorrect + '）' : '❌ 回答错误 · 卷面答案：' + lCorrect}
+                          {lIsCorrect ? '回答正确（卷面：' + lCorrect + '）' : '回答错误 · 卷面答案：' + lCorrect}
                         </span>
                         <button
                           style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700 }}
                           disabled={learnIdx >= (detail.questions || []).length - 1}
                           onClick={() => { setLearnIdx((i: any) => i + 1); setLearnSel(null); setLearnReveal(false) }}
                           data-kg-learn-next="1"
-                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '下一题 →'}</button>
-                        <button style={KV_BTN} onClick={() => { setLearnSel(null); setLearnReveal(false) }}>{'↺ 重做此题'}</button>
+                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '下一题 '}</button>
+                        <button style={KV_BTN} onClick={() => { setLearnSel(null); setLearnReveal(false) }}>{'重做此题'}</button>
                       </div>
                     ) : !hasOpts ? (
                       // 申论形态题（无选项）：学习模式不支持在线判分，引导全卷模式 + 跳下一题（防死路）
                       <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-faint)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <span>{'本题为主观题（无选项），学习模式不支持在线判分 —— 请切「📖 全卷模式」查看材料与参考答案'}</span>
+                        <span>{'本题为主观题（无选项），学习模式不支持在线判分 —— 请切「全卷模式」查看材料与参考答案'}</span>
                         <button
                           style={KV_BTN}
                           disabled={learnIdx >= (detail.questions || []).length - 1}
                           onClick={() => { setLearnIdx((i: any) => i + 1); setLearnSel(null); setLearnReveal(false) }}
                           data-kg-learn-skip="1"
-                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '跳过此题 →'}</button>
+                        >{learnIdx >= (detail.questions || []).length - 1 ? '已是最后一题' : '跳过此题 '}</button>
                       </div>
                     ) : null}
                   </div>
@@ -485,21 +488,21 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             ) : paperMode === 'answer' ? (
               // ── 📝 答题模式（复用 exam 域；未开始给引导，交卷后给报告+解析）──
               !answerExam && !answerReport ? (
-                <Card title="📝 答题模式（未开始）">
+                <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 答题模式（未开始）']}>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
-                    {'点击上方「▶ 开始作答」进入限时答题：' + ((detail.questions || []).length) + ' 题 · 行测 ' + 120 + ' 分钟 / 申论 ' + 150 + ' 分钟'}
+                    {'点击上方「开始作答」进入限时答题：' + ((detail.questions || []).length) + ' 题 · 行测 ' + 120 + ' 分钟 / 申论 ' + 150 + ' 分钟'}
                     <br />{'作答中答案不下发（防作弊）；交卷后服务端判分，错题逐题显示卷面答案与解析。'}
-                    <br />{'中途切回「📖 全卷模式」不会清空作答记录；换卷才会重置。'}
+                    <br />{'中途切回「全卷模式」不会清空作答记录；换卷才会重置。'}
                   </div>
                 </Card>
               ) : answerReport ? (
                 // 交卷报告（复用 exam 域判分结果；解析逐题揭示走 detail.questions.analysis）
                 <div>
-                  <Card title={'📊 答题报告 · ' + (answerReport.subject || detail.subject) + ' ' + (answerReport.year || detail.year)}>
+                  <Card title={'答题报告 · ' + (answerReport.subject || detail.subject) + ' ' + (answerReport.year || detail.year)}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? '#10b981' : (answerReport.rate || 0) >= 50 ? '#6366f1' : '#f59e0b' }}>{(answerReport.rate || 0) + '%'}</span>
+                      <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? C_SUCCESS : (answerReport.rate || 0) >= 50 ? C_BRAND : C_WARN }}>{(answerReport.rate || 0) + '%'}</span>
                       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'答 ' + answerReport.answered + ' 题 · 对 ' + answerReport.correct + ' 题 · 用时 ' + fmtAnswerClock(answerReport.elapsedSec || 0)}</span>
-                      <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'↺ 再来一次'}</button>
+                      <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'再来一次'}</button>
                     </div>
                     {(answerReport.modules || []).map((m: any) =>
                       <div key={m.type} style={{ marginBottom: 8 }}>
@@ -510,7 +513,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                         <Bar pct={m.rate} color={m.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : m.rate >= 50 ? undefined : 'linear-gradient(135deg,#ef4444,#f87171)'} />
                       </div>)}
                   </Card>
-                  <Card title="📝 逐题回顾（含卷面答案与解析）">
+                  <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 逐题回顾（含卷面答案与解析）']}>
                     {answerQ ? (
                       <QwZoomHost children={
                         <QwPaperMode
@@ -533,7 +536,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 // 考试中：倒计时 + QwPaperMode exam 态（交互四态 + 答题卡）
                 <div>
                   <div style={{ display: 'flex', gap: 10, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: answerLeft < 300 ? '#ef4444' : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmtAnswerClock(answerLeft)}</span>
+                    <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: answerLeft < 300 ? C_DANGER : 'var(--text-primary,#0f172a)' }}>{'⏱ ' + fmtAnswerClock(answerLeft)}</span>
                     <span style={KV_TAG}>{(answerExam.subject || detail.subject) + ' ' + (answerExam.year || detail.year)}</span>
                     <button
                       style={{ ...KV_BTN, marginLeft: 'auto', background: 'linear-gradient(135deg,#ef4444,#dc2626)', color: '#fff', border: 0, padding: '6px 16px', fontWeight: 700 }}
@@ -560,7 +563,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             ) : (
               // ── 📖 全卷模式（cycle-30 自答对照，原形态不变）──
               <>
-            <Card title="📝 题目与参考答案（整卷模式：材料区 · 题目区 · 切换区 · 答题卡区）">
+            <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'exam', decorative: true }), ' 题目与参考答案（整卷模式：材料区 · 题目区 · 切换区 · 答题卡区）']}>
               {/* cycle-27：整卷模式接入 QwPaperMode browse 态——整卷由单题组合成，
                   材料区随当前题组切换（无组材料的题隐藏）、只读答题卡跳转、题间导航。
                   （cycle-26 D-2 修复的 openId/detail 取数 effect 不动；browseMode 为纯 UI 状态） */}
@@ -590,7 +593,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                       data-kg-browse-reveal="1"
                     >{browseSelected ? '对照答案（卷面：' + browseCorrect + '）' : '直接看答案（卷面：' + browseCorrect + '）'}</button>
                   ) : (
-                    <button style={KV_BTN} onClick={() => setBrowseReveal((m: any) => ({ ...m, [curQ.no]: false }))}>{'↺ 重做此题'}</button>
+                    <button style={KV_BTN} onClick={() => setBrowseReveal((m: any) => ({ ...m, [curQ.no]: false }))}>{'重做此题'}</button>
                   )}
                   <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'点选项=记录自选 · 对照后绿=自选正确 / 红=错答 · 答案与解析自动展开'}</span>
                 </div>
@@ -604,20 +607,20 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
       return (
         <div>
-          <Card title={'📚 真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
+          <Card title={'真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
             {/* T-019 浏览模式：按科目/年份 或 按考点反查 */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'浏览'}</span>
               <button style={{ ...KV_BTN, ...(mode === 'year' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }} onClick={() => setMode('year')}>{'按科目/年份'}</button>
               <button style={{ ...KV_BTN, ...(mode === 'topic' ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }} onClick={() => setMode('topic')}>{'按考点'}</button>
-              {cat ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'考点：' + cat}</span> : null}
+              {cat ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'考点：' + cat}</span> : null}
             </div>
             {mode === 'topic' ? <div style={{ marginBottom: 12 }}>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
                 {cats.slice(0, 18).map((c: any) =>
                   <button
                     key={c.k}
-                    style={{ ...KV_BTN, fontSize: 11, ...(cat === c.k ? { background: 'rgba(99,102,241,.15)', color: '#6366f1', borderColor: '#6366f1' } : {}) }}
+                    style={{ ...KV_BTN, fontSize: 11, ...(cat === c.k ? { background: 'rgba(99,102,241,.15)', color: C_BRAND, borderColor: C_BRAND } : {}) }}
                     onClick={() => setCat(cat === c.k ? '' : c.k)}
                   >{c.k + ' ' + c.c}</button>)}
               </div>
@@ -630,10 +633,10 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     key={i}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12 }}
                   >
-                    <span style={{ width: 44, fontWeight: 700, color: '#6366f1' }}>{String(cp.year || '—')}</span>
+                    <span style={{ width: 44, fontWeight: 700, color: C_BRAND }}>{String(cp.year || '—')}</span>
                     <span style={{ width: 50, color: 'var(--text-muted)' }}>{cp.region || ''}</span>
                     <span style={{ flex: 1 }}>{String(cp.paper || '').replace(/（网友回忆版）|《行测》题|《申论》题/g, '')}</span>
-                    <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{cp.count + ' 题'}</span>
+                    <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cp.count + ' 题'}</span>
                   </div>)}
               </div> : null}
             </div> : null}
@@ -664,23 +667,28 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               {['2026', '2025', '2024', '2023', '2022', '2021', '2020'].map(y =>
                 <button
                   key={y}
-                  style={{ ...KV_BTN, ...(filters.year === y ? { background: 'rgba(99,102,241,.15)', color: '#6366f1', borderColor: '#6366f1' } : {}) }}
+                  style={{ ...KV_BTN, ...(filters.year === y ? { background: 'rgba(99,102,241,.15)', color: C_BRAND, borderColor: C_BRAND } : {}) }}
                   onClick={() => setFilters({ ...filters, year: filters.year === y ? '' : y })}
                 >{y}</button>)}
             </div>
+            {/* cycle-35 R30：截断如实告知（total=服务端真实总数，服务端字段为单一事实源；
+                客户端不再二次裁剪后自报数字——教训㊼）。仅在服务端声明 truncated 时提示。 */}
+            {list && list.truncated ? <div style={{ fontSize: 11, color: C_WARN, marginBottom: 8, lineHeight: 1.6 }}>
+              {'仅显示前 ' + (list.returned || (list.papers || []).length) + ' 套（共 ' + list.total + ' 套）——请用上方科目/年份/省份筛选收窄范围'}
+            </div> : null}
             {!list ? <KgLoad label="加载中…" /> : null}
             {list ? <div style={{ maxHeight: '52vh', overflowY: 'auto' }}>
               {list.papers.map((p: any) =>
                 <div
                   key={p.id}
                   style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 9, marginBottom: 4, cursor: 'pointer', background: 'rgba(148,163,184,.06)', fontSize: 12.5 }}
-                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id); setDetail(null) }}
+                  onClick={() => { if (initialMode === 'answer') setPpDeepLinkArmed(true); setOpenId(p.id) }}
                 >
-                  <span style={{ width: 46, fontWeight: 700, color: '#6366f1' }}>{p.year || '—'}</span>
+                  <span style={{ width: 46, fontWeight: 700, color: C_BRAND }}>{p.year || '—'}</span>
                   <span style={{ width: 58, color: 'var(--text-muted)' }}>{p.province || p.exam}</span>
                   <span style={{ flex: 1 }}>{p.subject + ' · ' + p.paperType}</span>
                   <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>{p.questionCount + ' 题'}</span>
-                  {p.verified ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{'已核验'}</span> : null}
+                  {p.verified ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{'已核验'}</span> : null}
                 </div>)}
             </div> : null}
           </Card>
@@ -698,18 +706,18 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      * 切换分区不重挂载、不丢状态、不重复请求（R9：子视图一律 h() 挂载，父 hook 数恒定）。
      */
     const TOPIC_HUB_TABS = [
-      { id: 'overview', label: '🧭 总览' },
-      { id: 'practice', label: '✏️ 行测刷题' },
-      { id: 'tuxing', label: '🔷 图形推理' },
+      { id: 'overview', label: '总览' },
+      { id: 'practice', label: '行测刷题' },
+      { id: 'tuxing', label: '图形推理' },
       // cycle-63（用户要求）：深度题库分区已删除——数据层与语义完全并入统一池后，
       // 「按模块/按 kadian 抽题」在「✏️ 行测刷题」与「🗄 统一题库」都能完成，
       // 独立分区只剩重复入口价值。视图组件与路由登记同步移除。
-      { id: 'essay', label: '✍️ 申论' },
-      { id: 'method', label: '📖 方法论' },
+      { id: 'essay', label: '申论' },
+      { id: 'method', label: '方法论' },
     ]
 
     interface NativeTopicsViewProps {
-      api: any; onGo: any; initialModule?: any
+      api: ViewApi; onGo: any; initialModule?: any
       /** cycle-49：外部深链直达指定枢纽分区（如 method 页「去专题方法论」） */
       initialTab?: string
     }
@@ -762,16 +770,16 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               >{c.icon + ' ' + c.name + '频道'}</button>)}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 14 }}>
-            <Stat v={st.paperTotal} l="真题卷总数" color="#6366f1" />
+            <Stat v={st.paperTotal} l="真题卷总数" color={C_BRAND} />
             <Stat v={st.xingcePapers} l="行测套卷" color="#0ea5e9" />
             <Stat v={st.essayPapers} l="申论套卷" color="#8b5cf6" />
-            <Stat v={st.naokuTotal} l="深度标注题" color="#10b981" />
+            <Stat v={st.naokuTotal} l="深度标注题" color={C_SUCCESS} />
           </div>
         </div>
       )
 
       // 频道内的练习入口（cur 缺席时降级为提示，绝不抛错）
-      const entriesCard = cur ? <Card title={'🚀 ' + cur.name + '练习入口'}>
+      const entriesCard = cur ? <Card title={'' + cur.name + '练习入口'}>
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{cur.desc}</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10 }}>
           {(cur.entries || []).map((e: any, i: any) =>
@@ -785,7 +793,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
             </div>)}
         </div>
       </Card>
-        : <Card title="🚀 练习入口"><KgEmpty text="专题数据暂不可用 — 可直接使用上方分区练习" /></Card>
+        : <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'rocket', decorative: true }), ' 练习入口']}><KgEmpty text="专题数据暂不可用 — 可直接使用上方分区练习" /></Card>
 
       // 专题列表（按 kind 分组）
       const topics = cur ? (cur.topics || []) : []
@@ -804,11 +812,11 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                   <span style={{ fontWeight: 800, fontSize: 13.5 }}>{t2.title}</span>
-                  {t2.questionCount ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{t2.questionCount + ' 题'}</span> : null}
+                  {t2.questionCount ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{t2.questionCount + ' 题'}</span> : null}
                   {t2.papers ? <span style={{ ...KV_TAG, fontSize: 10 }}>{t2.papers + ' 套'}</span> : null}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>{t2.desc || ''}</div>
-                <div style={{ fontSize: 10.5, color: '#6366f1', marginTop: 6, fontWeight: 600 }}>{'开始练习 →'}</div>
+                <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{'开始练习 '}</div>
               </div>)}
           </div>
         </Card>)
@@ -840,34 +848,27 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      * 字段全部可选降级：目录缺失 / 题库未就绪 → 友好空态 + 静态引导卡，绝不抛错、绝不臆造字段。
      * R9：真组件（useState×6 + useEffect×2，hook 数恒定），由 NativeTopicsView 经 h() 挂载。
      */
-    interface TopicMethodViewProps { api: any }
+    interface TopicMethodViewProps { api: ViewApi }
     export function TopicMethodView({ api }: TopicMethodViewProps) {
-      const [topics, setTopics] = React.useState(null)          // 方法论目录（10 主题）
       const [open, setOpen] = React.useState('')                // 当前展开的方法论主题
       const [contents, setContents] = React.useState({})        // 主题正文缓存 { [topic]: content }
       const [busy, setBusy] = React.useState(false)
-      const [picks, setPicks] = React.useState(null)            // 母题/易错点精选
       const [pickOpen, setPickOpen] = React.useState(-1)
 
-      React.useEffect(() => {
-        let cancelled = false
-        api('/methods').then((d: any) => { if (!cancelled) setTopics(d && Array.isArray(d.topics) ? d.topics : []) }).catch(() => { if (!cancelled) setTopics([]) })
-        return () => { cancelled = true }
-      }, [api])
-
-      React.useEffect(() => {
-        let cancelled = false
-        // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
-        // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
-        api('/pool/questions?count=20&source=naoku&has=mother,pitfalls')
-          .then((d: any) => {
-            if (cancelled) return
-            const qs = (d && d.questions) || []
-            setPicks(qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6))
-          })
-          .catch(() => { if (!cancelled) setPicks([]) })
-        return () => { cancelled = true }
-      }, [api])
+      // 债务清理：两处单端点取数迁 useApiData（与旧手写 effect 逐字等价——
+      // 成功路径 transform 派生、异常/缺字段 fallback []，cancelled 防御由 hook 统一承担）。
+      // hook 仍在组件顶部、数量恒定（R9）；本组件后续无早退 return。
+      const { data: topics } = useApiData(api, '/methods', [], {
+        transform: (d: any) => (d && Array.isArray(d.topics) ? d.topics : []), fallback: [],
+      })
+      // cycle-62 收敛：/naoku/questions?random=0 → /pool/questions?has=mother,pitfalls
+      // （`has` 在服务端做 LENGTH(col)>0 过滤，替代「取 20 题再客户端过滤」的浪费）
+      const { data: picks } = useApiData(api, '/pool/questions?count=20&source=naoku&has=mother,pitfalls', [], {
+        transform: (d: any) => {
+          const qs = (d && d.questions) || []
+          return qs.filter((x: any) => x && ((x.dims && (x.dims.mother || x.dims.pitfalls)) || x.mother || x.pitfalls)).slice(0, 6)
+        }, fallback: [],
+      })
 
       const openTopic = async (label: string) => {
         if (open === label) { setOpen(''); return }
@@ -886,7 +887,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
       const methodGrid = topics === null
         ? <KgLoad label="加载方法论目录…" />
         : topics.length === 0
-          ? <div style={{ fontSize: 12, color: '#f59e0b' }}>{'⚠️ 方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
+          ? <div style={{ fontSize: 12, color: C_WARN }}>{'方法论目录暂不可用（kaogong-skill 参考文件缺失）'}</div>
           : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
               {topics.map((tp: any) =>
                 <div
@@ -894,23 +895,23 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   style={{ border: '1.5px solid rgba(148,163,184,.25)', borderRadius: 12, padding: 13, cursor: 'pointer', textAlign: 'center', background: open === tp.label ? 'rgba(99,102,241,.07)' : 'rgba(148,163,184,.04)' }}
                   onClick={() => openTopic(String(tp.label))}
                 >
-                  <div style={{ fontWeight: 800, fontSize: 13 }}>{'📖 ' + tp.label}</div>
+                  <div style={{ fontWeight: 800, fontSize: 13 }}>{'' + tp.label}</div>
                   <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 4 }}>{open === tp.label ? '点击收起' : '点击展开全文'}</div>
                 </div>)}
             </div>
 
       // 展开的方法论正文（RichText 渲染 markdown）
       const methodDetail = open && contents[open]
-        ? <Card title={'📖 ' + open + ' · 方法论全文'}>
+        ? <Card title={'' + open + ' · 方法论全文'}>
             <RichText text={String(contents[open])} fontSize={12.5} maxHeight={'48vh' as any} />
           </Card>
-        : open ? <Card title={'📖 ' + open}><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy ? '加载正文…' : '正文暂缺'}</div></Card> : null
+        : open ? <Card title={'' + open}><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{busy ? '加载正文…' : '正文暂缺'}</div></Card> : null
 
       // ② 母题思维 / 易错点精选卡
       const pickCards = picks === null
         ? <KgLoad label="加载母题精选…" />
         : picks.length === 0
-          ? <Card title="🧩 母题思维 / 易错点精选">
+          ? <Card title="母题思维 / 易错点精选">
               <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
                 {'深度题库未就绪（需 Node ≥ 22.19 内置 node:sqlite 且 GongkaoNaoku 分片存在），母题精选暂缺。'}
                 <div style={{ marginTop: 6, color: '#4f46e5' }}>{'可先阅读上方方法论；或在左栏面板「深度题库」分区练习（那里有未掌握时的回落方案）。'}</div>
@@ -926,30 +927,30 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                     <div style={{ display: 'flex', gap: 5, marginBottom: 5, flexWrap: 'wrap' }}>
                       <span style={KV_TAG}>{q.module || '深度标注'}</span>
                       {q.type ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
-                      {q.mother ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{'🧩 母题'}</span> : null}
-                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: '#ef4444' }}>{'⚠️ 易错'}</span> : null}
+                      {q.mother ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{'母题'}</span> : null}
+                      {q.pitfalls ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'易错'}</span> : null}
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.6 }}>{String(q.kadian || q.stem || '').slice(0, 56) + (String(q.kadian || q.stem || '').length > 56 ? '…' : '')}</div>
-                    <div style={{ fontSize: 10.5, color: '#6366f1', marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ▲' : '展开详情 ▼'}</div>
+                    <div style={{ fontSize: 10.5, color: C_BRAND, marginTop: 6, fontWeight: 600 }}>{pickOpen === i ? '收起 ' : '展开详情 '}</div>
                   </div>
                   {pickOpen === i ? <div style={{ border: '1.5px solid rgba(139,92,246,.35)', borderTop: 0, borderRadius: '0 0 12px 12px', padding: 12, background: 'rgba(139,92,246,.04)' }}>
                     {q.stem ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>{'题干'}</div><RichText text={String(q.stem).slice(0, 400)} fontSize={11.5} maxHeight={160} /></div> : null}
-                    {q.mother ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: '#8b5cf6', marginBottom: 3 }}>{'🧩 母题思维'}</div><RichText text={q.mother} fontSize={11.5} maxHeight={200} /></div> : null}
-                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: '#ef4444', marginBottom: 3 }}>{'⚠️ 易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
+                    {q.mother ? <div style={{ marginBottom: 8 }}><div style={{ fontWeight: 700, fontSize: 11.5, color: '#8b5cf6', marginBottom: 3 }}>{'母题思维'}</div><RichText text={q.mother} fontSize={11.5} maxHeight={200} /></div> : null}
+                    {q.pitfalls ? <div><div style={{ fontWeight: 700, fontSize: 11.5, color: C_DANGER, marginBottom: 3 }}>{'易错点'}</div><RichText text={q.pitfalls} fontSize={11.5} maxHeight={200} /></div> : null}
                   </div> : null}
                 </div>)}
             </div>
 
       return (
         <div>
-          <Card title="📖 方法论技巧（kaogong-skill 十主题）">
+          <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'method', decorative: true }), ' 方法论技巧（kaogong-skill 十主题）']}>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               {'行测 / 申论 / 职测 / 综应 / 公基 / 公文 / 面试 / 时政 / 报考 / 复盘 十大主题备考方法论，点击主题展开全文。'}
             </div>
             {methodGrid}
           </Card>
           {methodDetail}
-          <Card title="🧩 母题思维 / 易错点精选（深度题库标注）">
+          <Card title="母题思维 / 易错点精选（深度题库标注）">
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               {'从 GongkaoNaoku 27506 题的五维标注中精选带「母题思维 / 易错点」的真题，点击卡片展开题干与标注全文。'}
             </div>
@@ -973,7 +974,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
      *
      * R9：真组件，hook 数恒定（1 个 useState 管折叠态），子视图经 h() 挂载。
      */
-    interface TopicMethodHubProps { api: any }
+    interface TopicMethodHubProps { api: ViewApi }
     export function TopicMethodHub({ api }: TopicMethodHubProps) {
       const [showLegacy, setShowLegacy] = React.useState(false)
       return (
@@ -985,10 +986,10 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               className="kg-navbtn"
               data-kg-hub-legacy="1"
               onClick={() => setShowLegacy((v: any) => !v)}
-            >{(showLegacy ? '▾ ' : '▸ ') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
+            >{(showLegacy ? '' : '') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
             <div style={{ fontSize: 11, color: 'var(--text-faint)', margin: '4px 0 0' }}>
               {'（这一部分是外部仓库内容：kaogong-skill 十主题 + GongkaoNaoku 母题精选；'}
-              {'上方花生十三体系同样需要先在「📦 题库管理」安装必选包 huasheng13，未装时上方会显示安装引导）'}
+              {'上方花生十三体系同样需要先在「题库管理」安装必选包 huasheng13，未装时上方会显示安装引导）'}
             </div>
             {showLegacy ? <TopicMethodView {...{ key: 'topic-method-legacy' }} api={api} /> : null}
           </div>
@@ -997,7 +998,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
     }
 
     /** 申论练习 + 离线评改 */
-    interface NativeEssayViewProps { api: any; initialType?: any }
+    interface NativeEssayViewProps { api: ViewApi; initialType?: any }
     export function NativeEssayView({ api, initialType = '' }: NativeEssayViewProps) {
       const [type, setType] = React.useState(initialType || '')
       const [list, setList] = React.useState(null)
@@ -1071,14 +1072,14 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
       if (result && !result.error) {
         const pct = result.max ? Math.round(result.score / result.max * 100) : 0
-        const color = pct >= 75 ? '#10b981' : pct >= 50 ? '#6366f1' : '#f59e0b'
+        const color = pct >= 75 ? C_SUCCESS : pct >= 50 ? C_BRAND : C_WARN
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <button style={KV_BTN} onClick={() => { setResult(null); setAnswer(''); if (cur) writeDraft(cur, '') }}>{'← 重新作答'}</button>
+              <button style={KV_BTN} onClick={() => { setResult(null); setAnswer(''); if (cur) writeDraft(cur, '') }}>{'重新作答'}</button>
               <button style={KV_BTN} onClick={() => { if (cur) writeDraft(cur, ''); setCur(null); setResult(null); setAnswer('') }}>{'换一题'}</button>
             </div>
-            <Card title="📊 评分结果">
+            <Card title="评分结果">
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 14 }}>
                 <span style={{ fontSize: 40, fontWeight: 800, color }}>{result.score}</span>
                 <span style={{ fontSize: 16, color: 'var(--text-muted)' }}>{'/ ' + result.max}</span>
@@ -1093,16 +1094,16 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   </div>)}
               </div>
               <div style={{ marginBottom: 12 }}>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>{'💬 批改建议'}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>{'批改建议'}</div>
                 {(result.feedback || []).map((f: any, i: any) => <div key={i} style={{ fontSize: 12.5, lineHeight: 1.7 }}>{'• ' + f}</div>)}
               </div>
               {(result.hitTerms || []).length > 0 ? <div style={{ marginBottom: 10 }}>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'✅ 已覆盖采分点'}</div>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.hitTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{t}</span>)}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'已覆盖采分点'}</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.hitTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{t}</span>)}</div>
               </div> : null}
               {(result.missingTerms || []).length > 0 ? <div>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'⚠️ 可能遗漏的要点'}</div>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.missingTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: '#f59e0b' }}>{t}</span>)}</div>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5 }}>{'可能遗漏的要点'}</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{result.missingTerms.map((t: any, i: any) => <span key={i} style={{ ...KV_TAG, background: 'rgba(245,158,11,.12)', color: C_WARN }}>{t}</span>)}</div>
               </div> : null}
             </Card>
           </div>
@@ -1113,9 +1114,9 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'← 返回题目列表'}</button>
+              <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'返回题目列表'}</button>
               <span style={KV_TAG}>{cur.year + ' ' + cur.exam + ' ' + cur.paperType}</span>
-              {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#10b981' }}>{cur.score + ' 分'}</span> : null}
+              {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cur.score + ' 分'}</span> : null}
             </div>
             <Card title={'第 ' + cur.no + ' 题'}>
               {/* cycle-25：题干/作答要求接入统一组件域（QwQuestionCard browse 只读）
@@ -1150,16 +1151,16 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                   ? parseMatNos(cur.relatedMaterials).map(n =>
                       <button
                         key={n}
-                        style={{ ...KV_BTN, padding: '1px 8px', fontSize: 11, borderColor: '#6366f1', color: '#6366f1' }}
+                        style={{ ...KV_BTN, padding: '1px 8px', fontSize: 11, borderColor: C_BRAND, color: C_BRAND }}
                         onClick={() => jumpToMaterial(n)}
                       >{'材料 ' + n}</button>)
                   : <span>{cur.relatedMaterials}</span>}
               </div> : null}
             </Card>
             {/* v1.7 给定材料阅读区（可折叠；考场必须先读材料）；cycle-14：逐份折叠——材料 N 标题可点击单独折叠/展开 */}
-            <Card title={'📄 给定材料' + (paperDetail && paperDetail.materials ? '（' + paperDetail.materials.length + ' 段）' : '')}>
+            <Card title={'给定材料' + (paperDetail && paperDetail.materials ? '（' + paperDetail.materials.length + ' 段）' : '')}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button style={KV_BTN} onClick={() => setShowMaterials((v: any) => !v)}>{showMaterials ? '▲ 收起材料' : '▼ 展开材料（' + ((paperDetail && paperDetail.materials) || []).length + ' 段）'}</button>
+                <button style={KV_BTN} onClick={() => setShowMaterials((v: any) => !v)}>{showMaterials ? '收起材料' : '展开材料（' + ((paperDetail && paperDetail.materials) || []).length + ' 段）'}</button>
                 {showMaterials && paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? (() => {
                   const mats = paperDetail.materials
                   const allCollapsed = mats.every((mm: any) => collapsedMats[mm.no])
@@ -1170,12 +1171,12 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                       for (const mm of mats) next[mm.no] = !allCollapsed
                       return next
                     })}
-                  >{allCollapsed ? '▼ 全部展开' : '▲ 全部收起'}</button>
+                  >{allCollapsed ? '全部展开' : '全部收起'}</button>
                 })() : null}
                 {paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠 · 阅读材料后在下方作答区作答'}</span> : null}
               </div>
               {!paperDetail ? <KgLoad label="加载材料…" /> : null}
-              {paperDetail && (!paperDetail.materials || paperDetail.materials.length === 0) ? <div style={{ fontSize: 12, color: '#f59e0b' }}>{'该卷未附带材料（部分年份采集稿缺材料）'}</div> : null}
+              {paperDetail && (!paperDetail.materials || paperDetail.materials.length === 0) ? <div style={{ fontSize: 12, color: C_WARN }}>{'该卷未附带材料（部分年份采集稿缺材料）'}</div> : null}
               {showMaterials && paperDetail && (paperDetail.materials || []).map((mm: any) => {
                 const isCollapsed = !!collapsedMats[mm.no]
                 const wordCount = String(mm.text || '').replace(/\s/g, '').length
@@ -1190,15 +1191,15 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                       borderLeft: hlNo === mm.no ? '3px solid #6366f1' : '3px solid transparent',
                       background: hlNo === mm.no ? 'rgba(99,102,241,.06)' : 'transparent',
                       borderRadius: hlNo === mm.no ? 8 : 0,
-                      transition: 'all .25s',
+                      transition: 'transform .25s, box-shadow .25s',
                     }}
                   >
                     <div
-                      style={{ fontWeight: 700, fontSize: 11.5, color: '#6366f1', marginBottom: 5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+                      style={{ fontWeight: 700, fontSize: 11.5, color: C_BRAND, marginBottom: 5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
                       onClick={() => toggleMat(mm.no)}
                       title={isCollapsed ? '展开材料 ' + mm.no : '折叠材料 ' + mm.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{'▸'}</span>
+                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
                       <span>{'材料 ' + mm.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
@@ -1211,7 +1212,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
                 行测选择题在 QwQuestionCard 里点选项即可（browse 态记录自选 + 对照判色），
                 再给一个空 textarea 既无语义也误导用户「这题要写作文」。
                 判据：无限选项（无 A-D）或带 requirement（申论作答要求）→ 主观题。 */}
-            {(hasEssayForm(cur)) ? <Card title="✍️ 你的作答（离线评分，无需模型）">
+            {(hasEssayForm(cur)) ? <Card title="你的作答（离线评分，无需模型）">
               <textarea
                 value={answer} onChange={e => { setAnswer(e.target.value); writeDraft(cur, e.target.value) }}
                 placeholder="在此作答…建议分条（一、二、三 或 1. 2. 3.），要点覆盖权重最高（50%）"
@@ -1220,7 +1221,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
                 <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px', fontSize: 13, fontWeight: 700 }} disabled={busy || !answer.trim()} onClick={submit}>{busy ? '评分中…' : '提交评分'}</button>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{answer.replace(/\s/g, '').length + ' 字'}</span>
-                <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'💾 草稿已本地暂存，误关不丢'}</span>
+                <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'草稿已本地暂存，误关不丢'}</span>
               </div>
             </Card> : null}
           </div>
@@ -1229,7 +1230,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 
       return (
         <div>
-          <Card title={'✍️ 申论练习' + (list ? '（' + (list.questions || []).length + ' 题）' : '')}>
+          <Card title={'申论练习' + (list ? '（' + (list.questions || []).length + ' 题）' : '')}>
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
               {['', '概括', '分析', '对策', '应用文', '大作文'].map(t =>
                 <button

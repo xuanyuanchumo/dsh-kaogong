@@ -12,7 +12,11 @@
  * Props 类型化 · 全中文注释 · R9 零直调。
  */
 import { React, Card, KV_TAG, KgLoad, KgErr, KgEmpty, Bar } from '../ui-kit.js'
-import { useApiMany } from '../hooks/index.js'
+import { C_BRAND, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
+import { useApiData, useApiMany } from '../hooks/index.js'
+import type { ViewApi } from '../ui-kit.js'
+// 研究 28 P1-2：边界处用泛型标注检索信封（下游 results 得到类型，不再裸 any；import type 编译期完全擦除）
+import type { SearchEnvelope } from '../../shared/types.js'
 
 /* ══════════════ NativePlanView · 学习计划 ══════════════ */
 
@@ -20,7 +24,7 @@ interface PlanViewProps { api: (p: string, opts?: any) => Promise<any> }
 
 /** 阶段配色（phase 序号 → 色板；确定性无随机） */
 function planPhaseColor(i: number): string {
-  const palette = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b']
+  const palette = [C_BRAND, '#0ea5e9', C_SUCCESS, C_WARN]
   return palette[i % palette.length]
 }
 
@@ -48,7 +52,7 @@ export function NativePlanView({ api }: PlanViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>🗓 学习计划</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>学习计划</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {phases.length + ' 阶段 · ' + days.length + ' 天模板（study-plan.md 事实源）'}
           {sched ? ' · 智能排程已按画像重排侧重' : ''}
@@ -56,7 +60,7 @@ export function NativePlanView({ api }: PlanViewProps) {
       </div>
       {/* 画像摘要（排程域透出的可解释字段；缺则整卡隐藏） */}
       {profile ? (
-        <Card title="🎯 画像侧重（弱点 × 积压，1/(rate+0.15) 同源模型）">
+        <Card title="画像侧重（弱点 积压，1/(rate+0.15) 同源模型）">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>
             {(profile.focus || []).slice(0, 6).map((f: any, i: number) => (
               <div key={String(f.module) + i} style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
@@ -114,7 +118,7 @@ export function NativePlanView({ api }: PlanViewProps) {
 
 /* ══════════════ NativeSearchView · 知识检索 ══════════════ */
 
-interface SearchViewProps { api: (p: string, opts?: any) => Promise<any> }
+interface SearchViewProps { api: ViewApi }
 
 /**
  * 检索语料源（cycle-49 md 三库 / 花生十三 BM25；cycle-58 加统一池 FTS5 跨源检索）。
@@ -154,7 +158,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         })) : []
         setResults(rows)
       } else {
-        const r = await api('/search?q=' + encodeURIComponent(k))
+        const r = await api<SearchEnvelope>('/search?q=' + encodeURIComponent(k))
         setResults(Array.isArray(r.results) ? r.results : [])
       }
     } catch (e: any) {
@@ -165,7 +169,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>🔎 知识检索</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>知识检索</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {source === 'md' ? 'sakib / kaogong-skill / developer2gwy 三库全文（DFS 限深 3 · 命中上限 15）'
             : source === 'hs13' ? '花生十三体系 25 篇语料全文（BM25 · 只裁尾留首）'
@@ -175,7 +179,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="检索语料源">
           {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库']] as Array<[SearchSource, string]>).map(([s, label]) => (
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
-              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: '#6366f1', color: '#4338ca', fontWeight: 700 } : {}) }}
+              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : {}) }}
               onClick={() => { if (source !== s) { setSource(s); setResults(null) } }}>{label}</button>
           ))}
         </span>
@@ -199,7 +203,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
           ? <div>{(results as any[]).map((r, i) => (
               <div key={String(i)}>
                 <Card>
-                  <div style={{ fontSize: 11, color: '#6366f1', marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
+                  <div style={{ fontSize: 11, color: C_BRAND, marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
                   <div style={{ fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>
                 </Card>
               </div>
@@ -222,31 +226,31 @@ interface MethodViewProps {
 }
 
 export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
-  const [topics, setTopics] = React.useState(null)
   const [cur, setCur] = React.useState(null)
   const [err, setErr] = React.useState('')
-  const [loading, setLoading] = React.useState(true)
-
+  // 债务清理：主取数 /methods 迁 useApiData（transform 过滤 exists，fallback []）——
+  // 与旧 .then 内派生逐字等价；cancelled 防御由 hook 统一承担（R9：hook 全在顶部）。
+  const { data: topics, loading, err: fetchErr } = useApiData(api, '/methods', [], {
+    transform: (r: any) => (Array.isArray(r && r.topics) ? r.topics.filter((t: any) => t && t.exists) : []),
+    fallback: [],
+  })
+  // 深链自动展开对应主题（图谱「读方法论」直达正文，不再停在空态）。
+  // 原嵌在主取数 .then 内的二次请求带同一 cancelled（dual-guard，R7 跨代竞态面）；
+  // 现拆为独立 effect：单一 cancelled + 依赖 topics 内容，主取数的 cancelled 由 hook 管。
   React.useEffect(() => {
+    const seed = String(initialTopic || '')
+    if (!seed || !topics) return
+    const list = topics as any[]
+    const hit = list.find((t: any) => String(t.id) === seed || String(t.label) === seed)
+    if (!hit) return
     let cancelled = false
-    api('/methods').then((r: any) => {
-      if (cancelled) return
-      const list = Array.isArray(r.topics) ? r.topics.filter((t: any) => t && t.exists) : []
-      setTopics(list)
-      // cycle-49：深链自动展开对应主题（图谱「读方法论」直达正文，不再停在空态）
-      const seed = String(initialTopic || '')
-      if (seed) {
-        const hit = list.find((t: any) => String(t.id) === seed || String(t.label) === seed)
-        if (hit) {
-          api('/method?topic=' + encodeURIComponent(hit.id)).then((doc: any) => {
-            if (!cancelled && doc && !doc.error) setCur(doc)
-          }).catch(() => { /* 深链取文失败 → 保留主题列表，不 killing 视图 */ })
-        }
-      }
-      setLoading(false)
-    }).catch((e: any) => { if (!cancelled) { setErr(String((e && e.message) || e)); setLoading(false) } })
+    api('/method?topic=' + encodeURIComponent(hit.id)).then((doc: any) => {
+      if (!cancelled && doc && !doc.error) setCur(doc)
+    }).catch(() => { /* 深链取文失败 → 保留主题列表，不 killing 视图 */ })
     return () => { cancelled = true }
-  }, [api, initialTopic])
+  }, [api, initialTopic, topics])
+  // 服务端返回的 {error} 由 hook 收敛到 fetchErr；视图层统一走 err 文案
+  React.useEffect(() => { if (fetchErr) setErr(fetchErr) }, [fetchErr])
 
   const open = React.useCallback(async (t: any) => {
     setErr('')
@@ -263,15 +267,15 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 800, fontSize: 15 }}>📖 方法参考</span>
+        <span style={{ fontWeight: 800, fontSize: 15 }}>方法参考</span>
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>kaogong-skill 十主题参考文档（行测/申论/职测/公基…）</span>
         {/* cycle-49：两套方法论视图连通——去专题枢纽的花生十三体系主区（不删本页，避免移除已交付能力） */}
         {onGo ? <button className="kg-navbtn" style={{ marginLeft: 'auto', fontSize: 11, padding: '4px 10px' }}
-          onClick={() => onGo('topics', { tab: 'method' })}>🎯 去专题·方法论主区 ›</button> : null}
+          onClick={() => onGo('topics', { tab: 'method' })}>去专题·方法论主区 ›</button> : null}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {(topics || []).map((t: any) => (
-          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: '#6366f1', color: '#4338ca', fontWeight: 700 } : undefined}
+          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : undefined}
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>

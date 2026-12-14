@@ -99,7 +99,7 @@ export function QwLightbox({ src, alt, onClose }: QwLightboxProps) {
         <button style={{ background: 'rgba(255,255,255,.12)', color: '#e2e8f0', border: 0, borderRadius: 8, padding: '4px 10px', cursor: 'pointer', fontSize: 12 }}
           onClick={dblReset}>{'复位'}</button>
         <button style={{ background: 'rgba(239,68,68,.75)', color: '#fff', border: 0, borderRadius: 8, padding: '4px 12px', cursor: 'pointer', fontSize: 12 }}
-          onClick={onClose}>{'✕ 关闭'}</button>
+          onClick={onClose}>{'关闭'}</button>
       </div>
       <img
         ref={imgRef}

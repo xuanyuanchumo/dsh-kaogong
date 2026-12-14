@@ -37,7 +37,7 @@ test('C60-FRESH-02 源码守卫：ready 三条件 AND + cf 判据 SQL', async ()
   expect(src.includes("kadian LIKE '%图形推理%'")).toBe(true)
 })
 
-test('C60-FRESH-03 naoku 域收敛（cycle-62）：6 端点退役 → 只剩图片服务 + 3 语义下沉到池', async () => {
+test('C60-FRESH-03 naoku 域收敛（cycle-62）：6 端点退役 只剩图片服务 + 3 语义下沉到池', async () => {
   const fs = await import('node:fs')
   const naoku = fs.readFileSync('src/server/naokuApi.ts', 'utf8')
   const poolApiSrc = fs.readFileSync('src/server/poolApi.ts', 'utf8')

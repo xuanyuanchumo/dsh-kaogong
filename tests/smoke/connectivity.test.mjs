@@ -43,7 +43,7 @@ test('C49-A3: manifest 消费声明对齐运行态（pool/questions 含 ui:pract
 
 /* ── B. 死胡同打通守卫 ── */
 
-test('C59-B0: exam→papers answer 深链别名路由（17 路由含 exam，papers 具备双深链 props）', () => {
+test('C59-B0: exampapers answer 深链别名路由（17 路由含 exam，papers 具备双深链 props）', () => {
   const client = readSrc('src/client/client.tsx')
   const papers = readSrc('src/client/views/papers-view.tsx')
   // API 视图契约：exam 仍在统一 onGo 出口的 17 项路由内（别名路由形态）
@@ -80,10 +80,10 @@ test('C49-B2: 仪表盘薄弱模块/空态一键开练 + 计划日跳计划', ()
   expect(s.includes("onGo('practice')"), '空态「去刷题」按钮缺失').toBe(true)
 })
 
-test('C49-B3: 统一库数据链打通（未就绪→题库管理，单题→练知识点/模块）', () => {
+test('C49-B3: 统一库数据链打通（未就绪题库管理，单题练知识点/模块）', () => {
   const p = readSrc('src/client/views/pool-view.tsx')
   expect(p.includes("onGo('repos')"), '库未就绪「去题库管理」出口缺失').toBe(true)
-  expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 → 深链改 practice）').toBe(true)
+  expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 深链改 practice）').toBe(true)
   expect(p.includes("onGo('practice', { module: d.module })"), '单题「练此模块」出口缺失').toBe(true)
   // practice 消费 initialKadian 深链（cycle-63：原 deepbank 能力下沉）
   const s = readSrc('src/client/views/study-view.tsx')
@@ -104,7 +104,8 @@ test('C49-C1: 知识检索双语料源落地（/api/search + /api/huasheng13/sea
   const plan = readSrc('src/client/views/plan-view.tsx')
   expect(plan.includes("type SearchSource = 'md' | 'hs13'"), '语料源类型缺失').toBe(true)
   expect(plan.includes("api('/huasheng13/search?q='"), '方法论语料检索未接通').toBe(true)
-  expect(plan.includes("api('/search?q=' + encodeURIComponent(k))"), '三库全文检索分支缺失').toBe(true)
+  // 研究 28 P1-2：本分支已加泛型标注 api<SearchEnvelope>（业务语义不变，形态断言同步更新）
+  expect(/api(?:<SearchEnvelope>)?\('\/search\?q=' \+ encodeURIComponent\(k\)\)/.test(plan), '三库全文检索分支缺失').toBe(true)
   const m = readSrc('src/shared/manifest.ts')
   const hsLine = m.split('\n').find(l => l.includes("path: '/api/huasheng13/search'"))
   expect(hsLine && hsLine.includes('ui:search'), 'manifest 仍声明 ui:search 但需与实现一致').toBe(true)
