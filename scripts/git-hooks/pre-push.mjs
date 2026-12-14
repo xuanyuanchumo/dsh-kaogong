@@ -34,10 +34,35 @@ const LONG_LIVED = ['main', 'develop', 'master', 'dev-history']
  * 把 commit type 误当分支前缀，导致 `feature/*` 被拒推——与团队规范冲突。
  * gitkb_check target=branch 已验证三种形态均合规。
  */
-const FEATURE_RE = /^feature\/[A-Z]+-\d+-[a-z0-9-]{3,40}$/
-const RELEASE_RE = /^release\/\d+\.\d+(?:\.\d+)?$/
-const HOTFIX_RE = /^hotfix\/[A-Z]+-\d+-[a-z0-9-]{3,40}$/
-const BRANCH_RE = new RegExp(`(?:${FEATURE_RE.source})|(?:${RELEASE_RE.source})|(?:${HOTFIX_RE.source})`)
+/**
+ * cycle-37 修复三处真实缺陷（本条守卫此前**对所有分支都判不合规**）：
+ *
+ * ① **锚点拼接陷阱**：`new RegExp('(?:' + A.source + ')|(?:' + B.source + ')')`，
+ *    其中 A/B 自带 `^…$`。拼出的正则里第 2、3 分支的 `^` 出现在中段 →
+ *    要求「字符串开头已消耗位置后又是行首」，永远不成立。
+ *    实测 `release/v1.41.0` / `feature/DEBT-01-…` / `hotfix/…` 全部被判不合规，
+ *    而报错文案却写「应为 <type>/<scope>-<desc>」——**文案与实现都在说谎**，
+ *    用户唯一出路是用 SKIP_PREPUSH_CHECK=1 逃生门，等于让守卫失效。
+ *    正解：剥离内层锚点，外层包**一个**非捕获组 + 单一锚点对。
+ *
+ * ② **release 不认 `v` 前缀**：本项目所有 tag 与发布分支实际带 v（`release/v1.41.0`），
+ *    而原正则只认 `release/1.41`。规范（CONTRIBUTING §一 `release/<x.y>`）与
+ *    实际用法（带 v）不一致——以**实际 tag 形态**为准（带 v 可选）。
+ *
+ * ③ **ISSUE 只认 `[A-Z]+`**：`hotfix/P0-…` 这类「字母+单数字」形态被拒。
+ *    现支持两种：域-两位序号（DEBT-01 / UI-11）与 域+单数字（P0 / P1）。
+ *
+ * 守卫 = tests/smoke/packaging.test.mjs 的 `BRANCH-01`（含 12 条正反用例）。
+ */
+const FEATURE_RE = /^feature\/[A-Z][A-Z0-9]*-\d+-[a-z0-9-]{3,40}$/
+const RELEASE_RE = /^release\/v?\d+\.\d+(?:\.\d+)?$/
+const HOTFIX_RE = /^hotfix\/[A-Z][A-Z0-9]*-\d+-[a-z0-9-]{3,40}$/
+const ISSUE_NUM_RE = '(?:[A-Z][A-Z0-9]*-\\d{2}|[A-Z]\\d)'
+const BRANCH_RE = new RegExp(
+  '^(?:(?:feature\\/' + ISSUE_NUM_RE + '-[a-z0-9-]{3,40})'
+  + '|(?:release\\/v?\\d+\\.\\d+(?:\\.\\d+)?)'
+  + '|(?:hotfix\\/' + ISSUE_NUM_RE + '-[a-z0-9-]{3,40}))$',
+)
 
 function git(args) {
   try {

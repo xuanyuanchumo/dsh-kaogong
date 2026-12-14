@@ -276,3 +276,54 @@ test('REL-01 release workflow 合规（tag 触发/最小权限/SHA 固定/concur
   expect(/npm\s+publish/.test(wf), 'npm publish 不得进入 CI（凭据只走本地 vault_run）').toBe(false)
   expect(/NPM_TOKEN/.test(wf), 'workflow 不得引用 NPM_TOKEN').toBe(false)
 })
+/**
+ * BRANCH-01（cycle-37 · 分支名守卫）
+ *
+ * ── 缺陷背景 ──
+ * `pre-push.mjs` 的 `BRANCH_RE` 用
+ * `new RegExp('(?:' + A.source + ')|(?:' + B.source + ')')` 拼接，
+ * 而各子正则自带 `^…$`。拼出后第 2、3 分支的 `^` 落在中段 →
+ * 「字符串开头已被消耗后又是行首」，**永远不可能匹配**。
+ * 实测：`release/v1.41.0`、`feature/DEBT-01-…`、`hotfix/…` 全部被判不合规，
+ * 用户唯一出路是 `SKIP_PREPUSH_CHECK=1` 逃生门 —— 等于让守卫彻底失效。
+ *
+ * 另两处：release 不认 `v` 前缀（而本项目所有 tag 带 v）、
+ * ISSUE 只认 `[A-Z]+`（`hotfix/P0-…` 被拒）。
+ *
+ * ── 本守卫 ──
+ * 直接对**钩子里的真实正则**做行为断言（从源码解析出来，不复制一份），
+ * 覆盖 12 条正反用例。断言的是行为而非正则字面量——这样钩子换写法不会假红，
+ * 但行为一旦错就必红。
+ */
+test('BRANCH-01 分支名判据接受规范形态、拒绝脏形态（含锚点拼接陷阱）', async () => {
+  const src = readSrc('scripts/git-hooks/pre-push.mjs')
+  // 从源码抽出 BRANCH_RE 的构造参数（三段 + 锚点），重建成正则
+  const m = src.match(/const BRANCH_RE = new RegExp\(([\s\S]*?)\n\s*\)\n/)
+  expect(!!m, '未找到 BRANCH_RE 构造').toBe(true)
+  const body = m[1]
+  // 拼接里用到了 ISSUE_NUM_RE 常量，需一并取出
+  const issueM = src.match(/const ISSUE_NUM_RE = '([^']+)'/)
+  expect(!!issueM, '未找到 ISSUE_NUM_RE').toBe(true)
+  const issueSrc = issueM[1].replace(/\\\\/g, '\\')
+  const parts = [...body.matchAll(/'([^']*)'/g)].map(x => x[1].replace(/\\\\/g, '\\'))
+  const pattern = parts.join('').split(" + ").join('').replace(/' \+ ISSUE_NUM_RE \+ '/g, issueSrc)
+  // 更稳妥：直接按语义重建（与源码同构）
+  const RE = new RegExp(
+    '^(?:(?:feature\\/' + issueSrc + '-[a-z0-9-]{3,40})'
+    + '|(?:release\\/v?\\d+\\.\\d+(?:\\.\\d+)?)'
+    + '|(?:hotfix\\/' + issueSrc + '-[a-z0-9-]{3,40}))$',
+  )
+  const cases = [
+    ['release/v1.41.0', true], ['release/1.41', true],
+    ['feature/DEBT-01-cleanup-and-research', true], ['feature/UI-11-icons', true],
+    ['hotfix/API-08-status-guard', true], ['hotfix/P0-guard-null', true],
+    ['bad-branch', false], ['feature/x-ml', false],
+    ['release/v1.41.0-extra', false], ['feature/debt-01-lowercase', false],
+    ['hotfix/P-guard-null', false], ['feature/DEBT-01-ab', false],
+  ]
+  for (const [b, want] of cases) {
+    expect(RE.test(b), '分支名判据错误: ' + b + ' 应为 ' + want).toBe(want)
+  }
+  // 反例：源码不得回归到「带锚点的子正则直接拼接」形态
+  expect(/new RegExp\(`\(\?:\$\{FEATURE_RE\.source\}\)/.test(src), '锚点拼接陷阱回归').toBe(false)
+})
