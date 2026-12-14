@@ -238,3 +238,41 @@ test('R11-GUARD-05 assert-combo 能识别中段 export（cycle-60 R13 假绿洞�
   expect(re.test('/** doc */export function f() {}'), '判据漏检同行注释形态').toBe(true)
   expect(re.test('export function f() {}'), '合法行首 export 被误判').toBe(false)
 })
+
+/**
+ * REL-01（BL-REL-01 · release workflow 合规守卫）
+ *
+ * 发布自动化落地后必须固化的三件事（gitkb WF 系列 + 本项目发布纪律）：
+ *   ① tag 触发 + 显式最小权限（contents: write 是创建 Release 的最小面，
+ *      不得出现 write-all / packages / actions 等超权）；
+ *   ② 第三方 action 全部固定 commit SHA（防供应链漂移）；
+ *   ③ 配 concurrency + timeout-minutes（防并发双发布 / 挂死）；
+ *   ④ **npm 发布不得进 workflow**——凭据只走用户本地 vault_run（安全边界，写入即违规）。
+ * 负向验证：把 `contents: write` 改成 `write-all`、或塞入一条 `npm publish`，
+ * 对应断言必须变红。
+ */
+test('REL-01 release workflow 合规（tag 触发/最小权限/SHA 固定/concurrency/npm 不进 CI）', () => {
+  const wfPath = new URL('../../.github/workflows/release.yml', import.meta.url)
+  expect(fs.existsSync(wfPath), 'release.yml 不存在').toBe(true)
+  const wf = fs.readFileSync(wfPath, 'utf8')
+  // ① 触发：tag v*.*.*
+  expect(/tags:/.test(wf), '缺 tag 触发').toBe(true)
+  expect(/'v\*\.\*\.\*'/.test(wf), 'tag 模式不是 v*.*.*').toBe(true)
+  // 权限：显式且最小
+  expect(/^permissions:/m.test(wf), '缺显式 permissions').toBe(true)
+  expect(/contents:\s*write/.test(wf), '缺 contents: write（创建 Release 所需）').toBe(true)
+  expect(/write-all/.test(wf), '出现 write-all 超权').toBe(false)
+  expect(/packages:\s*write/.test(wf), '不应授予 packages: write（npm 不在此发布）').toBe(false)
+  // ② 第三方 action 固定 SHA（uses 行必须是 40 位十六进制）
+  const usesLines = wf.split('\n').filter(l => /^\s*-?\s*uses:/.test(l))
+  expect(usesLines.length > 0, '未使用任何 action').toBe(true)
+  for (const line of usesLines) {
+    expect(/@[0-9a-f]{40}\b/.test(line), 'action 未固定到 commit SHA: ' + line.trim()).toBe(true)
+  }
+  // ③ concurrency + timeout
+  expect(/^concurrency:/m.test(wf), '缺 concurrency').toBe(true)
+  expect(/timeout-minutes:\s*\d+/.test(wf), '缺 timeout-minutes').toBe(true)
+  // ④ npm 发布不得进 workflow（安全边界）
+  expect(/npm\s+publish/.test(wf), 'npm publish 不得进入 CI（凭据只走本地 vault_run）').toBe(false)
+  expect(/NPM_TOKEN/.test(wf), 'workflow 不得引用 NPM_TOKEN').toBe(false)
+})

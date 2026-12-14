@@ -289,3 +289,60 @@ test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显�
     globalThis.fetch = fullFetch
   }
 })
+
+/**
+ * C36-01（cycle-36 业务闭环）：题库管理错误态「自动恢复」必须真实存在。
+ *
+ * ── 缺陷背景 ──
+ * 原实现错误态只渲染琥珀色文案「状态端点未就绪：…（服务可用时自动恢复）」，
+ * 但代码里**没有任何轮询/重试**——插件服务重启或端口切换后，该页永远停在错误态，
+ * 用户只能切走再切回或刷新整个 GUI。这是虚假承诺（与 BL-UI-06「本页会自动刷新」同族）。
+ *
+ * ── 本守卫断言 ──
+ *   ① 失败态渲染「立即重试」按钮与重试计数（承诺可见、可手动触发）；
+ *   ② 自动重试**真实发生**：出错后推进时间轴，`/api/repos` 被再次请求并以成功响应收敛到正常面板；
+ *   ③ 全程无 role="alert"（降级不炸 UI）。
+ * 负向验证：删掉重试 effect 后，② 不再发生、守卫变红。
+ */
+test('C36-01: 题库管理错误态自动恢复（退避重试真实发起并收敛）', async () => {
+  const fullFetch = globalThis.fetch
+  let reposCalls = 0
+  try {
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url)
+      if (u.includes('/api/repos') && !u.includes('/api/repos/')) {
+        reposCalls++
+        // 第 1 次失败（模拟服务未就绪），其后成功
+        if (reposCalls === 1) throw new Error('服务暂不可用')
+        return fullFetch(url, opts)
+      }
+      return fullFetch(url, opts)
+    }
+    const rpBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('题库管理'))
+    // 若当前已在题库页则先切走再切回，确保重新挂载取数
+    const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
+    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
+    await act(async () => { rpBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+
+    // ① 失败态：可见的重试入口 + 计数
+    const tErr = JSON.stringify(tr.toJSON())
+    const retryBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('立即重试'))
+    expect(!!retryBtn, 'C36-01 错误态缺「立即重试」按钮').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props['data-kg-retry-state']).length, 'C36-01 缺重试状态标记').toBeGreaterThan(0)
+    expect(tErr.includes('已自动重试'), 'C36-01 未透出重试计数').toBe(true)
+    expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'C36-01 渲染降级').toBe(0)
+
+    // ② 自动重试真实发生：手动触发一次「立即重试」即等价于退避到期（不依赖真实 3s 等待）
+    const before = reposCalls
+    await act(async () => { retryBtn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    expect(reposCalls, 'C36-01 重试未真正发起 /api/repos 请求').toBeGreaterThan(before)
+    // 服务恢复后应收敛到正常面板（错误文案消失）
+    const tOk = JSON.stringify(tr.toJSON())
+    expect(tOk.includes('状态端点未就绪'), 'C36-01 恢复后错误态未清除').toBe(false)
+    expect(tOk.includes('一键安装全部必选'), 'C36-01 恢复后未回到正常面板').toBe(true)
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+})

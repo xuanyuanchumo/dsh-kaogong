@@ -594,11 +594,21 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
     progress.answered++
     if (isCorrect) progress.correct++; else progress.wrong++
     progress.byModule = progress.byModule || {}
-    const mb = (progress.byModule[q.module] = progress.byModule[q.module] || { answered: 0, correct: 0 })
+    /**
+     * cycle-36（数据完整性修复）：模块名必须落白名单，否则任意字符串都会成为
+     * `byModule` 的永久键。生产实测混入过脏键 `x`（1 题）——它会出现在掌握度面板、
+     * 参与弱点加权抽样（`moduleWeakness`）、并被智能排程当作真实模块。
+     * 成因：旧实现直接 `byModule[q.module]`，无任何校验；任何客户端构造的
+     * `/api/check` 请求（含早期测试脚本）都能写入。
+     * 修法：非法模块名归入显式 `未分类` 桶（可观测、可统计），绝不静默丢弃题目计数
+     * ——丢弃会让「累计答题数」与「各模块之和」对不上（教训㊼ 同源：一个数字一个事实源）。
+     */
+    const qModule = (XINGCE_MODULES as any)[q.module] ? q.module : '未分类'
+    const mb = (progress.byModule[qModule] = progress.byModule[qModule] || { answered: 0, correct: 0 })
     mb.answered++
     if (isCorrect) mb.correct++
     progress.history = progress.history || []
-    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: q.module, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
+    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null

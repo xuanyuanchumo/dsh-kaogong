@@ -16,7 +16,7 @@ import { graphEngineStub, graphFuzzyIndex, graphLocalAnalytics, graphReadPresetL
 // cycle-60 R13：四个只读查询原语外提（复杂度治理，cycle-13 固定拆法）
 import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSearchKeyPlan, graphLegendFmt, graphColorModeLabel } from '../graph/graph-lookup.js'
 // 债务清理：双源取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
-import { useApiMany } from '../hooks/index.js'
+import { useApiMany, useAutoRetry } from '../hooks/index.js'
 
     /* ── cycle-15：布局三态序列 + 文案（工具条按钮与键盘 l 键共用同一序列，单一事实源）──
        force=FR 力导向 · layered=Kahn 拓扑分层 · circular=语义环形（NODE_META.layer 层序圆周）。 */
@@ -46,16 +46,27 @@ import { useApiMany } from '../hooks/index.js'
       // 路由注册（client.tsx:119）恒传 statsApi=api，故单一 fetcher 与旧语义等价；stats 弱依赖
       // fallbackNull=true（失败不阻塞图谱，派生 stats=null 与旧 .catch(()=>null) 一致）。
       const apiFn: any = (props && props.api) || (props && (props as any).statsApi)
+      /**
+       * cycle-36（业务闭环修复）：图谱空态文案承诺「数据层就绪后自动恢复」，
+       * 但此前 graph 视图只在挂载时取一次 —→ 用户装好题库/等完入库后图谱仍是空的，
+       * 必须切走再切回。这里用刷新令牌（tick）参与 useApiMany 的 deps：
+       * 空态（无节点）时按退避自动重取，拿到节点即停表。
+       * 与教训「永久 spinner」同源纪律：任何『空态 + 承诺自动恢复』都必须有显式令牌参与依赖。
+       */
+      const [graphTick, setGraphTick] = React.useState(0)
       const { data: gData, loading: graphLoading } = useApiMany(apiFn, [
         { key: 'graph', path: '/graph' },
         { key: 'stats', path: '/stats', fallbackNull: true },
-      ], [])
+      ], [graphTick])
       const graphData: any = (gData && gData.graph) || {}
       const statsData: any = gData && gData.stats
 
       const raw: any = graphData || {}
       const nodes: any[] = Array.isArray(raw.nodes) ? raw.nodes : []
       const edges: any[] = Array.isArray(raw.edges) ? raw.edges : []
+      // 空态自动恢复：仅在「非加载、无节点」时排程重取（加载中不抢跑，有节点不空转）
+      const graphEmpty = !graphLoading && nodes.length === 0
+      const graphAuto = useAutoRetry(graphEmpty, () => setGraphTick((t: any) => t + 1))
       const nodeMeta: any = (raw.nodeMeta && typeof raw.nodeMeta === 'object') ? raw.nodeMeta : GRAPH_NODE_META
       const edgeMeta: any = (raw.edgeMeta && typeof raw.edgeMeta === 'object') ? raw.edgeMeta : GRAPH_EDGE_META
       const stats: any = statsData
@@ -819,9 +830,13 @@ import { useApiMany } from '../hooks/index.js'
                   h('div', { style: { fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.7 } },
                     loading
                       ? '正在从 /api/graph 拉取图谱快照（骨架条仅过渡展示）'
-                      : banksNotReady
-                        ? '成因提示：仓库未就绪（banks.ready=false），数据层就绪后自动恢复'
-                        : '成因提示：/api/graph 未返回 nodes（数据层降级，非渲染错误，其他视图不受影响）'))
+                    : banksNotReady
+                      ? '成因提示：仓库未就绪（banks.ready=false），数据层就绪后自动恢复'
+                      : '成因提示：/api/graph 未返回 nodes（数据层降级，非渲染错误，其他视图不受影响）'),
+                  // cycle-36：让自动恢复可见（重试次数 + 倒计时 + 立即重取），不做无法验证的承诺
+                  loading ? null : h('div', { 'data-kg-graph-retry': '1', style: { fontSize: 10.5, color: 'var(--text-faint)', marginTop: 2 } },
+                    '已自动重试 ' + graphAuto.retries + ' 次' + (graphAuto.nextInSec > 0 ? '，约 ' + graphAuto.nextInSec + ' 秒后再试' : '')),
+                  loading ? null : h('button', { style: Object.assign({}, G_BTN, { pointerEvents: 'auto', marginTop: 2 }), onClick: graphAuto.retryNow }, '立即重取'))
               : allTypesHidden
                 ? h('div', { style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', zIndex: 5 } },
                     h('div', { style: { fontSize: 11.5, color: 'var(--text-muted)', background: 'rgba(248,250,252,.9)', border: '1px solid rgba(148,163,184,.35)', borderRadius: 10, padding: '8px 14px' } },
@@ -898,4 +913,4 @@ import { useApiMany } from '../hooks/index.js'
                   h('span', null, r.m),
                   h('span', { style: { color: 'var(--text-muted)' } }, r.correct + '/' + r.answered + ' · ' + r.rate + '%')),
                 h(Bar, { pct: r.rate, color: r.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : r.rate >= 50 ? undefined : 'linear-gradient(135deg,#ef4444,#f87171)' })))))
-    }
+    }

@@ -24,7 +24,7 @@
 
 // cycle-52：localStorage 收敛到 kgStorage 门面（含隐私模式防御，修复视图偏好初始化无 try/catch 崩溃点）
 import { h, React, KaogongErrorBoundary, kgStorage } from './ui-kit.js'
-import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
 // cycle-13 对话窗口瘦身：会话练题控件已删除（会话输入区 slot 随之下线）
 import { NativeDashboardView, NativePracticeView, NativeWrongbookView, NativeTuxingView } from './views/study-view.js'
 import { NativePapersView, NativeTopicsView, NativeEssayView } from './views/papers-view.js'
@@ -183,7 +183,7 @@ import { useChannel } from './hooks/index.js'
               key: g.id,
               style: { display: 'flex', alignItems: 'center', gap: 2, paddingRight: 10, borderRight: gi < NAV_GROUPS.length - 1 ? '1px solid rgba(148,163,184,.25)' : 'none' },
             },
-              h('span', { style: { fontSize: 9.5, color: C_MUTED, letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
+              h('span', { style: { fontSize: 9.5, color: 'var(--text-faint)', letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
               g.items.map(([id, label, iconKey]) => h('button', {
                 key: id, role: 'tab', 'aria-selected': view === id, className: 'kg-navbtn' + (view === id ? ' on' : ''),
                 onClick: () => setView(id),
@@ -257,10 +257,10 @@ import { useChannel } from './hooks/index.js'
           SUMMARY.map(([v, l, c]: any, i: number) => h('div', { key: i, style: { background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '10px 4px', textAlign: 'center' } },
             h('div', { style: { fontSize: 17, fontWeight: 800, color: c } }, String(v)),
             h('div', { style: { fontSize: 10, color: '#64748b', marginTop: 2 } }, l))))
-          : h('div', { style: { fontSize: 11.5, color: C_MUTED, margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
+          : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
         // 快捷入口
         h('div', { style: { margin: '0 12px 12px' } },
-          h('div', { style: { fontSize: 11, color: C_MUTED, marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
+          h('div', { style: { fontSize: 11, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
             QUICK.map(([view, label, short]) => h('button', {
               key: view, className: 'kg-navbtn', onClick: () => go(view, short),
@@ -367,13 +367,24 @@ import { useChannel } from './hooks/index.js'
             // 面板底：亮 #fff / 暗 #232324（dsw bg-layer-1 同值域）
             // 文本四级：主 primary（亮白）> secondary > muted > faint——**暗色下层级翻转**
             //（faint 最接近底色）。全部经亮度判据防「暗底暗字」。
+            /**
+             * cycle-36（可访问性修复·WCAG AA）：
+             * 亮色下 `--text-faint` 原为 #94a3b8，对白底对比度仅 **2.56:1**
+             * （AA 正文要求 4.5:1，大字要求 3:1）——而它被大量用于说明文字、
+             * 计数副标题、时间戳等**需要真正读**的内容，属实测可证的可访问性缺陷。
+             * 重排四级（每级都 ≥4.5:1，且相邻层级保持可辨差异）：
+             *   亮：#0f172a 17.85 / #475569 7.58 / #596a80 5.53 / #64748b 4.76
+             *   暗：#e2e8f0 12.74 / #cbd5e1 10.58 / #94a3b8 6.12 / #7d8fa6 4.75
+             * 纪律：主题色板改动必须附「对比度实测值」，否则「看起来能看清」不是依据
+             * （与教训㉖「度量口径先问是否成立」同源：可读性是可计算的，不该靠感觉）。
+             */
             style.textContent = `
               :root{
                 --surface-card:${read('--dsw-alias-bg-layer-1', '#232324', '#fff')};
                 --text-primary:${read('--dsw-alias-label-primary-foreground', dark ? '#e2e8f0' : '#0f172a', '#0f172a')};
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
-                --text-muted:${dark ? C_MUTED : '#64748b'};
-                --text-faint:${dark ? '#94a3b8' : C_MUTED};
+                --text-muted:${dark ? '#94a3b8' : '#596a80'};
+                --text-faint:${dark ? '#7d8fa6' : '#64748b'};
               }`
           }
           apply()

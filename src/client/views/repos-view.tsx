@@ -11,6 +11,7 @@
  *  ④ 作业轮询：有 running 作业时 2s 一次，无作业自动停表（省电停帧同构理念）。
  */
 import { React, Stat, Card, KV_TAG, KV_BTN, KgLoad } from '../ui-kit.js'
+import { useAutoRetry } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
@@ -139,6 +140,15 @@ export function NativeReposView({ api }: NativeReposViewProps) {
     } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
   }, [api])
 
+  /**
+   * cycle-36（业务闭环修复）：错误态自动恢复——统一走 hooks/useAutoRetry。
+   *
+   * 原错误态文案写「服务可用时自动恢复」，但代码里**没有任何轮询或重试机制**，
+   * 服务重启/端口切换后该页永远停在错误态（虚假承诺，与 BL-UI-06 同族）。
+   * 现由 useAutoRetry 提供退避重试 + 可见计数 + 立即重试入口（三件套缺一不可）。
+   */
+  const auto = useAutoRetry(!!err, load)
+
   React.useEffect(() => {
     aliveRef.current = true
     load()
@@ -206,7 +216,14 @@ export function NativeReposView({ api }: NativeReposViewProps) {
     return (
       <div>
         {err
-          ? <Card title="原始题库管理"><div style={{ fontSize: 12, color: C_AMBER }}>{'状态端点未就绪：' + err + '（服务可用时自动恢复）'}</div></Card>
+          ? <Card title="原始题库管理">
+            <div style={{ fontSize: 12, color: C_AMBER }}>{'状态端点未就绪：' + err}</div>
+            {/* cycle-36：让「自动恢复」可见（重试次数 + 倒计时 + 立即重试），不做无法验证的承诺 */}
+            <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 6 }} data-kg-retry-state="1">
+              {'已自动重试 ' + auto.retries + ' 次' + (auto.nextInSec > 0 ? '，约 ' + auto.nextInSec + ' 秒后再试' : '')}
+            </div>
+            <button style={Object.assign({}, KV_BTN, { marginTop: 8 })} onClick={auto.retryNow}>立即重试</button>
+          </Card>
           : <KgLoad label="读取题库状态…" pad={40} />}
       </div>
     )

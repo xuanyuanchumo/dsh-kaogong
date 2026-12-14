@@ -100,3 +100,87 @@ test('§7-§9 图谱 + 遥测 + 能力矩阵 + 命名空间（server 运行时�
   const wss = await h.J(`/api/workspaces`)
   expect((wss.workspaces || []).some(w => w.ns.includes('PROJ_A2'))).toBe(true)
 })
+
+/**
+ * §12 脏模块名防线（cycle-36 数据完整性修复）
+ *
+ * ── 缺陷背景 ──
+ * `/api/check` 原实现直接 `progress.byModule[q.module]`，**无任何白名单校验**：
+ * 任意客户端构造的模块名都会成为 `byModule` 的永久键。生产实测混入过脏键 `x`（1 题）——
+ * 它会出现在「模块掌握度」面板、参与弱点加权抽样（`moduleWeakness`）、
+ * 并被智能排程当作真实模块参与 quota 分配。
+ *
+ * ── 修法语义 ──
+ * 非法模块名归入显式 `未分类` 桶，**不丢弃**题目计数——
+ * 丢弃会让「累计答题数」与「各模块之和」对不上（教训㊼：一个数字一个事实源）。
+ *
+ * 断言三件事：① 脏名不得成为 byModule 键；② 计数守恒（answered 与各模块之和相等）；
+ * ③ 归入可观测的 `未分类` 桶而非消失。
+ * 负向验证：把白名单判据改回直取 `q.module`，本断言必须变红。
+ */
+test('§12 脏模块名不污染 byModule（归入未分类且计数守恒）', async () => {
+  /**
+   * ⚠️ 命名空间必须**每次运行都全新**：进度是按 wsKey 持久化到用户数据根的，
+   * 固定 ws 名会让上一轮遗留的脏键（正是本测试第一版踩到的坑——断言读到历史 `x`）污染本轮。
+   * 用时间戳派生 ws 名，测试自洽、可重复，且不依赖清理段时序。
+   */
+  const ws = 'PROJ_VTEST_DIRTYMOD_' + Date.now().toString(36)
+  const q = await h.J(`/api/questions?module=判断推理&count=1&ws=${ws}`)
+  expect(q.questions?.length).toBe(1)
+  const dirty = Object.assign({}, q.questions[0], { module: 'x', stem: '脏模块名防线探针 ' + Date.now() })
+  const r1 = await h.P(`/api/check?ws=${ws}`, { question: dirty, answer: dirty.correctAnswer })
+  expect(r1.isCorrect).toBe(true)
+  const p = await h.J(`/api/progress?ws=${ws}`)
+  expect(p.byModule, 'byModule 缺失').toBeTruthy()
+  expect(Object.keys(p.byModule), '脏模块名进入了 byModule').not.toContain('x')
+  // 计数守恒：answered 必须等于各模块之和（否则就是静默丢弃）
+  const sum = Object.values(p.byModule).reduce((s, v) => s + (v.answered || 0), 0)
+  expect(sum, 'answered 与各模块之和不一致（计数被吞）').toBe(p.answered)
+  expect(p.byModule['未分类'], '未归入「未分类」可观测桶').toBeTruthy()
+  expect(p.byModule['未分类'].answered).toBeGreaterThanOrEqual(1)
+})
+
+/**
+ * §13 历史脏数据在读取侧归一（惰性迁移，不写盘）
+ *
+ * 与 §12 互补：§12 管「新数据不再写脏键」，本条管「已落盘的历史脏键怎么办」。
+ * 生产实测 `default-7505d64a.json` 的 byModule 含脏键 `x`（1 题），
+ * 只修写入侧则老用户永远看到脏模块，且它持续参与弱点加权与智能排程。
+ *
+ * 断言：① 读取含脏键的进度文件后，byModule 键全部在白名单内；
+ *      ② 计数守恒（融入未分类，未丢弃）；③ 读取本身不产生写盘副作用。
+ */
+test('§13 历史脏键在读取侧归一为未分类且计数守恒（不写盘）', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const os = await import('node:os')
+  const { makeWsStore } = await import('../../dist/server/ws.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-wsnorm-'))
+  const store = makeWsStore(dir)
+  const ws = 'NORM_PROBE'
+  // 直接构造「历史脏数据」落盘（模拟旧版本写入的结果）
+  const dirty = {
+    day: 1, answered: 10, correct: 6, wrong: 4, history: [],
+    byModule: {
+      判断推理: { answered: 8, correct: 5 },
+      x: { answered: 2, correct: 1 },          // 脏键
+      '随便什么': { answered: 0, correct: 1 },  // 脏键（仅 correct）
+    },
+  }
+  const file = path.join(dir, store.wsKey(ws) + '.json')
+  fs.writeFileSync(file, JSON.stringify(dirty))
+  const mtimeBefore = fs.statSync(file).mtimeMs
+
+  const p = store.loadProgress(ws)
+  expect(Object.keys(p.byModule), '脏键未被归一').toEqual(expect.arrayContaining(['判断推理']))
+  expect(Object.keys(p.byModule).some(k => !['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析', '未分类'].includes(k)),
+    '归一后仍有白名单外的键: ' + Object.keys(p.byModule).join(',')).toBe(false)
+  // 计数守恒：并入而非丢弃
+  const sumA = Object.values(p.byModule).reduce((s, v) => s + (v.answered || 0), 0)
+  expect(sumA, 'answered 计数被吞（未并入未分类）').toBe(10)
+  expect(p.byModule['未分类'].answered).toBe(2)
+  expect(p.byModule['未分类'].correct).toBe(2)
+  // 读取无写盘副作用（惰性迁移：等下一次真实 save 才落盘）
+  expect(fs.statSync(file).mtimeMs, '读取路径产生了写盘副作用').toBe(mtimeBefore)
+  fs.rmSync(dir, { recursive: true, force: true })
+})

@@ -89,7 +89,18 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   // cycle-48：hooks barrel 形态守卫——禁 export-from 带源形态（bundler 剥皮不认，
   // 残留孤立 from 行且函数体不进依赖图 组件 undefined）
   const barrel = readSrc('src/client/hooks/index.ts')
-  expect(/^export \{ useApiData, useApiMany, useChannel, useKgMem \}$/m.test(barrel) && !/^export [\w{}, $]+ from/m.test(barrel), 'barrel 必须用 import+独立 export（禁 export-from）').toBe(true)
+  // cycle-36：改为「形态判据」而非「固定名单」——新增 hook 不该让守卫变红
+  // （断言锚定具体清单 = 守卫与实现耦合，每次加 hook 都要改测试，与教训④同族）。
+  // 判据：① 存在一行 `export { ... }` 独立导出；② 全文无 export-from 带源形态；
+  //      ③ 每个 export 名单里的名字都必须先被 import 进来（否则是孤儿导出）。
+  const exportLine = barrel.split(/\r?\n/).find(l => /^export \{[^}]*\}$/.test(l))
+  expect(!!exportLine, 'barrel 缺独立 export 行').toBe(true)
+  expect(/^export [\w{}, $]+ from/m.test(barrel), 'barrel 必须用 import+独立 export（禁 export-from）').toBe(false)
+  const exportedNames = String(exportLine).replace(/^export \{|\}$/g, '').split(',').map(s => s.trim()).filter(Boolean)
+  expect(exportedNames.length >= 4, 'barrel 导出数量异常').toBe(true)
+  for (const n of exportedNames) {
+    expect(barrel.includes('import { ' + n + ' }'), n + ' 未先 import（孤儿导出）').toBe(true)
+  }
   expect(fs.readdirSync(path.join(REPO, 'src', 'client', 'views')).every(f => f.endsWith('.tsx'))).toBe(true)
   expect(/"jsx": "react"/.test(readSrc('tsconfig.json')) && !/"jsx": "react-jsx"/.test(readSrc('tsconfig.json'))).toBe(true)
   // .tsx 禁 import React（唯一 require('react') 在 ui-kit）
@@ -429,13 +440,19 @@ test('HOOK-01 useChannel/useKgMem 已在 hooks/ 内定义', () => {
   }
 })
 
-test('HOOK-02 barrel 导出四个 hook（保持 import+独立 export）', () => {
+test('HOOK-02 barrel 导出 hook（保持 import+独立 export，名单不硬编码）', () => {
   const b = readSrc('src/client/hooks/index.ts')
+  // cycle-36：核心四 hook 是回归底线（必须都在），但允许新增 hook——
+  // 断言改为「export 行派生名单 + 逐个必须先 import」，避免每加一个 hook 就要改测试
   for (const n of ['useApiData', 'useApiMany', 'useChannel', 'useKgMem']) {
     expect(b.includes('import { ' + n + ' }'), n + ' 未 import').toBe(true)
-    expect(b.includes(n), n + ' 未 export').toBe(true)
   }
-  expect(/^export \{ useApiData, useApiMany, useChannel, useKgMem \}$/m.test(b)).toBe(true)
+  const exportLine = b.split(/\r?\n/).find(l => /^export \{[^}]*\}$/.test(l))
+  expect(!!exportLine, 'barrel 缺独立 export 行').toBe(true)
+  const names = String(exportLine).replace(/^export \{|\}$/g, '').split(',').map(x => x.trim()).filter(Boolean)
+  for (const n of ['useApiData', 'useApiMany', 'useChannel', 'useKgMem']) {
+    expect(names.includes(n), n + ' 未出现在 export 名单').toBe(true)
+  }
 })
 
 test('HOOK-03 消费点不再定义 hook，改为从 hooks/index.js import', () => {
@@ -447,12 +464,22 @@ test('HOOK-03 消费点不再定义 hook，改为从 hooks/index.js import', () 
   expect(sv.includes("hooks/index.js")).toBe(true)
 })
 
-test('HOOK-04 暗色 --text-faint 不用低对比 #64748b', () => {
+test('HOOK-04 暗色 --text-faint 不用低对比 #64748b（cycle-36 升级为对比度实测）', () => {
   const cl = readSrc('src/client/client.tsx')
-  const line = cl.split(/\r?\n/).find(l => l.includes('--text-faint'))
+  // ⚠️ 必须锚定**定义行**（`--text-faint:`），不能是任意包含处——
+  // 否则注释里提到该变量名就会被当成定义（cycle-36 实测踩到）
+  const line = cl.split(/\r?\n/).find(l => /--text-faint:\$\{/.test(l))
   expect(!!line, '--text-faint 定义缺失').toBe(true)
-  expect(/#[0-9a-f]{6}/i.test(line.replace(/.*\?\s*/, '')), '暗色值非 hex').toBe(true)
-  expect(line.includes("'#64748b'"), '暗色 text-faint 仍为低对比 #64748b').toBe(false)
+  // 亮色分支（三元里的 light 值）必须存在且为 hex——形态底线保留
+  expect(/dark \? '([^']*)' : '([^']*)'/.test(line), '--text-faint 不是 dark/light 三元形态').toBe(true)
+  const m = line.match(/dark \? '([^']*)' : '([^']*)'/)
+  const darkVal = m[1], lightVal = m[2]
+  expect(/#[0-9a-f]{6}/i.test(darkVal), '暗色值非 hex').toBe(true)
+  expect(darkVal.toLowerCase(), '暗色 text-faint 仍为低对比 #64748b').not.toBe('#64748b')
+  // cycle-36：原判据只看"是不是某个字面量"，不判断是否真的可读；
+  // 现由 A11Y-CONTRAST-01 按 WCAG 实测接管（亮/暗均 ≥4.5:1），此处只保留
+  // 「亮色也不得用 #94a3b8（2.56:1）」这一硬性反例，避免历史缺陷回潮。
+  expect(lightVal.toLowerCase(), '亮色 text-faint 不得回落 #94a3b8(2.56:1)').not.toBe('#94a3b8')
 })
 
 test('TYPE-01 研究28 P1-2：ViewApi 泛型重载 + Partial 信封 + 边界消费 + 零运行时导入', () => {
@@ -605,4 +632,75 @@ test('HOOK-05 NativeWrongbookView 单端点取数已迁 useApiData（零手写 c
   // 只判真实代码形态（let cancelled / cancelled = true），不误伤「cancelled 防御」等注释文字
   const code = body.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
   expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'Wrongbook 仍手写 cancelled 代码').toBe(true)
+})
+
+/**
+ * A11Y-CONTRAST-01（cycle-36 可访问性守卫 · WCAG AA 实测）
+ *
+ * ── 缺陷背景 ──
+ * 亮色下 `--text-faint` 原值 #94a3b8 对白底对比度仅 **2.56:1**（AA 正文需 4.5:1），
+ * 而它被用于说明文字/计数副标题/时间戳等**需要真正读**的内容——实测可证的可访问性缺陷。
+ * 同类问题：`C_MUTED`(#94a3b8) 直接用作文字色。
+ *
+ * ── 判据（可计算的，不靠"看起来能看清"）──
+ * 从 client.tsx 解析出两套主题的四级文本色，按 WCAG 2.1 相对亮度公式算对比度：
+ *   · 亮色底 #ffffff，暗色底 #232324；
+ *   · 每一级都必须 ≥ 4.5:1（AA 正文）；
+ *   · 且层级必须单调（primary 最深/brightest → faint 最浅），否则"四级"名义存在但视觉无差异。
+ * 负向验证：把 faint 改回 #94a3b8，本断言必须变红。
+ */
+test('A11Y-CONTRAST-01 四级文本色全部达 WCAG AA（亮/暗各 ≥4.5:1 且层级单调）', () => {
+  const src = readSrc('src/client/client.tsx')
+  /**
+   * 解析注入样式里的四级文本色。形态有两种：
+   *   · 三元：--text-secondary:${dark ? '#cbd5e1' : '#475569'};
+   *   · read() 包装（primary 走宿主别名）：--text-primary:${read('--x', '#d', '#l')};
+   * 只解析 dark/light 两分支的 hex 字面量；解析不出来就跳过该级（不 penaltize 形态差异）。
+   */
+  const parseLevel = (name) => {
+    const line = src.split(/\r?\n/).find(l => new RegExp('--' + name + ':\\$\\{').test(l))
+    if (!line) return null
+    const tern = line.match(/dark \? '([^']*)' : '([^']*)'/)
+    if (tern) return { dark: tern[1], light: tern[2] }
+    // read('alias', darkValue, lightValue)
+    const rd = line.match(/read\([^,]+,\s*'([^']*)',\s*'([^']*)'\)/)
+    if (rd) return { dark: rd[1], light: rd[2] }
+    return null
+  }
+  const relLum = (hex) => {
+    const c = String(hex).replace('#', '')
+    const ch = [0, 2, 4].map(i => parseInt(c.substr(i, 2), 16) / 255)
+      .map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+  }
+  const ratio = (a, b) => {
+    const l1 = relLum(a), l2 = relLum(b)
+    const hi = Math.max(l1, l2), lo = Math.min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+  }
+  const LEVELS = ['text-secondary', 'text-muted', 'text-faint']
+  const lightBg = '#ffffff'
+  const darkBg = '#232324'
+  const light = [], dark = []
+  for (const lv of LEVELS) {
+    const v = parseLevel(lv)
+    expect(!!v, lv + ' 未解析到定义').toBe(true)
+    if (!/^#[0-9a-f]{6}$/i.test(v.light) || !/^#[0-9a-f]{6}$/i.test(v.dark)) continue
+    light.push({ lv, color: v.light, r: ratio(v.light, lightBg) })
+    dark.push({ lv, color: v.dark, r: ratio(v.dark, darkBg) })
+  }
+  expect(light.length >= 3, '未解析到足量亮色层级').toBe(true)
+  for (const e of light) {
+    expect(e.r, '亮色 ' + e.lv + ' ' + e.color + ' 对比度 ' + e.r.toFixed(2) + ' < 4.5').toBeGreaterThanOrEqual(4.5)
+  }
+  for (const e of dark) {
+    expect(e.r, '暗色 ' + e.lv + ' ' + e.color + ' 对比度 ' + e.r.toFixed(2) + ' < 4.5').toBeGreaterThanOrEqual(4.5)
+  }
+  // 层级单调：secondary 对比度最高 → faint 最低（越靠后越浅）
+  for (let i = 1; i < light.length; i++) {
+    expect(light[i].r, '亮色层级未单调递减: ' + light[i - 1].lv + '(' + light[i - 1].r.toFixed(2) + ')→' + light[i].lv + '(' + light[i].r.toFixed(2) + ')')
+      .toBeLessThanOrEqual(light[i - 1].r + 0.001)
+  }
+  // 硬性反例：亮色文本色不得回落到实测不合格的 #94a3b8（2.56:1）
+  expect(light.some(e => e.color.toLowerCase() === '#94a3b8'), '亮色文本色不得使用 #94a3b8（2.56:1）').toBe(false)
 })

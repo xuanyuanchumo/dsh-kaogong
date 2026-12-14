@@ -34,6 +34,7 @@ import { React, Stat, Bar, Card, KV_TAG, KV_BTN, OptionRow, KgLoad } from '../ui
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 import { hs13Num, Hs13Markdown, Hs13Snippet } from './huasheng13-md.js';
+import { useAutoRetry } from '../hooks/index.js'
 /* ═══════════════════ 常量（全部 hs13 前缀） ═══════════════════ */
 /** 五分区定义（顺序即展示顺序；label 带 emoji 与既有导航口径一致） */
 const HS13_SECTIONS = [
@@ -224,6 +225,15 @@ function Hs13Overview(props: Hs13OverviewProps) {
     const [cat, setCat] = React.useState(null);
     const [cov, setCov] = React.useState(null);
     const [err, setErr] = React.useState('');
+    /**
+     * cycle-36（业务闭环修复）：错误态「服务可用时自动恢复」原先只是文案，无任何重试。
+     * 这里区分两类错误，避免无意义重试：
+     *   · 通道缺失（api 不是函数）→ 重试也不会变，给「去题库管理」的去路而不是假装会自动恢复；
+     *   · 请求失败（网络/服务未就绪）→ 退避自动重试，恢复后收敛。
+     * 重试驱动点抽成 reload 函数，useAutoRetry 到期调用它。
+     */
+    const [reloadTick, setReloadTick] = React.useState(0);
+    React.useEffect(() => { setReloadTick((t: any) => t + 1) }, []);
     React.useEffect(() => {
         let dead = false;
         if (typeof api !== 'function') {
@@ -248,7 +258,9 @@ function Hs13Overview(props: Hs13OverviewProps) {
             }
         })();
         return () => { dead = true; };
-    }, [api]);
+    }, [api, reloadTick]);
+    // 通道未就绪不重试（api 引用不变，重试必然复现）；请求失败才自动恢复
+    const auto = useAutoRetry(!!err && typeof api === 'function', () => setReloadTick((t: any) => t + 1));
     const mods = cat && Array.isArray(cat.modules) ? cat.modules : [];
     const covById: Record<string, any> = {};
     const covMods = cov && Array.isArray(cov.modules) ? cov.modules : [];
@@ -278,7 +290,13 @@ function Hs13Overview(props: Hs13OverviewProps) {
                 {meta.upstream ? <a href={String(meta.upstream)} target="_blank" rel="noreferrer noopener"
                     style={{ ...KV_BTN, marginLeft: 'auto', textDecoration: 'none', fontSize: 10.5 }}>上游语料 </a> : null}
             </div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err + '（服务可用时自动恢复）'}</div> : null}
+            {/* cycle-36：区分两类错误——通道缺失给去路，请求失败才承诺自动恢复（且真会重试） */}
+            {err ? <div data-kg-hs13-err="1" style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>
+                {'' + err + (typeof api === 'function'
+                    ? '（已自动重试 ' + auto.retries + ' 次' + (auto.nextInSec > 0 ? '，约 ' + auto.nextInSec + ' 秒后再试' : '') + '）'
+                    : '（插件通道未就绪，请稍后重新打开本页）')}
+                {typeof api === 'function' ? <button style={Object.assign({}, KV_BTN, { marginLeft: 8 })} onClick={auto.retryNow}>立即重试</button> : null}
+            </div> : null}
             {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
             {/* ── 覆盖率环 + 量化卡 ── */}
             <Card title="体系覆盖率">
@@ -389,6 +407,8 @@ function Hs13Catalog(props: Hs13CatalogProps) {
     const [err, setErr] = React.useState('');
     const [modId, setModId] = React.useState(String((props && props.initialModule) || ''));
     const [file, setFile] = React.useState(String((props && props.initialFile) || ''));
+    // cycle-36：与上方同因——「服务可用时自动恢复」此前无实现，加 reloadTick 驱动真实重试
+    const [reloadTick2, setReloadTick2] = React.useState(0);
     React.useEffect(() => {
         let dead = false;
         if (typeof api !== 'function') {
@@ -408,7 +428,8 @@ function Hs13Catalog(props: Hs13CatalogProps) {
             }
         })();
         return () => { dead = true; };
-    }, [api]);
+    }, [api, reloadTick2]);
+    const auto2 = useAutoRetry(!!err && typeof api === 'function', () => setReloadTick2((t: any) => t + 1));
     const groups = hs13CatalogGroups(cat);
     const cur = groups.find((g) => g.id === modId) || groups[0] || null;
     const docs = cur ? cur.docs : [];
@@ -456,7 +477,12 @@ function Hs13Catalog(props: Hs13CatalogProps) {
     const right = <div><Hs13DocReader {...{ key: 'hs13doc-' + sel }} api={api} file={sel} /></div>;
     return (
         <div>
-            {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err + '（服务可用时自动恢复）'}</div> : null}
+            {err ? <div data-kg-hs13-err="2" style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>
+                {'' + err + (typeof api === 'function'
+                    ? '（已自动重试 ' + auto2.retries + ' 次' + (auto2.nextInSec > 0 ? '，约 ' + auto2.nextInSec + ' 秒后再试' : '') + '）'
+                    : '（插件通道未就绪，请稍后重新打开本页）')}
+                {typeof api === 'function' ? <button style={Object.assign({}, KV_BTN, { marginLeft: 8 })} onClick={auto2.retryNow}>立即重试</button> : null}
+            </div> : null}
             {/* 两栏：auto-fit 280px <720px 单列堆叠，>=720px 并排两栏（无需 JS 媒体查询） */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 14, alignItems: 'start' }}>{left}{right}</div>
         </div>
