@@ -95,8 +95,19 @@ const obsClip = (s: any, n: number): string => { const t = String(s || ''); retu
    错误预算   = 1 − 总错误/总请求（剩余预算百分比，截断 0..100）；
    遥测样本   = 总请求数 + 采样端点数；
    能力健康度 = capabilities 无现成 health 字段（healthScore 只挂在 /api/graph），
-                由对账四率派生：H=100×(.30×(1−孤儿率)+.30×(1−未消费率)+.20×(1−漂移率)+.20×(1−错误率))。
-   数值缺失 → '—' + 降级说明，绝不报错。 */
+                由**静态度量 + 运行态质量**派生，**不含「未消费」**：
+                   H=100×(.40×(1−孤儿率)+.30×(1−漂移率)+.30×(1−错误率))
+   数值缺失 → '—' + 降级说明，绝不报错。
+
+   ⚠️ cycle-35 R31（度量口径假阴性·教训㉖ 同族）：旧公式把「未消费率」按 0.30 权重计入健康度。
+   但「未消费」= 本进程启动以来**还没被访问过**的端点，是时间与用户行为的函数，不是代码缺陷：
+   冷启后打开面板即恒得 71 分左右（82 端点里 70+ 个尚未被点过），健康度面板因此对**完全正常**
+   的插件持续告警。判据修正——健康度只回答「声明与运行态是否一致、有无错误」：
+     · 孤儿端点（声明了但无任何消费方指向）= 真的没人用 → 计负分；
+     · 漂移（运行态出现未声明端点）= 声明漏登记 → 计负分；
+     · 错误率 = 运行质量 → 计负分。
+   「未消费」降级为**信息项**：仍在上方能力流徽章与三态表里如实显示（观测余量），只是不再污染
+   健康分。教训：给指标加权重前先问「这个维度反映的是缺陷还是观测时机」。 */
 function ObsQuantCards(props: any) {
   const tel: any = props.tel || {}
   const caps: any = props.caps || {}
@@ -120,7 +131,7 @@ function ObsQuantCards(props: any) {
   const driftRate = consumedN ? (Array.isArray(recon.missingProducers) ? recon.missingProducers.length : 0) / consumedN : 0
   const errRateAll = totReq ? totErr / totReq : 0
   const health = declaredN
-    ? Math.round(100 * (0.30 * (1 - orphanRate) + 0.30 * (1 - uncRate) + 0.20 * (1 - driftRate) + 0.20 * (1 - errRateAll)) * 10) / 10
+    ? Math.round(100 * (0.40 * (1 - orphanRate) + 0.30 * (1 - driftRate) + 0.30 * (1 - errRateAll)) * 10) / 10
     : null
 
   const cards: any[] = [
@@ -142,7 +153,7 @@ function ObsQuantCards(props: any) {
     {
       label: '能力健康度', v: health === null ? '—' : String(health),
       sub: health === null ? '暂无数据（/api/capabilities 未就绪）'
-        : '孤儿 ' + Math.round(orphanRate * 100) + '% · 未消费 ' + Math.round(uncRate * 100) + '% · 漂移 ' + Math.round(driftRate * 100) + '%',
+        : '孤儿 ' + Math.round(orphanRate * 100) + '% · 漂移 ' + Math.round(driftRate * 100) + '% · 错误 ' + Math.round(errRateAll * 100) + '%',
       grad: ['#c026d3', '#8b5cf6'],
     },
   ]
@@ -158,7 +169,11 @@ function ObsQuantCards(props: any) {
         h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.5 } }, c.sub)))),
     h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', margin: '2px 2px 12px', lineHeight: 1.6 } },
       '算法标注：对账图 V/E（O(V+E)）· 密度 ρ=|E|/(V·(V−1)) · PageRank 幂迭代 d=0.85（O(40·E)）· 孤儿=零入度（Union-Find O(V·α)）· ',
-      '健康度 H=Σwᵢ·mᵢ（连通.25/活跃.2/延迟.2/错误.15/数据.2，/api/graph 输出）· 量化卡健康度由对账四率派生（.30/.30/.20/.20）'))
+      '健康度 H=Σwᵢ·mᵢ（连通.25/活跃.2/延迟.2/错误.15/数据.2，/api/graph 输出）· 量化卡健康度由静态度量+运行质量派生（孤儿.40/漂移.30/错误.30；未消费不计分，仅作信息项）'),
+    // 未消费是「本次进程还没访问过」的时间函数，不是缺陷 —— 如实透出但明确标注不计分
+    // （教训㉖：度量口径先问「该维度对这个对象是否成立」，否则面板对健康模块持续告警）
+    uncRate > 0 ? h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', margin: '0 2px 12px', lineHeight: 1.6 } },
+      '信息项（不计分）：本进程尚未访问的端点 ' + Math.round(uncRate * 100) + '%（' + (Array.isArray(recon.unconsumedEndpoints) ? recon.unconsumedEndpoints.length : 0) + ' / ' + declaredN + '）——随使用逐步收敛，不代表缺陷') : null)
 }
 
 /* ═══════════════ W2c 能力流三列图（注册 → 生产 → 消费） ═══════════════

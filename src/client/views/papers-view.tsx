@@ -671,6 +671,11 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                   onClick={() => setFilters({ ...filters, year: filters.year === y ? '' : y })}
                 >{y}</button>)}
             </div>
+            {/* cycle-35 R30：截断如实告知（total=服务端真实总数，服务端字段为单一事实源；
+                客户端不再二次裁剪后自报数字——教训㊼）。仅在服务端声明 truncated 时提示。 */}
+            {list && list.truncated ? <div style={{ fontSize: 11, color: C_WARN, marginBottom: 8, lineHeight: 1.6 }}>
+              {'仅显示前 ' + (list.returned || (list.papers || []).length) + ' 套（共 ' + list.total + ' 套）——请用上方科目/年份/省份筛选收窄范围'}
+            </div> : null}
             {!list ? <KgLoad label="加载中…" /> : null}
             {list ? <div style={{ maxHeight: '52vh', overflowY: 'auto' }}>
               {list.papers.map((p: any) =>

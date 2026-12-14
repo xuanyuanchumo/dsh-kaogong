@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.38.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.39.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -58,7 +58,7 @@
 | 项 | 要求 | 说明 |
 |---|---|---|
 | Node.js | **≥ 22.19** | 与 DSH 宿主一致；统一题库池使用内置 `node:sqlite` |
-| DSH 宿主 | `>=0.2.0-rc.2 <0.2.1-0` \|\| `>=0.2.1-rc.0 <0.3.0-0` \|\| `>=0.3.0-rc.0 <0.4.0-0` | `package.json` 的 `peerDependencies` / `engines.dsh` 已声明（兼容闸门可校验） |
+| DSH 宿主 | `>=0.2.0-rc.2` \|\| `>=0.2.1-rc.0` \|\| `>=0.2.2-rc.0` \|\| `>=0.3.0-rc.0`（**只设下界，不设上界**） | `package.json` 的 `engines.dsh`（宿主唯一判定源）与 `peerDependencies` 逐字同源。不设上界的原因：宿主 `app-boot` 以 `includePrerelease:true` 求值，`<0.4.0-0` 会排除整个 0.4 系列——**未验证 ≠ 不兼容**，宿主升级不该导致拒装。已实测兼容 0.2.1-rc.5 与 0.3.0-rc.1 |
 | **`git`** | 任意近期版本 | **题库管理靠 `git` 浅克隆下载数据**（`repoManager.ts` 的 `spawn('git', …, { windowsHide: true })`）；无 git 时安装会受控报错而不会崩宿主 |
 | 磁盘 | 必选约 **360MB**，全量约 **2.2GB** | 按需分层安装，可选包不必一次拉全 |
 | 网络 | 首次装数据需可访问 GitHub | 国内建议配镜像代理 |

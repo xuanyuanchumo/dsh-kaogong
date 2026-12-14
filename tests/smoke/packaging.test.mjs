@@ -93,6 +93,55 @@ test('兼容性声明：peerDependencies dsh 范围 + engines.dsh（guardian 取
   expect(!!pkg.engines?.dsh).toBe(true)
 })
 
+/**
+ * COMPAT-01（cycle-35 · 上界策略与判定源同源守卫）
+ *
+ * 源码级取证（asar → @deepseek-ai/dsh-app-boot/lib/index.js）：
+ *   unmetRequirements() 在存在 `engines.dsh` 时**只**用它判定，且以
+ *   `semver.satisfies(version, range, { includePrerelease: true })` 求值；
+ *   `dsh.compatibility.dshReleases` 在整个宿主内零引用（不是闸门）。
+ *
+ * 因此本守卫固化三件事：
+ *   ① engines.dsh 与 peer 同源（两处漂移会让 npm 安装与宿主启动给出相反结论）；
+ *   ② 不得含 `<0.x-0` 形式的**硬上界**——`<0.4.0-0` 在 includePrerelease 下排除整个 0.4 系列，
+ *      而适配从未验证过就预先拒绝用户 = 自伤（未验证 ≠ 不兼容）；
+ *   ③ 每段必须带 rc 分支：node-semver 对不含预发布标签的比较符静默排除所有 rc 版。
+ * 负向验证：把上界 `<0.4.0-0` 加回或删掉某段 rc 分支，本断言必须变红。
+ */
+test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同源 + 每段带 rc', () => {
+  const enginesDsh = String(pkg.engines?.dsh || '')
+  const peerDsh = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
+  expect(enginesDsh.length > 0).toBe(true)
+  expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
+  // ② 无硬上界（`<x.y.z-0` 形式）
+  expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
+  // ③ 每个 `||` 分段都必须是 `>=` 且带预发布标签（rc 分支），否则静默排除全部 rc 宿主
+  const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
+  expect(segs.length > 0).toBe(true)
+  for (const seg of segs) {
+    expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\./.test(seg), '每段必须带预发布分支（否则排除所有 rc 宿主）: ' + seg).toBe(true)
+  }
+})
+
+/**
+ * COMPAT-02（cycle-35）：真实求值守卫——用宿主实跑版本验证范围判定为兼容。
+ * 宿主版本来源：`/api/status` 不含该字段时回退环境探针；此处直接断言「本项目已实测的宿主版本」
+ * 与「下一个大版本预发布」都在范围内，防止上界回潮。
+ */
+test('COMPAT-02 已实测宿主版本与后续大版本预发布均在兼容范围内', () => {
+  const semver = require('semver')
+  const range = String(pkg.engines?.dsh || '')
+  const mustPass = ['0.2.1-rc.5', '0.3.0-rc.1', '0.4.0-rc.1']
+  const mustFail = ['0.2.0-rc.1']
+  for (const v of mustPass) {
+    expect(semver.satisfies(v, range, { includePrerelease: true }), '应兼容但被判不兼容: ' + v).toBe(true)
+  }
+  for (const v of mustFail) {
+    expect(semver.satisfies(v, range, { includePrerelease: true }), '低于下界却判兼容: ' + v).toBe(false)
+  }
+})
+
 test('R28 dsh.bundle.patch 已声明且白名单覆盖（npm 安装可用）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   const norm = (s) => String(s).replace(/^\.\//, '')

@@ -2,6 +2,27 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.0] - 2026-12-14
+
+**宿主兼容上界策略 + 三项口径治理**（技术债清理与研究闭环迭代 cycle-35）。
+
+### 变更
+- **兼容范围改为只设下界（解除宿主版本上界）**：`engines.dsh` 与 `peerDependencies` 从 `>=0.2.0-rc.2 <0.2.1-0 || ... || >=0.3.0-rc.0 <0.4.0-0` 改为 `>=0.2.0-rc.2 || >=0.2.1-rc.0 || >=0.2.2-rc.0 || >=0.3.0-rc.0`。判据来自对宿主产物的源码级取证：`@deepseek-ai/dsh-app-boot` 的 `unmetRequirements()` 在 `engines.dsh` 存在时**只**用它判定，并以 `semver.satisfies(..., {includePrerelease:true})` 求值。旧上界 `<0.4.0-0` 在 `includePrerelease` 语义下排除整个 0.4 系列（含 rc），即把「未验证」硬编码成「不兼容」——宿主一升级插件即拒装。**同口径参考成熟插件** `dsh-context@0.94.1`（纯下界分段式）。
+- **`/api/status` 判据修正**：`db` 不再探测 v9 前就退役的 `<数据根>/GongkaoNaoku/kaogong.db`（生产实测池 87,434 题就绪时它仍恒 `false`），改为 `poolDbReady()` 指向真实运行期连接，并补 `dbKind:'kaogong-pool'` + `dbPath`；遗留探测降级为只读字段 `legacyNaokuDb`（剥夺判据地位，保留可追溯事实）。
+- **真题卷列表截断口径**：`/api/papers` 原 `LIMIT 2000` 且 `total = 返回条数`（卷数跨 2000 时 total 与真实总数脱钩且无任何截断信号）。改为三件套 `{total: COUNT(*) 派生, returned, truncated, limit}`；UI 仅在 `truncated` 时渲染「仅显示前 N 套（共 M 套）」，数字全取服务端字段。
+- **能力健康度度量口径**：去掉「未消费率」的 0.30 权重（它是「本进程还没访问过」的时间/行为函数，冷启恒得 ≈71 分、对正常插件持续告警）。新公式 `H=100×(.40(1−孤儿)+.30(1−漂移)+.30(1−错误))`；未消费降级为独立「信息项（不计分）」行，如实显示百分比。
+
+### 守卫与验证
+- 新增 `COMPAT-01`（禁硬上界 / 每段须带 rc / engines 与 peer 逐字同源）+ `COMPAT-02`（真实 semver 求值：`0.2.1-rc.5`/`0.3.0-rc.1`/`0.4.0-rc.1` 必须为真，`0.2.0-rc.1` 必须为假）。
+- 新增 `R29`（status.db 判据同源）、`R30`（截断三件套不变式）、`RENDER-P-33a/33b`（截断提示按 truncated 开关）、`RENDER-O-12b/12c`（健康度口径 + **数值断言**）。
+- **负向验证三条全过**：加回 `<0.4.0-0` → COMPAT-01 红；`truncated` 置 false → P-33a 红；回退健康度公式 → O-12c 红。
+- **守卫自身缺陷被修复**：首版 `RENDER-O-12b` 只断言文案，回退公式后仍全绿（假守卫）→ 补 `RENDER-O-12c` 数值断言（96.2 必须出现 / 82.5 不得出现）后才具备检测能力。
+- **守卫实测抓到真 bug**：`R30` 首次运行即发现 COUNT 漏传 `...args` → 带筛选时 `total=0` 而 `returned=739`，不变式被破坏（`catch` 回退默认值 0 不在允许集内）。
+- `npm run test:all` **63 文件 / 546 断言**全绿 + Loader 18/18；`docs:check`（70 篇 C1–C6）与 `facts:check` 绿。
+
+### 关联
+`BL-API-05` · `BL-API-06` · `BL-API-07` · `BL-UI-11` · 研究文档 [29-兼容性判定源与度量口径治理](docs/research/29-兼容性判定源与度量口径治理.md)
+
 ## [1.38.0] - 2026-11-30
 
 **前端规范硬伤修复 + 组件树统一收敛**（基于研究文档 28 的分阶段落地闭环）。

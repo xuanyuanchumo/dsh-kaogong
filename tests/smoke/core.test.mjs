@@ -55,6 +55,25 @@ test('§2 信标自描述（status.app/pid/uptime/port）', async () => {
   expect(st.pid > 0 && st.uptimeSec >= 0 && st.port === port).toBe(true)
 })
 
+/**
+ * cycle-35 R29（陈旧判据·v1.8 假阳性同族）：`status.db` 曾探测
+ * `<数据根>/GongkaoNaoku/kaogong.db` —— v9 统一存储之前就退役的遗留投影库。
+ * 实测池 87k 题就绪时该字段仍恒 false（生产 8400 取证：db:false 而 pool/health.available:true），
+ * 任何把它当「数据库可用」判据的消费方都会得到与事实相反的结果。
+ * 断言口径：db 必须与真实运行期数据源同源，且 dbKind 明示是哪一个库；
+ * 遗留探测值只允许出现在 legacyNaokuDb（只读事实，不得参与判据）。
+ */
+test('R29 status.db 判据指向真实数据源（不得回落到已退役的遗留投影库）', async () => {
+  const st = await (await fetch(`${base}/api/status?ws=PROJ_VTEST_CORE`)).json()
+  expect(typeof st.db, 'db 必须是布尔').toBe('boolean')
+  expect(st.dbKind, '必须明示判据指向哪个库').toBe('kaogong-pool')
+  expect(typeof st.dbPath, 'dbPath 必须透出（可定位）').toBe('string')
+  // 遗留探测字段保留但语义隔离：不参与 db 判定
+  expect(typeof st.legacyNaokuDb).toBe('boolean')
+  // 单向蕴含（不写成双向等价：failed 态下可能已有路径但连接未开，那是合法的降级事实）
+  if (st.db) expect(!!st.dbPath, 'db=true 时 dbPath 不得为空').toBe(true)
+})
+
 test('§3 adopt 复用：二次启动同端口、adopted=true（不崩不新绑）', async () => {
   const { startServer } = await import('../../dist/server/http.js')
   const second = await startServer(+(process.env.KG_PORT || 8495), { publishRuntime: false, prewarm: false })

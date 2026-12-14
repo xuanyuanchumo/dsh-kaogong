@@ -257,3 +257,53 @@ test('RENDER-PP-59: exam 别名路由——点「⏱ 模考」入口选卷直入
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   expect(JSON.stringify(tr.toJSON()).includes('答题报告'), '交卷后报告未渲染').toBe(true)
 })
+/**
+ * RENDER-P-33（cycle-35 R30）：卷列表截断如实告知。
+ *
+ * 服务端声明 truncated 时必须渲染「仅显示前 N 套（共 M 套）」，且 N/M 只能来自服务端字段；
+ * 未声明 truncated 时该提示必须不出现（不得凭返回条数臆造截断——教训㊼：
+ * 分页/截断的「共多少」只能有一个事实源）。
+ *
+ * 实现方式：fresh mount + 覆写 fetch 注入两种响应形状，各自独立渲染后断言，
+ * 不复用前序测试的视图状态（避免常驻视图重入带来的陈旧态）。
+ */
+async function mountWithPapers(payload) {
+  const fullFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('/api/papers')) return { json: async () => payload }
+    return fullFetch(url, opts)
+  }
+  try {
+    const fresh = await mountPanel()
+    const btn = fresh.tr.root.findAllByType('button').find(b => String(b.props.children).includes('真题卷'))
+    if (!btn) throw new Error('未找到「真题卷」导航按钮')
+    await act(async () => { btn.props.onClick() })
+    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
+    return JSON.stringify(fresh.tr.toJSON())
+  } finally {
+    globalThis.fetch = fullFetch
+  }
+}
+
+const P33_ONE_PAPER = [{ id: 'p1', exam: '国考', year: 2025, subject: '行测', paperType: '副省级', province: '全国', questionCount: 130, verified: true }]
+const P33_FACETS = {
+  subjects: [{ subject: '行测', count: 1 }],
+  provinces: [{ name: '全国', total: 1, minYear: 2025, maxYear: 2025, subjects: { 行测: 1 } }],
+}
+
+test('RENDER-P-33a: truncated=true 时渲染截断提示且数字取自服务端 total/returned', async () => {
+  const text = await mountWithPapers({
+    total: 2600, returned: 2000, truncated: true, limit: 2000,
+    papers: P33_ONE_PAPER, ...P33_FACETS,
+  })
+  expect(text.includes('仅显示前 2000 套'), '截断提示未渲染 returned').toBe(true)
+  expect(text.includes('共 2600 套'), '截断提示未使用服务端 total').toBe(true)
+})
+
+test('RENDER-P-33b: truncated=false 时不出现截断提示（不得凭返回条数臆造）', async () => {
+  const text = await mountWithPapers({
+    total: 1, returned: 1, truncated: false, limit: 2000,
+    papers: P33_ONE_PAPER, ...P33_FACETS,
+  })
+  expect(text.includes('仅显示前'), '未截断态不应出现截断提示').toBe(false)
+})

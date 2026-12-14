@@ -47,7 +47,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-60 统一缓存层：域|wsKey|rootFp|参数 四维度单一事实源（消除散落 TTL/LRU 与跨租户污染）
 import { createCache } from './cache.js'
@@ -554,7 +554,18 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       uptimeSec: Math.round((Date.now() - BOOT_TS) / 1000),
       repos: rs,
       repoRoot: domains.root,
-      db: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
+      /**
+       * cycle-35（R29 陈旧判据）：`db` 曾探测 `<数据根>/GongkaoNaoku/kaogong.db`——那是 v9
+       * 统一存储**之前**的遗留投影库，运行期早已不再读它。结果：池 87k 题已就绪时
+       * `/api/status.db` 仍恒为 false（实测 port 8400 上 `db:false` 而 `/api/pool/health.available:true`），
+       * 任何以它为「数据库可用」判据的消费方都会得到相反结论（v1.8 遥测假阳性同族）。
+       * 正解 = 判据指向**真实运行期数据源**（统一池），并透出 `dbKind` 明示是哪一个库；
+       * 遗留探测值保留在 `legacyNaokuDb` 字段里（只读事实，不再参与任何判据）。
+       */
+      db: poolDbReady(),
+      dbKind: 'kaogong-pool',
+      dbPath: poolDbStatus().path,
+      legacyNaokuDb: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
       ws: domains.store.wsKey(wsRaw),
       progress: { day: p.day, answered: p.answered, correct: p.correct, wrong: p.wrong, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 },
     }
