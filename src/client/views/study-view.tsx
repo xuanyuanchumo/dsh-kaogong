@@ -387,6 +387,28 @@ function KgMemBanner(props: KgMemBannerProps) {
       const stemHasImg = String(q.stem || '').includes('kgimg://')
       const isTuxingType = /图形推理/.test(String(q.type || '')) && lettersOnly
       const legacyNoImg = !stemHasImg && /上图|如图|统计图|所示/.test(String(q.stem || ''))
+      /**
+       * cycle-37（BL-DATA-02 研究 31 §5 方案 A）：降级提示按**题干语义**分类，消掉误报。
+       *
+       * ── 问题 ──
+       * 实测 1895 道图推题里「选项=纯字母」有 1573 道，但其中约 **44% 的题干根本
+       * 没有描述图形**（是文字类题，选项本就是文字 ABCD）——对这些题提示
+       * 「选项配图未收录」是**假告警**：它让用户以为数据有缺陷，实际一切正常。
+       *
+       * ── 判据 ──
+       * 题干出现「四个选项/四个图形/问号处/呈现出…规律性」→ 选项必然是图形 → 真缺图，该提示；
+       * 否则 → 选项无需配图 → **不提示**（不制造噪声）。
+       * 这与教训㉖同族：「度量口径先问该维度对该对象是否成立」，不适用维度不进分母、
+       * 也不产生告警文案。
+       *
+       * ⚠️ 若题干带图（stemHasImg）仍按原逻辑提示——题干有图说明题本身就是图形题，
+       * 此时选项缺图是真实信息（用户需要知道「图只在题干里」）。
+       */
+      // 判据覆盖实测出现过的全部图推题干模板（研究 31 §3.1 的骨架频次表）：
+      //   ① 从所给的四个选项中…（66/300）  ② 把下面的六个图形分为两类…（30/300）
+      //   ③ 问号处 / 呈现规律性 / 下图为 / 展开图 等变体
+      const stemDescribesFigure = /四个选项|四个图形|六个图形|问号处|呈现出.{0,6}规律|规律性|下图为|展开图|多面体|视图/.test(String(q.stem || ''))
+      const needOptImgHint = lettersOnly && (stemHasImg || isTuxingType || stemDescribesFigure)
       return (
         <div style={{ maxWidth: 780 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
@@ -435,13 +457,13 @@ function KgMemBanner(props: KgMemBannerProps) {
               onSelect={(L: string) => { if (!result) setSel(L) }}
             />
           } />
-          {/* cycle-21：上游数据缺选项图的诚实降级提示（2728 题图形推理选项在源数据=A/B/C/D 字母） */}
-          {/* + 旧错题回炉的历史数据提示（修复前入库的 stem 已被旧解析剥图，无法凭空恢复） */}
-          {(lettersOnly && (stemHasImg || isTuxingType))
-            ? <div style={{ fontSize: 11.5, color: C_AMBER, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 9, padding: '7px 10px', marginTop: 8 }}>
+          {/* cycle-37：提示只在「选项真的应为图形」时出现（needOptImgHint）——
+              实测约 44% 的纯字母题是文字题，对它们告警属假阳性（研究 31 §5）。 */}
+          {needOptImgHint
+            ? <div data-kg-optimg-hint="1" style={{ fontSize: 11.5, color: C_AMBER, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 9, padding: '7px 10px', marginTop: 8 }}>
                 {optImgCount > 0
                   ? 'ℹ 该题选项配图已在题库数据源中收录 ' + optImgCount + ' 个，其余选项为纯字母——请结合题干图与解析推理作答。'
-                  : 'ℹ 该题四个选项在题库数据源中为纯字母（选项配图未随上游收录）——请结合题干图与解析推理作答。'}
+                  : 'ℹ 本题选项为图形，题库数据源未收录选项图（上游限制）——请结合题干图与解析推理作答。'}
               </div>
             : null}
           {legacyNoImg && !lettersOnly

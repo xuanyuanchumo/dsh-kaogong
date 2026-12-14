@@ -16,7 +16,6 @@
 | `feature/*` | 功能/修复分支 | `feature/<ISSUE>-<slug>`（ISSUE 大写域+序号，slug 小写连字符 3–40）；从 `develop` 切出 → PR 回 `develop` |
 | `release/*` | 发布准备分支 | `release/<x.y>`；从 `develop` 切出 → 冻结期只修 bug → PR 回 `main` + 回灌 `develop` |
 | `hotfix/*` | 线上紧急修复 | `hotfix/<ISSUE>-<slug>`；从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
-| `hotfix/*` | 线上紧急修复 | 从 `main` 切出 → 同时 PR 回 `main` 与 `develop` |
 
 **硬规则**
 1. 禁止直接向 `main` push 功能提交；禁止向 `develop` force-push。
