@@ -8,6 +8,28 @@
  */
 import { poolDb } from '../adapters/poolDb.js'
 
+/**
+ * cycle-38（性能修复）：专题树的**全库聚合**结果按「数据根」缓存。
+ *
+ * ── 问题（实测）──
+ * `/api/topics` 每次请求都重新跑 5 条全表扫描（87,434 行）：
+ *   kadian 覆盖 186ms · module GROUP BY 218ms · catCounts UNION ALL+GROUP BY 517ms
+ *   → 整体 849ms（租户无关的恒定聚合，却每次重算）。生产首访实测 10.1s（冷缓存 + 首建索引）。
+ *   而 `CACHE_DOMAINS.stats` 域早就存在（ttl=0 永不过期、靠写入事件失效），却**没有消费方**
+ *   ——能力建好了没人用，等于没建（与「端点实现+消费齐备≠已声明」同族的浪费形态）。
+ *
+ * ── 为什么缓存键只含数据根，不含 ws ──
+ * 本函数的全部输入是 `paper` / `question` 两张**共享表**，没有任何租户字段
+ * （R20 教训：给响应加缓存前先列全部可变输入维度——这里 ws 不在其中，因为
+ *  专题树不读 progress/byModule）。因此键 = domain + root，横跨租户安全。
+ * **纪律：若将来往 topics 里加任何 per-ws 字段（如「我的进度」），必须同步把 ws 加进键**，
+ * 否则就是 R20 跨租户污染的复刻。此注释即契约。
+ *
+ * ── 失效 ──
+ * 走既有失效图：question/paper 域写入 → `stats` 被级联清（INVALIDATION_GRAPH 已含），
+ * 故数据重建/补录后自动生效，无需额外接线。
+ */
+
 const MODULES = ['判断推理', '言语理解与表达', '数量关系', '资料分析', '常识判断', '政治理论']
 const CATS = ['图形推理', '逻辑判断', '定义判断', '类比推理', '逻辑填空', '片段阅读', '语句表达', '数学运算', '资料分析', '人文常识', '科技常识', '法律常识', '政治常识']
 const ESSAY_TYPES = [
@@ -20,6 +42,26 @@ const ESSAY_TYPES = [
 
 /** /api/topics 同形：{channels,topics,stats} */
 export function poolBuildTopicTree(): any {
+  return buildTopicTreeUncached()
+}
+
+/**
+ * 带缓存的入口（server 层调用此函数；`poolBuildTopicTree` 保留为无缓存纯函数，
+ * 供测试与「必须拿最新值」的场合——两入口同源，避免第二套口径）。
+ *
+ * @param cache 由 server 层注入的缓存门面（undefined = 不缓存，行为等价旧实现）
+ * @param rootFp 数据根指纹（缓存键的租户无关维度）
+ */
+export function poolBuildTopicTreeCached(cache: any, rootFp: string): any {
+  if (!cache || typeof cache.get !== 'function') return buildTopicTreeUncached()
+  const dims = { domain: 'stats', params: { k: 'topics' }, root: rootFp }
+  const hit = cache.get(dims)
+  if (hit !== undefined) return hit
+  return cache.set(dims, buildTopicTreeUncached())
+}
+
+/** 无缓存实现（原逻辑逐字保留，零行为变化） */
+function buildTopicTreeUncached(): any {
   const db = poolDb()
   if (!db) return { channels: [], topics: [], stats: {} }
   const q1 = (sql: string, ...a: any[]) => { try { return db.prepare(sql).get(...a) } catch { return null } }

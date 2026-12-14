@@ -116,7 +116,7 @@ function buildDomains(root: string) {
     // cycle-60 R9：方法论参考走 knowledge 表（v9 起无 md 回落——域未就绪时按需摄入）
     dataApi: makeDataApi({ repoRoot: root, planFile: PLAN_FILE, dataCtx }),
     // v9：真题卷唯一读路径 = 统一池（paper/paper_material/question 卷级列）
-    paperApi: makePaperApi({ repoRoot: root, store, dataCtx }),
+    paperApi: makePaperApi({ repoRoot: root, store, dataCtx, cache: kgCache }),
     // cycle-62 收敛：/api/naoku/* 六端点已退役（语义下沉为 /api/pool/kadians、
     // /api/pool/by-kadian、/api/pool/papers-by-kadian）。此处只保留 naokuApi 的
     // **图片服务**（/api/naoku-img）——图片是媒体引用，不属于「题目事实直读」。

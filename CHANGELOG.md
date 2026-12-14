@@ -2,6 +2,26 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.42.0] - 2026-12-14
+
+**全方面检查：能力空转修复 + 截断透明化**（宿主 0.3.0-rc.1 兼容性复核 + 算法边界审计）。
+
+### 变更
+- **能力空转修复（`/api/topics` 849ms → 0-6ms）**：逐条 SQL 归因确认 5 条全表扫描（87,434 行）——kadian 覆盖 186ms + module GROUP BY 218ms + catCounts UNION ALL 517ms = 849ms（生产首访 10.1s）。根因不是"没做缓存"，而是 `CACHE_DOMAINS.stats`（ttl=0 永不过期）与 `INVALIDATION_GRAPH` 上游**早已接好却无任何 get/set 消费方**——基础设施完备、无负载，比"没建"更隐蔽。修法：`poolBuildTopicTreeCached(cache, rootFp)` 接既有域，保留无缓存纯函数同源；键含 root 不含 ws（并把"若加 per-ws 字段须同步加 ws 进键"写成源码契约）；失效走既有事件链（poolTopics 内零 invalidate）。实测第 2 次起 **0-6ms**，响应字节级相同，命中率 75-83%。
+- **抽题截断透明化（教训㊼ 同族）**：`count=999` 被 `Math.min(50,…)` 静默截断，而响应只给 `count`，前端**无法区分**"被上限截断"与"库里就这么多"——实测判断推理请求 999 返 42（capped）与请求 50 返 42（库里就 42）**响应完全同形**。新增三件套 `{requested, capped, available}`，`capped` 由同一常量 50 派生；保留 `count`/`quota` 向后兼容。
+- **修中间层静默丢弃（本轮实测踩到的坑）**：第一版只在 `poolApi.sampleQuestions` 加字段，因 `repoData.getRandomQuestions` **逐字段重建对象**导致新字段被吞。已显式透传，且可空字段不臆造（上游没给就不写，不用默认值冒充事实）。
+- **宿主兼容复核（0.3.0-rc.1）**：核 `tool-registry-roots` / `slot-class-name-props` / `theme-standard-prop` 三篇破坏性变更——本插件不调 `setExecutor`、不用 `renderFactorySlot`、不传 `className`；主题走 CSS 变量 + MutationObserver 三通道判据（color-scheme / matchMedia / 亮度守卫），与宿主 `useTheme` 并存不冲突。`engines.dsh` 保持纯下界（`>=0.2.0-rc.2 || >=0.2.1-rc.0 || >=0.2.2-rc.0 || >=0.3.0-rc.0`），**不限制上界**。
+- **算法边界审计（结论：无缺陷）**：9 类退化图（空/单点/无边/自环/幽灵边/重复边/星形/长链/K6）× 8 算法——PageRank 概率归一性在所有输入上精确守恒（Σ=1，误差 <1e-6）、确定性成立、密度不超 1、连通分量正确、`buildGraph` 对 `{}`/`null`/畸形 telemetry 零抛错。`healthScore` 曾报 NaN，核查为**探针读错字段**（返回 `total` 非 `score`），用响应 factors 手算 `H=96.8` 与实现完全一致。
+
+### 守卫与验证
+- 新增 `PERF-TOPICS-01`（走缓存 / 键含 root / 不含 ws / 走既有失效链 / server 层真注入）+ `TRANSPARENT-01`（三字段 / 同一常量派生 / **中间层必须透传**）。
+- **负向验证两条全过**：去掉 cache 注入 → `PERF-TOPICS-01` 红；删掉 repoData 透传 → `TRANSPARENT-01` 红。
+- 修正 2 个耦合实现细节的旧守卫（`C60-08` 精确字面量 `makePaperApi({repoRoot,store,dataCtx})` → 语义断言"含三个必需注入、允许新增可选"；`C60-11` 固定调用形态 → 允许缓存变体）。
+- `npm run test:all` **63 文件 / 556 断言**全绿；`docs:check` 75 篇六检绿；`facts:check` 绿。
+
+### 关联
+`BL-PERF-05` · `BL-API-08` · 研究 [32-能力空转与截断透明化](docs/research/32-能力空转与截断透明化.md)
+
 ## [1.41.0] - 2026-12-14
 
 **剩余两项债务收口：BL-DATA-02 研究判定 + BL-PROC-09 演练 + 生产脏数据清理**。
