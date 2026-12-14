@@ -327,3 +327,45 @@ test('BRANCH-01 分支名判据接受规范形态、拒绝脏形态（含锚点�
   // 反例：源码不得回归到「带锚点的子正则直接拼接」形态
   expect(/new RegExp\(`\(\?:\$\{FEATURE_RE\.source\}\)/.test(src), '锚点拼接陷阱回归').toBe(false)
 })
+/**
+ * BRANCH-02（cycle-37 · 分支删除识别守卫）
+ *
+ * ── 缺陷背景 ──
+ * `pre-push` 只识别两种推送：普通分支推送与纯 tag 推送。**「删除远端分支」不在列**，
+ * 于是 `git push origin --delete X` 被当成「推当前分支 develop」：
+ *   · 分支名检查读 HEAD（develop，长驻，OK）
+ *   · backlog 检查读当前 HEAD 的提交（可能没 BL 编号）→ **拒删**
+ * 结果 = 清理一个已合并的历史分支必须先 `SKIP_PREPUSH_CHECK=1`，
+ * 把本该鼓励的卫生工作变成需要绕守卫的操作。而绕守卫 = 让守卫失效（与 tag 那次同族）。
+ *
+ * ── 本守卫断言 ──
+ *   ① 钩子源码必须存在删除识别（isDeleteRow / onlyDeletes）；
+ *   ② 删除判据必须认 **localSha 全零**（Git 的权威信号），
+ *      不能只认 `localRef === '(delete)'`——`git push origin :X` 的 localRef 是 `refs/heads/X`，
+ *      只认前者的话换个写法就绕过守卫；
+ *   ③ 长驻分支删除必须被拒（这条用源码断言 + 说明，运行时行为已由真实删除 33 分支验证）。
+ */
+test('BRANCH-02 pre-push 识别分支删除（零 SHA 判据 + 长驻分支保护）', () => {
+  const src = readSrc('scripts/git-hooks/pre-push.mjs')
+  // ① 存在删除识别分支
+  expect(/onlyDeletes/.test(src), '缺 onlyDeletes 识别').toBe(true)
+  expect(/const isDeleteRow\s*=/.test(src), '缺 isDeleteRow 判据').toBe(true)
+  // ② 判据必须认零 SHA（不能只认 (delete) 字面量）
+  const m = src.match(/const isDeleteRow = ([^\n]+)/)
+  expect(!!m, '无法解析 isDeleteRow').toBe(true)
+  expect(/\/\^0\+\$\/\.test|0\+|match\(\/\^0/.test(m[1]), '删除判据未使用零 SHA').toBe(true)
+  expect(m[1].includes("'(delete)'"), '删除判据应同时兼容 (delete) 字面量形态').toBe(true)
+  // ③ 长驻分支保护
+  expect(/PROTECTED\s*=\s*\[[^\]]*main[^\]]*develop/.test(src), '缺长驻分支保护清单').toBe(true)
+  expect(/不得删除长驻分支/.test(src), '缺长驻分支拒删提示').toBe(true)
+  // ④ 已确认吸收的白名单必须带理由（不接受空理由）
+  const wm = src.match(/CONFIRMED_ABSORBED\s*=\s*\{([\s\S]*?)\n  \}/)
+  if (wm) {
+    const body = wm[1]
+    const entries = body.split('\n').filter(l => /^\s+'[^']+':\s*'/.test(l))
+    for (const e of entries) {
+      const reason = e.split("':")[1] || ''
+      expect(reason.replace(/[',\s]/g, '').length, '白名单条目缺理由: ' + e.trim()).toBeGreaterThan(8)
+    }
+  }
+})
