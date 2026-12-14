@@ -12,9 +12,11 @@
  *  ⑤ 本模块顶层声明一律 Obs/OBS 前缀——combo 合并后所有模块共享 factory 单作用域，
  *     顶层名与其他模块（graph 系 / study-view / papers-view）撞名会直接重复声明 SyntaxError。
  */
-import { h, React, Stat, Bar, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
+import { h, React, Stat, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
-import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints } from './obs-parts.js'
+import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints, ObsDataDomainsCard, ObsCacheCard } from './obs-parts.js'
+// 债务清理：13 源主取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
+import { useApiMany } from '../hooks/index.js'
 
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
@@ -93,8 +95,19 @@ const obsClip = (s: any, n: number): string => { const t = String(s || ''); retu
    错误预算   = 1 − 总错误/总请求（剩余预算百分比，截断 0..100）；
    遥测样本   = 总请求数 + 采样端点数；
    能力健康度 = capabilities 无现成 health 字段（healthScore 只挂在 /api/graph），
-                由对账四率派生：H=100×(.30×(1−孤儿率)+.30×(1−未消费率)+.20×(1−漂移率)+.20×(1−错误率))。
-   数值缺失 → '—' + 降级说明，绝不报错。 */
+                由**静态度量 + 运行态质量**派生，**不含「未消费」**：
+                   H=100×(.40×(1−孤儿率)+.30×(1−漂移率)+.30×(1−错误率))
+   数值缺失 → '—' + 降级说明，绝不报错。
+
+   ⚠️ cycle-35 R31（度量口径假阴性·教训㉖ 同族）：旧公式把「未消费率」按 0.30 权重计入健康度。
+   但「未消费」= 本进程启动以来**还没被访问过**的端点，是时间与用户行为的函数，不是代码缺陷：
+   冷启后打开面板即恒得 71 分左右（82 端点里 70+ 个尚未被点过），健康度面板因此对**完全正常**
+   的插件持续告警。判据修正——健康度只回答「声明与运行态是否一致、有无错误」：
+     · 孤儿端点（声明了但无任何消费方指向）= 真的没人用 → 计负分；
+     · 漂移（运行态出现未声明端点）= 声明漏登记 → 计负分；
+     · 错误率 = 运行质量 → 计负分。
+   「未消费」降级为**信息项**：仍在上方能力流徽章与三态表里如实显示（观测余量），只是不再污染
+   健康分。教训：给指标加权重前先问「这个维度反映的是缺陷还是观测时机」。 */
 function ObsQuantCards(props: any) {
   const tel: any = props.tel || {}
   const caps: any = props.caps || {}
@@ -118,7 +131,7 @@ function ObsQuantCards(props: any) {
   const driftRate = consumedN ? (Array.isArray(recon.missingProducers) ? recon.missingProducers.length : 0) / consumedN : 0
   const errRateAll = totReq ? totErr / totReq : 0
   const health = declaredN
-    ? Math.round(100 * (0.30 * (1 - orphanRate) + 0.30 * (1 - uncRate) + 0.20 * (1 - driftRate) + 0.20 * (1 - errRateAll)) * 10) / 10
+    ? Math.round(100 * (0.40 * (1 - orphanRate) + 0.30 * (1 - driftRate) + 0.30 * (1 - errRateAll)) * 10) / 10
     : null
 
   const cards: any[] = [
@@ -140,7 +153,7 @@ function ObsQuantCards(props: any) {
     {
       label: '能力健康度', v: health === null ? '—' : String(health),
       sub: health === null ? '暂无数据（/api/capabilities 未就绪）'
-        : '孤儿 ' + Math.round(orphanRate * 100) + '% · 未消费 ' + Math.round(uncRate * 100) + '% · 漂移 ' + Math.round(driftRate * 100) + '%',
+        : '孤儿 ' + Math.round(orphanRate * 100) + '% · 漂移 ' + Math.round(driftRate * 100) + '% · 错误 ' + Math.round(errRateAll * 100) + '%',
       grad: ['#c026d3', '#8b5cf6'],
     },
   ]
@@ -156,7 +169,11 @@ function ObsQuantCards(props: any) {
         h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.5 } }, c.sub)))),
     h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', margin: '2px 2px 12px', lineHeight: 1.6 } },
       '算法标注：对账图 V/E（O(V+E)）· 密度 ρ=|E|/(V·(V−1)) · PageRank 幂迭代 d=0.85（O(40·E)）· 孤儿=零入度（Union-Find O(V·α)）· ',
-      '健康度 H=Σwᵢ·mᵢ（连通.25/活跃.2/延迟.2/错误.15/数据.2，/api/graph 输出）· 量化卡健康度由对账四率派生（.30/.30/.20/.20）'))
+      '健康度 H=Σwᵢ·mᵢ（连通.25/活跃.2/延迟.2/错误.15/数据.2，/api/graph 输出）· 量化卡健康度由静态度量+运行质量派生（孤儿.40/漂移.30/错误.30；未消费不计分，仅作信息项）'),
+    // 未消费是「本次进程还没访问过」的时间函数，不是缺陷 —— 如实透出但明确标注不计分
+    // （教训㉖：度量口径先问「该维度对这个对象是否成立」，否则面板对健康模块持续告警）
+    uncRate > 0 ? h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', margin: '0 2px 12px', lineHeight: 1.6 } },
+      '信息项（不计分）：本进程尚未访问的端点 ' + Math.round(uncRate * 100) + '%（' + (Array.isArray(recon.unconsumedEndpoints) ? recon.unconsumedEndpoints.length : 0) + ' / ' + declaredN + '）——随使用逐步收敛，不代表缺陷') : null)
 }
 
 /* ═══════════════ W2c 能力流三列图（注册 → 生产 → 消费） ═══════════════
@@ -309,9 +326,9 @@ function ObsFlowChart(props: any) {
     if (G.produced > 0) {
       const emph = !!active && (active === g)
       links.push(link(leftOut, yAt(leftIdx[g]), midX, yAt(midIdx[g]), meta(G.state).dot, G.state === 'red', emph,
-        G.key + ' → 生产 · ' + G.produced + '/' + G.members.length + ' 端点活跃', 'gp2m-' + g))
+        G.key + ' 生产 · ' + G.produced + '/' + G.members.length + ' 端点活跃', 'gp2m-' + g))
       links.push(link(midOut, yAt(midIdx[g]), rightX, yAt(rightIdx[g]), meta(G.state).dot, G.state === 'red', emph,
-        G.key + ' → 消费 · ' + G.consumed + '/' + G.members.length + ' 端点触达', 'gm2c-' + g))
+        G.key + ' 消费 · ' + G.consumed + '/' + G.members.length + ' 端点触达', 'gm2c-' + g))
     }
   }
   items.push(h('g', { key: 'links' }, links))
@@ -379,7 +396,7 @@ function ObsFlowChart(props: any) {
         onClick: () => setGrouped((v: any) => (v === null ? !(nodes.length > 40) : !v)),
         style: Object.assign({}, G_BTN, (grouped === null ? nodes.length > 40 : grouped) ? G_BTN_ON : {}),
         title: '按 /api/<域> 前缀聚合端点（>40 节点自动启用；点胶囊展开成员）',
-      }, '聚合', (grouped === null ? nodes.length > 40 : grouped) ? ' ✓' : ''),
+      }, '聚合', (grouped === null ? nodes.length > 40 : grouped) ? ' ' : ''),
       h('span', { style: { fontSize: 10, color: 'var(--text-faint)' } }, '悬停/点击节点高亮链路并看明细 · 点击空白清除')),
     h('div', { style: { maxHeight: 330, overflowY: 'auto', overflowX: 'auto', borderRadius: 10, background: 'rgba(148,163,184,.05)', border: '1px solid rgba(148,163,184,.14)' } },
       h('svg', { width: '100%', viewBox: '0 0 ' + (colX[2] + nodeW + 10) + ' ' + Math.max(svgH, 120), style: { display: 'block', minWidth: 620 } }, items)),
@@ -387,7 +404,7 @@ function ObsFlowChart(props: any) {
       ? h('div', { style: { marginTop: 8, padding: '8px 10px', borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' } }, detail)
       : null,
     h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', marginTop: 6 } },
-      '● 正常（声明∧已消费）　● 注册未消费　● 未声明/漂移　· 三态=声明集×遥测集集合运算（口径=相对挂载点逻辑路径）'))
+      '正常（声明∧已消费）　注册未消费　未声明/漂移　· 三态=声明集遥测集集合运算（口径=相对挂载点逻辑路径）'))
 }
 
 /* ═══════════════ W2c 生命周期事件泳道（阶段 × 近 14 天热力） ═══════════════
@@ -435,7 +452,7 @@ function ObsLaneHeat(props: any) {
     cells.push(h('text', {
       key: 'lb' + st, x: 4, y: topH + r * (cell + gap) + 12,
       fontSize: 9.5, fontWeight: isCur ? 800 : 500, fill: isCur ? '#4f46e5' : 'var(--text-muted)',
-    }, obsClip(st, 11) + (isCur ? ' ●' : '')))
+    }, obsClip(st, 11) + (isCur ? ' ' : '')))
     if (isCur) cells.push(h('rect', { key: 'cur' + st, x: 0, y: topH + r * (cell + gap) - 2, width: gridW - 6, height: cell + 4, rx: 5, fill: 'none', stroke: 'rgba(99,102,241,.4)', strokeWidth: 1 }))
     days.forEach((d, c) => {
       const n = counts[st + '|' + d] || 0
@@ -450,7 +467,7 @@ function ObsLaneHeat(props: any) {
 
   return h('div', { style: { marginTop: 4, paddingTop: 10, borderTop: '1px dashed rgba(148,163,184,.25)' } },
     h('div', { style: { fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 } },
-      '🔥 事件泳道 · 阶段 × 近 14 天',
+      '事件泳道 · 阶段 近 14 天',
       h('span', { style: { fontWeight: 400, fontSize: 9.5, color: 'var(--text-faint)', marginLeft: 8 } },
         days[0] + ' ~ ' + days[13] + '（本地时区，色深=事件数）')),
     h('svg', { width: '100%', viewBox: '0 0 ' + gridW + ' ' + gridH, style: { display: 'block', maxWidth: gridW } }, cells))
@@ -589,7 +606,7 @@ function Obs13Stat(props: any) {
 }
 
 /**
- * 「📖 方法论链路」卡：六模块覆盖热力条 + 检索命中率 + 端点 p50/p95。
+ * 「方法论链路」卡：六模块覆盖热力条 + 检索命中率 + 端点 p50/p95。
  * @param props.hs13 { trace, coverage, catalog } —— 三者可各自为 null
  */
 function ObsMethodologyCard(props: any) {
@@ -619,7 +636,7 @@ function ObsMethodologyCard(props: any) {
 
   return h('div', { style: OBS_GLASS },
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
-      h('div', { style: { fontWeight: 800, fontSize: 13.5 } }, '📖 方法论链路'),
+      h('div', { style: { fontWeight: 800, fontSize: 13.5 } }, '方法论链路'),
       h('span', { style: { ...G_TAG, fontSize: 10 } }, '消费端 /api/huasheng13/*'),
       docCount != null
         ? h('span', { style: { ...G_TAG, fontSize: 10 } }, `语料 ${avail == null ? docCount : avail}/${docCount} 篇`)
@@ -700,7 +717,7 @@ function ObsScatter(props: any) {
   items.push(h('text', { key: 'xl', x: W - 8, y: Hh - 4, fontSize: 8.5, fill: 'var(--text-faint)', textAnchor: 'end' }, '请求数（log₁₀）'))
   items.push(h('text', { key: 'yl', x: padL - 26, y: padT + 2, fontSize: 8.5, fill: 'var(--text-faint)' }, 'p95 ms'))
   return h('div', null,
-    h('div', { style: { fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 } }, '🔵 吞吐 × 延迟四象限（治理优先级直读）'),
+    h('div', { style: { fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 } }, '吞吐 延迟四象限（治理优先级直读）'),
     h('svg', { width: '100%', viewBox: '0 0 ' + W + ' ' + Hh, style: { display: 'block', maxWidth: W }, role: 'img', 'aria-label': '吞吐延迟四象限散点图' }, items),
     h('div', { style: { fontSize: 9.5, color: 'var(--text-faint)', marginTop: 4 } },
       'x=log₁₀(1+请求数) · y=p95（1200ms 截断）· 泡径∝√错误数 · 右上（高吞吐∧慢）= 治理优先 · 红=漂移/孤儿'))
@@ -730,11 +747,34 @@ interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onReload:
 
 export function NativeObsView({ api, onReload }: ObsViewProps) {
   /* ── hooks：全部在顶部声明，跨渲染数量恒定（R9） ── */
-  const [data, setData] = React.useState(null)
-  const [ins, setIns] = React.useState(null)
-  const [hs, setHs] = React.useState({})
-  const [fetchErr, setFetchErr] = React.useState(null)
-  const [loading, setLoading] = React.useState(true)
+  // 债务清理：13 源手写 cancelled effect 迁 useApiMany —— 原三段 Promise.all（6 主源 /
+  // 3 hs13 / 2 domains+cache）合并为一次并行取数；两主源 telemetry/capabilities 必达，
+  // 其余 11 源弱依赖 fallbackNull（任一失败仅该卡片降级，绝不拖垮面板，与旧 .catch(()=>null) 等价）。
+  const { data: rawData, loading, err: fetchErr } = useApiMany(api, [
+    { key: 'tel', path: '/telemetry' },
+    { key: 'caps', path: '/capabilities' },
+    { key: 'eh', path: '/essay/history', fallbackNull: true },
+    { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
+    { key: 'life', path: '/lifecycle', fallbackNull: true },
+    { key: 'wss', path: '/workspaces', fallbackNull: true },
+    { key: 'trace', path: '/huasheng13/trace', fallbackNull: true },
+    { key: 'coverage', path: '/huasheng13/coverage', fallbackNull: true },
+    { key: 'catalog', path: '/huasheng13/catalog', fallbackNull: true },
+    { key: 'domains', path: '/data-domains', fallbackNull: true },
+    { key: 'cache', path: '/cache', fallbackNull: true },
+  ], [api])
+  // 轮询对 domains 的覆写（BL-UI-06）：保持「仅覆盖 data.domains 单字段」语义，
+  // 用独立 state 存轮询结果；渲染时优先取之（hook 数据仍是首取基线）。
+  const [domainOverride, setDomainOverride] = React.useState(null)
+  const data: any = rawData ? {
+    tel: rawData.tel || {}, caps: rawData.caps || {},
+    life: rawData.life || (rawData.caps && rawData.caps.lifecycle) || null,
+    workspaces: (rawData.wss && rawData.wss.workspaces) || [],
+    domains: domainOverride || rawData.domains || null,
+    cache: rawData.cache || null,
+  } : null
+  const ins: any = { essay: rawData && rawData.eh, exam: rawData && rawData.xh }
+  const hs: any = { trace: rawData && rawData.trace, coverage: rawData && rawData.coverage, catalog: rawData && rawData.catalog }
   const [sortKey, setSortKey] = React.useState('p95')     // p95 | count | p50 | errRate | path
   const [sortAsc, setSortAsc] = React.useState(false)
   const [filter, setFilter] = React.useState('')
@@ -744,49 +784,41 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   const [lastAt, setLastAt] = React.useState(null)
 
   /* ── 自治取数：主面板十源并行 + 方法论三源独立分组（卡片级降级） ── */
-  React.useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    ;(async () => {
-      try {
-        const [tel, caps, eh, xh, life, wss] = await Promise.all([
-          api('/telemetry'),
-          api('/capabilities'),
-          api('/essay/history').catch(() => null),
-          api('/paper/exam/history').catch(() => null),
-          api('/lifecycle').catch(() => null),
-          api('/workspaces').catch(() => null),
-        ])
-        // 方法论链路三源独立分组：任一 null 即该块卡片级降级，绝不拖垮面板（cycle-18 契约）
-        const [hs13Trace, hs13Coverage, hs13Catalog] = await Promise.all([
-          api('/huasheng13/trace').catch(() => null),
-          api('/huasheng13/coverage').catch(() => null),
-          api('/huasheng13/catalog').catch(() => null),
-        ])
-        /**
-         * cycle-61 v9：统一数据层与缓存白盒两源。
-         * 卡片级降级——两者任一不可用不影响既有十源面板（与 hs13 三源同纪律）。
-         */
-        const [domains, cache] = await Promise.all([
-          api('/data-domains').catch(() => null),
-          api('/cache').catch(() => null),
-        ])
-        if (cancelled) return
-        setData({
-          tel: tel || {}, caps: caps || {},
-          life: life || (caps && caps.lifecycle) || null,
-          workspaces: (wss && wss.workspaces) || [],
-          domains: domains || null,
-          cache: cache || null,
-        })
-        setIns({ essay: eh, exam: xh })
-        setHs({ trace: hs13Trace, coverage: hs13Coverage, catalog: hs13Catalog })
-        setFetchErr(null)
-      } catch (e) { if (!cancelled) setFetchErr(String((e && (e as Error).message) || e)) }
-      finally { if (!cancelled) setLoading(false) }
-    })()
-    return () => { cancelled = true }
+  // 债务清理：把 /data-domains 单独抽成具名 fetcher，供主取数与后台轮询共用（同一口径，零第二份解析）。
+  const fetchDomains = React.useCallback(async () => {
+    try { return await api('/data-domains') } catch { return null }
   }, [api])
+  /**
+   * 债务清理（BL-UI-06）：后台摄入自动轮询——兑现 dataGate.hintOf 的「本页会自动刷新」承诺。
+   * 后端 /api/data-domains 已如实透出 ingesting[]（http.ts:785，paper 域 ingestMode=background/+149s），
+   * 此前前端只在挂载/手动刷新时取一次 提示语与实现不符（用户可见虚假承诺）。
+   * 纪律：① deps 用内容签名（ingesting id 排序拼接）而非数组引用——路径/顺序变化必重取，
+   *        内容不变不重启（C54-01 pathsKey 同款，避免 stale/无限重取）；
+   *       ② ingesting 清空即停表（无后台任务时空转轮询=耗电，repos-view 同理念）；
+   *       ③ 15 分钟上限 + cancelled/cleanup（热重载跨代竞态 R7 + 泄漏防线，pool-view:781 同款）；
+   *       ④ 仅覆盖 data.domains 单字段（其余十源不动，卡片级降级语义不变）。
+   */
+  const ingestingSig = React.useMemo(() => {
+    const list = (data && (data as any).domains && Array.isArray((data as any).domains.ingesting))
+      ? (data as any).domains.ingesting.map((d: any) => String(d && d.id || '')).filter(Boolean).sort().join(',')
+      : ''
+    return list
+  }, [data])
+  React.useEffect(() => {
+    if (!ingestingSig) return
+    let cancelled = false
+    const started = Date.now()
+    let timer: any = null
+    const stop = () => { if (timer) { clearInterval(timer); timer = null } }
+    timer = setInterval(async () => {
+      if (cancelled) { stop(); return }
+      if (Date.now() - started > 15 * 60 * 1000) { stop(); return }
+      const dd = await fetchDomains()
+      if (cancelled) { stop(); return }
+      if (dd) setDomainOverride(dd)
+    }, 2000)
+    return () => { cancelled = true; stop() }
+  }, [ingestingSig, fetchDomains])
 
   const eps: any = (data && data.tel && data.tel.endpoints) || {}
   const tel: any = (data && data.tel) || {}
@@ -876,10 +908,10 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     style: Object.assign({}, thSort, { color: sortKey === key ? '#4f46e5' : 'var(--text-muted)' }),
     onClick: () => doSort(key),
     title: '点击按「' + label + '」排序',
-  }, label + (sortKey === key ? (sortAsc ? ' ↑' : ' ↓') : ''))
+  }, label + (sortKey === key ? (sortAsc ? ' ' : ' ') : ''))
 
   /* ── W2c 三态灯：单行三枚判定点（注册 / 生产 / 消费），title 携带判定依据 ── */
-  const lamp = (color: any, title: any, key: any) => h('span', { key, title, style: { color, fontSize: 10, lineHeight: 1 } }, '●')
+  const lamp = (color: any, title: any, key: any) => h('span', { key, title, style: { color, fontSize: 10, lineHeight: 1 } }, '')
   const lamps = (r: any) => h('span', { style: { display: 'inline-flex', gap: 5, alignItems: 'center' } },
     lamp(r.undeclared ? C_DANGER : C_SUCCESS, r.undeclared ? '注册：漂移——遥测出现但 manifest 未声明（绕过单一事实源）' : '注册：manifest 已声明', 'lp'),
     lamp(r.count > 0 ? C_SUCCESS : 'var(--text-faint)', r.count > 0 ? '生产：遥测请求数 ' + r.count + ' > 0' : '生产：零请求（从未被调用）', 'pp'),
@@ -948,10 +980,10 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
 
     /* ── H 管理动作条 ── */
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, padding: '8px 12px', borderRadius: 12, background: 'rgba(148,163,184,.08)', border: '1px solid rgba(148,163,184,.2)' } },
-      h('span', { style: { fontWeight: 800, fontSize: 12.5, color: 'var(--text-primary)' } }, '📡 白盒管理面板'),
+      h('span', { style: { fontWeight: 800, fontSize: 12.5, color: 'var(--text-primary)' } }, '白盒管理面板'),
       h('span', { style: { fontSize: 10.5, color: 'var(--text-faint)' } }, '覆盖 ' + (coverage * 100).toFixed(0) + '% · ' + (lastAt ? '刷新于 ' + lastAt.toLocaleTimeString() : '实时')),
       h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' } },
-        mgBtn(busy ? '刷新中…' : '↻ 刷新', doRefresh, '重新拉取遥测/能力/生命周期'),
+        mgBtn(busy ? '刷新中…' : '刷新', doRefresh, '重新拉取遥测/能力/生命周期'),
         mgBtn('⤓ 导出诊断', doExport, '下载完整诊断 JSON（仅本机数据，无凭据）'),
         mgBtn('⧉ 复制摘要', doCopy, '复制端点性能表为 TSV，便于贴给模型分析'))),
 
@@ -959,14 +991,14 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     h(ObsQuantCards, { tel, caps }),
 
     /* ── cycle-15：延迟分位阶梯 × 吞吐四象限（可观测性量化升级；任一无数据自动隐藏该半区） ── */
-    h(ObsGlassCard, { title: '📊 延迟分布 × 吞吐象限', accent: '#0ea5e9' },
+    h(ObsGlassCard, { title: '延迟分布 吞吐象限', accent: '#0ea5e9' },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 16 } },
         h(ObsQuantLadder, { hist }),
         h(ObsScatter, { rows }))),
 
     /* ── F 告警区（有告警才出现，避免视觉噪音）── */
     alertsRows.length
-      ? h(ObsGlassCard, { title: '🚨 运行告警 · ' + alertsRows.length + ' 条', accent: C_DANGER },
+      ? h(ObsGlassCard, { title: '运行告警 · ' + alertsRows.length + ' 条', accent: C_DANGER },
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             alertsRows.slice(0, 8).map((a, i) => {
               const c = alertColor(a.level)
@@ -978,18 +1010,18 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
 
     /* ── W2c 能力流三列图（注册→生产→消费 流动可视化） ── */
     h(ObsGlassCard, {
-      title: '🔀 能力流 · 注册→生产→消费',
+      title: '能力流 · 注册生产消费',
       accent: C_BRAND,
       extra: h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center' } },
         h('span', { style: G_TAG }, '注册 ' + declared.length),
         h('span', { style: G_TAG }, '生产 ' + nodesFilteredCount(eps)),
         h('span', { style: G_TAG }, '消费 ' + Object.keys(eps).length),
-        unconsumedEndpoints.size ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: C_AMBER }) }, '● 未消费 ' + unconsumedEndpoints.size) : null,
-        missingProducers.length ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(239,68,68,.12)', color: '#dc2626' }) }, '● 漂移 ' + missingProducers.length) : null),
+        unconsumedEndpoints.size ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(245,158,11,.12)', color: C_AMBER }) }, '未消费 ' + unconsumedEndpoints.size) : null,
+        missingProducers.length ? h('span', { style: Object.assign({}, G_TAG, { background: 'rgba(239,68,68,.12)', color: '#dc2626' }) }, '漂移 ' + missingProducers.length) : null),
     }, h(ObsFlowChart, { declared, eps })),
 
     /* ── A 学习质量 ── */
-    h(ObsGlassCard, { title: '📈 我的学习质量', accent: C_SUCCESS },
+    h(ObsGlassCard, { title: '我的学习质量', accent: C_SUCCESS },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10 } },
         h(Stat, { v: essayN ? essayAvg + '%' : '—', l: '申论均分率 · ' + essayN + ' 次', color: essayAvg >= 60 ? C_SUCCESS : C_WARN }),
         h(Stat, { v: examN ? examAvg + '%' : '—', l: '模考均分率 · ' + examN + ' 场', color: examAvg >= 60 ? C_SUCCESS : C_WARN }),
@@ -1009,7 +1041,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
 
     /* ── C 生命周期状态机 + W2c 事件泳道 + cycle-15 完成度环 + cycle-19 启动耗时量化 ── */
     h(ObsGlassCard, {
-      title: '🔁 生命周期状态机',
+      title: '生命周期状态机',
       accent: '#0ea5e9',
       extra: h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center' } },
         typeof life.bootMs === 'number'
@@ -1030,9 +1062,9 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
                   },
                     h('i', { style: { width: 7, height: 7, borderRadius: '50%', background: c.dot, display: 'inline-block' } }),
                     String(s.stage),
-                    s.state === 'done' ? ' ✓' : s.state === 'current' ? ' ●' : '',
+                    s.state === 'done' ? ' ' : s.state === 'current' ? ' ' : '',
                     cum ? h('span', { style: { fontWeight: 500, fontSize: 9.5, opacity: .75, fontFamily: 'monospace' } }, cum) : null),
-                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: '#cbd5e1', margin: '0 3px', fontSize: 11 } }, '→') : null)
+                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: '#cbd5e1', margin: '0 3px', fontSize: 11 } }, '') : null)
               })),
             h(ObsLaneHeat, { life }),
             lifeEvents.length
@@ -1049,7 +1081,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     h(ObsMethodologyCard, { hs13: hs }),
 
     /* ── D 能力对账 + E 端点性能表（共用一张表，一屏看全；W2c 三态灯列） ── */
-    h(ObsGlassCard, { title: '🧩 能力对账 × 端点性能（注册 → 生产 → 消费）', accent: C_BRAND },
+    h(ObsGlassCard, { title: '能力对账 端点性能（注册 生产 消费）', accent: C_BRAND },
       h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, fontSize: 10.5 } },
         h('span', { style: G_TAG }, '声明 ' + declared.length),
         h('span', { style: G_TAG }, '活跃 ' + consumed.size),
@@ -1065,13 +1097,13 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
               'aria-label': '过滤端点',
               style: { flex: '1 1 180px', minWidth: 130, padding: '5px 10px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)', fontSize: 11.5, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'inherit' },
             }),
-            h('button', { onClick: () => setOnlyProblems((v: any) => !v), style: Object.assign({}, G_BTN, onlyProblems ? G_BTN_ON : {}) }, onlyProblems ? '✓ 仅问题端点' : '仅问题端点'),
+            h('button', { onClick: () => setOnlyProblems((v: any) => !v), style: Object.assign({}, G_BTN, onlyProblems ? G_BTN_ON : {}) }, onlyProblems ? '仅问题端点' : '仅问题端点'),
             /* W2c 三态筛选 chips（与三态灯列联动） */
             ['all', 'abnormal', 'unconsumed'].map(k => h('button', {
               key: 'tf' + k, onClick: () => setTriFilter(k),
               style: Object.assign({}, G_BTN, triFilter === k ? G_BTN_ON : {}),
               title: k === 'all' ? '显示全部端点' : k === 'abnormal' ? '漂移/孤儿/慢/错误 端点' : '注册未消费（琥珀灯）端点',
-            }, (triFilter === k ? '✓ ' : '') + (k === 'all' ? '全部' : k === 'abnormal' ? '异常' : '未消费'))),
+            }, (triFilter === k ? '' : '') + (k === 'all' ? '全部' : k === 'abnormal' ? '异常' : '未消费'))),
             h('span', { style: { fontSize: 10.5, color: 'var(--text-faint)' } }, viewRows.length + ' / ' + rows.length + ' 行'))
         : null,
       rows.length
@@ -1111,7 +1143,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
     h(ObsSlowEndpoints, { topSlow, maxP95 }),
 
     /* ── G 命名空间清单 ── */
-    h(ObsGlassCard, { title: '🗂 工作区命名空间 · ' + wsList.length + ' 个', accent: '#8b5cf6' },
+    h(ObsGlassCard, { title: '工作区命名空间 · ' + wsList.length + ' 个', accent: '#8b5cf6' },
       wsList.length
         ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 170, overflowY: 'auto' } },
             wsList.slice(0, 40).map((w, i) => h('span', {
@@ -1121,77 +1153,17 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
             }, String(w.ns || w.label || '?') + ' · D' + (w.day || 1) + ' · ' + (w.answered || 0) + '题')))
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '命名空间端点未就绪（/api/workspaces）—— 服务可用，仅该卡片降级')),
 
-    /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面） ── */
-    (() => {
-      const dd: any = (data && data.domains) || null
-      if (!dd || !Array.isArray(dd.domains) || !dd.domains.length) {
-        return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵', accent: '#0ea5e9' },
-          h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '数据域端点未就绪（/api/data-domains）—— 服务可用，仅该卡片降级'))
-      }
-      const readyN = dd.domains.filter((d: any) => d.ready).length
-      return h(ObsGlassCard, { title: '🗄 数据域就绪矩阵 · ' + readyN + '/' + dd.domains.length + ' 就绪（单一 .kaogong.db）', accent: '#0ea5e9' },
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8, marginBottom: 10 } },
-          dd.domains.map((d: any) => h('div', {
-            key: String(d.id),
-            style: {
-              background: 'rgba(148,163,184,.08)', borderRadius: 10, padding: '8px 10px',
-              border: '1px solid ' + (d.ready ? 'rgba(16,185,129,.35)' : (d.ingesting ? 'rgba(245,158,11,.4)' : 'rgba(148,163,184,.2)')),
-            },
-          },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-              h('span', { style: { fontWeight: 700, fontSize: 12 } }, String(d.label || d.id)),
-              h('span', {
-                style: {
-                  marginLeft: 'auto', fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 10,
-                  background: d.ready ? 'rgba(16,185,129,.15)' : (d.ingesting ? 'rgba(245,158,11,.18)' : 'rgba(148,163,184,.18)'),
-                  color: d.ready ? '#047857' : (d.ingesting ? C_AMBER : 'var(--text-muted)'),
-                },
-              }, d.ready ? '就绪' : (d.ingesting ? '入库中' : '未入库'))),
-            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 4, lineHeight: 1.6 } }, String(d.desc || '')),
-            (d.details || []).length
-              ? h('div', { style: { fontSize: 9.5, color: 'var(--text-muted)', marginTop: 3, fontFamily: 'monospace' } },
-                  d.details.map((x: any) => `${x.table}=${x.rows}`).join(' · '))
-              : null))
-        ),
-        dd.pending && dd.pending.length
-          ? h('div', { style: { fontSize: 10.5, color: C_AMBER, lineHeight: 1.7 } },
-              '待装/待建：' + dd.pending.map((p: any) => `${p.label}（${(p.sources || []).join('/')}）`).join('；') +
-              ' —— 到「📦 题库管理」安装后在「🗄️ 统一题库」重建即可')
-          : null,
-        dd.quality && dd.quality.hint
-          ? h('div', { style: { fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6 } }, String(dd.quality.hint))
-          : null)
-    })(),
+    /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面；BL-UI-04 O-A 外提纯展示） ── */
+    h(ObsDataDomainsCard, { domains: (data && data.domains) || null }),
 
-    /* ── I 缓存白盒（cycle-61 v9：命中率/快照/失效图） ── */
-    (() => {
-      const ck: any = (data && data.cache) || null
-      if (!ck || !Array.isArray(ck.domains)) {
-        return h(ObsGlassCard, { title: '⚡ 统一缓存', accent: C_BRAND },
-          h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '缓存端点未就绪（/api/cache）—— 服务可用，仅该卡片降级'))
-      }
-      const active = ck.domains.filter((d: any) => (d.hits + d.misses) > 0)
-      return h(ObsGlassCard, { title: '⚡ 统一缓存 · ' + active.length + ' 域活跃 / ' + ck.slots + ' 槽', accent: C_BRAND },
-        active.length
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-              active.slice(0, 10).map((d: any) => h('div', { key: String(d.domain), style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 } },
-                h('span', { style: { flex: '0 0 92px', fontFamily: 'monospace', fontSize: 10.5 } }, String(d.domain)),
-                h('div', { style: { flex: 1 } }, h(Bar, { pct: d.hitRate == null ? 0 : d.hitRate })),
-                h('span', { style: { flex: '0 0 128px', textAlign: 'right', color: 'var(--text-muted)', fontSize: 10 } },
-                  (d.hitRate == null ? '—' : d.hitRate + '%') + ' · ' + d.hits + '/' + (d.hits + d.misses) +
-                  (d.snapshot ? ' · 快照' : '') + ' · ' + d.entries + ' 槽'))))
-          : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)' } }, '尚无缓存访问（未访问过的域不臆造命中率——hits/misses 均为 0）'),
-        h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 8, lineHeight: 1.7 } },
-          '失效图：' + Object.keys(ck.invalidationGraph || {}).map(k => k + '→' + (ck.invalidationGraph[k] || []).join('/')).join('；')),
-        h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.7 } },
-          '本地快照订阅者：' + ((ck.subscribers || []).join(' · ') || '无')))
-    })(),
+    /* ── I 缓存白盒（cycle-61 v9：命中率/快照/失效图；BL-UI-04 O-A 外提纯展示） ── */
+    h(ObsCacheCard, { cache: (data && data.cache) || null }),
 
     /* ── 白盒口径说明 ── */
     h('div', { style: { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.8, marginTop: 4 } },
       '口径：p50/p95 = 每端点最近 100 次请求的环形样本百分位；覆盖 = 运行态被触达端点数 / 声明端点数；',
       '孤儿 = 声明了但能力图上无人消费（矩阵断裂点）；「未声明」= 运行态出现但 manifest 未登记（绕过单一事实源的证据）；',
-      '三态 = 声明集 × 遥测集 的集合运算（绿=声明∧消费 · 琥珀=声明∧¬消费 · 红=消费∧¬声明），与 reconciliation 口径一致；',
+      '三态 = 声明集 遥测集 的集合运算（绿=声明∧消费 · 琥珀=声明∧¬消费 · 红=消费∧¬声明），与 reconciliation 口径一致；',
       '量化卡：SLO=p95<200ms 占比 · 错误预算=1−Σerr/Σreq · 健康度=对账四率加权派生（cap 无现成 health 字段时不读 /api/graph，保持单端点数据源）。'))
 }
 

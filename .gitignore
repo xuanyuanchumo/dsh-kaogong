@@ -49,3 +49,7 @@ diag-db*.mjs
 dup-probe*.mjs
 dup-final.mjs
 img0*-*.mjs
+
+# 本地 wiki 工具产物（模型偏好 JSON；本仓库代码零引用，非发布内容）
+# BL-PROC-08 卫生：工作区杂物一律 gitignore，不在提交里出现
+wiki/

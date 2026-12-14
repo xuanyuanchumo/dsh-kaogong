@@ -42,6 +42,9 @@ updated: 2026-11-26
 | **v9 数据层库表设计** | [27-数据层库表设计v9.md](27-数据层库表设计v9.md) | 派生/用户/控制三分组 + 26 表设计依据 + 7 条迁移纪律 + 3 条扩展路径 | `shared/storage.ts` `adapters/poolDb.ts` `server/reviewStore.ts` |
 | **架构收敛实施账本** | [24-架构收敛实施账本.md](24-架构收敛实施账本.md) | cycle-49~59 收敛任务逐条账本（做什么/落点/验证） | 全部 `src/**` |
 | **前端现代化与组件架构重构研究** | [28-前端现代化与组件架构重构研究.md](28-前端现代化与组件架构重构研究.md) | emoji 三口径 + 规范审计（React/TS/DSH）+ 质量属性 + P0/P1/P2 优先级 | `src/client/**` |
+| **兼容性判定源与度量口径治理** | [29-兼容性判定源与度量口径治理.md](29-兼容性判定源与度量口径治理.md) | 判定源唯一性 + 只设下界策略 + 截断三件套不变式 + 健康度去时间维度 | `package.json` `server/http.ts` `server/poolPaper.ts` `client/views/obs-view.tsx` |
+| **虚假承诺治理** | [30-虚假承诺治理.md](30-虚假承诺治理.md) | 承诺可证伪判据（retry∧visible∧manual）+ 指数退避无抖动 + 错误分类不空转 | `client/hooks/useAutoRetry.ts` `views/{repos,graph,huasheng13}-view.tsx` |
+| **图推选项图可恢复性判定** | [31-图形推理选项图可恢复性判定.md](31-图形推理选项图可恢复性判定.md) | 互信息 I(s;c)≈0 证明题干不可作对齐键 + 分类降级消误报 | `client/views/study-view.tsx` `adapters/poolDb.ts` |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

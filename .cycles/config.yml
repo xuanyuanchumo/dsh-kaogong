@@ -13,11 +13,16 @@ build:
   # 全部产物产出命令一律走 npm scripts（已接 bundler），门禁绝不直接调 tsc。
   build_cmd: "npm run build"
   typecheck_cmd: "npm run typecheck"
-  lint_cmd: "npm run lint"
+  # 债务清理（BL-PROC-14）：BL-PROC-07 已把 lint 改名为 typecheck，
+  # 旧值 "npm run lint" 指向不存在的脚本 → 门禁执行必失败/形同虚设。与 package.json 同源。
+  lint_cmd: "npm run typecheck"
   # cycle-47 分域收官：根目录 smoke.test.mjs / render.test.mjs 已退役为 legacy-*.bak，
   # 断言全部迁入 tests/** 由 vitest 聚合。所有命令必须与 package.json npm scripts 同源
   # （cycle-20 P0 教训：配置里复制裸/陈旧命令 = 门禁形同虚设）。
-  test_cmd: "npm run test:vitest"
+  # 债务清理：test:vitest 只跑 vitest，不含 build/bundler/assert-combo/Loader；
+  # 若门禁只执行本命令则覆盖不到 dist 产物形态污染（cycle-13 事故②），改走 test:all 全链。
+  test_cmd: "npm run test:all"
+  # 同上：无真覆盖率工具（零依赖定位），明确指向 typecheck 而非假称 coverage。
   coverage_cmd: "npm run typecheck"
   e2e_cmd: "node tests/e2e/loader.test.mjs"
   hygiene_cmd: "npm run hooks:check"
@@ -39,31 +44,18 @@ layers:
 # （只有 require 包级模块），故按「单文件 N 视图」的工程实际设为 180；超此值必须拆分或迁移构建步骤
 complexity_budget: 180
 
+# 债务清理（BL-PROC-14）：E1-E8 原带空 checklist_ref（无任何消费者——门禁/脚本均不读，
+# 与 cycle-47 G2 清理的装饰性声明同族）。维度名保留供人工评审参考，判据正文移入注释，
+# 断言数以 npm run test:all 输出为准（R25 陈旧文案纪律），不写死数字。
 evaluation:
-  E1:
-    name: "意图对齐"
-    checklist_ref: ""   # 意图：离线优先(无模型可用) · 右侧Sidebar内嵌 · 工作区隔离 · 白盒可观测 · L4自举
-  E2:
-    name: "规格符合"
-    checklist_ref: ""   # sidebar-right 契约：tabs.register + keyed slot + guide 函数式字段；ToolDefinition.output
-  E3:
-    name: "测试覆盖"
-    checklist_ref: ""   # tests/** 分域 276 断言（vitest）+ loader 17 断言（信标/adopt/隔离/图谱/遥测/崩溃安全）
-  E4:
-    name: "代码质量"
-    checklist_ref: ""   # 零依赖 · 中文注释 · 模块化（manifest 单一事实源） · 无 TODO/FIXME
-  E5:
-    name: "性能基线"
-    checklist_ref: ""   # 端点 p95 < 200ms（遥测自证），图谱 5s 缓存
-  E6:
-    name: "安全检查"
-    checklist_ref: ""   # 仅绑定 127.0.0.1 · 无 eval · 路径穿越由 slug 过滤 · 崩溃隔离(catch 全路径)
-  E7:
-    name: "文档同步"
-    checklist_ref: ""   # README 与 v1.32 双端架构一致 + docs/facts.json 事实源新鲜度门
-  E8:
-    name: "回归完整性"
-    checklist_ref: ""   # adopt 复用 · 端口降级 · 命名空间不互染 · 信标兼容
+  E1: "意图对齐：离线优先(无模型可用) · 右侧Sidebar内嵌 · 工作区隔离 · 白盒可观测 · L4自举"
+  E2: "规格符合：sidebar-right 契约（tabs.register + keyed slot + guide 函数式字段）· ToolDefinition.output"
+  E3: "测试覆盖：tests/** 分域断言（vitest）+ loader 断言（信标/adopt/隔离/图谱/遥测/崩溃安全）"
+  E4: "代码质量：零依赖 · 中文注释 · 模块化（manifest 单一事实源） · 无 TODO/FIXME"
+  E5: "性能基线：端点 p95 < 200ms（遥测自证），图谱 5s 缓存"
+  E6: "安全检查：仅绑定 127.0.0.1 · 无 eval · 路径穿越由 slug 过滤 · 崩溃隔离(catch 全路径)"
+  E7: "文档同步：README 与 docs/facts.json 事实源一致 + 新鲜度门"
+  E8: "回归完整性：adopt 复用 · 端口降级 · 命名空间不互染 · 信标兼容"
 
 journeys:
   # cycle-47 分域收官：journey 断言迁入 tests/**，test_files 必须指向真实存在的

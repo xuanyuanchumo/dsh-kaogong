@@ -47,7 +47,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-60 统一缓存层：域|wsKey|rootFp|参数 四维度单一事实源（消除散落 TTL/LRU 与跨租户污染）
 import { createCache } from './cache.js'
@@ -554,7 +554,18 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       uptimeSec: Math.round((Date.now() - BOOT_TS) / 1000),
       repos: rs,
       repoRoot: domains.root,
-      db: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
+      /**
+       * cycle-35（R29 陈旧判据）：`db` 曾探测 `<数据根>/GongkaoNaoku/kaogong.db`——那是 v9
+       * 统一存储**之前**的遗留投影库，运行期早已不再读它。结果：池 87k 题已就绪时
+       * `/api/status.db` 仍恒为 false（实测 port 8400 上 `db:false` 而 `/api/pool/health.available:true`），
+       * 任何以它为「数据库可用」判据的消费方都会得到相反结论（v1.8 遥测假阳性同族）。
+       * 正解 = 判据指向**真实运行期数据源**（统一池），并透出 `dbKind` 明示是哪一个库；
+       * 遗留探测值保留在 `legacyNaokuDb` 字段里（只读事实，不再参与任何判据）。
+       */
+      db: poolDbReady(),
+      dbKind: 'kaogong-pool',
+      dbPath: poolDbStatus().path,
+      legacyNaokuDb: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
       ws: domains.store.wsKey(wsRaw),
       progress: { day: p.day, answered: p.answered, correct: p.correct, wrong: p.wrong, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 },
     }
@@ -583,11 +594,21 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
     progress.answered++
     if (isCorrect) progress.correct++; else progress.wrong++
     progress.byModule = progress.byModule || {}
-    const mb = (progress.byModule[q.module] = progress.byModule[q.module] || { answered: 0, correct: 0 })
+    /**
+     * cycle-36（数据完整性修复）：模块名必须落白名单，否则任意字符串都会成为
+     * `byModule` 的永久键。生产实测混入过脏键 `x`（1 题）——它会出现在掌握度面板、
+     * 参与弱点加权抽样（`moduleWeakness`）、并被智能排程当作真实模块。
+     * 成因：旧实现直接 `byModule[q.module]`，无任何校验；任何客户端构造的
+     * `/api/check` 请求（含早期测试脚本）都能写入。
+     * 修法：非法模块名归入显式 `未分类` 桶（可观测、可统计），绝不静默丢弃题目计数
+     * ——丢弃会让「累计答题数」与「各模块之和」对不上（教训㊼ 同源：一个数字一个事实源）。
+     */
+    const qModule = (XINGCE_MODULES as any)[q.module] ? q.module : '未分类'
+    const mb = (progress.byModule[qModule] = progress.byModule[qModule] || { answered: 0, correct: 0 })
     mb.answered++
     if (isCorrect) mb.correct++
     progress.history = progress.history || []
-    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: q.module, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
+    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null

@@ -40,7 +40,7 @@ test('IMGSEARCH-02 Host 注入 AI bridge，server 层零宿主包 import（依�
 
 test('IMGSEARCH-03 无 bridge 时 models 诚实降级（不假装有 AI）', async () => {
   const r = await h.J('/api/img-search/models?ws=' + CX)
-  // harness 未注入 bridge → ok:false / providers:[]（诚实降级，绝不 500）
+  // harness 未注入 bridge ok:false / providers:[]（诚实降级，绝不 500）
   expect(r && typeof r === 'object').toBe(true)
   expect(r.ok === false ? Array.isArray(r.providers) && r.providers.length === 0 : Array.isArray(r.providers)).toBe(true)
 })
@@ -48,7 +48,7 @@ test('IMGSEARCH-03 无 bridge 时 models 诚实降级（不假装有 AI）', asy
 test('IMGSEARCH-04 无 bridge 时 analyze 诚实降级（不假装有 AI，base64 校验由单测覆盖）', async () => {
   const bad = await h.PW('/api/img-search/analyze', { image: 'not base64!!', mediaType: 'image/png', kind: 'auto' })
   expect(bad.ok).toBe(false)
-  // 无 bridge → unavailable()：degraded + hint（有模型配置引导），绝不 500、绝不假成功
+  // 无 bridge unavailable()：degraded + hint（有模型配置引导），绝不 500、绝不假成功
   expect(bad.degraded).toBe(true)
   expect(typeof bad.hint).toBe('string')
 })

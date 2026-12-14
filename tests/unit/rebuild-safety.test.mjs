@@ -126,7 +126,7 @@ async function rebuildFixtureOnly(opts = {}) {
   }
 }
 
-test('REBUILD-01 原子回滚：源异常 → ok:false + 旧数据一条不少（不产生半成品库）', async () => {
+test('REBUILD-01 原子回滚：源异常 ok:false + 旧数据一条不少（不产生半成品库）', async () => {
   // ① 先建一个有数据的库（fixture 源，离线自足）
   const base = await rebuildFixtureOnly()
   expect(base.ok, '基线重建应成功: ' + String(base.error || '')).toBe(true)

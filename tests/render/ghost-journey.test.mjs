@@ -45,7 +45,7 @@ test('RENDER-GHOST-46a: 学习计划（30 天日历 + 排程侧重 + 建议题�
   expect(tp.includes('12 题'), '排程建议题量未渲染').toBe(true)
 })
 
-test('RENDER-GHOST-46b: 知识检索旅程（输入 → 检索 → 结果渲染）', async () => {
+test('RENDER-GHOST-46b: 知识检索旅程（输入 检索 结果渲染）', async () => {
   const sBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('检索'))
   expect(!!sBtn, '未找到「检索」导航按钮').toBe(true)
   await act(async () => { sBtn.props.onClick() })
@@ -61,7 +61,7 @@ test('RENDER-GHOST-46b: 知识检索旅程（输入 → 检索 → 结果渲染�
   expect(JSON.stringify(tr.toJSON()).includes('sakib/判断推理/index.md'), '检索结果未渲染').toBe(true)
 })
 
-test('RENDER-GHOST-46c: 方法参考旅程（主题标签 → 全文渲染）', async () => {
+test('RENDER-GHOST-46c: 方法参考旅程（主题标签 全文渲染）', async () => {
   const mBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('方法参考'))
   expect(!!mBtn, '未找到「方法参考」导航按钮').toBe(true)
   await act(async () => { mBtn.props.onClick() })

@@ -24,7 +24,7 @@ declare const h: any
     }
     /** 告警分级配色 */
     export function alertColor(level: any) {
-      if (level === 'error') return { bg: 'rgba(239,68,68,.1)', fg: '#dc2626', border: 'rgba(239,68,68,.35)', icon: '⛔' }
-      if (level === 'warn') return { bg: 'rgba(245,158,11,.1)', fg: C_AMBER, border: 'rgba(245,158,11,.35)', icon: '⚠️' }
-      return { bg: 'rgba(148,163,184,.1)', fg: '#64748b', border: 'rgba(148,163,184,.3)', icon: 'ℹ️' }
+      if (level === 'error') return { bg: 'rgba(239,68,68,.1)', fg: '#dc2626', border: 'rgba(239,68,68,.35)', icon: '' }
+      if (level === 'warn') return { bg: 'rgba(245,158,11,.1)', fg: C_AMBER, border: 'rgba(245,158,11,.35)', icon: '' }
+      return { bg: 'rgba(148,163,184,.1)', fg: '#64748b', border: 'rgba(148,163,184,.3)', icon: 'ℹ' }
     }

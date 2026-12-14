@@ -22,6 +22,8 @@ const TYPES = ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'chore', 'cycl
 const SCOPES = [
   'host', 'server', 'client', 'ui', 'adapters', 'shared', 'manifest',
   'pool', 'graph', 'srs', 'plan', 'papers', 'naoku', 'tuxing', 'huasheng13', 'repos',
+  // cycle-37：统一数据层（poolDb / 摄入 / 数据根 / 迁移）是独立业务域，此前无 scope 名
+  'data', 'storage', 'a11y',
   'smoke', 'render', 'docs', 'release', 'market', 'tools', 'sandbox', 'scripts', 'backlog', 'hooks', 'test',
 ]
 const SUBJECT_MAX = 72

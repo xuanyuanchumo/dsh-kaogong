@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
-test('RDOC-01 研究文档 23 篇 + 索引全部存在（声明→实体零断链）', () => {
+test('RDOC-01 研究文档 23 篇 + 索引全部存在（声明实体零断链）', () => {
   const rd = path.join(REPO, 'docs', 'research')
   const rdocExpected = ['README.md', '01-PageRank幂迭代与知识点优先级.md', '02-BM25与中文双粒度检索.md', '03-五箱SRS与遗忘曲线.md', '04-力导向布局与知识地图.md', '05-LRU环形缓冲与代际令牌.md', '06-中介中心性与社区发现.md', '07-内容寻址与原子写与Merkle.md', '08-遥测分位数与控制带.md', '09-参考插件技巧实证清单.md', '10-流动语义与桑基思维.md', '11-统一存储与模型自选架构.md', '12-统一题目池与多源抽题.md', '13-kaogong-db统一知识库.md', '14-内核边界契约.md', '15-全局整合分析.md', '16-题库覆盖审计.md', '17-性能研究白盒面板.md', '18-研究迭代闭环T032T033.md', '19-阶段2取题层升级.md', '20-端到端打通与主题适配.md', '21-跨源去重治理.md', '22-IMG04间歇假红根治.md', '23-GitHub开放issue分析与分支治理.md']
   const missing = rdocExpected.filter(f => !fs.existsSync(path.join(rd, f)))

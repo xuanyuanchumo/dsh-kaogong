@@ -11,7 +11,7 @@ declare const h: any
     export function KgErr({ msg, label, onRetry }: KgErrProps) {
       return <div style={{ color: C_DANGER, fontSize: 13 }}>
         {(label || '加载失败') + ': ' + String(msg || '无数据')}
-        {onRetry ? <button className="kg-navbtn" style={{ marginLeft: 8 }} onClick={onRetry}>↻ 重试</button> : null}
+        {onRetry ? <button className="kg-navbtn" style={{ marginLeft: 8 }} onClick={onRetry}>重试</button> : null}
       </div>
     }
     interface KgEmptyProps { text: any; fontSize?: number; color?: string; pad?: number }

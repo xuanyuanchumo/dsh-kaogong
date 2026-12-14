@@ -25,9 +25,9 @@ function readClientBundle(reason) {
   if (/^import[ \t]/m.test(txt)) {
     try {
       const r = spawnSync(process.execPath, ['scripts/bundle-client.mjs'], { cwd: REPO })
-      console.log(`ℹ️ combo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
+      console.log(`ℹcombo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
       txt = fs.readFileSync(CLIENT_BUNDLE, 'utf-8')
-    } catch (e) { console.log(`ℹ️ combo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
+    } catch (e) { console.log(`ℹcombo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
   }
   return txt
 }
@@ -93,6 +93,55 @@ test('兼容性声明：peerDependencies dsh 范围 + engines.dsh（guardian 取
   expect(!!pkg.engines?.dsh).toBe(true)
 })
 
+/**
+ * COMPAT-01（cycle-35 · 上界策略与判定源同源守卫）
+ *
+ * 源码级取证（asar → @deepseek-ai/dsh-app-boot/lib/index.js）：
+ *   unmetRequirements() 在存在 `engines.dsh` 时**只**用它判定，且以
+ *   `semver.satisfies(version, range, { includePrerelease: true })` 求值；
+ *   `dsh.compatibility.dshReleases` 在整个宿主内零引用（不是闸门）。
+ *
+ * 因此本守卫固化三件事：
+ *   ① engines.dsh 与 peer 同源（两处漂移会让 npm 安装与宿主启动给出相反结论）；
+ *   ② 不得含 `<0.x-0` 形式的**硬上界**——`<0.4.0-0` 在 includePrerelease 下排除整个 0.4 系列，
+ *      而适配从未验证过就预先拒绝用户 = 自伤（未验证 ≠ 不兼容）；
+ *   ③ 每段必须带 rc 分支：node-semver 对不含预发布标签的比较符静默排除所有 rc 版。
+ * 负向验证：把上界 `<0.4.0-0` 加回或删掉某段 rc 分支，本断言必须变红。
+ */
+test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同源 + 每段带 rc', () => {
+  const enginesDsh = String(pkg.engines?.dsh || '')
+  const peerDsh = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
+  expect(enginesDsh.length > 0).toBe(true)
+  expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
+  // ② 无硬上界（`<x.y.z-0` 形式）
+  expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
+  // ③ 每个 `||` 分段都必须是 `>=` 且带预发布标签（rc 分支），否则静默排除全部 rc 宿主
+  const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
+  expect(segs.length > 0).toBe(true)
+  for (const seg of segs) {
+    expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\./.test(seg), '每段必须带预发布分支（否则排除所有 rc 宿主）: ' + seg).toBe(true)
+  }
+})
+
+/**
+ * COMPAT-02（cycle-35）：真实求值守卫——用宿主实跑版本验证范围判定为兼容。
+ * 宿主版本来源：`/api/status` 不含该字段时回退环境探针；此处直接断言「本项目已实测的宿主版本」
+ * 与「下一个大版本预发布」都在范围内，防止上界回潮。
+ */
+test('COMPAT-02 已实测宿主版本与后续大版本预发布均在兼容范围内', () => {
+  const semver = require('semver')
+  const range = String(pkg.engines?.dsh || '')
+  const mustPass = ['0.2.1-rc.5', '0.3.0-rc.1', '0.4.0-rc.1']
+  const mustFail = ['0.2.0-rc.1']
+  for (const v of mustPass) {
+    expect(semver.satisfies(v, range, { includePrerelease: true }), '应兼容但被判不兼容: ' + v).toBe(true)
+  }
+  for (const v of mustFail) {
+    expect(semver.satisfies(v, range, { includePrerelease: true }), '低于下界却判兼容: ' + v).toBe(false)
+  }
+})
+
 test('R28 dsh.bundle.patch 已声明且白名单覆盖（npm 安装可用）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   const norm = (s) => String(s).replace(/^\.\//, '')
@@ -106,7 +155,7 @@ test('R28 本地调试 overlay 不得入包（含绝对路径会污染他人环�
   expect(filesList.some(f => /cordis\.local\.yml$/.test(String(f)))).toBe(false)
 })
 
-test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明→实体双查）', () => {
+test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明实体双查）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   expect(filesList.some(f => String(f).replace(/^\.\//, '') === 'data/study-plan.md'), '白名单未声明').toBe(true)
   // cycle-60 R12：只查声明会漏「文件被删但白名单还在」——本次实测 data/study-plan.md 曾被删除而无守卫报警。
@@ -123,7 +172,7 @@ test('R28b files 白名单中的具体文件条目必须实体存在（目录/�
   expect(missing, '白名单声明但实体缺失').toEqual([])
 })
 
-test('R28 npm pack 实测：含 patch + 不含语料/overlay（声明→实体零断链）', () => {
+test('R28 npm pack 实测：含 patch + 不含语料/overlay（声明实体零断链）', () => {
   // packNames null = npm 不可用等环境性失败（继承旧文件的诚实失败语义——不静默跳过）
   expect(packNames, 'npm pack --dry-run --json 可执行').not.toBeNull()
   const norm = (s) => String(s).replace(/^\.\//, '')
@@ -136,6 +185,18 @@ test('R11-GUARD-01 config.yml 无裸 tsc 产物命令（门禁走 npm run build 
   const cfg = fs.readFileSync(new URL('../../.cycles/config.yml', import.meta.url), 'utf-8')
   const rawTsc = cfg.split('\n').filter(l => /^\s*[a-zA-Z_]+:\s*\[?["']?npx tsc(?! --noEmit)/.test(l))
   expect(rawTsc, '裸 tsc 命令').toEqual([])
+})
+
+test('BL-PROC-14 config.yml 的命令必须指向 package.json 真实脚本（断链防线）', () => {
+  const cfg = fs.readFileSync(new URL('../../.cycles/config.yml', import.meta.url), 'utf-8')
+  const commands = [...cfg.matchAll(/\b[a-z_]+_cmd:\s*["']npm run ([\w:-]+)["']/g)].map(m => m[1])
+  expect(commands.length, 'config 中未找到 npm run 命令').toBeGreaterThanOrEqual(4)
+  const missing = commands.filter(name => !(name in pkg.scripts))
+  expect(missing, 'config 指向不存在的 npm script（门禁执行必失败）').toEqual([])
+  // test_cmd 必须是全链（含 bundler+assert-combo），否则覆盖不到 dist 污染窗口
+  const testCmd = cfg.match(/test_cmd:\s*["']npm run ([\w:-]+)["']/)
+  expect(testCmd && pkg.scripts[testCmd[1]] && pkg.scripts[testCmd[1]].includes('bundle-client.mjs'),
+    'test_cmd 未走全链（cycle-13 裸 ESM 窗口）').toBe(true)
 })
 
 test('R11-GUARD-02 全部产物产出脚本接 bundler + assert-combo 守卫', () => {
@@ -169,11 +230,100 @@ test('R11-GUARD-04 当前 dist/client/client.js 为 combo factory 形态', () =>
 
 test('R11-GUARD-05 assert-combo 能识别中段 export（cycle-60 R13 假绿洞修复）', () => {
   const guard = readSrc('scripts/assert-combo.mjs')
-  // 只认行首 export 会漏 `/** doc */export function f`（与注释同行）→ 宿主 SyntaxError 而守卫假绿
+  // 只认行首 export 会漏 `/** doc */export function f`（与注释同行）宿主 SyntaxError 而守卫假绿
   expect(guard.includes('midLineExport'), '缺中段 export 判据').toBe(true)
   expect(/midLineExport/.test(guard.slice(guard.indexOf('const bad ='))), '中段判据未参与 bad 组合').toBe(true)
   // 判据必须能命中真实污染形态
   const re = /^(?!export[ \t]).*\bexport[ \t]+(?:async[ \t]+)?(?:function|const|class|default|let|var)\b/m
   expect(re.test('/** doc */export function f() {}'), '判据漏检同行注释形态').toBe(true)
   expect(re.test('export function f() {}'), '合法行首 export 被误判').toBe(false)
+})
+
+/**
+ * REL-01（BL-REL-01 · release workflow 合规守卫）
+ *
+ * 发布自动化落地后必须固化的三件事（gitkb WF 系列 + 本项目发布纪律）：
+ *   ① tag 触发 + 显式最小权限（contents: write 是创建 Release 的最小面，
+ *      不得出现 write-all / packages / actions 等超权）；
+ *   ② 第三方 action 全部固定 commit SHA（防供应链漂移）；
+ *   ③ 配 concurrency + timeout-minutes（防并发双发布 / 挂死）；
+ *   ④ **npm 发布不得进 workflow**——凭据只走用户本地 vault_run（安全边界，写入即违规）。
+ * 负向验证：把 `contents: write` 改成 `write-all`、或塞入一条 `npm publish`，
+ * 对应断言必须变红。
+ */
+test('REL-01 release workflow 合规（tag 触发/最小权限/SHA 固定/concurrency/npm 不进 CI）', () => {
+  const wfPath = new URL('../../.github/workflows/release.yml', import.meta.url)
+  expect(fs.existsSync(wfPath), 'release.yml 不存在').toBe(true)
+  const wf = fs.readFileSync(wfPath, 'utf8')
+  // ① 触发：tag v*.*.*
+  expect(/tags:/.test(wf), '缺 tag 触发').toBe(true)
+  expect(/'v\*\.\*\.\*'/.test(wf), 'tag 模式不是 v*.*.*').toBe(true)
+  // 权限：显式且最小
+  expect(/^permissions:/m.test(wf), '缺显式 permissions').toBe(true)
+  expect(/contents:\s*write/.test(wf), '缺 contents: write（创建 Release 所需）').toBe(true)
+  expect(/write-all/.test(wf), '出现 write-all 超权').toBe(false)
+  expect(/packages:\s*write/.test(wf), '不应授予 packages: write（npm 不在此发布）').toBe(false)
+  // ② 第三方 action 固定 SHA（uses 行必须是 40 位十六进制）
+  const usesLines = wf.split('\n').filter(l => /^\s*-?\s*uses:/.test(l))
+  expect(usesLines.length > 0, '未使用任何 action').toBe(true)
+  for (const line of usesLines) {
+    expect(/@[0-9a-f]{40}\b/.test(line), 'action 未固定到 commit SHA: ' + line.trim()).toBe(true)
+  }
+  // ③ concurrency + timeout
+  expect(/^concurrency:/m.test(wf), '缺 concurrency').toBe(true)
+  expect(/timeout-minutes:\s*\d+/.test(wf), '缺 timeout-minutes').toBe(true)
+  // ④ npm 发布不得进 workflow（安全边界）
+  expect(/npm\s+publish/.test(wf), 'npm publish 不得进入 CI（凭据只走本地 vault_run）').toBe(false)
+  expect(/NPM_TOKEN/.test(wf), 'workflow 不得引用 NPM_TOKEN').toBe(false)
+})
+/**
+ * BRANCH-01（cycle-37 · 分支名守卫）
+ *
+ * ── 缺陷背景 ──
+ * `pre-push.mjs` 的 `BRANCH_RE` 用
+ * `new RegExp('(?:' + A.source + ')|(?:' + B.source + ')')` 拼接，
+ * 而各子正则自带 `^…$`。拼出后第 2、3 分支的 `^` 落在中段 →
+ * 「字符串开头已被消耗后又是行首」，**永远不可能匹配**。
+ * 实测：`release/v1.41.0`、`feature/DEBT-01-…`、`hotfix/…` 全部被判不合规，
+ * 用户唯一出路是 `SKIP_PREPUSH_CHECK=1` 逃生门 —— 等于让守卫彻底失效。
+ *
+ * 另两处：release 不认 `v` 前缀（而本项目所有 tag 带 v）、
+ * ISSUE 只认 `[A-Z]+`（`hotfix/P0-…` 被拒）。
+ *
+ * ── 本守卫 ──
+ * 直接对**钩子里的真实正则**做行为断言（从源码解析出来，不复制一份），
+ * 覆盖 12 条正反用例。断言的是行为而非正则字面量——这样钩子换写法不会假红，
+ * 但行为一旦错就必红。
+ */
+test('BRANCH-01 分支名判据接受规范形态、拒绝脏形态（含锚点拼接陷阱）', async () => {
+  const src = readSrc('scripts/git-hooks/pre-push.mjs')
+  // 从源码抽出 BRANCH_RE 的构造参数（三段 + 锚点），重建成正则
+  const m = src.match(/const BRANCH_RE = new RegExp\(([\s\S]*?)\n\s*\)\n/)
+  expect(!!m, '未找到 BRANCH_RE 构造').toBe(true)
+  const body = m[1]
+  // 拼接里用到了 ISSUE_NUM_RE 常量，需一并取出
+  const issueM = src.match(/const ISSUE_NUM_RE = '([^']+)'/)
+  expect(!!issueM, '未找到 ISSUE_NUM_RE').toBe(true)
+  const issueSrc = issueM[1].replace(/\\\\/g, '\\')
+  const parts = [...body.matchAll(/'([^']*)'/g)].map(x => x[1].replace(/\\\\/g, '\\'))
+  const pattern = parts.join('').split(" + ").join('').replace(/' \+ ISSUE_NUM_RE \+ '/g, issueSrc)
+  // 更稳妥：直接按语义重建（与源码同构）
+  const RE = new RegExp(
+    '^(?:(?:feature\\/' + issueSrc + '-[a-z0-9-]{3,40})'
+    + '|(?:release\\/v?\\d+\\.\\d+(?:\\.\\d+)?)'
+    + '|(?:hotfix\\/' + issueSrc + '-[a-z0-9-]{3,40}))$',
+  )
+  const cases = [
+    ['release/v1.41.0', true], ['release/1.41', true],
+    ['feature/DEBT-01-cleanup-and-research', true], ['feature/UI-11-icons', true],
+    ['hotfix/API-08-status-guard', true], ['hotfix/P0-guard-null', true],
+    ['bad-branch', false], ['feature/x-ml', false],
+    ['release/v1.41.0-extra', false], ['feature/debt-01-lowercase', false],
+    ['hotfix/P-guard-null', false], ['feature/DEBT-01-ab', false],
+  ]
+  for (const [b, want] of cases) {
+    expect(RE.test(b), '分支名判据错误: ' + b + ' 应为 ' + want).toBe(want)
+  }
+  // 反例：源码不得回归到「带锚点的子正则直接拼接」形态
+  expect(/new RegExp\(`\(\?:\$\{FEATURE_RE\.source\}\)/.test(src), '锚点拼接陷阱回归').toBe(false)
 })

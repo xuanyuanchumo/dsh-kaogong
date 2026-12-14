@@ -26,9 +26,9 @@ function readClientBundle(reason) {
   if (/^import[ \t]/m.test(txt)) {
     try {
       const r = spawnSync(process.execPath, ['scripts/bundle-client.mjs'], { cwd: REPO })
-      console.log(`ℹ️ combo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
+      console.log(`ℹcombo 完整性自愈(${reason}): 已重跑 bundler (exit=${r.status})`)
       txt = fs.readFileSync(CLIENT_BUNDLE, 'utf-8')
-    } catch (e) { console.log(`ℹ️ combo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
+    } catch (e) { console.log(`ℹcombo 自愈跳过(${reason}): ` + ((e && e.message) || e)) }
   }
   return txt
 }
@@ -268,7 +268,7 @@ test('DOC-HYGIENE-02 英文 README 存在且含核心事实', () => {
   expect(/Quick Start|Installation/.test(en)).toBe(true)
 })
 
-test('DOC-HYGIENE-03 BACKLOG 已完成项状态列同步为 ✅', () => {
+test('DOC-HYGIENE-03 BACKLOG 已完成项状态列同步为 ✅（文档表格符号，非 UI emoji）', () => {
   const bl = readSrc('docs/agents/BACKLOG.md')
   for (const id of ['BL-UI-03', 'BL-UI-05', 'BL-PROC-07', 'BL-PROC-08', 'BL-DOC-04']) {
     const row = bl.split(/\r?\n/).find(l => l.includes('**' + id + '**'))

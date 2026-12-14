@@ -21,7 +21,7 @@ updated: 2026-11-26
 | **样式** | `styles.insert(css)`（可能不存在）→ `<style>` 兜底 | 全部 UI 样式 | combo 环境未必有 `styles` 全局（R11） |
 | **本地化** | `ctx.locale.register({...})` | 面板文案 `t()` | 注册必须在 `try/catch` 内，locale 服务缺失时降级为原文 |
 | **生命周期/热重载** | `ctx.effect(fn, label)` | 路由挂载、样式注入 | 本代资源一律闭包局部变量；模块级可变状态 + cleanup = 热重载竞态源（R7） |
-| **兼容性闸门** | `package.json` 的 `peerDependencies` + `engines.dsh` + `dsh.compatibility.dshReleases` | 三处都声明；**peer 范围带显式预发布分支**（`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.0 <0.3.0-0 || >=0.3.0-rc.0 <0.4.0-0`——node-semver 对无预发布分支的宽范围会静默排除所有 rc 版，用户 ERESOLVE；awesome-dsh-plugin 贡献规范明文要求） | 缺声明时 guardian 报「兼容性未知」，闸门无法保护 |
+| **兼容性闸门** | `package.json` 的 `engines.dsh`（**唯一判定源**）+ `peerDependencies` + `dsh.compatibility.dshReleases`（**元数据，宿主不读**） | `engines.dsh` 与 peer 同源：`>=0.2.0-rc.2 \|\| >=0.2.1-rc.0 \|\| >=0.2.2-rc.0 \|\| >=0.3.0-rc.0`——**只设下界、不设上界**（见下方 cycle-35 取证）。node-semver 对不含预发布标签的比较符会静默排除所有 rc 版，故每段必须带 rc 分支；awesome-dsh-plugin 贡献规范明文要求 | 缺声明时 guardian 报「兼容性未知」，闸门无法保护 |
 | **Plugin Manager** | `plugin_manager install_bundle / set_plugin` | 安装与热重载 | 重装前先 `remove_bundle`；`link:` 挂载改源码即刻生效 |
 | **Node 内置能力** | `node:sqlite`（22.19+）、`node:crypto`、`node:fs`、`node:child_process` | 深度题库只读查询、签名、索引、**题库一键克隆（spawn git）** | `node:sqlite` 必须**动态 import**（顶层 import 会让旧 Node 整插件加载失败）；spawn 必须 `windowsHide:true`（否则 Windows 每次调用闪控制台窗口，v1.12 修）+ `on('error')` 接住 + `GIT_TERMINAL_PROMPT=0` 防无 TTY 挂起 |
 | **插件市场元数据** | `dsh.bundle.patch` + `dsh.client` + `icon.svg` + `assets/icon-180.png` + `screenshots.json` + GitHub topic `dsh-plugin` | awesome-dsh-plugin / dsh-market 收录形态（v1.12 齐备） | 市场条目 YAML 只放 `data/plugins/<owner>__<repo>.yml` 一个文件提交；npm 包的 `repository` 字段必须回指仓库（自动关联下载量） |
@@ -36,6 +36,32 @@ updated: 2026-11-26
 | **设置页** | 把「每日目标 / 模块权重 / 主题」放进宿主设置面板 | 需 `ui-settings` 扩展点 |
 | **文件上传/工作区** | 导入用户自己的错题集 | 需 `workspace-files` 或 `file-upload` 能力 |
 | **Terminal / Job** | 批量导入题库（后台任务 + 进度） | 大文件解析已够快，暂不需要 |
+
+### 兼容性闸门的真实判定逻辑（cycle-35 源码级取证）
+
+> 取证方式：从 `resources/app.asar` 解出 `@deepseek-ai/dsh-app-boot/lib/index.js`，
+> 读 `unmetRequirements()` / `evaluatePluginCompatibility()` 的实现。宿主版本 **0.3.0-rc.1**
+> （`/api/status.dshVersion` 与启动日志 `dshVersion` 双向确认）。
+
+| 声明字段 | 宿主是否读取 | 实际语义 |
+|---|---|---|
+| `engines.dsh` | **是（有则唯一生效）** | `satisfies(runtimeVersion, range, { includePrerelease: true })`。**存在即忽略所有 peer** |
+| `peerDependencies['@deepseek-ai/dsh*']` | 仅当缺 `engines.dsh` | 同一 `satisfies` 口径；`workspace:^/~/*` 视为当前运行时 |
+| `dsh.compatibility.dshReleases` | **否（零引用）** | 在 asar 头部与 app-boot 全文中检索 `dshReleases` 命中 **0** —— 它不是闸门，只是社区元数据 |
+| `compatibility.json`（profile 级） | 是 | 唯一放行通道：`dsh plugin allow-version` 写入的 exact-version 豁免 |
+
+**由此得出的两条硬结论：**
+
+1. **`dshReleases` 不能当闸门写进文档**。此前文档称「三处都声明才有效」是失真的——
+   真正决定安装/启动是否被拒绝的只有 `engines.dsh`（及其 peer 回退）。本文件已按实测口径改写。
+2. **上界 `<0.4.0-0` 是自伤**。判据以 `includePrerelease: true` 求值，`<0.4.0-0` 语义上排除整个
+   0.4 系列（含 `0.4.0-rc.1`）——而插件对 0.4 的适配根本没有被验证过就**预先拒绝**用户。
+   正解 = 只设下界（`>=0.3.0-rc.0` 等分段），让「未验证不等于不兼容」成立：新宿主上插件照常加载，
+   真正不兼容时由运行期诚实降级与白盒面板暴露，而不是在门口把用户挡走。
+   这也与成熟插件（`dsh-context` 的 `engines.dsh: >=0.2.0-rc.2 || >=0.2.1-rc.2 || ... || >=0.3.0-rc.1`）一致。
+
+> 回归守卫：`tests/smoke/packaging.test.mjs` 断言 `engines.dsh` 与 peer 同源、且**不含 `<0.x` 上界**；
+> 同时断言 `engines.dsh` 对宿主实跑版本（0.3.0-rc.1）求值为 true。
 
 ## 三、能力边界（不要指望的）
 

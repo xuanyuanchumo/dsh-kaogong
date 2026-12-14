@@ -144,11 +144,11 @@ test('SMOKE-IMG-04b 练习链路带图能力（v9：唯一供数路径 = 统一�
       //                      ——这不是缺陷，是安全模型生效；本机随机抽到的题若恰是
       //                      绝对路径形态（CI 与本机抽样不同），403 是正确答复。
       if (img.status === 403) {
-        console.log('[env-skip] 占位路径被服务端安全规则拒绝（403 · 绝对路径/越级）→ 跳过图片可达断言')
+        console.log('[env-skip] 占位路径被服务端安全规则拒绝（403 · 绝对路径/越级）跳过图片可达断言')
         return expect(true).toBe(true)
       }
       if (img.status === 404) {
-        console.log('[env-skip] 题库无图片实体（CI/全新安装态）→ 跳过图片可达断言（status=404）')
+        console.log('[env-skip] 题库无图片实体（CI/全新安装态）跳过图片可达断言（status=404）')
         return expect(true).toBe(true)
       }
       expect(img.status === 200 && /^image\//.test(img.headers.get('content-type') || ''),

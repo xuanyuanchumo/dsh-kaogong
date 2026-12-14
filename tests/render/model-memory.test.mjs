@@ -25,7 +25,7 @@ const wait = async (ms) => act(async () => { await new Promise(r => setTimeout(r
 const click = async (b, w = 120) => { await act(async () => { b.props.onClick() }); await wait(w) }
 const snap = () => JSON.stringify(tr.toJSON())
 const openImg = async () => {
-  const b = btns().find(x => txt(x.props.children).includes('🖼 图片搜题'))
+  const b = btns().find(x => txt(x.props.children).includes('图片搜题'))
   expect(!!b, '图片搜题按钮不存在').toBe(true)
   await click(b, 200)
 }

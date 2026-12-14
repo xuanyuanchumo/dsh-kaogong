@@ -24,7 +24,7 @@
 
 // cycle-52：localStorage 收敛到 kgStorage 门面（含隐私模式防御，修复视图偏好初始化无 try/catch 崩溃点）
 import { h, React, KaogongErrorBoundary, kgStorage } from './ui-kit.js'
-import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from './components/primitives/ui-tokens.js'
 // cycle-13 对话窗口瘦身：会话练题控件已删除（会话输入区 slot 随之下线）
 import { NativeDashboardView, NativePracticeView, NativeWrongbookView, NativeTuxingView } from './views/study-view.js'
 import { NativePapersView, NativeTopicsView, NativeEssayView } from './views/papers-view.js'
@@ -50,8 +50,8 @@ import { useChannel } from './hooks/index.js'
     const TAB_KIND = 'kaogong'
     let lastWsKey = 'default'
     const DICTS = {
-      zh: { title: '考公学习', guideDesc: '离线题库 · 30天计划 · SRS错题本 · 知识图谱 · 可观测仪表盘（多源离线题库）', loading: '正在连接学习服务…', down: '本地学习服务未运行', downHint: 'Host 插件加载时自动启动；若刚崩溃请执行热重载', openExternal: '↗ 浏览器标签', retry: '↻', probe: '项目', native: '宿主原生', fallback: 'iframe 兜底' },
-      en: { title: 'Exam Study', guideDesc: 'Offline bank · 30-day plan · SRS wrong-book · knowledge graph · observability', loading: 'Connecting to study service…', down: 'Local study service not running', downHint: 'It starts when the Host plugin loads; hot-reload if it crashed', openExternal: '↗ Browser tab', retry: '↻', probe: 'project', native: 'native', fallback: 'iframe fallback' },
+      zh: { title: '考公学习', guideDesc: '离线题库 · 30天计划 · SRS错题本 · 知识图谱 · 可观测仪表盘（多源离线题库）', loading: '正在连接学习服务…', down: '本地学习服务未运行', downHint: 'Host 插件加载时自动启动；若刚崩溃请执行热重载', openExternal: '浏览器标签', retry: '', probe: '项目', native: '宿主原生', fallback: 'iframe 兜底' },
+      en: { title: 'Exam Study', guideDesc: 'Offline bank · 30-day plan · SRS wrong-book · knowledge graph · observability', loading: 'Connecting to study service…', down: 'Local study service not running', downHint: 'It starts when the Host plugin loads; hot-reload if it crashed', openExternal: 'Browser tab', retry: '', probe: 'project', native: 'native', fallback: 'iframe fallback' },
     }
     function KaogongMainBounded(props: any) { return h(KaogongErrorBoundary, null, h(KaogongMainPanel, props)) }
     function KaogongTabBounded(props: any) { return h(KaogongErrorBoundary, null, h(KaogongTabBody, props)) }
@@ -168,7 +168,7 @@ import { useChannel } from './hooks/index.js'
       const NAV_GROUPS = buildNavGroups()
       return h('div', { className: 'kg-page', role: 'main', 'aria-label': t('title') },
         h('div', { className: 'kg-page-head' },
-          h('span', { className: 'kg-page-title' }, '📚 ' + t('title')),
+          h('span', { className: 'kg-page-title' }, t('title')),
           // v9：当前视图的职责文案来自 view-registry（单一事实源）——用户一眼知道「这页负责什么」，
           // 也让「视图元数据」有真实消费面（否则它只是一份无人读的清单）。
           (() => {
@@ -177,13 +177,13 @@ import { useChannel } from './hooks/index.js'
               h(KgIcon, { name: vm.icon, decorative: true }), vm.label) : null
           })(),
           h('span', { style: { fontSize: 11, color: '#64748b' } },
-            `${channel.kind === 'same-origin' ? '🏠 ' + t('native') : '🔌 ' + t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
+            `${channel.kind === 'same-origin' ? t('native') : t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
           h('nav', { style: { marginLeft: 'auto', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }, role: 'tablist' },
             NAV_GROUPS.map((g, gi) => h('div', {
               key: g.id,
               style: { display: 'flex', alignItems: 'center', gap: 2, paddingRight: 10, borderRight: gi < NAV_GROUPS.length - 1 ? '1px solid rgba(148,163,184,.25)' : 'none' },
             },
-              h('span', { style: { fontSize: 9.5, color: C_MUTED, letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
+              h('span', { style: { fontSize: 9.5, color: 'var(--text-faint)', letterSpacing: 1, marginRight: 3, textTransform: 'uppercase' } }, g.label),
               g.items.map(([id, label, iconKey]) => h('button', {
                 key: id, role: 'tab', 'aria-selected': view === id, className: 'kg-navbtn' + (view === id ? ' on' : ''),
                 onClick: () => setView(id),
@@ -240,16 +240,16 @@ import { useChannel } from './hooks/index.js'
         wrongOpen !== null ? [wrongOpen, '待消灭错题', C_DANGER] : null,
       ].filter(Boolean)
       const QUICK = [
-        ['topics', '🎯 专题练习', '专题'],
-        ['papers', '📚 真题卷', '真题卷'],
-        ['exam', '⏱ 整卷模考', '模考'],
-        ['wrongbook', '📕 错题本', '错题本'],
-        ['graph', '🕸️ 知识图谱', '图谱'],
+        ['topics', '专题练习', '专题'],
+        ['papers', '真题卷', '真题卷'],
+        ['exam', '整卷模考', '模考'],
+        ['wrongbook', '错题本', '错题本'],
+        ['graph', '知识图谱', '图谱'],
       ]
       return h('div', { className: 'kg-tabhome' },
         // 引导卡
         h('div', { style: { background: 'linear-gradient(135deg,rgba(99,102,241,.10),rgba(139,92,246,.08))', border: '1px solid rgba(99,102,241,.25)', borderRadius: 12, padding: '14px 16px', margin: 12 } },
-          h('div', { style: { fontWeight: 800, fontSize: 14.5 } }, '📚 ' + t('title')),
+          h('div', { style: { fontWeight: 800, fontSize: 14.5 } }, t('title')),
           h('div', { style: { fontSize: 11.5, color: '#64748b', marginTop: 5, lineHeight: 1.7 } }, t('guideDesc')),
           h('div', { style: { fontSize: 11, color: '#4f46e5', marginTop: 8, fontWeight: 600 } }, '完整功能（刷题 · 深度题库 · 申论评改 · 方法论 · 可观测）请打开左栏「考公学习」面板')),
         // 学习摘要（字段可选降级：无数据时整块隐藏）
@@ -257,10 +257,10 @@ import { useChannel } from './hooks/index.js'
           SUMMARY.map(([v, l, c]: any, i: number) => h('div', { key: i, style: { background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '10px 4px', textAlign: 'center' } },
             h('div', { style: { fontSize: 17, fontWeight: 800, color: c } }, String(v)),
             h('div', { style: { fontSize: 10, color: '#64748b', marginTop: 2 } }, l))))
-          : h('div', { style: { fontSize: 11.5, color: C_MUTED, margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
+          : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
         // 快捷入口
         h('div', { style: { margin: '0 12px 12px' } },
-          h('div', { style: { fontSize: 11, color: C_MUTED, marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
+          h('div', { style: { fontSize: 11, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 } }, '快捷入口'),
           h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
             QUICK.map(([view, label, short]) => h('button', {
               key: view, className: 'kg-navbtn', onClick: () => go(view, short),
@@ -281,7 +281,7 @@ import { useChannel } from './hooks/index.js'
         return h('div', { className: 'kg-shell', role: 'region', 'aria-label': t('title') },
           h('div', { className: 'kg-bar' },
             h('span', { className: 'kg-dot', 'aria-hidden': 'true' }),
-            h('span', null, '🏠 ' + t('native') + ' · ' + channel.base),
+            h('span', null, t('native') + ' · ' + channel.base),
             h('span', { style: { opacity: .6, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${t('probe')} ${String(wsKey).split(/[\\/]/).pop()}`),
             h('button', { 'aria-label': t('retry'), style: { marginLeft: 'auto' }, onClick: () => setReloadKey((k: any) => k + 1) }, t('retry'))),
           // cycle-13 对话窗口瘦身：不再内嵌完整面板，改为引导卡 + 摘要 + 快捷入口
@@ -292,7 +292,7 @@ import { useChannel } from './hooks/index.js'
       return h('div', { className: 'kg-shell', role: 'region', 'aria-label': t('title') },
         h('div', { className: 'kg-bar' },
           h('span', { className: 'kg-dot', 'aria-hidden': 'true' }),
-          h('span', null, '🔌 ' + t('fallback') + ' · ' + channel.base.replace('http://', '')),
+          h('span', null, t('fallback') + ' · ' + channel.base.replace('http://', '')),
           h('button', {
             'aria-label': t('openExternal'), style: { marginLeft: 'auto' },
             onClick: () => onOpenBrowser(url),
@@ -320,11 +320,11 @@ import { useChannel } from './hooks/index.js'
         // --surface-card/--text-primary 等变量——暗色模式下全部视图靠 fallback
         // 白底黑字渲染（暗色适配从未真正生效）。宿主的真机制 = prefers-color-scheme
         // + color-scheme + --dsw-alias-* 令牌（暗色实测 bg-layer-1=#232324）。
-        // 正解 = 本插件**自注入映射层**：宿主 dsw 令牌 → kaogong 变量；
+        // 正解 = 本插件**自注入映射层**：宿主 dsw 令牌 kaogong 变量；
         // dsw 缺席（独立端口兜底页）时按 color-scheme 推导。
         // 铺底纪律：kaogong 面板自带半透明语义底（rgba），暗色下天然融合，
         // 这里只映射「面板底 + 四级文本」五个核心变量。
-        // ⚠️ DOM 守卫：render.test 走 TestRenderer（无 document）——
+        // DOM 守卫：render.test 走 TestRenderer（无 document）——
         // 主题层只在实际浏览器挂载时注入（教训 R4/R9 同族：环境探测先于环境 API 调用）。
         const HAS_DOM = typeof document !== 'undefined' && !!document.head
         const theme = HAS_DOM ? (() => {
@@ -347,9 +347,9 @@ import { useChannel } from './hooks/index.js'
             const dark = isDark()
             const read = (v: any, darkFallback: any, lightFallback: any) => {
               const dsw = cs.getPropertyValue(v).trim()
-              // ⚠️ dsw 值必须与当前 scheme 明暗**方向**一致才可用（亮度守卫，双向判）：
-              //   · 暗色下拒收「暗文本」（实测 label-primary-foreground=#0f1115 未跟随 → 暗底暗字）
-              //   · 亮色下拒收「亮文本」（实测同令牌=#fff 残值 → 白底白字）
+              // dsw 值必须与当前 scheme 明暗**方向**一致才可用（亮度守卫，双向判）：
+              //   · 暗色下拒收「暗文本」（实测 label-primary-foreground=#0f1115 未跟随 暗底暗字）
+              //   · 亮色下拒收「亮文本」（实测同令牌=#fff 残值 白底白字）
               // 空值/非 6-hex 一律走推算。拒收即推算，不猜令牌语义。
               if (dsw) {
                 const m = dsw.match(/^#([0-9a-f]{6})$/i)
@@ -367,13 +367,24 @@ import { useChannel } from './hooks/index.js'
             // 面板底：亮 #fff / 暗 #232324（dsw bg-layer-1 同值域）
             // 文本四级：主 primary（亮白）> secondary > muted > faint——**暗色下层级翻转**
             //（faint 最接近底色）。全部经亮度判据防「暗底暗字」。
+            /**
+             * cycle-36（可访问性修复·WCAG AA）：
+             * 亮色下 `--text-faint` 原为 #94a3b8，对白底对比度仅 **2.56:1**
+             * （AA 正文要求 4.5:1，大字要求 3:1）——而它被大量用于说明文字、
+             * 计数副标题、时间戳等**需要真正读**的内容，属实测可证的可访问性缺陷。
+             * 重排四级（每级都 ≥4.5:1，且相邻层级保持可辨差异）：
+             *   亮：#0f172a 17.85 / #475569 7.58 / #596a80 5.53 / #64748b 4.76
+             *   暗：#e2e8f0 12.74 / #cbd5e1 10.58 / #94a3b8 6.12 / #7d8fa6 4.75
+             * 纪律：主题色板改动必须附「对比度实测值」，否则「看起来能看清」不是依据
+             * （与教训㉖「度量口径先问是否成立」同源：可读性是可计算的，不该靠感觉）。
+             */
             style.textContent = `
               :root{
                 --surface-card:${read('--dsw-alias-bg-layer-1', '#232324', '#fff')};
                 --text-primary:${read('--dsw-alias-label-primary-foreground', dark ? '#e2e8f0' : '#0f172a', '#0f172a')};
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
-                --text-muted:${dark ? C_MUTED : '#64748b'};
-                --text-faint:${dark ? '#94a3b8' : C_MUTED};
+                --text-muted:${dark ? '#94a3b8' : '#596a80'};
+                --text-faint:${dark ? '#7d8fa6' : '#64748b'};
               }`
           }
           apply()

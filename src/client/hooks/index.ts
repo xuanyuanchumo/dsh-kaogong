@@ -15,4 +15,5 @@ import { useApiData } from './useApiData.js'
 import { useApiMany } from './useApiMany.js'
 import { useChannel } from './useChannel.js'
 import { useKgMem } from './useKgMem.js'
-export { useApiData, useApiMany, useChannel, useKgMem }
+import { useAutoRetry } from './useAutoRetry.js'
+export { useApiData, useApiMany, useChannel, useKgMem, useAutoRetry }

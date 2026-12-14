@@ -80,8 +80,8 @@ test('QW7-02 来源段 + 题型段渲染', async () => {
   // 1 来源：SourceBadge（source=naoku → 「深度题库」）
   expect(t.includes('深度题库'), 'QW7-02 来源段未渲染（SourceBadge 缺 source 字段？）').toBe(true)
   // 2 题型：module/type chip
-  expect(t.includes('📕') && t.includes('判断推理'), 'QW7-02 模块 chip 未渲染').toBe(true)
-  expect(t.includes('🏷') && t.includes('逻辑'), 'QW7-02 题型 chip 未渲染').toBe(true)
+  expect(t.includes('') && t.includes('判断推理'), 'QW7-02 模块 chip 未渲染').toBe(true)
+  expect(t.includes('') && t.includes('逻辑'), 'QW7-02 题型 chip 未渲染').toBe(true)
 })
 
 test('QW7-03 题干段 + 选项段渲染', async () => {
@@ -97,7 +97,7 @@ test('QW7-04 材料段必须渲染（groupMaterial 字段名错配的直接回�
   const t = snap()
   expect(t.includes('铁路旅客运输量'),
     'QW7-04 材料正文未渲染（组件读 q.material 而服务端发 groupMaterial？）').toBe(true)
-  expect(t.includes('📄 材料'), 'QW7-04 材料段徽章未渲染').toBe(true)
+  expect(t.includes('材料'), 'QW7-04 材料段徽章未渲染').toBe(true)
 })
 
 test('QW7-05 答案段：防偷看占位正确 + 答案字段已透传到卡片（correctAnswer 错配的直接回归）', async () => {
@@ -123,7 +123,7 @@ test('QW7-05 答案段：防偷看占位正确 + 答案字段已透传到卡片�
   // ② 卡片确实拿到了题对象（题干与选项都已渲染）→ 答案不是「拿不到」而是「按语义隐藏」
   const factsRendered = t.includes('上次的题干') && t.includes('a1') && t.includes('d1')
   expect(factsRendered,
-    'QW7-05 题目同段字段（题干/选项）未渲染 → 卡片未拿到题对象').toBe(true)
+    'QW7-05 题目同段字段（题干/选项）未渲染 卡片未拿到题对象').toBe(true)
   // ③ 若已揭示（本旅程应处于练习未作答态，揭示不必然发生）→ 必须是 correctAnswer 的值
   if (answerLine) expect(/答案[：:]\s*B/.test(t), 'QW7-05 答案值与 correctAnswer 不一致').toBe(true)
 })
