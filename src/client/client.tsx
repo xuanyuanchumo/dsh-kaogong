@@ -476,7 +476,9 @@ import { useChannel } from './hooks/index.js'
           disposers.push(tabs.register({
             id: PANEL_ID, kind: TAB_KIND, priority: 'extension', keepMounted: true,
             title: () => t('title'),
-            guide: [{ order: 200, title: () => t('title'), description: () => t('guideDesc') }],
+            // AUDIT-01（P1）：实装 sidebar-right 的 guide 条目必填 id（pin 键 = kind:id），
+            // 缺失会生成 kaogong:undefined，导致引导卡片固定/取消固定身份损坏。
+            guide: [{ id: PANEL_ID, order: 200, title: () => t('title'), description: () => t('guideDesc') }],
           }))
           disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () =>
             ctx.slots.register(

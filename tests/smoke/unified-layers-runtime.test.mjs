@@ -53,6 +53,39 @@ test('C61-RT-01 pool provider 必须真出结果（同一数据两条路不得�
   expect((uni.results || [])[0].provider).toBe('pool')
 })
 
+/**
+ * AUDIT-01 / C61-RT-01b（P0-1 真值守卫）：
+ * kadian provider 旧代码用 `ctx.pool.handle(...)`，但域装配只有 `poolApi` 键（http.ts:133），
+ * TypeError 被 search() 的 catch 静默收敛成 total:0 —— 测试 C60-RT-02 只测信封形状，全绿掩盖恒空。
+ * 本断言照 C61-RT-01 的「直连有结果 ⇒ 统一入口也有结果」口径固化 kadian 真值。
+ */
+test('C61-RT-01b kadian provider 必须真出结果（ctx.pool 键名漂移回归）', async () => {
+  const q = '图形推理'
+  const p = encodeURIComponent(q)
+  const direct = await h.J('/api/pool/kadians?q=' + p + '&limit=3')
+  // 直连响应形状是 {keyword,list,total,sourceTier}（poolApi.ts:650），没有 count 字段——
+  // 首版守卫误用 direct.count 导致永远走「诚实跳过」分支，注入 bug 也不红（本轮负向验证实证）。
+  const directTotal = Number(direct && (direct.total ?? (Array.isArray(direct?.list) ? direct.list.length : 0))) || 0
+  if (directTotal === 0) return expect(true).toBe(true)   // 池未就绪环境诚实跳过
+  const uni = await h.J('/api/search/unified?provider=kadian&q=' + p + '&limit=3&ws=PROJ_USEARCH_C60')
+  expect(directTotal, '直连端点无命中，环境异常').toBeGreaterThan(0)
+  expect(uni.total, 'kadian provider 恒空（ctx.pool 键名漂移复辟）').toBeGreaterThan(0)
+  expect((uni.results || []).length).toBeGreaterThan(0)
+  expect((uni.results || [])[0].provider).toBe('kadian')
+  expect(uni.error, '句柄缺失必须显式报出，不得静默 total:0').toBeUndefined()
+})
+
+test('AUDIT-01 静态守卫：kadian provider 必须复用 poolOf()，禁止 ctx.pool 直取', () => {
+  const raw = fs.readFileSync(new URL('../../src/server/searchRegistry.ts', import.meta.url), 'utf-8')
+  const body = raw.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  // 锚定 kadian 注册块（id:'kadian' → 下一个 register 之前），不能全局匹配 poolOf（pool provider 也用）
+  const start = body.indexOf("id: 'kadian'")
+  expect(start, 'kadian provider 注册块缺失').toBeGreaterThan(-1)
+  const block = body.slice(start, body.indexOf("id: 'history'", start))
+  expect(/const pool = poolOf\(\)/.test(block), 'kadian provider 未复用 poolOf() 唯一解析点').toBe(true)
+  expect(/ctx\.pool\.handle/.test(block), 'ctx.pool 直取复辟（键名漂移致恒空）').toBe(false)
+})
+
 test('C61-RT-02 聚合检索：多 provider 交替合并 + 保留分组 + 未知 id 显式报出', async () => {
   const r = await h.J('/api/search/unified?providers=pool,huasheng13&q=' + encodeURIComponent('资料') + '&limit=3&ws=PROJ_USEARCH_C60')
   expect(Array.isArray(r.groups), '聚合检索缺 groups').toBe(true)

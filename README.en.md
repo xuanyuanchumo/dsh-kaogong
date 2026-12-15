@@ -17,7 +17,7 @@
 
 ## Prerequisites
 
-- DeepSeek Harness `>= 0.2.1-rc.0 < 0.3.0-0` (or `>= 0.3.0`).
+- DeepSeek Harness `>= 0.2.3-alpha.1 || >= 0.3.0-rc.0` (lower bound only, no upper bound; newer hosts included).
 - Node.js with `node:sqlite` support (Node 22+ recommended).
 - No runtime npm dependencies — the plugin ships zero third-party runtime packages.
 
