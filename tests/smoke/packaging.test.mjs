@@ -132,8 +132,10 @@ test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同
 test('COMPAT-02 已实测宿主版本与后续大版本预发布均在兼容范围内', () => {
   const semver = require('semver')
   const range = String(pkg.engines?.dsh || '')
-  const mustPass = ['0.2.1-rc.5', '0.3.0-rc.1', '0.4.0-rc.1']
-  const mustFail = ['0.2.0-rc.1']
+  // cycle-39（市场评审 fkysly）：下界抬到 0.2.3-alpha.1 —— 因为 0.2.2-rc.2 之前
+  // WebServer 未声明 auth 的路由**默认公开**，声明支持那些版本 = 声明一次未受保护的服务。
+  const mustPass = ['0.2.3-alpha.1', '0.2.3-alpha.4', '0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-rc.1']
+  const mustFail = ['0.2.0-rc.1', '0.2.1-rc.5', '0.2.2-rc.1']
   for (const v of mustPass) {
     expect(semver.satisfies(v, range, { includePrerelease: true }), '应兼容但被判不兼容: ' + v).toBe(true)
   }
@@ -367,5 +369,56 @@ test('BRANCH-02 pre-push 识别分支删除（零 SHA 判据 + 长驻分支保�
       const reason = e.split("':")[1] || ''
       expect(reason.replace(/[',\s]/g, '').length, '白名单条目缺理由: ' + e.trim()).toBeGreaterThan(8)
     }
+  }
+})
+/**
+ * AUTH-01（cycle-39 · 市场评审 PR #23115 的技术复核固化）
+ *
+ * ── 评审意见（awesome-dsh-plugin，维护者 fkysly）──
+ * 「本 PR 移除了 HTTP 路由风险披露，但插件仍通过
+ *   `webServer.register({ kind:'prefix', path: mountPath, handler })` 注册路由，
+ *   未调用 `connection.requestRejection` / `connection.admit`，
+ *   且 `engines.dsh` 仍包含 0.2.0–0.2.2」
+ *
+ * ── 官方语义取证（dsh-plugin-dev-kb）──
+ *   subsystems/web-server.md L57：「auth 直接或通过同步请求选择器解析为
+ *     anonymous、**required（默认）** 或 deny」
+ *   upgrade-guide/v0.2.2-rc.2/connection-page-peer：「WebServer 注册新增
+ *     auth: 'anonymous' | 'required' | 'deny'…默认 required。
+ *     **此前公开的 handler、resource、回退与 upgrade 需要显式声明匿名**」
+ *   → 反向读 = 0.2.2-rc.2 之前未声明 auth 的路由是**公开**的。
+ *   同篇且明确 `connection.requestRejection` / `admitConnection` **已被移除**，
+ *   所以评审建议的第一选项在现行宿主上不可用，正解是 `auth`。
+ *
+ * ── 本守卫固化四条 ──
+ *   ① 注册路由必须显式 `auth: 'required'`（不依赖版本默认值）；
+ *   ② engines.dsh 下界必须 ≥0.2.3-alpha.1（不再声称支持「路由默认公开」的版本）；
+ *   ③ 上界必须保持开放（不出现 <0.4.0-0 之类硬上界）；
+ *   ④ 不得出现已移除的 API（requestRejection / admitConnection）作为"修复"。
+ */
+test('AUTH-01 路由准入显式声明 required + 下界排除默认公开版本', () => {
+  const http = readSrc('src/server/http.ts')
+  // ① 显式 auth
+  expect(/webServer\.register\(\{[^}]*auth: 'required'/.test(http),
+    'webServer.register 未显式声明 auth: required（旧宿主下路由默认公开）').toBe(true)
+  // ② 下界
+  const semver = require('semver')
+  const range = String(pkg.engines?.dsh || '')
+  expect(semver.satisfies('0.2.3-alpha.1', range, { includePrerelease: true }),
+    'engines.dsh 下界应含 0.2.3-alpha.1').toBe(true)
+  for (const v of ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1']) {
+    expect(semver.satisfies(v, range, { includePrerelease: true }),
+      'engines.dsh 不应覆盖路由默认公开的版本: ' + v).toBe(false)
+  }
+  // ③ 上界开放
+  expect(/<\d+\.\d+\.\d+-0/.test(range), '不得声明硬上界').toBe(false)
+  // ④ 不得用已移除的 API 冒充修复——**必须先剥注释再判**：
+  //    源码注释里解释"为什么不用 requestRejection"是正当且必要的
+  //    （本守卫首版就因未剥注释而误红了一次）。
+  const codeOnly = http
+    .replace(new RegExp("/\\*[^]*?\\*/", "g"), "")   // 块注释
+    .replace(new RegExp("^\\s*//.*$", "gm"), "")     // 整行注释
+  for (const dead of ['requestRejection', 'admitConnection', 'ConnectionAdmission']) {
+    expect(codeOnly.includes(dead), '代码中使用了官方已移除的 API: ' + dead).toBe(false)
   }
 })
