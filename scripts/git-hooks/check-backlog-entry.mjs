@@ -35,6 +35,39 @@ if (process.env.SKIP_BACKLOG_CHECK === '1') {
 
 const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'])
 
+/**
+ * ── release/* 特例（cycle-39 重做；首版修复曾因未提交被 `git reset --hard` 抹掉）──
+ *
+ * 为什么需要：gitflow 下 `release/<x.y>` 是**发布指针**——
+ *   ① 命名规范是 `<x.y>`，**不含 BL 编号**（CONTRIBUTING §一）；
+ *   ② 通常只是 develop 的 fast-forward（`origin/develop..HEAD` 为空）。
+ * 于是本检查对它**必然误报**：范围空 → 无提交信息 → 分支名无 BL → 拒推。
+ * 结果 = 每次正式发布都要 `SKIP_BACKLOG_CHECK=1`，把逃生门变成常规路径
+ * （与 pre-push 分支名、tag 推送、分支删除三处同族：守卫没认出该形态）。
+ *
+ * 正确判据：release 分支的 backlog 关联由**它承载的提交**保证——
+ * 那些提交在合入 develop 时已经过本检查。release 分支本身只需确认
+ * 「HEAD 就是 origin/develop 或其后代」（即没有夹带未检查的提交）。
+ *
+ * ⚠️ 本文件曾被遗漏提交而丢失，修复后必须随当次提交入库——见 INCIDENTS 教训。
+ */
+if (/^release\//.test(branch)) {
+  const devRef = git(['rev-parse', 'origin/develop'])
+  const headRef = git(['rev-parse', 'HEAD'])
+  let covered = devRef !== '' && devRef === headRef
+  if (!covered && devRef) {
+    try {
+      execFileSync('git', ['merge-base', '--is-ancestor', 'HEAD', 'origin/develop'], { stdio: ['ignore', 'ignore', 'ignore'] })
+      covered = true
+    } catch { covered = false }
+  }
+  if (covered) {
+    console.log(`[backlog] ✅ release 分支（${branch}）= develop 指针，承载提交已在 develop 过检`)
+    process.exit(0)
+  }
+  console.log(`[backlog] ⚠️ release 分支（${branch}）含 develop 之外的提交，继续走常规判据`)
+}
+
 // 待推送范围：优先 origin/<branch>..HEAD；新分支无 upstream 时回退 origin/develop..HEAD
 const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
 const pushRange = `${upstream || 'origin/develop'}..HEAD`
