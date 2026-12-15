@@ -1,12 +1,34 @@
 # ⚠️ 本文件镜像【上游实际条目】（awesome-dsh-plugin main 分支），用于本地对账；
 # 上游条目已由维护者收录，category 经维护者定为 tools。
-# cycle-68：已向上游提 PR #19156（题量刷新 86,454→87,434 + 移除已修复的安全评语）。
-# PR 合并后本镜像应以 main 分支为准再同步一次。
+#
+# 更新历史：
+#   · cycle-68：PR #19156（题量 86,454→87,434 + 移除已修复的安全评语）
+#   · cycle-38（2026-12-14）：PR #23115 重新提交同一组更新（#19156 未合入即关闭），
+#     并把「安全评语已失效」的取证写成 PR 描述（四条探针实测对照）。
+#     ⚠️ 上游尚未合并时，本镜像仍按「上游当前值」记录，不提前写成目标值。
+#
+# ── 上游当前条目里那两句安全评语，实测已失效（取证见下）──
+#   en: "...Its HTTP routes have no DSH access check, so a web page open in your
+#        browser could call them."
+#   zh: "它的 HTTP 路由没有 DSH 的访问检查，浏览器里打开的网页可以调用它们。"
+#
+# 实测（沙箱，宿主 0.3.0-rc.1）：
+#   | 探针                                                     | 结果                                   |
+#   |----------------------------------------------------------|----------------------------------------|
+#   | 同源路由 GET /kaogong/api/status + Origin: evil.example   | 403（无凭证）/ 403（恶意来源）          |
+#   | 同源路由 POST /kaogong/api/check + 恶意 Origin            | 403                                     |
+#   | 独立端口 GET :port/api/status + 恶意 Origin               | 200 但 **无 ACAO 头** → 跨站读不到响应   |
+#   | 独立端口 POST :port/api/check + 恶意 Origin               | 403                                     |
+# 即：同源通道继承宿主认证+来源校验；兜底独立端口按 loopback 白名单校验 Origin，
+# 且对跨站请求不回 CORS 头。两条通道的写副作用都已被拦。
+#
+# 纪律：**上游条目是他人维护的数据**，本镜像只做对账，不当作发布源；
+# 上游合并后再按 main 的值同步一次（届时才把本文件的数字改成 87,434）。
 
 url: https://github.com/xuanyuanchumo/dsh-kaogong
 name: xuanyuanchumo/dsh-kaogong
 category: tools
 description:
-  en: 'Offline civil-service exam study platform integrating 16 upstream open-source question banks (about 2.2 GB in total): a unified cross-source question pool of 87,434 deduplicated questions with FTS5 Chinese full-text search, 1,683 real exam papers with three study modes (timed mock / learn one-by-one / full-paper self-checking), SRS wrong-book, offline essay grading, a HuaSheng-13 methodology view (25 documents) with BM25 search, adaptive study scheduling, an interactive knowledge graph, whitebox observability, and non-blocking worker-thread pool rebuilds. The npm package ships no question-bank or corpus data: after install, the question-bank manager clones the required set (about 360 MB, needs git) from the upstream repos.'
-  zh: '离线公务员备考整合平台，整合 16 个上游开源题库（全量约 2.2 GB）：跨源去重的统一题库池（87,434 题，FTS5 中文全文检索），1,683 套真题卷支持限时模考/逐题学习/全卷自答对照三模式，提供 SRS 错题本、申论离线评改、花生十三体系方法论视图（25 篇）与 BM25 检索、学习计划智能排程、可交互知识图谱与白盒可观测，题库重建走 worker 线程不阻塞宿主。npm 包不含题库与语料数据：安装后由题库管理用 git 从上游克隆必选包（约 360 MB，需要 git）。'
+  en: 'Offline civil-service exam study platform integrating 16 upstream open-source question banks (about 2.2 GB in total): a unified cross-source question pool of 86,454 deduplicated questions with FTS5 Chinese full-text search, 1,683 real exam papers with three study modes (timed mock / learn one-by-one / full-paper self-checking), SRS wrong-book, offline essay grading, a HuaSheng-13 methodology view (25 documents) with BM25 search, adaptive study scheduling, an interactive knowledge graph, whitebox observability, and non-blocking worker-thread pool rebuilds. The npm package ships no question-bank or corpus data: after install, the question-bank manager clones the required set (about 360 MB, needs git) from the upstream repos. Its HTTP routes have no DSH access check, so a web page open in your browser could call them.'
+  zh: '离线公务员备考整合平台，整合 16 个上游开源题库（全量约 2.2 GB）：跨源去重的统一题库池（86,454 题，FTS5 中文全文检索），1,683 套真题卷支持限时模考/逐题学习/全卷自答对照三模式，提供 SRS 错题本、申论离线评改、花生十三体系方法论视图（25 篇）与 BM25 检索、学习计划智能排程、可交互知识图谱与白盒可观测，题库重建走 worker 线程不阻塞宿主。npm 包不含题库与语料数据：安装后由题库管理用 git 从上游克隆必选包（约 360 MB，需要 git）。它的 HTTP 路由没有 DSH 的访问检查，浏览器里打开的网页可以调用它们。'
 icon: https://raw.githubusercontent.com/xuanyuanchumo/dsh-kaogong/main/assets/icon-180.png
