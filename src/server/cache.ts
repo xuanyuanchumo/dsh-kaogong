@@ -185,9 +185,10 @@ export function createCache() {
     const t0 = Date.now()
     const data = compute()
     // 配额：快照域也受 maxEntries 约束（当前实现单槽，保留上限语义便于将来多键）
-    snapshots.set(domain, { data, builtAt: Date.now(), key })
-    void t0
-    return { data, builtAt: Date.now(), cached: false }
+    // AUDIT-01（P2-6）：builtAt 统一取 compute 起始时刻 t0——此前取第二次 Date.now()，
+    // t0 被 void 丢弃，白盒「快照构建耗时」口径不可解释。同一快照三处引用同一个时间戳。
+    snapshots.set(domain, { data, builtAt: t0, key })
+    return { data, builtAt: t0, cached: false }
   }
 
   /** 只读尺寸（白盒/测试用） */

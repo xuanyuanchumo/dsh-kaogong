@@ -335,12 +335,12 @@ export function apply(ctx: any) {
       return { text: lines.filter(Boolean).join('\n') }
     },
   })
-  // cycle-18 花生十三体系方法论检索：把内置 25 篇语料接进模型增强链路。
+  // cycle-18 花生十三体系方法论检索：把题库管理中安装的语料接进模型增强链路。
   // 与 kaogong_ai_tutor 的分工：tutor 走 /api/search（跨仓库知识检索），
-  // 本工具专走 /api/huasheng13/*（内置方法论，**不依赖任何题库安装**）。
+  // 本工具专走 /api/huasheng13/*（语料在数据根，需先在题库管理安装 huasheng13）。
   ctx.tools.register({
     name: 'kaogong_ai_method',
-    description: '【可选·需模型】花生十三体系方法论检索：在内置 25 篇方法论语料（六模块 + 策略层）里按 BM25 检索，返回命中片段、覆盖矩阵与原文，供模型讲解解题方法与速算技巧。完全离线，不依赖题库安装。',
+    description: '【可选·需模型】花生十三体系方法论检索：在已安装的花生十三语料（需先在📦题库管理安装 huasheng13，六模块 + 策略层 25 篇）里按 BM25 检索，返回命中片段、覆盖矩阵与原文，供模型讲解解题方法与速算技巧。纯本地离线，不上传数据。',
     parameters: {
       type: 'object',
       properties: {

@@ -281,3 +281,13 @@ updated: 2026-11-26
 - **修复**：清理段按 ws 存储的**同一 slug+sha1 规则**算出真实文件名（不硬编码哈希）。
 - **教训**：cycle-21 教训「改数据位置必须同波次 grep 所有写路径引用点（含测试清理段）」**在 cycle-21 就写下了，本轮仍复发**——
   说明**教训需要机器化守卫**而不只是文字。守卫形态：测试清理段用与生产**同一个**路径派生函数（而非复制粘贴字面量）。
+
+### R39 · kadian provider 恒空 + 守卫「诚实跳过」双重假绿（AUDIT-01）
+- **现象**：`/api/search/unified?provider=kadian` 恒 total=0，而直连 `/api/pool/kadians` 正常；已有 `C60-RT-02`（只测信封形状）与新增真值断言首版全绿，负向验证注入 bug 后仍全绿。
+- **根因（两层）**：
+  ① 生产：`searchRegistry.ts` kadian provider 直取 `ctx.pool.handle`，而域装配键名是 `poolApi` → TypeError 被 `search()` 的 `catch` 静默收敛为 total=0（v9「同一数据两条路一条恒空」事故复发）。
+  ② 守卫：真值断言用 `direct.count` 判「池是否就绪」，但 `/api/pool/kadians` 返回 `{keyword,list,total,sourceTier}` **没有 count** → 断言永远命中「诚实跳过」分支；静态守卫全局匹配 `poolOf()`（pool provider 也有），锚点不唯一。
+  ③ 负向验证首轮读的是 **src**，运行时用的是**陈旧 dist**（改源码未 build）→ bug 注入不影响运行。
+- **修复**：kadian 复用 `poolOf()` 唯一解析点 + 句柄缺失显式 error；真值断言改用 `total/list.length` 且扩展真实查询词；静态守卫锚定 `id:'kadian'` 注册块；负向验证规范为「注入 src → build → 跑测试 → 恢复 → build → 回归」全链。
+- **守卫/实证**：`C61-RT-01b`（真值）+ AUDIT-01 静态守卫；负向验证 2 断言如期变红（`expected 0 to be greater than 0` / `poolOf` 缺失），恢复后 63 文件/561 断言全绿；真机 8400 热重载后 total=3/results=3。
+- **教训**：**「诚实跳过」分支是假绿的温床**——跳过判据必须取真实响应字段（先探测端点形状），否则断言从未执行却显示通过。**负向验证必须覆盖「源码→构建产物→运行时」全链**，只改源码不 build 等于没注入（本项目 dist 是宿主实际消费的形态，CLAUDE.md T-022）。另：静态守卫的正则锚点必须唯一到「被测注册块」，全局同名词会让守卫永远为真。

@@ -48,7 +48,7 @@ icon: https://raw.githubusercontent.com/xuanyuanchumo/dsh-kaogong/main/assets/ic
 | 仓库创建满 1 天 | ✅ | 2026-11 前创建（CI 自动查） |
 | 添加 `dsh-plugin` topic | ✅ | topics: `dsh-plugin` / `civil-service` / `deepseek-harness` / `exam` / `kaogong` |
 | 描述属实（数字可对代码核对） | ✅ | 16 仓库（REPOS）· 1,683 卷（paperIndex）· 25 篇（HUASHENG13_META）· 6 工具 · 16 视图 |
-| 官方 `@deepseek-ai/*` 用 `peerDependencies` 且带**显式预发布分支** | ✅ | `>=0.2.0-rc.2 \|\| >=0.2.1-rc.0 \|\| >=0.2.2-rc.0 \|\| >=0.3.0-rc.0`（每段带 rc 标签；**只设下界、不设上界**——宿主 `includePrerelease` 求值下硬上界等于把「未验证」判成「不兼容」，见研究 29 §1） |
+| 官方 `@deepseek-ai/*` 用 `peerDependencies` 且带**显式预发布分支** | ✅ | `>=0.2.3-alpha.1 \|\| >=0.3.0-rc.0`（每段带 rc/alpha 标签；**只设下界、不设上界**——宿主 `includePrerelease` 求值下硬上界等于把「未验证」判成「不兼容」，见研究 29 §1；下界抬到 0.2.3-alpha.1 是 cycle-39 安全抬升，见 AUTH-01） |
 | `screenshots.json`（1–8 图，相对路径） | ✅ | `assets/screenshot-1..4.png` |
 | npm 包 `repository` 指回本仓库 | ✅ | `git+https://github.com/xuanyuanchumo/dsh-kaogong.git` |
 

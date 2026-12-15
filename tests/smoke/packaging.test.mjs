@@ -422,3 +422,30 @@ test('AUTH-01 路由准入显式声明 required + 下界排除默认公开版本
     expect(codeOnly.includes(dead), '代码中使用了官方已移除的 API: ' + dead).toBe(false)
   }
 })
+
+/**
+ * AUDIT-01 守卫族（P1 声明与实装对齐）：
+ *  ① guide 入口必须带稳定 id —— 实装 0.3.0-rc.2 sidebar-right 用 `${kind}:${id}` 生成 pin 键，
+ *     缺 id 会变成 kaogong:undefined，引导卡片固定/取消固定身份损坏（KB 说单对象、实装是数组，以实装为准）。
+ *  ② kaogong_ai_method 描述不得声称「内置」/「不依赖题库安装」——
+ *     cycle-18 ㉔ 纪律：插件不内置任何语料，一切由题库管理下载到数据根（R25/R22 陈旧文案同族）。
+ */
+test('AUDIT-01 guide 入口带稳定 id（sidebar-right pin 键可判定）', () => {
+  const cl = readSrc('src/client/client.tsx')
+  const codeOnly = cl.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '')
+  const guideLine = codeOnly.split('\n').find(l => /guide:\s*\[/.test(l)) || ''
+  expect(/guide:\s*\[\s*\{\s*id:/.test(codeOnly), 'guide 条目缺 id（pin 键会变成 kaogong:undefined）').toBe(true)
+  // 实装 guide 是数组不是单对象——防止照 master KB 误改成单对象
+  expect(guideLine.includes('['), 'guide 必须是数组形态（实装 0.3.0-rc.2）').toBe(true)
+})
+
+test('AUDIT-01 kaogong_ai_method 描述不声称内置语料（真实数据来自题库管理）', () => {
+  const host = readSrc('src/host/index.ts')
+  const desc = host.split('\n').find(l => l.includes("name: 'kaogong_ai_method'")) || ''
+  const descBlock = host.slice(host.indexOf("description: '【可选·需模型】花生十三体系方法论检索"))
+  const chunk = descBlock.slice(0, 400)
+  expect(!!desc, 'kaogong_ai_method 工具注册缺失').toBe(true)
+  expect(/内置\s*\d*\s*篇/.test(chunk), '工具描述声称「内置语料」（违反 cycle-18 ㉔）').toBe(false)
+  expect(/不依赖题库安装/.test(chunk), '工具描述声称「不依赖题库安装」（实际需 huasheng13 仓库）').toBe(false)
+  expect(/题库管理/.test(chunk), '工具描述未给出「先安装 huasheng13」的正确去路').toBe(true)
+})
