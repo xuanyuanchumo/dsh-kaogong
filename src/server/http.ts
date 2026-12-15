@@ -913,7 +913,40 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     }
     finish(404, 'text/plain; charset=utf-8', 'Not found')
   }
-  return webServer.register({ kind: 'prefix', path: mountPath, handler })
+  /**
+   * ── 显式声明 `auth: 'required'`（cycle-39 · 市场评审 fkysly 的技术复核）──
+   *
+   * 评审意见（awesome-dsh-plugin PR #23115）：本插件通过
+   * `webServer.register({ kind:'prefix', path, handler })` 注册路由，
+   * 未声明准入策略，因此「移除 HTTP 路由风险披露」的做法不被接受。
+   *
+   * ── 官方语义（dsh-plugin-dev-kb · subsystems/web-server.md L57）──
+   *   「匹配后，`auth` 直接或通过同步请求选择器解析为 anonymous、**required（默认）**
+   *     或 deny。deny 直接返回 403；其余触发 webserver/authorize…」
+   *
+   * 也就是说：在 ≥0.2.2-rc.2 的宿主上不写 auth 也等价于 required。但**这条默认值是新引入的**——
+   * `extra/upgrade-guide/v0.2.2-rc.2/connection-page-peer` 原文：
+   *   「WebServer 注册新增 `auth: 'anonymous' | 'required' | 'deny'`…默认 required。
+   *     **此前公开的 handler、resource、回退与 upgrade 需要显式声明匿名**」
+   * 反向读这半句 = 在 0.2.2-rc.2 之前，未声明 auth 的路由是**公开（匿名）**的。
+   *
+   * 所以真实的兼容矩阵是：
+   *   宿主 0.2.0-rc.2 ~ 0.2.2-rc.1 → 未声明 auth = 公开 → 任何人可调（披露属实）
+   *   宿主 ≥0.2.2-rc.2            → 未声明 auth = required → 已受保护
+   *
+   * ── 修法（两条同时做，缺一不可）──
+   *   ① 显式 `auth: 'required'`：让意图与宿主版本无关（旧宿主忽略未知键，不破坏；
+   *      新宿主拿到的就是 required，而不是依赖某个版本的默认值）；
+   *   ② `engines.dsh` 下界抬到 `>=0.2.3-alpha.1`：**不再声称支持「路由默认公开」的那几个版本**
+   *      ——声明支持的版本必须与代码实际安全性一致，否则声明本身就是误导。
+   *      上界保持开放（不写 `<0.4.0-0`，教训：未验证≠不兼容）。
+   *
+   * 注意 `connection.requestRejection` / `connection.admit` **不能**作为落点：
+   * 官方 upgrade-guide（v0.2.2-rc.2）明确它们已被移除
+   * （「Connection 移除 … `requestRejection`、`ConnectionRequestRejection`、
+   *   `ConnectionAdmission` 与 `admitConnection`」），替代方案就是 `auth`。
+   */
+  return webServer.register({ kind: 'prefix', path: mountPath, handler, auth: 'required' })
 }
 
 function buildHttpServer(port: any) {

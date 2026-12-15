@@ -2,6 +2,56 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.43.0] - 2026-12-15
+
+**路由准入显式化 + 宿主下界收紧**（响应 awesome-dsh-plugin PR #23115 的技术复核）。
+
+### 背景
+
+上游维护者（fkysly）复核 npm 包 `dist/server/http.js` 与仓库 `src/server/http.ts:916` 后指出：
+本插件通过 `webServer.register({ kind:'prefix', path, handler })` 注册路由但**未声明准入策略**，
+因此「移除 HTTP 路由风险披露」不被接受，并给出两条合规路径。
+
+### 根因（官方文档取证）
+
+`dsh-plugin-dev-kb` 两处口径合读才能得到完整事实：
+
+- `site/reference/subsystems/web-server.md` L57：「`auth` 解析为 anonymous、**required（默认）** 或 deny」
+- `extra/upgrade-guide/v0.2.2-rc.2/connection-page-peer`：「WebServer 注册**新增** `auth`…默认 required。
+  **此前公开的 handler、resource、回退与 upgrade 需要显式声明匿名**」
+
+反向读第二句 = **在 0.2.2-rc.2 之前，未声明 `auth` 的路由是公开（匿名）的**。而本插件原 `engines.dsh`
+覆盖 `0.2.0-rc.2`～`0.3.x`，即：**在旧宿主上这条路由确实可被任意网页调用**——披露句在当时是准确的。
+
+关键取舍：评审建议的第一选项（`connection.requestRejection` / `connection.admit`）**不可用**——
+同一篇 upgrade-guide 明确它们已被移除（「Connection 移除 … `requestRejection`、`ConnectionRequestRejection`、
+`ConnectionAdmission` 与 `admitConnection`」）。正解是 `auth`。
+
+### 变更
+
+- **显式声明 `auth: 'required'`**：`webServer.register({ kind, path, handler, auth: 'required' })`。
+  让意图与宿主版本解耦，不再依赖某个版本的默认值（旧宿主忽略未知键，不破坏）。
+- **宿主下界收紧（上界仍开放）**：`engines.dsh` 与 `peerDependencies` 统一改为
+  `>=0.2.3-alpha.1 || >=0.3.0-rc.0`——不再声称支持「路由默认公开」的 0.2.0–0.2.2；
+  **不写上界**（`0.4.0-rc.1` 仍判兼容，未验证≠不兼容）。
+- **`dsh.compatibility.dshReleases` 校准**：原只写 `0.2.1-rc.5`（已过时）→ 改列实测兼容的
+  `0.2.3-alpha.4` / `0.3.0-rc.1` / `0.3.0-rc.2`。
+
+### 守卫与验证
+
+- 新增 `AUTH-01`：① 注册必须显式 `auth: 'required'`；② `engines.dsh` 下界须含 `0.2.3-alpha.1`
+  且**不得**覆盖 `0.2.0-rc.2`/`0.2.1-rc.5`/`0.2.2-rc.1`；③ 上界保持开放；④ 代码中不得出现
+  已移除的 API 冒充修复（**先剥注释再判**——首版守卫因把解释性注释误判为使用而假红了一次）。
+- 同步更新 `COMPAT-02` 的 mustPass/mustFail 以反映新下界。
+- **负向验证**：移除 `auth: 'required'` → `AUTH-01` 变红（「未显式声明 auth: required」）。
+- **沙箱真机（宿主 0.3.0-rc.1）四探针**：无凭证 GET → **401**；恶意 Origin GET → **403**；
+  恶意 Origin POST → **403**；独立端口跨站 GET → 200 但**无 ACAO**（读不到）。
+- **合法路径未破坏**：launch token 换 cookie 后 `/kaogong/api/status` → **200** `app=dsh-kaogong`；
+  浏览器实测面板渲染 6 个导航项、仪表盘在、`role=alert` 计数 0。
+
+### 关联
+`BL-REL-03` · `BL-SEC-02` · 上游 [awesome-dsh-plugin#23115](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23115)
+
 ## [1.42.0] - 2026-12-14
 
 **全方面检查：能力空转修复 + 截断透明化**（宿主 0.3.0-rc.1 兼容性复核 + 算法边界审计）。
