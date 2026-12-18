@@ -291,3 +291,18 @@ updated: 2026-11-26
 - **修复**：kadian 复用 `poolOf()` 唯一解析点 + 句柄缺失显式 error；真值断言改用 `total/list.length` 且扩展真实查询词；静态守卫锚定 `id:'kadian'` 注册块；负向验证规范为「注入 src → build → 跑测试 → 恢复 → build → 回归」全链。
 - **守卫/实证**：`C61-RT-01b`（真值）+ AUDIT-01 静态守卫；负向验证 2 断言如期变红（`expected 0 to be greater than 0` / `poolOf` 缺失），恢复后 63 文件/561 断言全绿；真机 8400 热重载后 total=3/results=3。
 - **教训**：**「诚实跳过」分支是假绿的温床**——跳过判据必须取真实响应字段（先探测端点形状），否则断言从未执行却显示通过。**负向验证必须覆盖「源码→构建产物→运行时」全链**，只改源码不 build 等于没注入（本项目 dist 是宿主实际消费的形态，CLAUDE.md T-022）。另：静态守卫的正则锚点必须唯一到「被测注册块」，全局同名词会让守卫永远为真。
+
+### R40 · 负向验证用 git checkout -- 误回滚合法未提交改动（RES-03）
+- **现象**：C7 守卫负向验证后，用 `git checkout -- docs/agents/ROADMAP.md` 撤销注入的重复编号，结果把同文件里**两处已做但未提交的合法修改**（伪待办清理 + T-022b~026b 去重）一并回滚，被迫用脚本重做。
+- **根因**：`git checkout -- <file>` 恢复到**最后一次提交**形态，而非「注入前形态」；它不区分「负向验证注入的违规」与「本轮合法未提交改动」。REVIEW.md §5 旧示例本身就写着这条命令，是事故源头。
+- **修复**：REVIEW.md §5 改为「注入前备份单文件 → 从备份精确还原」，并明令禁止 `git checkout -- <file>` / `reset --hard` 用于负向验证撤销；INCIDENTS 立 R40。
+- **教训**：**撤销操作的作用域必须限定到「本次注入」**，不能越过提交边界。负向验证的标准动作 = 备份目标文件到临时副本 → 注入 → 验证变红 → 从副本还原 → 验证变绿；任何基于 git 历史状态的「恢复」都危险。
+
+### R41 · 两个 Windows 环境性测试假红（RES-03）
+- **现象**：`npm run test:all` 在本机 63 文件/561 断言中 2 失败：R28 npm pack（`packNames=null`）与 T-018 行测配图（`404 / 9B`）。stash 后切 develop 复现**同样失败** → 确认环境既有、与当轮文档改动无关。
+- **根因**：
+  ① R28：Windows + nvm 把 npm 装成 `npm.ps1`，`execFileSync('npm', …)` 不走 PATHEXT → ENOENT（`npm.cmd` 也不存在）；CI/Linux 上 execFile 正常。
+  ② T-018：上游 2026 卷把图片素材从「与 md 同级」移到「`图片/` 子目录」，`servePaperImage` 旧拼法 `paperDir/assets-xxx/hash.png` 找不到文件（真实在 `paperDir/图片/assets-xxx/hash.png`）——**这不只是测试问题，用户打开 2026 卷图片同样 404**。
+- **修复**：① packaging.test.mjs 增 `npmPackDryRun()` 跨平台 helper——execFile 失败（ENOENT/EINVAL）回退 `execSync(shell:true)`（固定参数无注入面）；② `servePaperImage` 候选路径回退 `[paperDir/rel, paperDir/图片/rel]`，两者都在 gwy-zhenti 安全边界内，与 v1.16 kg-img 扩展名回退同族。
+- **验证**：两专项测试 33/33 绿；typecheck + build 绿（combo OK）。
+- **教训**：**测试假红要先判「是否本轮引入」**（stash 切基线复现是最低成本判据），否则会把环境问题误当回归去改产品代码；但也要区分「纯环境缺陷」与「被测试暴露的真实功能缺口」——T-018 属后者（用户可见 404），必须修产品而非只改测试。
