@@ -42,19 +42,25 @@ const PAPER_REPO = 'gwy-zhenti'
 function servePaperImage(repoRoot: any, paperId: any, relPath: any, res: any) {
   const root = resolve(repoRoot, PAPER_REPO)
   const paperDir = resolve(root, dirname(paperId))
-  const target = resolve(paperDir, relPath)
   const rootPrefix = root + sep
-  if (!(target === root || target.startsWith(rootPrefix))) {
-    res.writeHead(403); res.end('forbidden'); return
+  // 第七轮：上游 2026 卷把素材从「与 md 同级」改为「图片/ 子目录」——
+  // 旧布局 paperDir/assets-xxx/hash.png；新布局 paperDir/图片/assets-xxx/hash.png。
+  // 按候选顺序回退（先旧后新），两者都在 gwy-zhenti 安全边界内才取流。
+  // 这与 v1.16 kg-img 的扩展名探测回退同族：渲染层 rel_path 保持稳定，服务端兼容多布局。
+  const candidates = [resolve(paperDir, relPath), resolve(paperDir, '图片', relPath)]
+  let target: any = null
+  let stat: any = null
+  for (const cand of candidates) {
+    if (!(cand === root || cand.startsWith(rootPrefix))) { res.writeHead(403); res.end('forbidden'); return }
+    try {
+      const s = existsSync(cand) ? statSync(cand) : null
+      if (s && s.isFile()) { target = cand; stat = s; break }
+    } catch { /* 候选不可达 → 试下一个 */ }
   }
-  const ext = extname(target).toLowerCase()
+  const ext = extname(target || candidates[0]).toLowerCase()
   const mime = imageMime(ext)
   if (!mime) { res.writeHead(415); res.end('unsupported'); return }
-  let stat
-  try {
-    stat = existsSync(target) ? statSync(target) : null
-  } catch { stat = null }
-  if (!stat || !stat.isFile()) { res.writeHead(404); res.end('not found'); return }
+  if (!stat || !target) { res.writeHead(404); res.end('not found'); return }
   // 头一旦发出，后续任何异常都不能再 writeHead（会二次写头破坏响应）
   try {
     res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=86400' })

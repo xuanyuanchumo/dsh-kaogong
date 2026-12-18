@@ -14,7 +14,7 @@
 import { test, expect, beforeAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { spawnSync, execFileSync } from 'node:child_process'
+import { spawnSync, execFileSync, execSync } from 'node:child_process'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
 const CLIENT_BUNDLE = new URL('../../dist/client/client.js', import.meta.url)
@@ -37,9 +37,27 @@ const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta
 
 let packNames = null   // npm pack dry-run 清单（beforeAll 拉一次，多断言复用）
 
+/**
+ * npm pack dry-run 的跨平台调用（第七轮环境性修复）：
+ * Windows + nvm 装成 npm.ps1 时，`execFileSync('npm', …)` 不走 PATHEXT → ENOENT
+ * （`npm.cmd` 也可能是 shim → EINVAL）。CI/Linux 上 execFile 正常。
+ * 正解：先试无 shell 的 execFile（快、无注入面），失败再回退 shell 调用（走 PATH/PATHEXT）。
+ * 两者都是本地固定参数，无外部输入拼接，shell 回退无注入风险。
+ */
+function npmPackDryRun() {
+  try {
+    return String(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: REPO, encoding: 'utf8' }))
+  } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'EINVAL')) {
+      return String(execSync('npm pack --dry-run --json --ignore-scripts', { cwd: REPO, encoding: 'utf8' }))
+    }
+    throw e
+  }
+}
+
 beforeAll(() => {
   try {
-    const dry = String(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: REPO, encoding: 'utf8' }))
+    const dry = npmPackDryRun()
     // npm 不同版本的 notice/警告前缀不同（Node 22 + npm 10 的输出格式与本机不同）——
     // 原实现用 `indexOf('[')` 截断，若前缀里先出现方括号（如 `[npm warn] ...`）就会
     // 截到错误位置 → JSON.parse 失败 → packNames=null → 断言假红。
