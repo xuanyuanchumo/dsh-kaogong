@@ -2,13 +2,14 @@
 /**
  * check-docs.mjs —— 文档确定性检查（BL-DOC-02）
  *
- * 移植 NearSlot scripts/docs/check_docs.py 的六检规则（去掉其 Java 特有部分）：
+ * 移植 NearSlot scripts/docs/check_docs.py 的检查规则（去掉其 Java 特有部分）：
  *   C1 frontmatter 必填：title / status(draft|current|legacy) / updated
  *   C2 相对链接可达（http/mailto/tel/锚点除外）
  *   C3 current 文档可从最近的目录 README.md 到达
  *   C4 legacy 必须有 superseded_by，且该路径存在
  *   C5 禁用 archive/ 目录（历史靠 Git，不建 archive）
  *   C6 正文不得残留 TODO/FIXME 占位而无 BL 编号（防止空谈型文档）
+  *   C7 T-编号唯一：ROADMAP 同一 T-0xx 只能标识一个事项（研究36 G1）。
  *
  * 用法：node scripts/docs/check-docs.mjs [--root <dir>]
  * 退出码：0 通过；1 失败
@@ -178,6 +179,31 @@ for (const file of files) {
   }
 }
 
+// ── C7：ROADMAP T-编号唯一（研究36 §5.2 G1）─────────────────
+// 历史事故：T-022~026 曾被两个不同事项复用，导致研究04 把 octree 缺口错指到 T-026。
+// 判据：同编号对应多个不同事项描述即报错；同一事项措辞微调不误报。
+{
+  const roadmap = path.join(DOCS_ROOT, 'agents', 'ROADMAP.md')
+  if (fs.existsSync(roadmap)) {
+    const text = fs.readFileSync(roadmap, 'utf8')
+    const seen = new Map()
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/(?:^|\|\s*|###\s*)T-(\d{3})\s*(?:·|\|)\s*([^|]+)/)
+      if (!m) continue
+      const id = 'T-' + m[1]
+      const desc = m[2].replace(/✅|\*\*/g, '').replace(/[（(].*/, '').trim().slice(0, 10)
+      if (!desc) continue
+      if (!seen.has(id)) seen.set(id, new Set())
+      seen.get(id).add(desc)
+    }
+    for (const [id, descs] of seen) {
+      if (descs.size > 1) {
+        errors.push(`C7 ${rel(roadmap)}：T-编号 ${id} 被 ${descs.size} 个不同事项复用 → ${[...descs].join(' / ')}（研究36 编号冲突）`)
+      }
+    }
+  }
+}
+
 // ── 输出 ──────────────────────────────────────────────────
 const uniqWarn = [...new Set(warnings)]
 if (uniqWarn.length) {
@@ -193,4 +219,4 @@ if (errors.length) {
   process.exit(1)
 }
 
-console.log(`\n[check-docs] ✅ 通过（${files.length} 篇文档，C1–C6 六检）`)
+console.log(`\n[check-docs] ✅ 通过（${files.length} 篇文档，C1–C7 七检）`)
