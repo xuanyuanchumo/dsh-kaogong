@@ -463,24 +463,94 @@ export function components(nodes: any, edges: any) {
   return Object.values(groups)
 }
 
+/**
+ * 边的**语义分类**（孤儿判据的唯一事实源，cycle-76 · BL-API-15）。
+ *
+ * ── 收敛前的缺陷（P0：判据恒假 = 假绿）──
+ *   旧判据是「入度为 0」：`degree[x.id].in === 0`。
+ *   而 `buildGraph` 给**每个端点**都加了 `plugin --produces--> endpoint` 边（82 条），
+ *   于是每个端点入度恒 ≥ 1 → **`orphans` 永远是空数组**。
+ *   三重后果：白盒「孤儿端点」面板永远 0；`healthScore` 连通性项恒 100%（虚高）；
+ *   smoke 只断言 `Array.isArray(orphans)` → 测不出恒空。
+ *
+ * ── 修了两处（只修第一处不够）──
+ *   **① 边的语义**：`produces`（插件产出）、`registers`（插件注册）、`contains`（域包含）、
+ *   `hosts`（入口承载）、`serves`（通道服务）、`next`（生命周期链）都是**生产者视角**，
+ *   表达「系统拥有它」，恰恰不能证明「有人在用」。只有 `consumed-by`/`consumes` 是消费证据。
+ *
+ *   **② 边的方向**（更隐蔽）：消费边的写法是
+ *     `addEdge(endpoint, view, 'consumed-by')`  // 端点 --被消费--> 视图
+ *     `addEdge(tool, endpoint, 'consumes')`     // 工具 --消费--> 端点
+ *   即**消费方是 target**。所以端点的消费证据是它的 **`consumed-by` 出边**，
+ *   视图/工具的是**入边**。只修 ① 不清方向时实测得 73 端点 + 6 工具「孤儿」，
+ *   其中 `/api/questions` 这种高频端点在列——方向搞反的直接证据。
+ *
+ *   **一句话：判断「谁没被用」必须按节点角色选择边的方向，不能一套口径套所有类型。**
+ *
+ * 这条判据与 v1.8 遥测口径、R28 打包卫生、cycle-19 UI 壳混入对账同属一条纪律：
+ * **「声明 vs 运行态」的对账，两侧必须用同一个语义定义**。
+ */
+export const KG_EDGE_REL = {
+  /** 生产者视角：系统拥有该节点（**不构成消费证据**） */
+  production: ['produces', 'registers', 'contains', 'hosts', 'serves', 'next'],
+  /** 消费者视角（端点侧：出边 `consumed-by` + 入边 `consumes`） */
+  consumption: ['consumed-by', 'consumes'],
+} as const
+
 // ── 图指标 + 健康度评分 ──
 export function graphMetrics(nodes: any, edges: any) {
   const V = nodes.length, E = edges.length
   const density = V > 1 ? (E / (V * (V - 1))) : 0
   const degree: any = {}
   for (const x of nodes) degree[x.id] = { in: 0, out: 0 }
+  /**
+   * 按方向分开累计消费证据（孤儿判据专用）：
+   *   · consumedOut：作为 source 的 `consumed-by` 出边数（端点被声明消费）
+   *   · consumedIn ：作为 target 的消费边数（工具被点用 / 视图被指向）
+   *   · consumesOut：作为 source 的 `consumes` 出边数（工具吃端点）
+   */
+  const consumedOut: any = {}
+  const consumedIn: any = {}
+  const consumesOut: any = {}
+  for (const x of nodes) { consumedOut[x.id] = 0; consumedIn[x.id] = 0; consumesOut[x.id] = 0 }
   for (const e of edges) {
     if (degree[e.source]) degree[e.source].out++
     if (degree[e.target]) degree[e.target].in++
+    const rel = String(e.rel)
+    if (rel === 'consumed-by') {
+      if (consumedOut[e.source] !== undefined) consumedOut[e.source]++
+      if (consumedIn[e.target] !== undefined) consumedIn[e.target]++
+    } else if (rel === 'consumes') {
+      if (consumedIn[e.target] !== undefined) consumedIn[e.target]++
+      if (consumesOut[e.source] !== undefined) consumesOut[e.source]++
+    }
   }
-  // 孤儿：无任何消费/入边的可消费节点（端点/视图/工具）
+  /**
+   * 孤儿：**无任何消费方**的可消费节点。判据按角色分方向（见上方注释「②」）：
+   *   · endpoint → 没人声明消费它（consumedOut=0）也没工具吃它（consumedIn=0）
+   *   · tool     → 没被调用（consumedIn=0）且自己不消费任何端点（consumesOut=0）
+   *   · view     → 没被任何端点指向（consumedIn=0）
+   */
   const orphans = nodes
     .filter((x: any) => ['endpoint', 'tool', 'view'].includes(x.type))
-    .filter((x: any) => (degree[x.id]?.in || 0) === 0)
+    .filter((x: any) => {
+      if (x.type === 'endpoint') return (consumedOut[x.id] || 0) === 0 && (consumedIn[x.id] || 0) === 0
+      if (x.type === 'tool') return (consumedIn[x.id] || 0) === 0 && (consumesOut[x.id] || 0) === 0
+      return (consumedIn[x.id] || 0) === 0
+    })
     .map((x: any) => x.id)
   const comps = components(nodes, edges)
   const rank = pageRank(nodes, edges)
-  return { V, E, density: +density.toFixed(4), orphans, components: comps.length, rank }
+  return {
+    V, E, density: +density.toFixed(4), orphans, components: comps.length, rank,
+    /**
+     * 判据口径可观测：白盒能看出「孤儿 = 0」是**真的没人用**还是**判据没在工作**。
+     * 与 BL-UI-11（健康度把「未消费」当不健康）同一纪律：
+     * 指标必须能自证口径，否则数字为 0 时无人能分辨真假。
+     */
+    orphanBasis: 'consumption-by-role-direction',
+    orphanCount: orphans.length,
+  }
 }
 
 // ── 插件健康度（可解释加权模型）──
