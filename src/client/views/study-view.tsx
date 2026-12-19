@@ -179,6 +179,12 @@ function KgMemBanner(props: KgMemBannerProps) {
      */
     interface NativePracticeViewProps {
       api: ViewApi; onGoWrongbook: any; initialModule?: any
+      /**
+       * 视图跳转（cycle-75 BL-UI-14）：父层 `client.tsx:167` **早已注入** `onGo: go`，
+       * 但组件 props 未声明也未解构 → 空态无法给「去题库管理」去路。
+       * 这里补上声明（父层零改动，纯消费既有能力）。
+       */
+      onGo?: (view: string, params?: any) => void
       /** cycle-49：SRS 回炉深链——错题本「🔁 SRS 回炉」传入，强制进入错题优先模式 */
       initialSrs?: boolean
       /** cycle-63：「练此知识点」深链——统一题库跳转时传入，挂载即按考点抽一题 */
@@ -186,7 +192,7 @@ function KgMemBanner(props: KgMemBannerProps) {
   /** cycle-67：细分题型深链——专题-行测频道点题型时传入，挂载即开一张该题型的卷 */
   initialCategory?: string
     }
-    export function NativePracticeView({ api, onGoWrongbook, initialModule = '', initialSrs, initialKadian = '', initialCategory = '' }: NativePracticeViewProps) {
+    export function NativePracticeView({ api, onGoWrongbook, onGo, initialModule = '', initialSrs, initialKadian = '', initialCategory = '' }: NativePracticeViewProps) {
       /**
        * cycle-73 BL-API-13：模块清单改由共享事实源派生。
        *
@@ -221,7 +227,12 @@ function KgMemBanner(props: KgMemBannerProps) {
       const queueRef = React.useRef([])   // 单一数据源：剩余题队列
       const [queueLen, setQueueLen] = React.useState(0)
       /** cycle-66：本卷固定题数（抽题时确定；答完即交卷，不自动续抽） */
-      const [paperTotal, setPaperTotal] = React.useState(0)
+  const [paperTotal, setPaperTotal] = React.useState(0)
+  /**
+   * 空态降级信息（cycle-75 BL-UI-14）：`{hint, ingesting}` 或 null。
+   * 用于把服务端的诚实降级原因透给用户，而不是让他看通用空态猜。
+   */
+  const [emptyInfo, setEmptyInfo] = React.useState(null as any)
 
       const takeNext = () => {
         const rest = queueRef.current.slice(1)
@@ -258,7 +269,30 @@ function KgMemBanner(props: KgMemBannerProps) {
           : '/pool/questions?module=' + encodeURIComponent(mod || '判断推理') + '&count=' + PAPER_SIZE + catQ
         const data = await api(url)
         const list = data.questions || []
-        if (!list.length) { queueRef.current = []; setPaperTotal(0); setQueueLen(0); setQ(null); return }
+        /**
+         * cycle-75 BL-UI-14：抽不到题时**保留服务端的降级信息**，不再静默清空。
+         *
+         * ── 收敛前的缺陷（诚实降级 ≠ 死路 的铁律被违反）──
+         *   服务端在池未就绪/域未入库时会返回 `{questions:[], hint, ingesting, error}`
+         *   （`http.ts` 的 `/api/questions` 分支专门透出 `hint: g.hint || out.error`），
+         *   但这里只取 `data.questions` 就 `return`，**hint 被丢弃**——
+         *   用户看到的是通用空态「该模块暂无题目，试试其他模块」，
+         *   完全不知道「只是题库没装/正在入库」，也无从修复。
+         *   这与 cycle-32「主观题降级必须给跳过按钮」、BL-UI-12「自动恢复」同族：
+         *   降级可以，**必须回答用户下一步怎么走**。
+         *
+         * 落法：把 hint/ingesting/error 存进 state，空态卡按它分流给去路
+         * （去题库管理 / 稍后重试 / 换模块）。
+         */
+        if (!list.length) {
+          queueRef.current = []; setPaperTotal(0); setQueueLen(0); setQ(null)
+          setEmptyInfo({
+            hint: String((data && (data.hint || data.error)) || ''),
+            ingesting: !!(data && (data.ingesting || (data.ready === false))),
+          })
+          return
+        }
+        setEmptyInfo(null)
         queueRef.current = list
         // 本卷总题数（答题卡分母 + 「已答 x/N」进度口径）
         setPaperTotal(list.length)
@@ -396,12 +430,40 @@ function KgMemBanner(props: KgMemBannerProps) {
 
       // 题目为空
       if (!q) {
+        /**
+         * cycle-75 BL-UI-14：空态按**服务端降级原因**分流给去路（不再是通用猜谜）。
+         *
+         * 三档（与 `dataGate` 的 ingestMode 语义一一对应）：
+         *   · 正在入库（ingesting）→ 「稍后点重试」+ 说明后台在装（对应 background 域）；
+         *   · 未就绪且无 hint     → 「去题库管理安装/重建」（对应 sync 域或空库）；
+         *   · 有 hint             → 原样显示 hint + 重试（服务端给的因最准）。
+         * 共同保留「换模块」，因为换模块永远是有效去路。
+         */
+        const hint = emptyInfo && emptyInfo.hint
+        const ingesting = !!(emptyInfo && emptyInfo.ingesting)
         return (
           <div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               <button style={KV_BTN} onClick={() => setModule('')}>{'换模块'}</button>
+              {/* 重试：重新走 draw（成功后 emptyInfo 会被清空、题目进来） */}
+              <button style={KV_BTN} onClick={() => { setEmptyInfo(null); draw(module, srs) }}>{'重新抽题'}</button>
+              {/* 去题库管理：题库没装/池未建时的正解入口（onGo 由父层注入） */}
+              {onGo ? <button style={KV_BTN} onClick={() => onGo('repos')}>{'去题库管理'}</button> : null}
             </div>
-            <KgEmpty text="该模块暂无题目，试试其他模块" pad={40} />
+            <KgEmpty
+              text={hint || (ingesting
+                ? '题库正在后台入库，稍等片刻点「重新抽题」'
+                : '该模块暂无题目：可能题库未安装，或统一题库尚未建立')}
+              pad={40}
+            />
+            {/* 结构化说明（不是 role=alert——本面板禁用 alert 角色，见 render 守卫） */}
+            {ingesting
+              ? <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: -18 }} data-kg-empty-state="ingesting">
+                  数据入库在后台进行（真题卷首次约 2-3 分钟），完成后本页会自动恢复
+                </div>
+              : <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: -18 }} data-kg-empty-state="not-ready">
+                  若题库已安装，请到「题库管理」重建统一题库（首次建库需数十秒）
+                </div>}
           </div>
         )
       }
