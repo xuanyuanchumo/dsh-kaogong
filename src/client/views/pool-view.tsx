@@ -499,6 +499,61 @@ function PoolAddWrongBtn({ d, api }: any) {
   )
 }
 
+/**
+ * 人工校验答案按钮（cycle-81 · BL-API-18）。
+ *
+ * ── 为什么需要它 ──
+ *   `POST /api/pool/review` 是本插件**唯一的写库端点**（写入 `review` 表：
+ *   official→verified 答案校验），实现完整——含统计快照失效 + `broadcast('question')`
+ *   让图谱/检索/统计级联刷新。但它**既无 UI 消费也无任何测试**（client grep=0,
+ *   tests grep=0），是审计标记的 P0-3「零消费零守卫的写端点」。
+ *
+ *   后果不是「功能少一点」，而是：
+ *     · 题库里答案有争议的题（多源冲突时尤其常见）**无法人工裁决**——
+ *       用户只能看着两个不同答案，没有任何入口把它标成「已核对」；
+ *     · 这条写路径一旦语义漂移（如 officialAnswer 覆盖 verified），无人发现。
+ *
+ * ── 设计 ──
+ *   · 不弹窗、不新页面：按钮就在详情「答案」段旁，点开内联一行输入；
+ *   · 默认值取当前答案（`d.answer`），用户改了才提交——减少无意义写入；
+ *   · 成功后就地显示「已校验」并**不**自动关闭（用户可能还要继续看解析）；
+ *   · 失败保留输入并显示原因（不假装成功）。
+ */
+function PoolReviewBtn({ d, api }: any) {
+  const [open, setOpen] = React.useState(false)
+  const [val, setVal] = React.useState('')
+  const [state, setState] = React.useState('idle')  // idle | busy | done | err
+  const [msg, setMsg] = React.useState('')
+  const cur = String((d && (d.answer || d.correctAnswer)) || '')
+  const start = () => { setVal(cur); setMsg(''); setOpen(true) }
+  const submit = React.useCallback(async () => {
+    const v = String(val || '').trim()
+    if (!v) { setState('err'); setMsg('答案不能为空'); return }
+    if (!d || !d.canonicalId) { setState('err'); setMsg('缺少 canonicalId，无法校验'); return }
+    setState('busy')
+    try {
+      const out = await api('/pool/review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canonicalId: d.canonicalId, officialAnswer: cur, verifiedAnswer: v, status: 'confirmed' }),
+      })
+      if (out && out.ok) { setState('done'); setMsg('已校验为 ' + v); setOpen(false) }
+      else { setState('err'); setMsg(String((out && out.error) || '校验失败')) }
+    } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
+  }, [api, d, val, cur])
+  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
+  if (!open) return <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{'校验答案'}</button>
+  return (
+    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      <input value={val} onChange={(e: any) => setVal(e.target.value)} placeholder="人工核对后的答案"
+        data-kg-review-input="1"
+        style={{ fontSize: 11, width: 120, padding: '3px 6px', borderRadius: 6, border: '1px solid rgba(148,163,184,.4)' }} />
+      <button style={KV_BTN} disabled={state === 'busy'} data-kg-review-submit="1" onClick={submit}>{state === 'busy' ? '提交中…' : '确认'}</button>
+      <button style={KV_BTN} onClick={() => { setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
+      {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
+    </span>
+  )
+}
+
 /** 单题聚合详情（七段渲染：来源/题型/题号 → 材料 → 题干 → 选项 → 答案 → 解析 → 五维/出处/关系） */
 function PoolDetail({ d, onClose, onGo, api }: any) {
   if (!d) return null
@@ -517,6 +572,8 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
         {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { key: 'ic', name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
         {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
+        {/* cycle-81 BL-API-18：人工校验入口（此前 /api/pool/review 零消费零守卫） */}
+        {api ? <PoolReviewBtn d={d} api={api} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
       </div>
       {/* ① 来源/题型/题号 */}

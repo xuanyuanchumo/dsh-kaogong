@@ -311,6 +311,11 @@ globalThis.fetch = async (url, opts) => {
     keyword: '林产品', list: [{ id: 'n-1', module: '资料分析', type: '现期比重', stem: '能够正确描述2017年A市间接经济价值占比的统计图是：', options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correctAnswer: 'B', contentSig: 'abc123def456', matchSource: 'naoku', year: '2019' }],
   }) }
   if (u.includes('/api/history/entries')) return { json: async () => ({ batchId: 'imp-test-01', accepted: 1, acceptedItems: [{ sig: 'abc123def456', result: 'wrong' }], conflicts: [], rejected: [], total: 1 }) }
+  /**
+   * cycle-81 BL-API-18：人工校验答案端点（此前 render harness 完全没有它——
+   * 与它「零消费零守卫」的状态一致，是真缺口而非 mock 遗漏）。
+   */
+  if (u.includes('/api/pool/review')) return { json: async () => ({ ok: true, canonicalId: 'q:test-1', verifiedAnswer: 'B', at: new Date().toISOString() }) }
   if (u.includes('/api/history/undo')) return { json: async () => ({ undone: true, batchId: 'imp-test-01', removedHistory: 1, removedWrong: 1 }) }
   if (u.includes('/api/history/batches')) return { json: async () => ({ batches: [{ batchId: 'imp-test-01', at: Date.now(), count: 1, source: null }], importedTotal: 1, undoWindow: 30 }) }
   // cycle-16 题库管理面板数据源（self 元数据驱动「关于本项目」卡；repos 分级卡片）
