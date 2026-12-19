@@ -188,12 +188,18 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
     interface NativePapersViewProps {
       api: ViewApi
       initialSubject?: any
+      /**
+       * 视图跳转（cycle-80 BL-UI-16）：父层 `client.tsx:161` **早已注入** `onGo: go`，
+       * 但组件 props 未声明也未解构 → 未就绪时无法给「去题库管理」去路。
+       * 与 `NativePracticeView` 的 `onGo` 是同一形态（传了但没接 = 死参数）。
+       */
+      onGo?: (view: string, params?: any) => void
       /** cycle-深链融合：exam 别名路由直达答题模式（深链命中卷时自动开考） */
       initialMode?: 'answer'
       /** cycle-深链融合：深链指定的试卷 id（命中卷列表才生效，否则保持现状） */
       initialPaperId?: string
     }
-    export function NativePapersView({ api, initialSubject = '', initialMode, initialPaperId }: NativePapersViewProps) {
+    export function NativePapersView({ api, onGo, initialSubject = '', initialMode, initialPaperId }: NativePapersViewProps) {
       // cycle-13 省份维度：filters 新增 province（与 subject/year 并列，URL 构建自动透传 ?province=）
       const [filters, setFilters] = React.useState({ subject: initialSubject || '', year: '', province: '' })
       // T-019：按考点看卷
@@ -318,8 +324,21 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       // 债务清理：卷列表取数迁 useApiData（fallback {papers:[],total:0} 与旧 .catch 逐字等价；
       // path 由 filters 内容序列化——filters 是对象状态，字符串化后内容变化即重取，引用变化不重取）。
       const listQs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
+      /**
+       * cycle-80 BL-UI-16：**保留未就绪信息**（此前 fallback 只说 `{papers:[],total:0}`）。
+       *
+       * ── 缺陷 ──
+       *   服务端在卷数据未入库时返回 `{ready:false, fallback:true, ingesting, hint}`,
+       *   而 UI 的 fallback 把响应整体替换成 `{papers:[],total:0}` —— hint/ready 全丢。
+       *   未装 gwy-zhenti 的用户看到的是「真题卷库（0 套）」+ 一片空白，
+       *   既不知道原因，也没有「去题库管理」的入口 → 整条真题卷链路不可用且无从修复。
+       *   这与 BL-UI-14 的练习空态、BL-UI-12 的「自动恢复」是同一族：
+       *   **诚实降级 ≠ 死路**。
+       *
+       * 落法：fallback 保留 ready/ingesting/hint，列表头按它分流给去路。
+       */
       const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
-        fallback: { papers: [], total: 0 },
+        fallback: { papers: [], total: 0, ready: false, ingesting: false, hint: '' },
       })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
@@ -608,6 +627,33 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       return (
         <div>
           <Card title={'真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
+            {/*
+              cycle-80 BL-UI-16：**未就绪分流提示**（此前 fallback 吞掉 ready/hint，
+              用户只看到「0 套」而不知原因、也无去路）。
+              三档语义与 dataGate 的 ingestMode 一一对应：
+                · 正在入库 → 说明后台在装 + 重试；
+                · 未就绪无 hint → 去题库管理安装/重建；
+                · 有 hint → 原样显示服务端原因。
+            */}
+            {list && list.ready === false
+              ? <div data-kg-papers-notready={list.ingesting ? 'ingesting' : 'not-ready'}
+                  style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 10, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.28)' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>
+                    {list.ingesting ? '真题卷正在后台入库' : '真题卷数据尚未就绪'}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.6 }}>
+                    {list.hint || (list.ingesting
+                      ? '首次入库约 2-3 分钟（1683 套卷逐卷解析），完成后本页刷新即可'
+                      : '请在「题库管理」安装 gwy-zhenti 并重建统一题库')}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button style={KV_BTN} data-kg-papers-retry="1"
+                      onClick={() => { try { window.location.reload() } catch { /* 兜底：无 location 环境忽略 */ } }}>{'刷新重试'}</button>
+                    {onGo ? <button style={KV_BTN} data-kg-papers-gorepos="1"
+                      onClick={() => onGo('repos')}>{'去题库管理'}</button> : null}
+                  </div>
+                </div>
+              : null}
             {/* T-019 浏览模式：按科目/年份 或 按考点反查 */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'浏览'}</span>

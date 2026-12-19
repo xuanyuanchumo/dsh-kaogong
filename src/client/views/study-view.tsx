@@ -233,6 +233,16 @@ function KgMemBanner(props: KgMemBannerProps) {
    * 用于把服务端的诚实降级原因透给用户，而不是让他看通用空态猜。
    */
   const [emptyInfo, setEmptyInfo] = React.useState(null as any)
+  /**
+   * SRS 调度口径（cycle-80 BL-UI-16）：`{dueBased, dueCount, pendingCount}` 或 null。
+   * 仅回炉卷有值——让用户知道「这次是真到期」还是「提前复习」。
+   */
+  const [srsInfo, setSrsInfo] = React.useState(null as any)
+  /**
+   * 抽题配额透出口径（cycle-80 BL-UI-16）：`{requested, got, capped, available}` 或 null。
+   * 仅当实得 < 请求时才非 null——让用户分辨「库里就这么多」与「被上限截断」。
+   */
+  const [quotaInfo, setQuotaInfo] = React.useState(null as any)
 
       const takeNext = () => {
         const rest = queueRef.current.slice(1)
@@ -300,6 +310,46 @@ function KgMemBanner(props: KgMemBannerProps) {
         setQ(list[0])
         setSel(null)
         setResult(null)
+        /**
+         * cycle-80 BL-UI-16：**消费 SRS 调度口径字段**（此前服务端生产、客户端零引用）。
+         *
+         * ── 空转缺陷 ──
+         *   BL-API-10 让回炉有了「到期优先 / 降级 FIFO」两层语义，并透出
+         *   `srsDueBased` / `srsDueCount` / `srsPendingCount` 解释「这次为什么是这些题」。
+         *   但**客户端从没读过它们**（全仓 grep client=0）——用户看到的回炉题
+         *   与随机抽题长得一模一样，无从知道「是真到期该复习了」还是
+         *   「一道都没到期，系统提前给你练」。
+         *   这与 BL-PERF-05（stats 缓存建好无消费方）、BL-API-08（三件套生产了但
+         *   UI 不读）是同族：**生产端加了字段，消费端没接线 = 等于没加**。
+         *
+         * ── 落法 ──
+         *   仅当真是回炉（`mode==='retry'`）时记录；非回炉清空（不残留上一卷的口径）。
+         */
+        setSrsInfo(data && data.mode === 'retry' ? {
+          dueBased: !!data.srsDueBased,
+          dueCount: Number(data.srsDueCount || 0),
+          pendingCount: Number(data.srsPendingCount || 0),
+        } : null)
+        /**
+         * cycle-80 BL-UI-16：**消费透明化三件套**（`requested` / `capped` / `available`）。
+         *
+         * ── 空转缺陷 ──
+         *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
+         *   「库里就这么多」不再同形（教训㊼：截断两侧各写一个数字）。服务端生产了，
+         *   **UI 从没读过**（client grep = 0）——用户请求 10 题只拿到 3 题时，
+         *   看不到「因为该模块只有 3 题」还是「被 50 上限截了」。
+         *
+         * ── 落法 ──
+         *   只在**真的不足**时提示（实得 < 请求，且不是回炉卷——回炉的
+         *   `available` 语义是采纳数，与库存无关，混进来会误导）。
+         */
+        const reqN = Number(data && data.requested)
+        const gotN = Number(list.length)
+        setQuotaInfo(
+          Number.isFinite(reqN) && reqN > gotN && (data && data.mode !== 'retry')
+            ? { requested: reqN, got: gotN, capped: !!(data && data.capped), available: Number(data && data.available) || gotN }
+            : null,
+        )
         remember(list[0], mod)   // cycle-15：抽题即记忆
       }, [api])
 
@@ -510,6 +560,35 @@ function KgMemBanner(props: KgMemBannerProps) {
             <span style={KV_TAG}>{q.module || module}</span>
             {q.type ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
             {q.fromWrongBook ? <span style={{ ...KV_TAG, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'错题回炉·箱' + q.box}</span> : null}
+            {/*
+              cycle-80 BL-UI-16：消费 SRS 调度口径（服务端此前生产、客户端零引用）。
+              让用户知道「这次是真到期该复习」还是「一道都没到期，提前给你练」——
+              两者都是合理行为，但用户有权知道区别（否则会以为间隔模型没生效）。
+              字段全可选缺失降级：srsInfo 为 null 时不渲染。
+            */}
+            {srsInfo
+              ? <span
+                  data-kg-srs-due={srsInfo.dueBased ? '1' : '0'}
+                  title={srsInfo.dueBased
+                    ? `有 ${srsInfo.dueCount} 道已到复习期（按五箱间隔 1/2/3/7/15 天判定），优先回炉`
+                    : `暂无到期错题；剩余 ${srsInfo.pendingCount} 道未到复习期，按最久未复习降级提前练习`}
+                  style={{ ...KV_TAG, background: srsInfo.dueBased ? 'rgba(16,185,129,.14)' : 'rgba(148,163,184,.16)', color: srsInfo.dueBased ? '#059669' : 'var(--text-muted)' }}
+                >{srsInfo.dueBased ? '到期回炉 · ' + srsInfo.dueCount + ' 道' : '提前复习 · ' + srsInfo.pendingCount + ' 道待到期'}</span>
+              : null}
+            {/*
+              cycle-80 BL-UI-16：配额透明化提示。
+              「本次卷只凑到 N 题」不该是谜——可能该模块题库就这么少（available 约束），
+              也可能请求量被 50 上限截断（capped）。两者修法不同，用户有权知道。
+            */}
+            {quotaInfo
+              ? <span
+                  data-kg-quota-capped={quotaInfo.capped ? '1' : '0'}
+                  title={quotaInfo.capped
+                    ? `请求 ${quotaInfo.requested} 题，单次上限 50 题已截断；本卷实际凑到 ${quotaInfo.got} 题`
+                    : `请求 ${quotaInfo.requested} 题，该模块题库只有 ${quotaInfo.available} 题可用，本卷凑到 ${quotaInfo.got} 题`}
+                  style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: '#b45309' }}
+                >{'本卷 ' + quotaInfo.got + '/' + quotaInfo.requested + ' 题' + (quotaInfo.capped ? '（上限截断）' : '（库存不足）')}</span>
+              : null}
             <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--text-muted)' }}>{'本次 ' + stat.done + ' 题 · 对 ' + stat.right}</span>
             {/* cycle-66：进度改为「第 x/N 题」——用户必须知道这张卷有多少题、还剩几题 */}
             <span style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>{'第 ' + Math.max(1, paperTotal - queueLen) + '/' + (paperTotal || queueLen + 1) + ' 题'}</span>
