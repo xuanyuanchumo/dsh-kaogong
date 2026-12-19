@@ -761,7 +761,30 @@ function KgMemBanner(props: KgMemBannerProps) {
       // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
       // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
       // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
-      const { data: wb, loading, err } = useApiData(api, '/wrong', [])
+      /**
+       * cycle-77 BL-UI-15：**移除错题**入口（此前完全没有）。
+       *
+       * ── 缺陷 ──
+       *   `/api/wrong/remove` 服务端健在（`srs.ts`，含库侧同步删除——
+       *   否则「库优先读路径」会立刻把删掉的题读回来），但**原生错题本没有删除按钮**，
+       *   只有 legacy SPA（`ui/index.html`）在调。于是：
+       *     · 误收的错题（错点、补录选错）永久留着，只能靠 300 容量环形自然淘汰；
+       *     · 「错题本 = 复习工作台」名不副实（工作台不能清理）；
+       *     · 容量淘汰规则是「先淘汰已掌握再淘汰最旧」——用户无法主动腾位置。
+       *
+       * ── 设计取舍 ──
+       *   · **二次确认**：删除是不可撤销的（服务端硬删 `wrong_book` 行 + JSON 过滤），
+       *     单击即删会让手滑变成数据丢失。用「点击 → 变成确认态 → 再点才删」的两步，
+       *     不用 `window.confirm`（宿主内嵌环境里原生弹窗体验割裂，且 render 测试难覆盖）。
+       *   · **删后重取**：`wbTick` 参与 `useApiData` 的 deps——教训「永久 spinner」：
+       *     清了数据但 effect 不重跑 = 界面停在旧值/空态。
+       *   · **失败不假装成功**：移除请求失败时显示错误文案并**不**把条目从列表里抹掉。
+       */
+      const [wbTick, setWbTick] = React.useState(0)
+      const [confirmSig, setConfirmSig] = React.useState('')   // 进入二次确认态的条目
+      const [rmBusy, setRmBusy] = React.useState('')
+      const [rmErr, setRmErr] = React.useState('')
+      const { data: wb, loading, err } = useApiData(api, '/wrong', [wbTick])
       const [modFilter, setModFilter] = React.useState('')
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
@@ -769,6 +792,36 @@ function KgMemBanner(props: KgMemBannerProps) {
       if (loading) return <KgLoad flex />
       if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" />
       const { wrong, summary } = wb as any
+      /**
+       * 移除一条错题（cycle-77 BL-UI-15）。
+       * 服务端 `POST /api/wrong/remove {sig}` 同时删 JSON 与库行（否则库优先读路径会读回）。
+       * 成功后自增 wbTick 触发重取；失败**保留条目**并显示原因（不做乐观删除）。
+       */
+      const removeWrong = async (sig: string) => {
+        if (!sig || rmBusy) return
+        setRmBusy(sig)
+        setRmErr('')
+        try {
+          const r = await api('/wrong/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sig }),
+          })
+          /**
+           * 判定口径：服务端返回 `{removed, remaining, dbSynced}`。
+           * `removed===0` 说明「本来就没有这条」（可能已在别处删除）——
+           * 这不算失败，但也不该显示「已移除」，如实提示即可。
+           */
+          if (r && (r.error)) { setRmErr(String(r.error)); return }
+          if (r && Number(r.removed) === 0) setRmErr('该错题已不存在（可能已在别处移除）')
+          setConfirmSig('')
+          setWbTick((k: number) => k + 1)
+        } catch (e: any) {
+          setRmErr('移除失败：' + String((e && e.message) || e))
+        } finally {
+          setRmBusy('')
+        }
+      }
       const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
@@ -798,6 +851,11 @@ function KgMemBanner(props: KgMemBannerProps) {
               data-kg-wb-import="1"
             >{importOpen ? '收起纸质补录' : '纸质刷题补录'}</button>
             <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{(filtered || []).length + ' / ' + (wrong || []).length + ' 条'}</span>
+            {/*
+              cycle-77 BL-UI-15：移除失败/「本来就没有」的原因必须显示——
+              否则用户点了「确认移除」却什么都没发生，是最难查的一类静默失败。
+            */}
+            {rmErr ? <span data-kg-wb-rm-err="1" style={{ fontSize: 10.5, color: C_DANGER }}>{rmErr}</span> : null}
           </div>
           {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} /></div> : null}
           {/* cycle-33 筛选条：模块 chips + 状态三态（cycle-44：chips 走 ui-kit 基建组件，
@@ -835,6 +893,27 @@ function KgMemBanner(props: KgMemBannerProps) {
                   >{kgSrsDue(w.srsDueAt) ? '已到期 · ' : '下次 ' + kgSrsDay(w.srsDueAt)}</span>
                 : null}
               {w.mastered ? <span style={{ color: C_SUCCESS, fontSize: 11, fontWeight: 700 }}>{'已掌握'}</span> : null}
+              {/*
+                cycle-77 BL-UI-15：移除入口（二次确认，两步）。
+                放在行尾而非条目底部——与其它元信息同一视觉行，不打断题干阅读。
+              */}
+              <button
+                type="button"
+                data-kg-wb-remove={w.sig}
+                data-kg-wb-confirm={confirmSig === w.sig ? '1' : '0'}
+                disabled={rmBusy === w.sig}
+                onClick={() => {
+                  if (confirmSig === w.sig) removeWrong(w.sig)
+                  else { setRmErr(''); setConfirmSig(w.sig) }
+                }}
+                title={confirmSig === w.sig ? '再点一次确认移除（不可撤销）' : '从错题本移除这道题'}
+                style={{
+                  marginLeft: 'auto', ...KV_TAG, cursor: rmBusy === w.sig ? 'default' : 'pointer', border: 0,
+                  background: confirmSig === w.sig ? 'rgba(239,68,68,.16)' : 'rgba(148,163,184,.14)',
+                  color: confirmSig === w.sig ? C_DANGER : 'var(--text-muted)',
+                  fontWeight: confirmSig === w.sig ? 700 : 600,
+                }}
+              >{rmBusy === w.sig ? '移除中…' : (confirmSig === w.sig ? '确认移除？' : '移除')}</button>
             </div>
             {/* cycle-33 条目展开：点题干全文切换（默认 66px 截断，长题干看不全） */}
             <div
