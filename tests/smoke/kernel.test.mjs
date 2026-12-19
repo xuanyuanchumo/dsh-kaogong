@@ -132,7 +132,17 @@ test('SMOKE-KERNEL-07 PageRank 全端真共享 kernel（cycle-60 R5：镜像算�
   expect(/for \(let it = 0; it < KG_LOCAL_PAGERANK_ITER/.test(client), '镜像迭代循环复辟').toBe(false)
   expect(/const D = 0\.85/.test(client), '镜像阻尼系数复辟').toBe(false)
   // bundler 白名单与终检（跨目录值导入的机器守卫）
-  expect(bundler.includes("const EXTRA_MODULES = ['shared/kernel']"), 'bundler 白名单缺失').toBe(true)
+  /**
+   * cycle-73（教训④「形态守卫必须跟架构变更同步」）：原断言锚定**整行字面量**
+   * `const EXTRA_MODULES = ['shared/kernel']`——cycle-73 收编 `shared/modules` 后
+   * 白名单变两项，该断言立即假红。守卫的**意图**是「kernel 必须在白名单里」，
+   * 不是「白名单只能有它」，故改为「解析数组内容并断言包含」。
+   * 反向守卫（白名单成员必须零 node:* 依赖）由 MODULE-SSOT-10 承担。
+   */
+  const extraMatch = bundler.match(/const EXTRA_MODULES = \[([^\]]*)\]/)
+  expect(!!extraMatch, 'bundler 白名单缺失').toBe(true)
+  const extraModules = extraMatch[1].split(',').map(x => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
+  expect(extraModules.includes('shared/kernel'), 'bundler 白名单缺 shared/kernel（PageRank 镜像会复辟）').toBe(true)
   expect(bundler.includes("__kgM('shared/kernel'"), 'bundler 终检缺 kernel 登记断言').toBe(true)
 })
 

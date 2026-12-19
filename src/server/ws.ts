@@ -5,6 +5,8 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+// cycle-73 BL-API-13：合法模块名集合唯一事实源（此前这里手写白名单 Set）
+import { XINGCE_MODULE_SET, normalizeModuleName } from '../shared/modules.js'
 
 function safeReaddir(d: any) { try { return readdirSync(d) } catch { return [] } }
 
@@ -34,7 +36,13 @@ export function makeWsStore(progressDir: any) {
    * ── 计数守恒 ──
    * 并入而非丢弃：`answered`/`correct` 必须等于各模块之和，否则统计面板自相矛盾（教训㊼）。
    */
-  const MODULE_WHITELIST = new Set(['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析', '未分类'])
+  /**
+   * cycle-73 BL-API-13：白名单改由 `shared/modules.ts` 派生。
+   * 此前这里手写 `new Set([...])`，与 `/api/check` 写入侧的白名单是**两份独立字面量**——
+   * 两侧一旦不同步，就会出现「写入侧放行、读取侧归零」或反之的静默数据错位。
+   * 现在两侧都调 `normalizeModuleName` / `XINGCE_MODULE_SET`，物理上不可能漂移。
+   */
+  const MODULE_WHITELIST = XINGCE_MODULE_SET
   function normalizeByModule(p: any): any {
     const bm = p && p.byModule
     if (!bm || typeof bm !== 'object') return p
@@ -42,7 +50,7 @@ export function makeWsStore(progressDir: any) {
     if (!keys.some(k => !MODULE_WHITELIST.has(k))) return p   // 快路径：无脏键直接返回原对象
     const out: any = {}
     for (const k of keys) {
-      const dst = MODULE_WHITELIST.has(k) ? k : '未分类'
+      const dst = normalizeModuleName(k)
       const s = bm[k] || {}
       const cur = out[dst] || { answered: 0, correct: 0 }
       cur.answered += Number(s.answered) || 0

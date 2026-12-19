@@ -51,6 +51,8 @@ import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStat
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
+// cycle-73 BL-API-13：模块名归一唯一事实源（写入侧与读取侧同一函数）
+import { normalizeModuleName } from '../shared/modules.js'
 // cycle-60 统一缓存层：域|wsKey|rootFp|参数 四维度单一事实源（消除散落 TTL/LRU 与跨租户污染）
 import { createCache } from './cache.js'
 // cycle-61 v9：数据写入事件总线（缓存失效的唯一触发点）
@@ -605,7 +607,13 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
      * 修法：非法模块名归入显式 `未分类` 桶（可观测、可统计），绝不静默丢弃题目计数
      * ——丢弃会让「累计答题数」与「各模块之和」对不上（教训㊼ 同源：一个数字一个事实源）。
      */
-    const qModule = (XINGCE_MODULES as any)[q.module] ? q.module : '未分类'
+    /**
+     * cycle-73 BL-API-13：模块名归一改调 `shared/modules.normalizeModuleName`。
+     * 此前判据是 `(XINGCE_MODULES as any)[q.module] ? q.module : '未分类'`——
+     * 依赖 adapter 的「模块→目录」表作白名单，而读取侧（`ws.ts`）另有一份手写 Set。
+     * 两份白名单一旦不同步就静默错位；现在两侧同一函数（单一事实源）。
+     */
+    const qModule = normalizeModuleName(q.module)
     const mb = (progress.byModule[qModule] = progress.byModule[qModule] || { answered: 0, correct: 0 })
     mb.answered++
     if (isCorrect) mb.correct++

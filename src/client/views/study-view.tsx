@@ -15,6 +15,8 @@ import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 // cycle-72 BL-API-10：间隔档的**唯一事实源**在共享内核（服务端算 dueAt、客户端只读同一表）
 import { kgSrsIntervalDays, kgSrsIsDue } from '../../shared/kernel.js'
+// cycle-73 BL-API-13：六大模块唯一事实源（客户端与服务端同源，顺序即展示顺序）
+import { xingceModules } from '../../shared/modules.js'
 
 /* ════════════ cycle-15 专项刷题记忆（/api/memory · 按工作区命名空间隔离）════════════
    三端同步契约：manifest 声明 /api/memory → server/srs.js memoryApi 实现 → 本视图族消费。
@@ -185,7 +187,16 @@ function KgMemBanner(props: KgMemBannerProps) {
   initialCategory?: string
     }
     export function NativePracticeView({ api, onGoWrongbook, initialModule = '', initialSrs, initialKadian = '', initialCategory = '' }: NativePracticeViewProps) {
-      const MODULES = ['判断推理', '言语理解与表达', '数量关系', '资料分析', '常识判断', '政治理论']
+      /**
+       * cycle-73 BL-API-13：模块清单改由共享事实源派生。
+       *
+       * 原来这里手写一份，且顺序是「判断推理优先」——与服务端考纲顺序
+       * （政治理论→常识判断→言语→数量→判断→资料）**不一致**，
+       * 于是练习页模块卡顺序与统计面板/排程的模块顺序长期对不上。
+       * 客户端不能 import `adapters/repoData.ts`（它引 node:fs，会把 fs 拉进浏览器
+       * bundle 且违反 SMOKE-KERNEL-01），所以事实源必须放在零依赖的 shared 层。
+       */
+      const MODULES = xingceModules()
       /**
        * cycle-66（用户要求「改为每次固定几道答题卷」）：一轮练习 = 固定 N 题的一张卷。
        * SRS 回炉与随机抽题**同一口径**（都抽 N 题），差别只在「怎么选这 N 题」。

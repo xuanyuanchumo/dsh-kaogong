@@ -5,6 +5,8 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 // 服务端（本文件）iter=40 与客户端 graph-analytics.ts iter=24 的漂移根治——
 // 两侧统一走同一实现，默认迭代数由 kernel 的 KG_PAGERANK_ITER 单一事实源决定。
 import { pageRank as kernelPageRank } from './kernel.js'
+// cycle-73 BL-API-13：模块清单唯一事实源（CAPABILITIES.modules 从它派生）
+import { xingceModules } from './modules.js'
 export const pageRank: typeof kernelPageRank = kernelPageRank
 
 /**
@@ -209,7 +211,8 @@ export const CAPABILITIES = {
     'NovaForge', 'kaogong-skill', 'sakib', 'developer2gwy', 'gwy-zhenti', 'Exam_Database',
     'qiuzhao-epi-bank', 'xingce-app', 'gk-tuxing', 'civil-exam-agent', 'yunduanqiqu',
   ],
-  modules: ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析'],
+  // cycle-73 BL-API-13：模块清单唯一事实源（此前此处手写，与另五处易漂移）
+  modules: xingceModules(),
   methodTopics: ['行测', '申论', '职测', '综应', '公基', '公文', '面试', '时政', '报考', '复盘'],
 }
 

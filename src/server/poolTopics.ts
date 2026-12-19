@@ -7,6 +7,8 @@
  *   本节流从 paper / question 表派生同形对象，由 paperApi 的 usePool() 统一 Gate 切换。
  */
 import { poolDb } from '../adapters/poolDb.js'
+// cycle-73 BL-API-13：模块清单唯一事实源（此前这里手写一份且顺序是「判断推理优先」）
+import { xingceModules } from '../shared/modules.js'
 
 /**
  * cycle-38（性能修复）：专题树的**全库聚合**结果按「数据根」缓存。
@@ -30,7 +32,7 @@ import { poolDb } from '../adapters/poolDb.js'
  * 故数据重建/补录后自动生效，无需额外接线。
  */
 
-const MODULES = ['判断推理', '言语理解与表达', '数量关系', '资料分析', '常识判断', '政治理论']
+const MODULES = xingceModules()
 const CATS = ['图形推理', '逻辑判断', '定义判断', '类比推理', '逻辑填空', '片段阅读', '语句表达', '数学运算', '资料分析', '人文常识', '科技常识', '法律常识', '政治常识']
 const ESSAY_TYPES = [
   { key: '概括', desc: '概括归纳：提炼要点、分条作答（采分点制）', kw: /概括|概述|归纳|梳理/ },
