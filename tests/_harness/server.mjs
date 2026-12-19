@@ -111,12 +111,24 @@ export async function ensurePoolReady(base) {
  */
 export async function clearProgressNamespace(ws) {
   try {
-    const { PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
+    /**
+     * ⚠️ 两个目录**不能混用**（本轮实证事故）：
+     *   · `USER_DATA_ROOT`  = 用户数据根（库 `.kaogong.db` 在这里）
+     *   · `PROGRESS_DIR_USER` = `<数据根>/progress`（只有 progress JSON，**没有库**）
+     * 首次实现误把 `PROGRESS_DIR_USER` 传给 `initPoolDb`，结果在
+     * `<数据根>/progress/.kaogong.db` 建出一个**空库**并把它设为「就绪」，
+     * 于是同一 vitest 进程内后续所有测试读到 `questions=0`
+     * （`SMOKE-PERF-05b` 检索恒空、`/api/pool/status.stats` 全零）。
+     * 这类错误的形态是「传了一个长得很像的路径」——两个常量名都以 DIR 结尾、
+     * 都以用户数据根为前缀，肉眼几乎不可分辨。
+     * 纪律：涉及库路径时只认 `USER_DATA_ROOT`；`PROGRESS_DIR_USER` 只用于 JSON 文件。
+     */
+    const { USER_DATA_ROOT, PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
     const fs = await import('node:fs')
     /* ── ① 库侧：按 ws 前缀删用户态表行（v9 库优先读路径的第二落点）── */
     try {
       const { initPoolDb, poolDb } = await import('../../dist/adapters/poolDb.js')
-      initPoolDb(PROGRESS_DIR_USER)
+      initPoolDb(USER_DATA_ROOT)   // ← 必须是数据根，不是 progress 子目录
       const db = poolDb()
       if (db) {
         /**
