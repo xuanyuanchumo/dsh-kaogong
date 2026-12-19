@@ -461,15 +461,33 @@ function PoolAddWrongBtn({ d, api }: any) {
         analysis: d.analysis || '', kadian: d.kadian || '', canonicalId: d.canonicalId || '',
         groupMaterial: d.groupMaterial || '', no: d.no || d.number || 0,
       }
-      const out = await api('/history/entries', {
+      /**
+       * cycle-79 BL-API-17：改走 `POST /api/wrong`（**主动标记为错题**），
+       * 不再复用 `/api/history/entries`（**历史补录**通道）。
+       *
+       * ── 收敛前的语义错配 ──
+       *   补录通道会给条目打 `source:'import'` + `historical:true`，于是：
+       *     · 不计入「今日新刷/趋势/打卡」（统计隔离按 source 判定）；
+       *     · 错题本显示「纸质补录」标签。
+       *   可用户是**今天在题库里看了题、主动标为错题**，与「翻出纸质错题册补录」
+       *   是两回事。原通道语义没错，错的是复用它。
+       *
+       * ── 新语义 ──
+       *   与练习中答错**同等对待**：进错题本、箱位=1、按五箱间隔算 dueAt；
+       *   但**不写 history**（用户没作答，伪造答题记录会污染正确率——
+       *   比标错 source 更严重）。
+       */
+      const out = await api('/wrong', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: [{ question, result: 'wrong', source: '统一检索' }], source: '统一检索' }),
+        body: JSON.stringify({ question }),
       })
-      // 幂等冲突也算已加入；accepted 兼容数字（ historyApi 实际形状）与数组两种口径
-      const acceptedN = out && (typeof out.accepted === 'number' ? out.accepted : (Array.isArray(out.accepted) ? out.accepted.length : 0))
-      const conflictsN = out && (typeof out.conflicts === 'number' ? out.conflicts : (Array.isArray(out.conflicts) ? out.conflicts.length : 0))
-      if (out && (acceptedN > 0 || conflictsN > 0)) { setState('done'); setMsg('已加入错题本') }
-      else { setState('err'); setMsg(String((out && (out.error || out.rejected?.[0]?.reason)) || '加入失败')) }
+      if (out && out.ok) {
+        setState('done')
+        // 文案带箱位信息，让用户知道它已进入 SRS 调度（不只是「收进夹子」）
+        setMsg('已加入错题本（第 ' + (out.box || 1) + ' 箱，明天起可回炉）')
+      } else {
+        setState('err'); setMsg(String((out && out.error) || '加入失败'))
+      }
     } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
   }, [api, d])
   if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>

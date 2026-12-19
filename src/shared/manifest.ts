@@ -58,8 +58,14 @@ export const CAPABILITIES = {
     { path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
     { path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
     { path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
-    { path: '/api/wrong', label: '错题清单', consumers: ['ui:wrongbook'] },
-    { path: '/api/wrong/remove', label: '错题移除', consumers: ['ui:wrongbook'] },
+    /**
+     * cycle-79 BL-API-17：`/api/wrong` 增 POST（主动标记为错题）。
+     * consumers 补 `ui:pool`——统一题库详情的「加入错题本」按钮现在走这里
+     * （此前走 `/api/history/entries` 补录通道，导致被标成历史且在错题本显示
+     * 「纸质补录」，是语义错配）。method 显式声明 GET/POST 两态。
+     */
+    { path: '/api/wrong', label: '错题清单/主动标记', method: 'GET|POST', consumers: ['ui:wrongbook', 'ui:pool'] },
+    { path: '/api/wrong/remove', label: '错题移除', method: 'POST', consumers: ['ui:wrongbook'] },
     { path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
     // cycle-13 省份维度：/api/papers 新增 province 查询参数（省考卷=省级目录名、国考卷=「全国」）；
     // 响应透出 provinces facet（[{name,total,minYear,maxYear,subjects}]，码点升序）——端点路径不变，避免口径漂移

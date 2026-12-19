@@ -287,6 +287,60 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
       const removedDb = removeWrongEntry(wsKeyOf(wsRaw), String(post && post.sig || ''))
       return { removed: before - p.wrongBook.length, remaining: p.wrongBook.length, dbSynced: removedDb }
     }
+    /**
+     * `POST /api/wrong` —— **把一道题主动标记为错题**（cycle-79 · BL-API-17）。
+     *
+     * ── 为什么要新增这个写口 ──
+     *   统一题库详情的「加入错题本」按钮此前走的是 `/api/history/entries`
+     *   （**历史补录**通道），于是被标成 `source:'import'` + `historical:true`：
+     *     · 不计入「今日新刷/趋势/打卡」（统计隔离按 source 判定）；
+     *     · 错题本里显示「纸质补录」标签——可用户明明是**今天在题库里看了题、
+     *       主动标记为错题**，不是翻出一本纸质错题册。
+     *   这是**语义错配**：把一个「当前动作」记成了「历史补录」。
+     *   原有语义本身没错（补录就该这样标），错的是复用了它。
+     *
+     * ── 语义定义 ──
+     *   「手动标记」= 用户此刻判断「这题我不会」→ 与练习中答错**同等对待**：
+     *     · 进错题本、箱位=1、按五箱间隔算 dueAt；
+     *     · **不**写 history（用户没作答，不该伪造一次答题记录——
+     *       那会污染正确率统计，比标错 source 更严重）；
+     *     · **不**标 historical/import（它是今天发生的动作）。
+     *
+     * 复用 `upsertWrong`（与判分链路同一实现），不另造箱位逻辑。
+     */
+    if (path === '/api/wrong' && method === 'POST') {
+      const q = post && post.question
+      if (!q || !q.stem) return { error: '缺少题目对象（需含 stem）' }
+      const p = loadProgress(wsRaw)
+      const sig = upsertWrong(p, {
+        module: q.module || '未分类',
+        type: q.type || '',
+        stem: q.stem,
+        options: q.options,
+        correctAnswer: q.correctAnswer,
+        analysis: q.analysis,
+        // 出处：区分「手动标记」与练习/模考，回炉时可溯源
+        source: '手动标记',
+        exam: q.exam || '',
+        year: q.year || '',
+        paperFile: q.paperFile || '',
+        canonicalId: q.canonicalId || q.id || '',
+        kadian: q.kadian || (q.dims && q.dims.kadian) || '',
+        no: q.no || q.number || 0,
+        seq: q.no || q.number || 0,
+        materialRef: q.materialRef || '',
+        groupMaterial: q.groupMaterial || '',
+        groupMaterialNo: q.groupMaterialNo || 0,
+      })
+      saveProgress(wsRaw, p)
+      const item = (p.wrongBook || []).find((w: any) => w.sig === sig)
+      return {
+        ok: true, sig,
+        box: item ? item.box : 1,
+        srsDueAt: item ? item.srsDueAt : null,
+        total: (p.wrongBook || []).length,
+      }
+    }
     if (path === '/api/stats') return statsSnapshot(wsRaw)
     return undefined
   }
