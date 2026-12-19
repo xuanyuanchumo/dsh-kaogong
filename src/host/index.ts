@@ -53,7 +53,23 @@ const textOutput = {
 // 纯函数投影（must be total：绝不能抛错，可被 live streaming 与 session-log replay 反复调用，
 // 只依赖入参不依赖运行态）；presentResult(args, result) 从持久化投影 content[0].text
 // 提取完成态摘要。任何异常一律收敛为 undefined = 保留宿主兜底渲染（绝不抛到渲染期）。
+//
+// ── cycle-74 BL-API-14 契约纠偏（宿主 0.3.0-rc.4 实测取证）──
+//   ① **`content` 的类型是 `ContentBlock[]`，不是 string**。
+//      实测 `@deepseek-ai/dsh-tools/src/presentation.ts`：
+//        `content?: ContentBlock[]   // UI-facing content blocks to show on the pending call`
+//      收敛前这里传 `bits.join(' · ')`（字符串）/ `line.slice(0,140)`（字符串）——
+//      类型错配。宿主在 JS 层不校验，所以「跑起来没报错」，但任何按契约消费的
+//      UI 拿到字符串会渲染异常或直接忽略（静默降级，最难查的一类）。
+//      正解 = 改成 `[{ type: 'text', text }]`——与 `textOutput.render` 的返回形状一致。
+//   ② **内置 Web Client 不消费这两个方法**（它走 `tool.call.toolview` keyed slot
+//      与原始事件字段派生卡片）。所以 C29 说的「声明它们就能改善 GUI 卡片样式」
+//      **结论不成立**——这两个方法目前只对「消费 presentCall 的宿主/外接 UI」有效。
+//      保留它们的价值在于：contract 正确 + 为将来 toolview 复用摘要逻辑；
+//      但**不能声称**它们已改善 Web GUI 展示（㉘ 陈旧文案 / 虚假承诺同族）。
 const KG_CARD_KIND = 'other'   // ToolCallKind 词表：read/edit/delete/move/search/execute/fetch/other——学习平台素材工具归 other
+/** 把纯文本包成宿主 `ContentBlock`（presentation.ts 的唯一合法 text 块形状） */
+function kgTextBlock(text: string) { return [{ type: 'text', text }] }
 function kgToolCard(title: any) {
   return {
     /** 待执行卡片：语义化标题 + 参数摘要行（workspace 是隔离键不进正文） */
@@ -67,7 +83,9 @@ function kgToolCard(title: any) {
           if (!s) continue
           bits.push(k + '：' + (s.length > 36 ? s.slice(0, 36) + '…' : s))
         }
-        return { card: 'generic', title: t, kind: KG_CARD_KIND, content: bits.join(' · ') || undefined }
+        const summary = bits.join(' · ')
+        // content 必须是 ContentBlock[]（自有属性，类型契约）；空摘要时省略该字段
+        return { card: 'generic', title: t, kind: KG_CARD_KIND, content: summary ? kgTextBlock(summary) : undefined }
       } catch { return undefined }
     },
     /** 完成卡片：模型可见正文的首个非标题行作为摘要（截 140 字防卡片爆炸） */
@@ -76,7 +94,8 @@ function kgToolCard(title: any) {
         const text = String((result && result.content && result.content[0] && result.content[0].text) || '')
         const line = text.split('\n').map((l: string) => l.trim())
           .find(l => l && !l.startsWith('#') && !l.startsWith('---') && !l.startsWith('>') && !l.startsWith('`')) || ''
-        return { card: 'generic', title: typeof title === 'function' ? title({}) : title, content: line.slice(0, 140) || undefined }
+        const summary = line.slice(0, 140)
+        return { card: 'generic', title: typeof title === 'function' ? title({}) : title, content: summary ? kgTextBlock(summary) : undefined }
       } catch { return undefined }
     },
   }

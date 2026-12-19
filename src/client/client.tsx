@@ -49,6 +49,12 @@ import { useChannel } from './hooks/index.js'
     const PANEL_ID = 'dsh-kaogong'
     const TAB_KIND = 'kaogong'
     let lastWsKey = 'default'
+    /**
+     * 隔离口径标记（cycle-74 BL-API-14）：`session` = 按会话隔离（当前宿主能力），
+     * `workspace` = 按工作区隔离（宿主若未来提供 workspacePath 则自动升级）。
+     * 透出给面板显示，避免「以为同一工作区共享进度」的误解。
+     */
+    let lastWsBasis = 'default'
     const DICTS = {
       zh: { title: '考公学习', guideDesc: '离线题库 · 30天计划 · SRS错题本 · 知识图谱 · 可观测仪表盘（多源离线题库）', loading: '正在连接学习服务…', down: '本地学习服务未运行', downHint: 'Host 插件加载时自动启动；若刚崩溃请执行热重载', openExternal: '浏览器标签', retry: '', probe: '项目', native: '宿主原生', fallback: 'iframe 兜底' },
       en: { title: 'Exam Study', guideDesc: 'Offline bank · 30-day plan · SRS wrong-book · knowledge graph · observability', loading: 'Connecting to study service…', down: 'Local study service not running', downHint: 'It starts when the Host plugin loads; hot-reload if it crashed', openExternal: 'Browser tab', retry: '', probe: 'project', native: 'native', fallback: 'iframe fallback' },
@@ -56,21 +62,52 @@ import { useChannel } from './hooks/index.js'
     function KaogongMainBounded(props: any) { return h(KaogongErrorBoundary, null, h(KaogongMainPanel, props)) }
     function KaogongTabBounded(props: any) { return h(KaogongErrorBoundary, null, h(KaogongTabBody, props)) }
     /** 会话 → 工作区路径（隔离 key）；逐级兜底且永不崩 */
+    /**
+     * 会话 → 隔离键（`?ws=` 命名空间）。
+     *
+     * ── cycle-74 BL-API-14 诚实修正（宿主实测取证）──
+     * 旧实现试图从 `sessions.scope(sessionId).workspacePath` 取工作区路径，三级兜底：
+     *   `scope.workspacePath || scope.workspace || scope.binding.workspacePath`
+     * **这三个字段在宿主 0.3.0-rc.4 上全都不存在**（实测 asar 源码）：
+     *   · `AgentContext = Omit<Context,'remote'> & { remote }`——只有 remote，无 workspace*；
+     *   · 全 asar 扫描 `workspacePath` 仅 12 处命中，全部在
+     *     `dsh-api-workspace-files` / `dsh-app-boot/profile` / chat-import 里，
+     *     **session-controller 与 SessionSummary 零命中**。
+     * 后果：那段 try/catch 永远走 `'session/' + sessionId` 回退——
+     * 「按工作区隔离」**从未生效**，但代码与注释都在暗示已生效（虚假承诺同族：
+     * BL-UI-12「自动恢复」、㉘ 陈旧文案）。try/catch 让它**静默成功**，
+     * 比抛错更难发现：没人会去查一个「看起来在工作」的分支。
+     *
+     * ── 决定（诚实边界，不臆造 API）──
+     * 不猜不存在的字段，改为**如实以 sessionId 为隔离维度**，并在返回结构里带上
+     * `basis` 供 UI/白盒显示「隔离口径」，让用户知道「换会话=换进度」而不是
+     * 以为「同一工作区共享进度」。若宿主未来提供工作区 API，只改此函数 + basis 词表。
+     *
+     * 为什么要保留这个包装函数而不是直接 `'session/'+id`：
+     * ① 隔离口径是**产品语义**，要有单一落点与可观测标记（basis）；
+     * ② 升级宿主时这里就是唯一改动点（含注释里的取证日期），
+     *    而不是散落在各处的字符串拼接。
+     */
     function resolveWorkspaceKey(ctx: any, sessionId: any) {
       try {
-        if (!sessionId) return 'default'
-        const sessions = ctx.get('sessions')
-        const scope = sessions && sessions.scope && sessions.scope(sessionId)
+        if (!sessionId) return { key: 'default', basis: 'default' }
+        /**
+         * 探针：仍尝试读取（未来宿主可能补上该字段），但**不再假装它是主路径**。
+         * 命中即用并标记 basis='workspace'；未命中走 sessionId 并标记 basis='session'。
+         * 这样升级宿主后若真有了该字段，行为自动升级而无需改代码。
+         */
+        const sessions = ctx && ctx.get ? ctx.get('sessions') : null
+        const scope = sessions && sessions.scope ? sessions.scope(sessionId) : null
         const wp = scope && (scope.workspacePath || scope.workspace || (scope.binding && scope.binding.workspacePath))
-        if (wp && typeof wp === 'string') return wp
-        return 'session/' + sessionId
+        if (wp && typeof wp === 'string') return { key: wp, basis: 'workspace' }
+        return { key: 'session/' + sessionId, basis: 'session' }
       } catch {
-        return 'session/' + (sessionId || 'default')
+        return { key: 'session/' + (sessionId || 'default'), basis: 'session' }
       }
     }
 
     /** 宿主原生面板：同源 fetch + React 渲染（左栏 main 席位，全屏沉浸） */
-    function KaogongMainPanel({ wsKey, t }: any) {
+    function KaogongMainPanel({ wsKey, wsBasis, t }: any) {
       const channel = useChannel()
       const [view, setViewRaw] = React.useState(() => kgStorage.get('kg-native-view', 'dashboard'))
       const [viewParams, setViewParams] = React.useState({})   // v1.7.1：专题 entry 传参（模块/题型/科目）
@@ -178,6 +215,22 @@ import { useChannel } from './hooks/index.js'
           })(),
           h('span', { style: { fontSize: 11, color: '#64748b' } },
             `${channel.kind === 'same-origin' ? t('native') : t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
+          /**
+           * cycle-74 BL-API-14：**如实显示隔离口径**。
+           *
+           * 此前用户只看得到 `ws=<末段>`（如 `abc123`），无从判断隔离维度是
+           * 「会话」还是「工作区」——而实际一直是会话（宿主无 workspacePath 字段，
+           * 旧代码的 workspace 分支恒不命中）。这属于「界面暗示了一个未成立的语义」，
+           * 与 BL-UI-12「自动恢复」虚假承诺同族。
+           * 现在显式标注：会话隔离时提示「换会话需重建进度」，工作区隔离时提示共享。
+           */
+          h('span', {
+            style: { fontSize: 10.5, color: '#94a3b8' },
+            title: wsBasis === 'workspace'
+              ? '同一工作区的多个会话共享进度（按工作区隔离）'
+              : '进度按会话隔离：切换会话会看到另一份进度（宿主当前未提供工作区路径）',
+            'data-kg-ws-basis': wsBasis || 'default',
+          }, wsBasis === 'workspace' ? '· 按工作区隔离' : '· 按会话隔离'),
           h('nav', { style: { marginLeft: 'auto', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }, role: 'tablist' },
             NAV_GROUPS.map((g, gi) => h('div', {
               key: g.id,
@@ -463,7 +516,7 @@ import { useChannel } from './hooks/index.js'
 
         ctx.effect(() => ctx.slots.inject('main', () =>
           ctx.slots.register(
-            { name: 'main', key: PANEL_ID, inject: () => ({ wsKey: lastWsKey, t }) },
+            { name: 'main', key: PANEL_ID, inject: () => ({ wsKey: lastWsKey, wsBasis: lastWsBasis, t }) },
             KaogongMainBounded,
           )
         ), 'kaogong main panel')
@@ -485,10 +538,13 @@ import { useChannel } from './hooks/index.js'
               {
                 name: 'sidebar.right.pane.tab', key: PANEL_ID,
                 inject: (sessionId: any) => {
-                  lastWsKey = resolveWorkspaceKey(ctx, sessionId)
+                  // cycle-74：返回值改为 {key, basis}——同步更新全部消费点（教训⑯）
+                  const resolved = resolveWorkspaceKey(ctx, sessionId)
+                  lastWsKey = resolved.key
+                  lastWsBasis = resolved.basis
                   const sidebarRight = ctx.get('sidebarRight') || null
                   return {
-                    wsKey: lastWsKey, t,
+                    wsKey: lastWsKey, wsBasis: lastWsBasis, t,
                     onOpenBrowser: (url: string) => {
                       try {
                         if (sidebarRight && sidebarRight.openTab) sidebarRight.openTab('browser', { params: { url } })

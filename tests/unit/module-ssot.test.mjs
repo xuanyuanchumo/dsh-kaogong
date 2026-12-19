@@ -177,9 +177,25 @@ test('MODULE-SSOT-09 adapter 目录映射由模块名派生（不再各自写死
 
 test('MODULE-SSOT-10 bundler 白名单收编 shared/modules 且不引入 fs', () => {
   const bundler = readSrc('scripts/bundle-client.mjs')
-  expect(bundler.includes("const EXTRA_MODULES = ['shared/kernel', 'shared/modules']"),
-    'bundler 白名单未收编 shared/modules（客户端 import 会解析失败）').toBe(true)
+  /**
+   * ⚠️ 不锚定整行字面量：白名单随能力增长（cycle-73 加 modules、cycle-74 加 media），
+   * 锚定整行会让每次收编都假红（`SMOKE-KERNEL-07` 已因此修过一次）。
+   * 守卫意图是「modules 必须在白名单里」，不是「白名单只能有它」——改为解析数组。
+   */
+  const m = bundler.match(/const EXTRA_MODULES = \[([^\]]*)\]/)
+  expect(!!m, 'bundler 白名单缺失').toBe(true)
+  const extra = m[1].split(',').map(x => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
+  expect(extra.includes('shared/modules'), 'bundler 白名单未收编 shared/modules（客户端 import 会解析失败）').toBe(true)
   // 收编纪律：进白名单的模块必须零 node:* 依赖（否则 fs 进浏览器 bundle）
   const mod = readSrc('src/shared/modules.ts')
   expect(/from ['"]node:/.test(mod)).toBe(false)
+  /**
+   * 反向守卫：白名单里的**每一个** shared 模块都必须零 node:* 依赖。
+   * 这比逐个模块写断言更持久——将来往白名单加模块时本条自动覆盖新成员。
+   */
+  for (const id of extra.filter(x => x.startsWith('shared/'))) {
+    const src = readSrc('src/' + id + '.ts')
+    expect(/from ['"]node:/.test(src), id + ' 含 node:* 依赖却进了客户端白名单（fs 会进 bundle）').toBe(false)
+    expect(/require\(/.test(src), id + ' 使用了 require（combo 环境不保证可用）').toBe(false)
+  }
 })

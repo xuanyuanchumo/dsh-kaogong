@@ -47,14 +47,16 @@ const entryId = 'client'
  * 只把 shared/ 下的**零 IO 纯函数/常量模块**纳入客户端合并：
  *   · shared/kernel  —— L4 纯算法（PageRank 等），消除镜像漂移；
  *   · shared/modules —— 行测六模块名与归一函数（cycle-73 BL-API-13），
- *     消除客户端手抄模块清单导致的**顺序/内容漂移**（练习页与统计页顺序不一致的真实事故）。
+ *     消除客户端手抄模块清单导致的**顺序/内容漂移**（练习页与统计页顺序不一致的真实事故）；
+ *   · shared/media   —— 图片 MIME 白名单（cycle-74 BL-API-14），客户端上传控件
+ *     与服务端入模校验必须同源，否则前端放行的格式服务端会拒（或反之）。
  * 白名单而非全 dist 扫描：blast radius 可控，manifest/types/storage 不进客户端 bundle。
  * 模块 id 保持 posix 相对 dist 路径（shared/kernel），与 client/* 前缀天然隔离。
  *
  * ⚠️ 收编纪律：往这里加模块前先确认它**不 import 任何 node:***（否则 fs 会被打进浏览器
  * bundle，SMOKE-KERNEL-01 会红，且宿主里运行时才会崩）。
  */
-const EXTRA_MODULES = ['shared/kernel', 'shared/modules']
+const EXTRA_MODULES = ['shared/kernel', 'shared/modules', 'shared/media']
 
 const read = (p) => readFileSync(p, 'utf-8')
 const fail = (msg) => { console.error('[bundle-client] ' + msg); process.exit(1) }

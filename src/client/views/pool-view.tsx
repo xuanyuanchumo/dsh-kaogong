@@ -21,6 +21,8 @@ import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } fro
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
+// cycle-74 BL-API-14：入模附件格式白名单事实源（与宿主 ImageMediaType 逐字一致）
+import { isAdmissibleImageMime, admissionExtensions } from '../../shared/media.js'
 // v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 
@@ -318,11 +320,25 @@ function PoolImageSearch({ api, onHits }: any) {
     const f = e && e.target && e.target.files && e.target.files[0]
     if (!f) return
     setMsg('')
+    /**
+     * cycle-74 BL-API-14：格式判定改走**入模白名单事实源**，并诚实拒绝不支持的类型。
+     *
+     * 收敛前这里用内联正则 `/^image\/(png|jpe?g|webp|gif)$/` 判定，不匹配时
+     * **静默假报为 `image/png`**——用户拖进 SVG/HEIC/PDF 后会被当成 PNG 送去识别，
+     * 模型侧必然失败，而界面显示的是「模型调用失败」，用户完全查不到真因。
+     * 现在：不支持的格式**当场拒绝**并说明支持哪几种（错误在入口，不在下游）。
+     */
+    if (!isAdmissibleImageMime(f.type)) {
+      setImage('')
+      setExtraction(null)
+      setMsg('不支持的图片格式：' + (f.type || '(未知)') + '（请用 ' + admissionExtensions().join(' / ') + '）')
+      return
+    }
     const reader = new FileReader()
     reader.onload = () => {
       const full = String(reader.result || '')
       const comma = full.indexOf(',')
-      setMediaType((f.type && /^image\/(png|jpe?g|webp|gif)$/.test(f.type)) ? f.type : 'image/png')
+      setMediaType(f.type)
       setImage(comma >= 0 ? full.slice(comma + 1) : full)
       setExtraction(null)
     }
