@@ -49,6 +49,7 @@ updated: 2026-11-26
 | **分层子系统架构构想** | [34-分层子系统架构构想.md](34-分层子系统架构构想.md) | 五层职责映射（域/应用/基础设施/宿主适配/UI）+ 依赖 DAG + 耦合/内聚/影响半径 + 对账同源不变量 + 过拟合判据 | `shared/kernel.ts` `server/cache.ts` `client/view-registry.ts` `client/component-registry.ts` | 🟡 部分落地 |
 | **研究落地审计与子系统协同架构** | [35-研究落地审计与子系统协同架构.md](35-研究落地审计与子系统协同架构.md) | 01–34 兑现度矩阵（16落地/11部分/2未落地/4漂移）+ 5 类漂移模式 + 15 子系统协同链路 + 功能性/非功能性质量属性评分 | `docs/research/**` `src/**` | ✅ 已落地 |
 | **研究与落地闭环总览** | [36-研究与落地闭环总览.md](36-研究与落地闭环总览.md) | 终态四分类 + 4 类悬空断点治理 + 3 条新 BL 登记 | docs/agents/BACKLOG.md docs/agents/ROADMAP.md | ✅ 已落地 |
+| **跨平台假红审计与 BL 实测决策** | [37-跨平台假红审计与BL实测决策.md](37-跨平台假红审计与BL实测决策.md) | 外部命令跨平台判据 + 图谱 6 档规模实测（stride 降级有效）+ 列表 739 行渲染 13.4ms | graph-physics.ts paperApi.ts 	ests/smoke/* | ✅ 已落地 |
 | **能力空转与截断透明化** | [32-能力空转与截断透明化.md](32-能力空转与截断透明化.md) | 空转机制识别（建成无消费方）+ 截断三件套（requested/capped/available）+ 中间层静默丢弃点 | `server/poolTopics.ts` `server/poolApi.ts` `adapters/repoData.ts` | ✅ 已落地 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
