@@ -22,6 +22,8 @@ import {
   CAPABILITIES, NODE_META, EDGE_META, buildGraph, graphMetrics, healthScore,
   degreeAnalysis, labelPropagation, clusteringCoefficient, brandesBetweenness,
   topoLayers, layeredLayout,
+  // cycle-79 BL-API-17：consumer 词表分层的单一事实源（对账用，禁止按前缀自行解释）
+  consumerLayer, SHELL_CONSUMERS,
 } from '../shared/manifest.js'
 import { REPOS, XINGCE_MODULES, safeReadFile, exists, safeReadDir, getRandomQuestions, repoStats } from '../adapters/repoData.js'
 import { prewarmPaperIndex, resetPaperIndex } from '../adapters/paperData.js'
@@ -821,6 +823,31 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       // 运行态对账：声明了但从未被触达 / 被触达但未声明（能力矩阵漂移信号）
       unconsumedEndpoints: CAPABILITIES.endpoints.filter(e => !consumed.has(e.path)).map(e => e.path),
       missingProducers: [...consumed].filter(p => !declared.has(p)).sort(),
+      /**
+       * cycle-79 BL-API-17：**consumer 词表漂移对账**（此前无此维度）。
+       *
+       * ── 为什么需要 ──
+       *   `consumers` 是自由字符串，判据若只按前缀猜就会得出相反结论：
+       *   审计按「`ui:*` 必须在 views 里」一刀切 → 把 `ui:header` 判成
+       *   「视图不存在」，报「9 处 consumers 假声明」；而真实语义是 shell 层
+       *   （面板头渲染 app/version，不注册为视图）——`guards.test.mjs` 的
+       *   C70-CONS-01 注释里其实写对了，但对账逻辑读不到注释。
+       *
+       *   现在走 `consumerLayer()`（`shared/manifest.ts` 的单一事实源）：
+       *   view/shell/tool/client 四类合法，只有 `unknown` 才是真漂移。
+       *   白盒据此能分辨「声明错」与「声明对但判据太粗」。
+       */
+      unknownConsumers: (() => {
+        const bad: Array<{ path: string, consumer: string }> = []
+        for (const e of CAPABILITIES.endpoints) {
+          for (const c of (e.consumers || [])) {
+            if (consumerLayer(c) === 'unknown') bad.push({ path: e.path, consumer: String(c) })
+          }
+        }
+        return bad
+      })(),
+      /** shell 层 consumer 实清单（口径透明：这类 "ui:*" 有意不在 views 里） */
+      shellConsumers: SHELL_CONSUMERS.slice(),
     }
     return {
       ...CAPABILITIES,

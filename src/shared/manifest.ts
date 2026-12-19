@@ -25,6 +25,64 @@ export const pageRank: typeof kernelPageRank = kernelPageRank
  */
 
 // ── 能力清单（与 index.js / client.js / ui 实际注册保持同步）──
+/**
+ * consumer 词表分层（cycle-79 · BL-API-17 延伸）——**单一事实源**。
+ *
+ * ── 为什么需要显式登记 ──
+ *   端点声明的 `consumers` 是自由字符串（`ui:practice` / `tool:kaogong_launch` …），
+ *   而能力对账要回答「这个端点有没有人消费」。判据若只按前缀猜，就会出错：
+ *     · 审计方按「`ui:*` 必须在 CAPABILITIES.views 里」一刀切
+ *       → 把 `ui:header` 判成「视图不存在」，得出「9 处 consumers 假声明」；
+ *     · 而真实语义是：`ui:` 前缀里既有**视图**（practice/wrongbook…），
+ *       也有 **shell 层**（header 由面板头渲染、不在 VIEW_META 里注册）。
+ *   两处口径冲突的根因是**没有机器可读的分类**，只能靠代码注释口口相传
+ *   （`guards.test.mjs` C70-CONS-01 的注释里其实写对了，但对账逻辑读不到）。
+ *
+ * ── 纪律 ──
+ *   新增 consumer 字符串时先在此登记它属于哪一层；对账/守卫/白盒一律引用本表，
+ *   禁止再按前缀自行解释（这正是 v1.8 遥测口径、R28 打包卫生同一条
+ *   「声明 vs 运行态必须同源」纪律在词表层的样子）。
+ */
+export const CONSUMER_LAYERS = {
+  /** 视为「视图消费」的 `ui:` id——**必须**在 CAPABILITIES.views 里存在 */
+  view: 'view',
+  /** shell 层 `ui:` id——不注册为视图，但确实渲染数据（面板头/信标条等） */
+  shell: 'shell',
+} as const
+
+/**
+ * shell 层 consumer（`ui:` 前缀但**不是**视图 id）。
+ *
+ * 登记理由（每条都要能说清「谁在渲染」）：
+ *   · `ui:header`——左栏面板头部状态条（`client.tsx` 渲染 app/version/ws，
+ *      数据来自 `/api/status`），它不是独立视图、不占 VIEW_ROUTES 条目；
+ *   · `ui:dashboard` 等其余 `ui:` 全部是真实视图，不在此表。
+ */
+export const SHELL_CONSUMERS: readonly string[] = ['ui:header']
+
+/**
+ * 判定一个 consumer 字符串的归属层。
+ *
+ * @returns 'view' | 'shell' | 'tool' | 'client' | 'unknown'
+ *   · view   —— `ui:` 且是已注册视图
+ *   · shell  —— `ui:` 且在 SHELL_CONSUMERS 登记表里
+ *   · tool   —— `tool:`（AI 工具消费）
+ *   · client —— `client:`（client 半基础设施，如端口发现）
+ *   · unknown—— 以上都不匹配（**对账应视为漂移信号**）
+ */
+export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'unknown' {
+  const s = String(c == null ? '' : c)
+  if (s.startsWith('ui:')) {
+    if (SHELL_CONSUMERS.includes(s)) return 'shell'
+    const id = s.slice(3)
+    const views = viewIds || new Set((CAPABILITIES.views || []).map((v: any) => String(v.id)))
+    return views.has(id) ? 'view' : 'unknown'
+  }
+  if (s.startsWith('tool:')) return 'tool'
+  if (s.startsWith('client:')) return 'client'
+  return 'unknown'
+}
+
 export const CAPABILITIES = {
   plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.43.0', mode: 'offline-first' },
 
