@@ -25,6 +25,8 @@ import { join } from 'node:path'
 // cycle-61 v9：库名/schema 版本/表分组常量外提到 shared/storage（零依赖，client 侧也能引用）——
 // 本文件 re-export 保持既有 import 点零改动，且杜绝「版本号/库名」第二处字面量。
 import { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES } from '../shared/storage.js'
+// cycle-72 BL-API-10：间隔函数单一事实源（整本镜像与单条 upsert 必须同一公式）
+import { kgSrsDueAt } from '../shared/kernel.js'
 export { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES }
 
 /** 存储层 schema 版本 / 库名 / 表分组 —— 定义在 shared/storage.ts（零依赖常量，client 侧亦引用），
@@ -1031,7 +1033,19 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             w.canonicalId || null, w.kadian || (w.dims && w.dims.kadian) || null,
             w.dims ? JSON.stringify(w.dims) : null,
             Number(w.firstAt || w.lastAt || 0), Number(w.lapses || 0),
-            w.srsDueAt == null ? null : Number(w.srsDueAt), String(w.lastResult || ''),
+            /**
+             * cycle-72 BL-API-10：整本镜像也按间隔函数算 `srs_due_at`（不再原样搬运可能为 null 的字段）。
+             *
+             * 收敛前这里是 `w.srsDueAt == null ? null : Number(w.srsDueAt)`：
+             * 旧 JSON 快照根本没有 `srsDueAt` 字段 → 镜像写 NULL → 该题在库侧永不到期。
+             * 两个写口（整本替换 / 单条 upsert）各写各的，顺序依赖一旦颠倒字段互相覆盖
+             * （研究 33 §4.2 明确点名的隐患）。
+             *
+             * 现在两边都调 `kgSrsDueAt(lastAt, box)` —— **同一公式、顺序无关、幂等收敛**：
+             * 无论哪个写口先跑，同 (lastAt,box) 必得同一 due。这正是 §4.2 建议的
+             * 「让 srs_due_at 只有一个计算入口」。
+             */
+            kgSrsDueAt(Number(w.lastAt || 0) || Date.now(), w.box), String(w.lastResult || ''),
             w.historical ? 1 : 0, w.fromImport || null,
           )
           out.wrongRows++

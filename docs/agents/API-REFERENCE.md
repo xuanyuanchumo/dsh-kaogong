@@ -25,9 +25,9 @@ updated: 2026-11-26
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/api/questions?module=&count=` | GET | 随机抽题（xingcezhenti 目录解析） |
-| `/api/questions?module=&count=&sort=srs` | GET | SRS 调度：未掌握错题按 lastAt 最久先回炉；无错题按模块弱点加权 `1/(rate+0.15)` |
+| `/api/questions?module=&count=&sort=srs` | GET | SRS 调度（**cycle-72 BL-API-10 起为两层语义**）：① **到期优先**——`srsDueAt ≤ now` 的未掌握错题按**逾期时长降序**先回炉（五箱间隔 1/2/3/7/15 天生效）；② **降级 FIFO**——一道都没到期时退化为 lastAt 最久优先（不让用户空手而归）；两分支均强制 `!mastered`。无错题时按模块弱点加权 `1/(rate+0.15)`。响应附 `srsDueBased`（本次是否走到期主分支）/`srsDueCount`/`srsPendingCount` 供白盒与 UI 分辨「真到期 vs 提前复习」 |
 | `/api/check` | POST | 判分 + 落进度 + 错题钩子；体 `{question:<完整题对象含 correctAnswer>, answer:'A', label?}` → `{isCorrect, correctAnswer, analysis, wrongEvent, progress}` |
-| `/api/wrong?module=` | GET | 错题清单（五箱：box 1..5；mastered=box≥3∧连对2；300 环形淘汰） |
+| `/api/wrong?module=` | GET | 错题清单（五箱：box 1..5；mastered=box≥3∧连对2；300 环形淘汰）。**cycle-72**：每条带 `srsDueAt`（下次复习时刻）与 `lastAt`，UI 据此渲染「已到期 / 下次 MM-DD」 |
 | `/api/wrong/remove` | POST | 按 `{sig}` 移除 |
 | `/api/memory` | GET/POST | **专项刷题记忆**（v1.10）：`progress.memory[kind]`；POST 体 `{kind, data}`，kind 白名单 `^[a-z][a-z0-9-]{0,31}$`、data ≤8KB、12-kind LRU；消费方=practice/tuxing/deep 三专项视图（进入读横幅「上次练到 xx」，翻题静默回写，一键跳回**原题对象**） |
 
@@ -157,6 +157,24 @@ updated: 2026-11-26
 | `/api/kg-img?p=` | GET | **xingcezhenti 题图服务**（issue #1 + cycle-22）：`kgimg://` 中立占位的二进制端点；安全模型同 `/api/naoku-img`（resolve 前缀 + 扩展名白名单，越级 403）。**cycle-22 扩展名探测回退**：原样未命中 → basename 换扩展名重探（DB 记 `.webp` 磁盘是 `.png` 的深度题库内联图可服务） |
 
 **统计隔离口径（补录语义）**：import 条目（`source:'import'`）不进 `/api/stats` 的 days/byModule/answered/streak（历史归历史，不污染今日打卡），但错题进入 wrongBook 参与 SRS 回炉；`stats.importedTotal` 单独透出。幂等：`importedSigs[sig]=batchId` 台账防重复计数；同批内重复=冲突提示。
+
+**五箱间隔调度契约（cycle-72 · BL-API-10）**：
+
+| 项 | 定义 | 落点 |
+|---|---|---|
+| 间隔表 | `INTERVALS = [1,2,3,7,15]`（天），箱位 1..5 | `src/shared/kernel.ts` `KG_SRS_INTERVALS`（唯一事实源） |
+| 到期时刻 | `dueAt(lastAt, box) = lastAt + INTERVALS[clamp(box,1,5)-1] × 86_400_000` | `kernel.kgSrsDueAt` |
+| 到期判定 | `dueAt ≤ now`（**闭区间**：正好到期那一秒必须可复习） | `kernel.kgSrsIsDue` |
+| 写入口 | 三处同源：答错降箱/答对升箱（`srs.ts`）、判分单条 upsert（`http.ts`）、整本镜像（`poolDb.ts`）、补录（`historyApi.ts`） | 全部调 `kgSrsDueAt` |
+| 读入口 | 回炉两层（到期优先 → 降级 FIFO） | `srs.ts` `srsQuestions` |
+
+三条纪律（守卫固化 `tests/unit/srs-due.test.mjs` SRS-DUE-01..10 + `tests/smoke/srs.test.mjs` §11b）：
+
+1. **时区严格隔离**：间隔用固定 24h 毫秒差；`/api/stats` 的 `localDay` 用**本地日历天**。混用会在跨时区/夏令时产生「昨天该复习今天还没到期」的漂移。
+2. **空值不当时刻**：`null`/`''`/`false` 经 `Number()` 会变成 `0`（有限数）→ 会被误判为「1970 年到期」，让旧快照全部涌入到期队列、打穿降级 FIFO。`kgSrsIsDue` 必须先显式排除空值语义再判有限性（**该 bug 由负向守卫实测捕获**）。
+3. **单一计算入口**：`srs_due_at` 只由 `kgSrsDueAt` 产出。此前整本镜像原样搬运 JSON 字段（旧快照无该字段 → 写 NULL → 永不到期）、单条 upsert 写 `lastAt`（零偏移）——两个写口各写各的，顺序依赖一旦颠倒字段互相覆盖（研究 33 §4.2）。
+
+**已知边界（诚实登记）**：回炉读 **JSON 快照**（`loadProgress(ws).wrongBook`），库侧 `wrong_book.srs_due_at` 是另一条路——工作台 `/api/wrong` 读库、回炉读 JSON 的**双源分裂**仍在（研究 33 §0.1）。本轮已让两侧 `srs_due_at` 口径统一（同一函数），但「回炉改读库优先」属 P2/P3 阶段（需迁移 + 降级安全网），未在本轮实施；`tests/smoke/srs.test.mjs` §11b ⑤ 已把该边界固化为断言（做 P2 时它会主动变红提醒更新）。
 
 **题图占位协议**：`parseQuestions` 不再剥 `<img>`——转中立占位 `【图:kgimg://<相对 xingcezhenti 路径>】`（落盘数据与端口/挂载点无关，升级/换挂载不失效）；前端 RichText 渲染时改写为 `${MOUNT_PATH}/api/kg-img?p=`。资料分析等「根据上图」题的**材料块图**按「最近前置材料段」归属附给题干（1479 个含图材料块全库覆盖）。
 

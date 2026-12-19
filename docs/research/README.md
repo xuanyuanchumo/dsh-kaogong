@@ -45,7 +45,7 @@ updated: 2026-11-26
 | **兼容性判定源与度量口径治理** | [29-兼容性判定源与度量口径治理.md](29-兼容性判定源与度量口径治理.md) | 判定源唯一性 + 只设下界策略 + 截断三件套不变式 + 健康度去时间维度 | `package.json` `server/http.ts` `server/poolPaper.ts` `client/views/obs-view.tsx` | ✅ 已落地 |
 | **虚假承诺治理** | [30-虚假承诺治理.md](30-虚假承诺治理.md) | 承诺可证伪判据（retry∧visible∧manual）+ 指数退避无抖动 + 错误分类不空转 | `client/hooks/useAutoRetry.ts` `views/{repos,graph,huasheng13}-view.tsx` | ✅ 已落地 |
 | **图推选项图可恢复性判定** | [31-图形推理选项图可恢复性判定.md](31-图形推理选项图可恢复性判定.md) | 互信息 I(s;c)≈0 证明题干不可作对齐键 + 分类降级消误报 | `client/views/study-view.tsx` `adapters/poolDb.ts` | ✅ 已落地 |
-| **SRS 统一池化研究** | [33-SRS统一池化研究.md](33-SRS统一池化研究.md) | 五箱间隔数学模型 dueAt + 三读路径双源分裂取证 + 四期池化方案 + 16 条验收断言 | `server/srs.ts` `server/reviewStore.ts` `server/http.ts` `adapters/poolDb.ts` | ⬜ 未落地 |
+| **SRS 统一池化研究** | [33-SRS统一池化研究.md](33-SRS统一池化研究.md) | 五箱间隔数学模型 dueAt + 三读路径双源分裂取证 + 四期池化方案 + 16 条验收断言 | `server/srs.ts` `server/reviewStore.ts` `server/http.ts` `adapters/poolDb.ts` `shared/kernel.ts` | 🟡 部分落地（cycle-72：§1.1 间隔函数 + §4.1 P1 写侧同源 + 到期优先回炉已落地；P2/P3 切库读路径待办） |
 | **分层子系统架构构想** | [34-分层子系统架构构想.md](34-分层子系统架构构想.md) | 五层职责映射（域/应用/基础设施/宿主适配/UI）+ 依赖 DAG + 耦合/内聚/影响半径 + 对账同源不变量 + 过拟合判据 | `shared/kernel.ts` `server/cache.ts` `client/view-registry.ts` `client/component-registry.ts` | 🟡 部分落地 |
 | **研究落地审计与子系统协同架构** | [35-研究落地审计与子系统协同架构.md](35-研究落地审计与子系统协同架构.md) | 01–34 兑现度矩阵（16落地/11部分/2未落地/4漂移）+ 5 类漂移模式 + 15 子系统协同链路 + 功能性/非功能性质量属性评分 | `docs/research/**` `src/**` | ✅ 已落地 |
 | **研究与落地闭环总览** | [36-研究与落地闭环总览.md](36-研究与落地闭环总览.md) | 终态四分类 + 4 类悬空断点治理 + 3 条新 BL 登记 | docs/agents/BACKLOG.md docs/agents/ROADMAP.md | ✅ 已落地 |

@@ -13,6 +13,8 @@ import type { ViewApi } from '../ui-kit.js'
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
 import { KgIcon } from '../components/primitives/KgIcon.js'
+// cycle-72 BL-API-10：间隔档的**唯一事实源**在共享内核（服务端算 dueAt、客户端只读同一表）
+import { kgSrsIntervalDays, kgSrsIsDue } from '../../shared/kernel.js'
 
 /* ════════════ cycle-15 专项刷题记忆（/api/memory · 按工作区命名空间隔离）════════════
    三端同步契约：manifest 声明 /api/memory → server/srs.js memoryApi 实现 → 本视图族消费。
@@ -32,6 +34,25 @@ function kgMemAgo(ts: any): string {
 
 /** 记忆恢复横幅（无 hook 纯组件）：渐变玻璃条 + 「上次练到 …」+ 相对时间 + 继续跳回/从头开始。
  *  data 为空或调用方判定不展示时返回 null（卡片级降级，绝不 role="alert"）。 */
+/**
+ * cycle-72 BL-API-10：复习到期的两个**渲染辅助**（纯函数，无 hook）。
+ *
+ * 纪律：客户端**不重算**间隔天数（那会变成第二份事实源，改服务端必漏一处）——
+ * `kgSrsIntervalDays` 直接 import 共享内核；这里只做「时间戳 → 本地日期串」的展示转换。
+ * 展示用本地时区（用户看到的日期应是自己的日历天），判定用共享内核的绝对时长口径，
+ * 两者职责分离（研究 33 §4.4「时区纪律」）。
+ */
+function kgSrsDay(ts: any): string {
+  const t = Number(ts)
+  if (!isFinite(t) || t <= 0) return ''
+  const d = new Date(t)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return mm + '-' + dd
+}
+/** 是否已到期（与服务端 kgSrsIsDue 同口径，仅用于配色/文案） */
+function kgSrsDue(ts: any): boolean { return kgSrsIsDue(ts) }
+
 interface KgMemBannerProps { data: any; text?: any; onResume?: any; onDismiss?: any }
 function KgMemBanner(props: KgMemBannerProps) {
   const d = props && props.data
@@ -726,6 +747,20 @@ function KgMemBanner(props: KgMemBannerProps) {
               {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
               {w.fromImport ? <span style={{ ...tagStyle, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'纸质补录'}</span> : null}
               <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? C_SUCCESS : C_BRAND) : 'rgba(148,163,184,.3)' }} />)}</span>
+              {/*
+                cycle-72 BL-API-10：**间隔档可见化**。
+                此前界面上只有 5 个圆点，用户无法知道「箱位到底意味着什么」——
+                五箱间隔（1/2/3/7/15 天）在服务端从未生效，UI 也就无从提示。
+                现在服务端按间隔算 srsDueAt（内核 kgSrsDueAt 单一事实源），
+                这里如实显示「箱 N · 每 X 天」与下次复习日期；已掌握/无 dueAt 显示占位。
+                字段全可选缺失降级（旧数据无 srsDueAt → 只显示箱位，不臆造日期）。
+              */}
+              {!w.mastered && w.srsDueAt != null
+                ? <span
+                    style={{ ...tagStyle, background: kgSrsDue(w.srsDueAt) ? 'rgba(239,68,68,.12)' : 'rgba(148,163,184,.14)', color: kgSrsDue(w.srsDueAt) ? C_DANGER : 'var(--text-muted)' }}
+                    title={'五箱间隔：第 ' + w.box + ' 箱 = 每 ' + kgSrsIntervalDays(w.box) + ' 天复习一次'}
+                  >{kgSrsDue(w.srsDueAt) ? '已到期 · ' : '下次 ' + kgSrsDay(w.srsDueAt)}</span>
+                : null}
               {w.mastered ? <span style={{ color: C_SUCCESS, fontSize: 11, fontWeight: 700 }}>{'已掌握'}</span> : null}
             </div>
             {/* cycle-33 条目展开：点题干全文切换（默认 66px 截断，长题干看不全） */}

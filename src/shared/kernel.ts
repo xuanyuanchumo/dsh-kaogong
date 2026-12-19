@@ -229,3 +229,85 @@ export function moduleWeakness(modules: string[], byModule: Record<string, any>,
     return weaknessWeight(rate)
   })
 }
+
+/* ══ cycle-72 BL-API-10：SRS 五箱间隔调度内核（研究 03/33）══
+ *
+ * ── 为什么必须进内核 ──
+ *   五箱模型的「间隔档」自 v1.3 起就写在研究 03 与文档里（1/2/3/7/15 天），
+ *   但**从未有任何代码消费它**：`srs.ts` 回炉只按 lastAt FIFO，
+ *   `http.ts:649` 把 `srsDueAt` 写成 `lastAt`（零偏移），
+ *   库侧 `ix_wb_srs(ws,mastered,srs_due_at)` 索引从建好那天起就空转。
+ *   结果是「五箱」只有箱位数字在 UI 上跳动，**调度语义完全缺失**——
+ *   用户答对升箱后并不会「下次晚一点再见到这题」，间隔模型名存实亡。
+ *
+ * ── 数学定义（研究 33 §1.1）──
+ *   DAY_MS    = 86_400_000                    固定 24h（**不是本地日历天**）
+ *   INTERVALS = [1, 2, 3, 7, 15]              箱位 1..5 对应的间隔天数
+ *   dueAt(lastAt, box) = lastAt + INTERVALS[clamp(box,1,5)-1] × DAY_MS
+ *
+ * ── 三条性质（守卫固化）──
+ *   ① 单调：box↑ ⇒ 间隔↑（1 < 2 < 3 < 7 < 15）；
+ *   ② 全函数：任意 lastAt（含 NaN/负数）+ 任意 box（含 0/9/小数）均有定义，
+ *      非法输入收敛为「从 now 起算第 1 档」而不是抛错或返回 NaN
+ *      （NaN 进 JSON 会变 null，进 SQL 比较恒 false → 该题永不到期，静默丢失）；
+ *   ③ 确定性：无 Math.random / 无 Date.now（`now` 由调用方显式传入）。
+ *
+ * ── 时区纪律（研究 33 §4.4）──
+ *   本函数用固定 24h 毫秒差，与 `/api/stats` 的 `localDay`（本地日历天分桶）
+ *   **严格隔离**：打卡/连击按本地天，复习到期按绝对时长。两者混用会在
+ *   跨时区/夏令时场景产生「昨天该复习今天还没到期」的漂移。
+ */
+
+/** 一天的毫秒数（固定 24h；命名独一份，禁止调用侧再写 86400000） */
+export const KG_DAY_MS = 86_400_000
+
+/** 五箱间隔档（天）。索引 = box-1；这是间隔语义的**唯一事实源** */
+export const KG_SRS_INTERVALS: readonly number[] = [1, 2, 3, 7, 15]
+
+/** 箱位上下界（与 srs.ts 的 clamp 同源） */
+export const KG_SRS_BOX_MIN = 1
+export const KG_SRS_BOX_MAX = 5
+
+/** 箱位归一：任何输入落到 [1,5] 整数（0/负数/小数/NaN → 边界值） */
+export function kgSrsBox(box: any): number {
+  const n = Math.floor(kgNum(box))
+  if (!Number.isFinite(n)) return KG_SRS_BOX_MIN
+  return Math.min(KG_SRS_BOX_MAX, Math.max(KG_SRS_BOX_MIN, n))
+}
+
+/** 箱位 → 间隔天数（纯查表；越界先归一） */
+export function kgSrsIntervalDays(box: any): number {
+  return KG_SRS_INTERVALS[kgSrsBox(box) - 1]
+}
+
+/**
+ * 下次复习时刻（ms epoch）。
+ *
+ * @param lastAt 上次作答时刻（ms epoch；非法值回退 now）
+ * @param box    当前箱位（1..5；越界归一）
+ * @param now    当前时刻（**显式传入**，保持纯函数；缺省才用 Date.now）
+ * @returns      lastAt + 间隔天数 × DAY_MS
+ */
+export function kgSrsDueAt(lastAt: any, box: any, now: number = Date.now()): number {
+  const base = Number.isFinite(Number(lastAt)) && Number(lastAt) > 0 ? Number(lastAt) : Number(now)
+  return base + kgSrsIntervalDays(box) * KG_DAY_MS
+}
+
+/**
+ * 到期判定：`dueAt ≤ now` 即视为到期（含恰好相等——边界取闭区间，
+ * 否则「正好第 7 天」的那一秒永远判不到期，用户会觉得「明明该复习了却不出题」）。
+ */
+export function kgSrsIsDue(dueAt: any, now: number = Date.now()): boolean {
+  const d = Number(dueAt)
+  /**
+   * ⚠️ `null`/`''`/`false` 经 Number() 会变成 **0**（有限数！），
+   * 若只判 `Number.isFinite` 就会被当成「1970 年到期」→ 判为已到期。
+   * 旧快照（无 srsDueAt 字段）恰恰是 null/undefined，会因此全部涌入「到期优先」队列，
+   * 把降级 FIFO 的前提打穿（等价于间隔模型再次失效）。
+   * 故必须先显式排除空值语义，再判有限性。
+   */
+  if (dueAt === null || dueAt === undefined || dueAt === '') return false
+  if (!Number.isFinite(d)) return false   // 无 dueAt（旧数据）→ 不算到期，走 FIFO 降级
+  if (d <= 0) return false                // 时间戳非正 = 无意义值，按缺失处理
+  return d <= Number(now)
+}

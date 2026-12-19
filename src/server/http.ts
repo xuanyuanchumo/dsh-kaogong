@@ -49,6 +49,8 @@ import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
 import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
+// cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
+import { kgSrsDueAt } from '../shared/kernel.js'
 // cycle-60 统一缓存层：域|wsKey|rootFp|参数 四维度单一事实源（消除散落 TTL/LRU 与跨租户污染）
 import { createCache } from './cache.js'
 // cycle-61 v9：数据写入事件总线（缓存失效的唯一触发点）
@@ -646,7 +648,21 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
                 kadian: (q as any).dims && (q as any).dims.kadian,
                 dims: (q as any).dims,
                 lastResult: isCorrect ? 'right' : 'wrong',
-                srsDueAt: Number(entry.lastAt || Date.now()),
+                /**
+                 * cycle-72 BL-API-10：`srs_due_at` 必须按**箱位间隔**算，不能再恒等于 lastAt。
+                 *
+                 * 收敛前这里写的是 `Number(entry.lastAt || Date.now())`——零偏移。
+                 * 后果链：五箱间隔（1/2/3/7/15 天）在库侧从未物化 →
+                 * `ix_wb_srs(ws,mastered,srs_due_at)` 索引建好即空转 →
+                 * 回炉只能靠 lastAt FIFO。也就是说「升箱」只改了 UI 上的一个数字，
+                 * 用户答对到第 5 箱后，下一轮照样立刻见到这题。
+                 *
+                 * 间隔函数在内核（`kgSrsDueAt`），与 `srs.ts` 的两处箱位迁移同源：
+                 * 快照（JSON）、单条 upsert（库）、整本镜像（库）三个写口**同一公式**，
+                 * 消除研究 33 §4.2 指出的「两种语义混用、顺序依赖」隐患——
+                 * 顺序无关且幂等收敛（同 (lastAt,box) 必得同一 due）。
+                 */
+                srsDueAt: kgSrsDueAt(Number(entry.lastAt || Date.now()), entry.box),
                 firstAt: entry.firstAt || Number(entry.lastAt || Date.now()),
                 lapses: isCorrect ? entry.lapses || 0 : Number(entry.lapses || 0) + 1,
               })

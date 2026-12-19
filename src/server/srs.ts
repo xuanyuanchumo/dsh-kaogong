@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto'
 import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
+// cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 
@@ -49,6 +51,13 @@ function upsertWrong(progress: any, q: any) {
   item.consecutive = 0
   item.mastered = false
   item.lastAt = Date.now()
+  /**
+   * cycle-72 BL-API-10：**间隔档落地**。
+   * 降箱后按新箱位算「下次该见这题的时刻」并写进快照——
+   * 此前该字段从未被赋值，库侧 `srs_due_at` 恒等于 lastAt（零偏移），
+   * 五箱只在 UI 上跳数字、调度上完全无效。间隔函数在内核（单一事实源）。
+   */
+  item.srsDueAt = kgSrsDueAt(item.lastAt, item.box)
   if (progress.wrongBook.length > 300) { // 容量环形：先淘汰已掌握，再淘汰最旧
     const i = progress.wrongBook.findIndex((w: any) => w.mastered)
     progress.wrongBook.splice(i >= 0 ? i : 0, 1)
@@ -63,6 +72,8 @@ function resolveRetry(progress: any, q: any) {
   item.box = Math.min(5, item.box + 1)   // 答对升箱：间隔拉长
   if (item.box >= 3 && item.consecutive >= 2) item.mastered = true  // 掌握判定
   item.lastAt = Date.now()
+  // cycle-72 BL-API-10：升箱后间隔按新箱位重算（1→2→3 天 → 7 → 15 天）
+  item.srsDueAt = kgSrsDueAt(item.lastAt, item.box)
   return item
 }
 
@@ -110,10 +121,46 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
 
   function srsQuestions(wsRaw: any, moduleName: any, count: any) {
     const p = loadProgress(wsRaw)
-    const due = (p.wrongBook || []).filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
-      .sort((a: any, b: any) => a.lastAt - b.lastAt).slice(0, count)
+    /**
+     * cycle-72 BL-API-10：回炉队列**补上「到期优先」主分支**（研究 33 §1.3）。
+     *
+     * ── 收敛前的真实缺陷 ──
+     * 原实现只有一句 `sort(lastAt).slice(count)`——纯 FIFO「谁最久没见面谁先来」。
+     * 五箱间隔（1/2/3/7/15 天）在调度上**从未生效**：刚答对升到第 5 箱（应 15 天后复习）
+     * 的题，只要它是「最久没被复习的那道」，下一轮立刻又被抽出来——升箱毫无意义。
+     *
+     * ── 两层语义（与 research/33 §1.3 逐字对应）──
+     *   L1 到期优先：`dueAt ≤ now` 的题视为「请帖已到期」，按**逾期时长降序**
+     *      （过期越久遗忘风险越高，先复习）。这是主分支。
+     *   L2 降级 FIFO：**一道都没到期**时，不能让用户空手而归——退化为「按 lastAt
+     *      最久优先」取出提前复习（容忍轻微过度复习；此时复习收益低但不为负）。
+     *
+     * 为什么不直接「只取到期题」：用户打开刷题页却抽不到错题 = 死路。
+     * 降级分支是「守时」与「不让用户扑空」之间的显式折中，不是遗漏。
+     *
+     * 两分支都强制 `!mastered`（毕业题不再点名——mastered 是毕业典礼）。
+     */
+    const now = Date.now()
+    const open = (p.wrongBook || []).filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
+    // L1：到期集（无 srsDueAt 的旧数据视为「未知到期」→ 归入降级集，绝不臆造已到期）
+    const dueList = open.filter((w: any) => w.srsDueAt != null && kgSrsIsDue(w.srsDueAt, now))
+      .sort((a: any, b: any) => (Number(a.srsDueAt) - Number(b.srsDueAt)) || (a.lastAt - b.lastAt))
+    // L2：降级集（未到期 ∪ 旧数据无 srsDueAt）；仅当 L1 为空才启用
+    const fallback = open.filter((w: any) => !(w.srsDueAt != null && kgSrsIsDue(w.srsDueAt, now)))
+      .sort((a: any, b: any) => a.lastAt - b.lastAt)
+    const queue = dueList.length ? dueList : fallback
+    const due = queue.slice(0, count)
     if (due.length) {
       return { file: '(错题回炉)', count: due.length, srs: true, mode: 'retry',
+        /**
+         * 调度口径可观测（白盒/UI 能分辨「这次是真到期还是提前复习」）：
+         * · srsDueBased=true  → L1 到期优先命中（间隔模型生效）
+         * · srsDueBased=false → L2 降级 FIFO（无题到期，提前复习）
+         * 这是「诚实降级要可解释」纪律的推论：用户看到回炉题应知道为什么是它。
+         */
+        srsDueBased: dueList.length > 0,
+        srsDueCount: dueList.length,
+        srsPendingCount: fallback.length,
         /**
          * cycle-64 架构收敛（用户指出「两者应该是同一个数据层，只是取题算法不同」）：
          * 错题回炉**不再手写题目对象**——凡快照记了 canonicalId 的，回池取同一条映射
@@ -132,7 +179,10 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
           return due.map((w: any) => {
             const live = w.canonicalId ? hydrated.get(String(w.canonicalId)) : null
             // 回炉专属字段（判分/升箱状态）必须叠加在出站形状之上
-            const srsExtra = { id: 'wrong-' + w.sig, fromWrongBook: true, sig: w.sig, box: w.box, wrongCount: w.wrongCount }
+            const srsExtra = { id: 'wrong-' + w.sig, fromWrongBook: true, sig: w.sig, box: w.box, wrongCount: w.wrongCount,
+              // 间隔档透明化：UI 可显示「箱 3 · 每 3 天」「下次复习 12-22」
+              srsDueAt: w.srsDueAt == null ? null : Number(w.srsDueAt),
+              srsIntervalDays: kgSrsIntervalDays(w.box) }
             if (live) return { ...live, ...srsExtra }
             return { ...srsExtra, number: Number(w.seq || 0) || 0,
               no: Number(w.seq || 0) || 0, type: w.type, module: w.module, stem: w.stem, options: w.options, correctAnswer: w.correctAnswer, analysis: w.analysis,

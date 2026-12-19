@@ -28,6 +28,8 @@ import { createHash } from 'node:crypto'
 import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
+// cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
+import { kgSrsDueAt } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 
@@ -184,8 +186,18 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
             // v9：错题实体化字段（可 SQL 诊断）
             canonicalId: q.id || '', kadian: (q.dims && q.dims.kadian) || '',
             lastAt: Date.now(), historical: true, fromImport: batchId,
+            /**
+             * cycle-72 BL-API-10：补录错题也必须带**间隔到期时刻**。
+             *
+             * 收敛前这条路径没有 `srsDueAt`（研究 33 §4.4 风险表点名：
+             * 「补录错题无 srsDueAt 永不到期」）——补录进来的纸质历史错题
+             * 在回炉队列里只能靠 FIFO 降级被抽到，永远排不到「到期优先」主分支。
+             * box=1 的语义是「刚入本、明天该见」→ 间隔 = 1 天，与新答错完全一致。
+             * 历史标记（`historical`/`fromImport`）只管统计口径，不影响复习调度。
+             */
+            srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
-        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId }
+        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1) }
       }
       accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer: q.correctAnswer || null, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
     }

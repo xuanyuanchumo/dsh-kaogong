@@ -1,14 +1,17 @@
 ---
 title: 33 · SRS 五箱间隔模型是否应完全迁移到 `.kaogong.db` 统一池
 status: current
-updated: 2026-12-15
+updated: 2026-12-19
 ---
 # 33 · SRS 五箱间隔模型是否应完全迁移到 `.kaogong.db` 统一池
 
 > dsh-kaogong 研究文档 · BL-API-10 深度研究（AUDIT-01 P0-2）
 > 关联：[03-五箱SRS与遗忘曲线.md](03-五箱SRS与遗忘曲线.md) · [13-kaogong-db统一知识库.md](13-kaogong-db统一知识库.md) · [27-数据层库表设计v9.md](27-数据层库表设计v9.md)
 > 纪律：五段式（数学定义 → 代码落地文件:行号 → 中文场景启发 → 工程价值 → 可运行验证）；**只写有落地的**，未落地项显式标注 `[未落地]`。
-> 本文只做研究，不改任何 `src/` 代码；BACKLOG 状态更新交 lead 决策。
+> **状态更新（2026-12-19 · cycle-72）**：§4.1 **P1 已落地**（`kgSrsDueAt` 单一事实源 + 三写口同源 + 到期优先回炉 + UI 间隔可见化），
+> 守卫 `tests/unit/srs-due.test.mjs`（10 条）+ `tests/smoke/srs.test.mjs` §11b（运行时段），负向验证已实证。
+> **P2/P3（回炉读库优先 / 删 JSON）仍未落地**——§0.1 的双源分裂今天依然成立（工作台读库、回炉读 JSON），
+> 已由 §11b ⑤ 固化为已知边界断言。下方 §0–§4 保留 2026-12-15 取证原文作为决策轨迹。
 
 **一句话结论（先给）**：应当**分阶段完全池化回炉读路径**，但**不建议激进删除 JSON `wrongBook`**——库侧 schema 与索引早已就绪（`srs_due_at` / `ix_wb_srs`），缺的是「单一 `dueAt` 函数 + 写库时算准偏移 + 回炉读库优先」三件事；JSON 因统计口径、进度重置、降级安全网仍需保留为兼容镜像。
 
@@ -91,12 +94,12 @@ DUE(ws, now) = { w ∈ wrong_book | ws=w.ws ∧ w.mastered=0 ∧ w.srs_due_at �
 | 事项 | 落点 | 状态 |
 |---|---|---|
 | 五箱/掌握判定/容量环形 | `src/server/srs.ts:20-67`（`upsertWrong`/`resolveRetry`/`questionSig`） | ✅ 已落地 |
-| 回炉队列到期优先 | 应在 `src/server/srs.ts:111-114` 扩 `srs_due_at≤now` 主分支 | ❌ `[未落地]` |
-| `dueAt` 单一函数 | 建议置于 `src/shared/kernel.ts`（与 `weaknessWeight` 同域，纯函数） | ❌ `[未落地]` |
-| `srs_due_at` 写准偏移 | `src/server/http.ts:649`（现 `=lastAt`），双写口 `src/server/reviewStore.ts:163,179` | ❌ `[未落地]` |
-| 回炉读库优先 | 复用 `src/server/reviewStore.ts:67-88`（`readWrongBook`），现回炉仍读 JSON | ❌ `[未落地]` |
+| 回炉队列到期优先 | `src/server/srs.ts` `srsQuestions`（L1 `dueList` 按 `srsDueAt` 升序 → L2 `fallback` lastAt 降级） | ✅ **cycle-72 已落地** |
+| `dueAt` 单一函数 | `src/shared/kernel.ts`（`KG_SRS_INTERVALS` / `kgSrsDueAt` / `kgSrsIsDue` / `kgSrsIntervalDays`） | ✅ **cycle-72 已落地** |
+| `srs_due_at` 写准偏移 | `src/server/http.ts`（判分单条 upsert）、`src/server/srs.ts`（降/升箱）、`src/adapters/poolDb.ts`（整本镜像）、`src/server/historyApi.ts`（补录）——四处全部调 `kgSrsDueAt` | ✅ **cycle-72 已落地** |
+| 回炉读库优先 | 现仍读 JSON 快照（`loadProgress(ws).wrongBook`） | ❌ `[未落地]` P2/P3 |
 | 库 schema + `srs_due_at` | `src/adapters/poolDb.ts:244-266` | ✅ 已落地 |
-| `ix_wb_srs` 索引 | `src/adapters/poolDb.ts:446`（`applyPoolMigrations`） | ✅ 已落地（空转） |
+| `ix_wb_srs` 索引 | `src/adapters/poolDb.ts:446`（`applyPoolMigrations`） | ✅ 已落地（**cycle-72 起回炉数组已按 srsDueAt 排序；库侧查询仍待 P3 接线**） |
 | 新列迁移纪律 M1/M3 | `src/adapters/poolDb.ts:411-453`（PRAGMA 探测 + ADD COLUMN + 台账） | ✅ 已落地 |
 | 单条 upsert 幂等/字段保留 | `src/server/reviewStore.ts:144-186`（`ON CONFLICT(ws,sig)`，`COALESCE` 保 `origin_batch`/`first_at`） | ✅ 已落地 |
 | 写队列单飞 FIFO | `src/adapters/poolDb.ts:659-687`（`enqueueUserWrite`，上限 500） | ✅ 已落地 |
