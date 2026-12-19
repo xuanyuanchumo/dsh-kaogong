@@ -137,3 +137,26 @@ test('ORPHAN-07 负向：produces 不得被当作消费证据', () => {
   const met = graphMetrics(nodes, [{ source: 'plugin:p', target: 'endpoint:e', rel: 'produces' }])
   expect(met.orphans, 'produces 被当成消费证据（孤儿恒空的另一种形态）').toContain('endpoint:e')
 })
+
+/**
+ * ORPHAN-08（**空转防线**）：口径字段必须真的能到客户端。
+ *
+ * 事故背景：`/api/graph` 的 metrics 是**显式挑字段**构造的
+ * （`http.ts` 只挑 V/E/density/orphans/components），
+ * 于是 `graphMetrics` 新增的 `orphanBasis`/`orphanCount` **永远到不了前端**——
+ * 白盒面板看不到口径，就仍然无法分辨「孤儿 = 0」是真没人用还是判据没工作。
+ * 这与 BL-PERF-05（stats 缓存建好无消费方）、BL-API-08（三件套生产了但 UI 不读）
+ * 是同一族缺陷：**生产端加了字段，消费端没接线 = 等于没加**。
+ *
+ * 真机实测抓到本缺陷：热重载后 `/api/graph` 返回 `orphanBasis=''`（空）。
+ */
+test('ORPHAN-08 /api/graph 必须透出孤儿口径字段（防生产了没人消费）', () => {
+  const http = stripComments(readSrc('src/server/http.ts'))
+  const i = http.indexOf('metrics: {')
+  expect(i, '找不到 /api/graph 的 metrics 构造').toBeGreaterThan(-1)
+  const block = http.slice(i, i + 600)
+  expect(block.includes('orphanBasis'), '/api/graph 未透出 orphanBasis（口径字段空转）').toBe(true)
+  expect(block.includes('orphanCount'), '/api/graph 未透出 orphanCount').toBe(true)
+  // 保留既有字段（不得为了加口径而丢 orphans 本体）
+  expect(block.includes('orphans: metrics.orphans'), 'metrics.orphans 本体被丢弃').toBe(true)
+})

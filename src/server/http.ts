@@ -436,7 +436,20 @@ function graphSnapshot(wsRaw: any) {
   const data = {
     generatedAt: new Date().toISOString(),
     nodes: ge.nodes, edges: ge.edges,
-    metrics: { V: metrics.V, E: metrics.E, density: metrics.density, orphans: metrics.orphans, components: metrics.components },
+    /**
+     * cycle-76 BL-API-15：**显式挑选字段时必须带上口径标记**。
+     *
+     * 这里一直是「挑字段」而非整包透传（避免 rank 等大字段重复下发），
+     * 于是 `graphMetrics` 新增的 `orphanBasis`/`orphanCount` 若不补就**永远到不了前端**
+     * ——白盒面板看不到口径，也就无法分辨「孤儿 = 0」是「真的没人用」还是
+     * 「判据又没在工作」（本轮修的就是后者的老形态）。
+     * 同理 `health` 也会消费 `metrics.orphans`，口径必须一起可见。
+     */
+    metrics: {
+      V: metrics.V, E: metrics.E, density: metrics.density,
+      orphans: metrics.orphans, components: metrics.components,
+      orphanBasis: metrics.orphanBasis, orphanCount: metrics.orphanCount,
+    },
     rank: entries(metrics.rank).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id, v]) => ({ id, pr: +v.toFixed(4) })),
     health: healthScore({ metrics, telemetry: tel, banks }),
     progress: { day: p.day, answered: p.answered, byModule: Object.keys(p.byModule || {}).length },
