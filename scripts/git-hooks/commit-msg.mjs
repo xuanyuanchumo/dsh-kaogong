@@ -33,6 +33,12 @@ const SCOPES = [
    * 同时补 `perf`/`cache`/`telemetry` 三个已在代码注释与历史提交里实际使用的域。
    */
   'perf', 'cache', 'telemetry', 'compat',
+  /**
+   * cycle-79：`research` 是 `docs/research/` 的独立域（81 篇五段式研究文档），
+   * 历史提交一直用 `docs(research):` 但列表漏登记 → 每次出警告。
+   * 同 `perf` 的教训：**建议列表与实际使用长期不一致就是文案漂移**，补而非豁免。
+   */
+  'research',
 ]
 const SUBJECT_MAX = 72
 const HEADER_MAX = 100
