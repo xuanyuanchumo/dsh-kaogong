@@ -102,3 +102,35 @@ test('DEADFIELD-05 三处提示都禁用 role=alert（面板降级纪律）', ()
     expect(/role=["']alert["']/.test(near), name + ' 周边出现 role=alert').toBe(false)
   }
 })
+
+/**
+ * DEADFIELD-06（**服务端侧的双重缺口**）：客户端接线前，先要确认服务端在
+ * **实际被消费的那条路径上**真的生产了字段。
+ *
+ * 真机实测抓到的缺口：BL-API-08 把 `{requested, capped, available}` 加在
+ * `sampleQuestions`（`GET /api/questions` 的供数路径）上，而**练习页实际走的是
+ * `/api/pool/questions`** —— 它一直只返回 `{questions, count, candidates}`，
+ * 三件套缺失。于是「客户端接线」与「服务端在某条路径上没生产」叠加成双重缺口：
+ * 前端就算读了也永远拿到 undefined。
+ *
+ * 这也修正了 DEADFIELD-02 的自证盲区：只断言「客户端读了 data.requested」
+ * 无法发现服务端根本没给。
+ */
+test('DEADFIELD-06 /api/pool/questions 也生产配额三件套（实际被消费的那条路径）', () => {
+  const pool = stripComments(readSrc('src/server/poolApi.ts'))
+  const i = pool.indexOf("path === '/api/pool/questions'")
+  expect(i, '找不到 /api/pool/questions 分支').toBeGreaterThan(-1)
+  // 取到该分支的 return（到下一个端点注释前）
+  const end = pool.indexOf("path === '/api/pool/search'", i)
+  const block = pool.slice(i, end > 0 ? end : i + 8000)
+  expect(block.includes('requested,'), 'pool/questions 未返回 requested').toBe(true)
+  expect(block.includes('capped,'), 'pool/questions 未返回 capped').toBe(true)
+  expect(block.includes('available:'), 'pool/questions 未返回 available').toBe(true)
+  /**
+   * `capped` 必须由**原始请求量**推导，不能从已夹紧的 count 反推——
+   * 反推永远得 ≤50，判据恒 false（教训㊼ 的服务端形态：上限与请求量是两个量）。
+   */
+  expect(/const requestedRaw0 = parseInt\(params\.get\('count'\)/.test(block),
+    'capped 未从原始请求量推导（从夹紧后的 count 反推会恒 false）').toBe(true)
+  expect(/const capped = requested > 50/.test(block), 'capped 判据缺失').toBe(true)
+})

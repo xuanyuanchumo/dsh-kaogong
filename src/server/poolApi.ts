@@ -254,6 +254,17 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       }
       const hasRaw = String(params.get('has') || '').trim()
       const count = Math.min(50, Math.max(1, parseInt(params.get('count') || params.get('limit') || '10')))
+      /**
+       * cycle-80 BL-UI-16：透明化三件套的**原始请求量**（截断前的值）。
+       *
+       * 这一行必须放在 `count` 的 `Math.min(50, …)` **之前语义上取值**——
+       * 即直接从 params 读原始量，不能从已经被夹紧的 `count` 反推
+       * （反推永远得 ≤50，`capped` 恒 false，等于判据失效）。
+       * 这是教训㊼「截断两侧各写一个数字」在服务端的形态：上限与请求量是两个量。
+       */
+      const requestedRaw0 = parseInt(params.get('count') || params.get('limit') || '10')
+      const requested = Number.isFinite(requestedRaw0) ? requestedRaw0 : 10
+      const capped = requested > 50
       const where: string[] = []
       const args: any[] = []
       if (moduleName) { where.push('module = ?'); args.push(moduleName) }
@@ -439,6 +450,29 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         questions, count: questions.length, source, module: moduleName, kadian,
         strategy: '模块弱点（SRS 1/(rate+0.15)）× 多出处加成',
         candidates: cand.length,
+        /**
+         * cycle-80 BL-UI-16：**补齐透明化三件套**（此前只有 `sampleQuestions` 那条路径有）。
+         *
+         * ── 缺陷 ──
+         *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
+         *   「库里就这么多」不再同形（教训㊼）。但那只加在 `sampleQuestions`（GET
+         *   `/api/questions` 的供数路径）上；而**练习页实际走的是本端点**
+         *   `/api/pool/questions` —— 它一直只返回 `{questions, count, candidates}`，
+         *   三件套缺失。真机实测印证：`requested=` 全空。
+         *
+         *   于是「客户端接线」与「服务端在某条路径上根本没生产」叠加成双重缺口：
+         *   前端就算读了也永远拿到 undefined。
+         *
+         * ── 口径（与本文件 sampleQuestions 严格同源）──
+         *   requested = 用户原始请求量（未清洗）
+         *   capped    = 是否被单次上限（50）截断
+         *   available = 本次可用的候选总量（`cand` 候选窗口的真实规模，
+         *               **不是**返回条数——后者是 `count`）
+         * 三者关系可机器校验：`requested → min(50) → n → 受库存约束 → count ≤ available`。
+         */
+        requested,
+        capped,
+        available: cand.length,
       }
     }
 
