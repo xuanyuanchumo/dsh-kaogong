@@ -47,7 +47,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
@@ -570,6 +570,16 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       dbKind: 'kaogong-pool',
       dbPath: poolDbStatus().path,
       legacyNaokuDb: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
+      /**
+       * cycle-74 BL-PERF-06：用户态写队列运行态（白盒/探针可见）。
+       *
+       * 此前 `writeQueueDepth()` 存在但**全仓零消费方**，且三条静默路径
+       * （单条写失败 / 队列溢出丢弃 / 入队失败）都没有计数 → 「错题写不进库」
+       * 这类故障对用户和白盒都不可见（研究 33 §4.2 明确要求先补可观测）。
+       * 现在透出 `{enqueued, done, failed, dropped, depth, healthy, degradedReason}`：
+       * 判定语义集中在本字段，消费方（面板/工具/测试）只读不算。
+       */
+      writeQueue: writeQueueSnapshot(),
       ws: domains.store.wsKey(wsRaw),
       progress: { day: p.day, answered: p.answered, correct: p.correct, wrong: p.wrong, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 },
     }

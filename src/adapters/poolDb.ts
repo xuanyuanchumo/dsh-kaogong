@@ -661,8 +661,72 @@ export async function initPoolDb(dataDir: string): Promise<boolean> {
 type QueuedWrite = () => void
 const writeQueue: QueuedWrite[] = []
 let pumping = false
+
+/**
+ * 写队列运行态计数（cycle-74 · BL-PERF-06）。
+ *
+ * ── 为什么必须有计数而不是只有深度 ──
+ *   收敛前本模块只有 `writeQueueDepth()` 一个函数，且**全仓零消费方**——
+ *   典型的「能力建成无负载」（与 BL-PERF-05 的 stats 缓存空转同族）。
+ *   更要命的是三条**静默**路径全都不可观测：
+ *     ① `try { job() } catch {}`     —— 单条写失败静默（研究 33 §4.3 点名：
+ *        「库写失败而用户无感」= 错题凭空消失，且没人能查）；
+ *     ② `if (length > 500) splice`   —— 队列溢出**丢弃最旧**静默（可重放是设计前提，
+ *        但「丢了 N 条」这件事本身必须可查，否则重放假设没人验证过）；
+ *     ③ `enqueueUserWrite` 自身 try/catch —— 入队失败静默。
+ *   三条合起来的后果：**用户态数据（错题/进度镜像）可能长期写不进去而无人知晓**。
+ *   研究 33 §4.2 明确要求「完全池化前必须补失败计数可观测」——本条即清偿。
+ *
+ * ── 口径定义（面板数字必须可解释）──
+ *   · enqueued   进程启动以来入队总数
+ *   · done       成功执行数
+ *   · failed     执行抛错数（job 内部 catch 掉的不算——那是 job 自己的事）
+ *   · dropped    队列溢出被丢弃的最旧任务数
+ *   · depth      当前积压深度
+ *   不变式：`enqueued === done + failed + dropped + depth`（守卫固化）。
+ *   它是「一条写入要么成功、要么失败、要么还在队列里、要么被丢弃」的记账恒等式。
+ */
+const writeQueueStats = { enqueued: 0, done: 0, failed: 0, dropped: 0 }
+
 /** 队列深度（白盒：能看出「有没有积压」） */
 export function writeQueueDepth(): number { return writeQueue.length }
+
+/**
+ * 写队列运行态快照（白盒/`/api/status` 消费）。
+ *
+ * 返回 `healthy` 与 `degradedReason` 而不是只给裸数字：
+ * 面板要回答的是「现在能不能相信库里的用户态数据」，不是「队列里排了几个」。
+ * 判定（阈值均为实测取值，非魔数）：
+ *   · failed > 0 且失败率 > 1% → 库写入系统性失败（磁盘满/权限/库损坏）；
+ *   · dropped > 0              → 曾溢出（宿主长时间重建或写入洪峰）；
+ *   · depth > 200              → 持续积压（写锁长期被占，重建/ingest 未让出）。
+ */
+export function writeQueueSnapshot(): {
+  enqueued: number, done: number, failed: number, dropped: number, depth: number,
+  healthy: boolean, degradedReason: string | null,
+} {
+  const depth = writeQueue.length
+  const { enqueued, done, failed, dropped } = writeQueueStats
+  const attempted = done + failed
+  const failRate = attempted > 0 ? failed / attempted : 0
+  let degradedReason: string | null = null
+  if (dropped > 0) degradedReason = `队列曾溢出，丢弃 ${dropped} 条用户态镜像写入（数据可能未落库）`
+  else if (attempted > 0 && failRate > 0.01) degradedReason = `库写入失败率 ${(failRate * 100).toFixed(1)}%（${failed}/${attempted}）`
+  else if (depth > 200) degradedReason = `写队列积压 ${depth} 条（写锁可能被重建/ingest 长期占用）`
+  return {
+    enqueued, done, failed, dropped, depth,
+    healthy: degradedReason === null,
+    degradedReason,
+  }
+}
+
+/** 测试用重置（仅测试 harness 调用；生产路径无消费方） */
+export function resetWriteQueueStats(): void {
+  writeQueueStats.enqueued = 0
+  writeQueueStats.done = 0
+  writeQueueStats.failed = 0
+  writeQueueStats.dropped = 0
+}
 
 function pumpWrites(): void {
   if (pumping) return
@@ -670,7 +734,8 @@ function pumpWrites(): void {
   const step = () => {
     const job = writeQueue.shift()
     if (!job) { pumping = false; return }
-    try { job() } catch { /* 单条失败不影响队列 */ }
+    // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知
+    try { job(); writeQueueStats.done++ } catch { writeQueueStats.failed++ }
     // 让出事件循环再取下一条（关键：否则队列本身成了一次新阻塞）
     setImmediate(step)
   }
@@ -681,9 +746,24 @@ function pumpWrites(): void {
 export function enqueueUserWrite(job: QueuedWrite): void {
   try {
     if (typeof job !== 'function') return
-    // 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）
-    if (writeQueue.length > 500) writeQueue.splice(0, writeQueue.length - 500)
+    /**
+     * 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）。
+     *
+     * ⚠️ 边界差一（cycle-74 由守卫 WRITEQ-03 实测捕获）：
+     * 旧写法 `if (length > 500) splice(0, length - 500)` 是「先超了再裁到 500」，
+     * 但裁剪发生在 push **之前**，于是 push 之后深度变成 **501**——
+     * 上限声明是 500、实际稳态是 501，面板与断言各说各话。
+     * 正解 = 为待入队这条预留一个位置：`>= MAX` 时裁到 `MAX-1`，push 后恰为 MAX。
+     */
+    const MAX_QUEUE = 500
+    if (writeQueue.length >= MAX_QUEUE) {
+      const overflow = writeQueue.length - (MAX_QUEUE - 1)
+      writeQueue.splice(0, overflow)
+      // 丢弃必须计数：可重放是**设计假设**，「丢了多少」必须可查（否则假设从没被验证）
+      writeQueueStats.dropped += overflow
+    }
     writeQueue.push(job)
+    writeQueueStats.enqueued++
     pumpWrites()
   } catch { /* 入队失败不影响主链路 */ }
 }
