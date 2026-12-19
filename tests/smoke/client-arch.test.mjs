@@ -552,7 +552,21 @@ test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fall
 test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容驱动 path）', () => {
   const pv = readSrc('src/client/views/papers-view.tsx')
   expect(/useApiData\(api, '\/papers\?_=1' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)
-  expect(/fallback: \{ papers: \[\], total: 0 \}/.test(pv), '卷列表 fallback 语义缺失').toBe(true)
+  /**
+   * cycle-80 BL-UI-16 形态更新（教训④：形态守卫必须跟架构变更同步）：
+   * 原断言锁定 `fallback: { papers: [], total: 0 }` —— 而本轮正是**给它补字段**：
+   * 只给 papers/total 会把服务端的 `{ready, fallback, ingesting, hint}` 整体替换掉，
+   * 于是未就绪时用户只见「真题卷库（0 套）」+ 空白，既不知原因也无去路。
+   *
+   * 守卫**意图**（fallback 必须给出可退化的空卷形状）保持不变；
+   * 判据放宽为「含 papers/total 且含未就绪三字段」，不再锁死整行字面量。
+   */
+  const fb = pv.slice(pv.indexOf("useApiData(api, '/papers?_=1'"), pv.indexOf("useApiData(api, '/papers?_=1'") + 400)
+  expect(/fallback: \{[^}]*papers: \[\]/.test(fb), '卷列表 fallback 缺 papers 空数组').toBe(true)
+  expect(/fallback: \{[^}]*total: 0/.test(fb), '卷列表 fallback 缺 total: 0').toBe(true)
+  expect(/fallback: \{[^}]*ready: false/.test(fb), 'fallback 丢了 ready（未就绪无去路）').toBe(true)
+  expect(/fallback: \{[^}]*ingesting: false/.test(fb), 'fallback 丢了 ingesting').toBe(true)
+  expect(fb.includes('hint'), 'fallback 丢了 hint').toBe(true)
   // 该段零手写 cancelled（用稳定锚点切到深链 effect 之前）
   const seg = pv.slice(pv.indexOf('// 债务清理：卷列表取数迁 useApiData'), pv.indexOf('// cycle-深链融合：exam 别名路由'))
   const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
