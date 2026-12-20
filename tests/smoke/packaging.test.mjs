@@ -14,7 +14,7 @@
 import { test, expect, beforeAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { spawnSync, execFileSync } from 'node:child_process'
+import { spawnSync, execFileSync, execSync } from 'node:child_process'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
 const CLIENT_BUNDLE = new URL('../../dist/client/client.js', import.meta.url)
@@ -37,9 +37,27 @@ const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta
 
 let packNames = null   // npm pack dry-run 清单（beforeAll 拉一次，多断言复用）
 
+/**
+ * npm pack dry-run 的跨平台调用（第七轮环境性修复）：
+ * Windows + nvm 装成 npm.ps1 时，`execFileSync('npm', …)` 不走 PATHEXT → ENOENT
+ * （`npm.cmd` 也可能是 shim → EINVAL）。CI/Linux 上 execFile 正常。
+ * 正解：先试无 shell 的 execFile（快、无注入面），失败再回退 shell 调用（走 PATH/PATHEXT）。
+ * 两者都是本地固定参数，无外部输入拼接，shell 回退无注入风险。
+ */
+function npmPackDryRun() {
+  try {
+    return String(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: REPO, encoding: 'utf8' }))
+  } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'EINVAL')) {
+      return String(execSync('npm pack --dry-run --json --ignore-scripts', { cwd: REPO, encoding: 'utf8' }))
+    }
+    throw e
+  }
+}
+
 beforeAll(() => {
   try {
-    const dry = String(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: REPO, encoding: 'utf8' }))
+    const dry = npmPackDryRun()
     // npm 不同版本的 notice/警告前缀不同（Node 22 + npm 10 的输出格式与本机不同）——
     // 原实现用 `indexOf('[')` 截断，若前缀里先出现方括号（如 `[npm warn] ...`）就会
     // 截到错误位置 → JSON.parse 失败 → packNames=null → 断言假红。
@@ -115,12 +133,44 @@ test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同
   expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
   // ② 无硬上界（`<x.y.z-0` 形式）
   expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
-  // ③ 每个 `||` 分段都必须是 `>=` 且带预发布标签（rc 分支），否则静默排除全部 rc 宿主
+  /**
+   * ③ 每个 `||` 分段都必须是 `>=` 且带预发布后缀，否则静默排除 rc 宿主。
+   *
+   * BL-HOST-05 形态更新：后缀允许 `-0`（semver 的「该 tuple 的任意预发布」写法）。
+   * 为什么必须放宽：原判据只认 `-(rc|alpha|beta).`，于是只能逐 tuple 写死
+   * `>=0.3.0-rc.0` —— 而 `>=0.3.0-rc.0` 在 **npm 默认语义**（无 includePrerelease）下
+   * **静默排除 `0.3.1-rc.1`、`0.4.0-rc.1`**（实测），也就是「下一个 rc tuple 立即复发」。
+   * 改成 `>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0` 后两条通道都通过（见 COMPAT-02b）。
+   */
   const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
   expect(segs.length > 0).toBe(true)
   for (const seg of segs) {
     expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
-    expect(/-(rc|alpha|beta)\./.test(seg), '每段必须带预发布分支（否则排除所有 rc 宿主）: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\.|-\d+$/.test(seg), '每段必须带预发布后缀（否则排除 rc 宿主）: ' + seg).toBe(true)
+  }
+})
+
+/**
+ * COMPAT-02b（BL-HOST-05 · npm 默认口径）
+ *
+ * COMPAT-02 只调了 `{ includePrerelease: true }`（宿主闸门口径），
+ * 于是 **npm/pnpm 安装侧**的判定从来没被测过。实测原区间
+ * `>=0.2.3-alpha.1 || >=0.3.0-rc.0` 在 npm 默认语义下：
+ *   · 0.3.0-rc.4 → true
+ *   · 0.3.1-rc.1 → **false**（用户在新 rc 宿主上 `npm i` 会撞 ERESOLVE）
+ *   · 0.4.0-rc.1 → **false**
+ * 这条守卫锁死后两个必须也通过（且仍不得引入上界——1.0.0-rc.1 通过、2.0.0 通过，
+ * 因为不写上界；真正的拒绝发生在低于下界时）。
+ */
+test('COMPAT-02b npm 默认语义（无 includePrerelease）也覆盖后续 rc 宿主', () => {
+  const semver = require('semver')
+  const range = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
+  for (const v of ['0.3.0-rc.4', '0.3.1-rc.1', '0.4.0-rc.1']) {
+    expect(semver.satisfies(v, range), 'npm 默认语义排除 rc 宿主（安装会 ERESOLVE）: ' + v).toBe(true)
+  }
+  // 下界仍然生效
+  for (const v of ['0.2.0-rc.1', '0.2.1-rc.5', '0.2.2-rc.1']) {
+    expect(semver.satisfies(v, range), '低于下界却判兼容: ' + v).toBe(false)
   }
 })
 
@@ -155,6 +205,34 @@ test('R28 dsh.bundle.patch 已声明且白名单覆盖（npm 安装可用）', (
 test('R28 本地调试 overlay 不得入包（含绝对路径会污染他人环境）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   expect(filesList.some(f => /cordis\.local\.yml$/.test(String(f)))).toBe(false)
+})
+
+/**
+ * R28c（BL-HOST-07 · npm 安装态 404）
+ *
+ * `http.ts` 的 `renderUI()` 从 `<包根>/src/ui/index.html` 读离线 SPA，
+ * 但 `package.json.files` 白名单**只列了 dist** —— 于是 npm 安装态下
+ * 独立端口 `GET /` 恒返回 404 "UI not found"（同源 React 面板不受影响，
+ * 所以本地开发与 CI 都发现不了：开发态文件当然在）。
+ *
+ * 这是 R28 族「声明的文件必须在包里」的**反向形态**：不是「声明了但没打进」，
+ * 而是「**代码读了但没声明**」——同样的断链，只是断在读取侧。
+ * 守卫必须用**真实 pack 结果**断言（读 package.json 只是自我声明）。
+ */
+test('R28c 运行期读取的 src/ui 必须真实打进 npm 包（否则安装态 SPA 404）', () => {
+  const filesList = (Array.isArray(pkg.files) ? pkg.files : []).map(f => String(f).replace(/^\.\//, ''))
+  // ① 声明侧：白名单必须覆盖 src/ui
+  expect(filesList.some(f => f === 'src/ui' || f.startsWith('src/ui/')),
+    'package.json files 未列 src/ui（安装态独立端口 SPA 会 404）').toBe(true)
+  // ② 实体侧：真实 pack 产物里必须有那两个文件（声明 ≠ 实体）
+  if (Array.isArray(packNames) && packNames.length) {
+    expect(packNames.some(p => p === 'src/ui/index.html'), 'pack 产物缺 src/ui/index.html').toBe(true)
+    expect(packNames.some(p => p === 'src/ui/app.css'), 'pack 产物缺 src/ui/app.css').toBe(true)
+  }
+  // ③ 代码侧：确实是从 src/ui 读（防止改了读取路径却没改白名单）
+  const http = readSrc('src/server/http.ts')
+  expect(/join\(PKG_ROOT, 'src', 'ui', 'index\.html'\)/.test(http),
+    'UI 读取路径已变，本守卫需同步').toBe(true)
 })
 
 test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明实体双查）', () => {
@@ -421,4 +499,31 @@ test('AUTH-01 路由准入显式声明 required + 下界排除默认公开版本
   for (const dead of ['requestRejection', 'admitConnection', 'ConnectionAdmission']) {
     expect(codeOnly.includes(dead), '代码中使用了官方已移除的 API: ' + dead).toBe(false)
   }
+})
+
+/**
+ * AUDIT-01 守卫族（P1 声明与实装对齐）：
+ *  ① guide 入口必须带稳定 id —— 实装 0.3.0-rc.2 sidebar-right 用 `${kind}:${id}` 生成 pin 键，
+ *     缺 id 会变成 kaogong:undefined，引导卡片固定/取消固定身份损坏（KB 说单对象、实装是数组，以实装为准）。
+ *  ② kaogong_ai_method 描述不得声称「内置」/「不依赖题库安装」——
+ *     cycle-18 ㉔ 纪律：插件不内置任何语料，一切由题库管理下载到数据根（R25/R22 陈旧文案同族）。
+ */
+test('AUDIT-01 guide 入口带稳定 id（sidebar-right pin 键可判定）', () => {
+  const cl = readSrc('src/client/client.tsx')
+  const codeOnly = cl.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '')
+  const guideLine = codeOnly.split('\n').find(l => /guide:\s*\[/.test(l)) || ''
+  expect(/guide:\s*\[\s*\{\s*id:/.test(codeOnly), 'guide 条目缺 id（pin 键会变成 kaogong:undefined）').toBe(true)
+  // 实装 guide 是数组不是单对象——防止照 master KB 误改成单对象
+  expect(guideLine.includes('['), 'guide 必须是数组形态（实装 0.3.0-rc.2）').toBe(true)
+})
+
+test('AUDIT-01 kaogong_ai_method 描述不声称内置语料（真实数据来自题库管理）', () => {
+  const host = readSrc('src/host/index.ts')
+  const desc = host.split('\n').find(l => l.includes("name: 'kaogong_ai_method'")) || ''
+  const descBlock = host.slice(host.indexOf("description: '【可选·需模型】花生十三体系方法论检索"))
+  const chunk = descBlock.slice(0, 400)
+  expect(!!desc, 'kaogong_ai_method 工具注册缺失').toBe(true)
+  expect(/内置\s*\d*\s*篇/.test(chunk), '工具描述声称「内置语料」（违反 cycle-18 ㉔）').toBe(false)
+  expect(/不依赖题库安装/.test(chunk), '工具描述声称「不依赖题库安装」（实际需 huasheng13 仓库）').toBe(false)
+  expect(/题库管理/.test(chunk), '工具描述未给出「先安装 huasheng13」的正确去路').toBe(true)
 })

@@ -28,6 +28,8 @@ import { createHash } from 'node:crypto'
 import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
+// cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
+import { kgSrsDueAt } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 
@@ -184,8 +186,18 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
             // v9：错题实体化字段（可 SQL 诊断）
             canonicalId: q.id || '', kadian: (q.dims && q.dims.kadian) || '',
             lastAt: Date.now(), historical: true, fromImport: batchId,
+            /**
+             * cycle-72 BL-API-10：补录错题也必须带**间隔到期时刻**。
+             *
+             * 收敛前这条路径没有 `srsDueAt`（研究 33 §4.4 风险表点名：
+             * 「补录错题无 srsDueAt 永不到期」）——补录进来的纸质历史错题
+             * 在回炉队列里只能靠 FIFO 降级被抽到，永远排不到「到期优先」主分支。
+             * box=1 的语义是「刚入本、明天该见」→ 间隔 = 1 天，与新答错完全一致。
+             * 历史标记（`historical`/`fromImport`）只管统计口径，不影响复习调度。
+             */
+            srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
-        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId }
+        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1) }
       }
       accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer: q.correctAnswer || null, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
     }
@@ -195,6 +207,23 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
       // 台账环形：批次最多留 30（撤销窗口），超限淘汰最旧（其 sigs 台账保留，仅批次索引淘汰）
       const bKeys = Object.keys(p.importBatches)
       if (bKeys.length > 30) for (const k of bKeys.slice(0, bKeys.length - 30)) delete p.importBatches[k]
+      /**
+       * BL-DATA-04：**importedSigs 必须有界**（perf-audit 实测的唯一无界增长点）。
+       *
+       * 收敛前这张表「只增不删」——只有 `undo` 才 delete。批次索引淘汰时
+       * 注释明确写「其 sigs 台账保留」→ 长期使用后 progress.json 无界膨胀，
+       * 而**每次判分都要整文件读写**（实测测试 namespace 461KB / 生产 90KB）。
+       *
+       * 上界取 **3000**（≈ 10 倍批次窗口 × 单批题量，够覆盖「历史补录」的幂等需求）：
+       * 超限按**插入顺序**淘汰最旧（JS 对象字符串键保持插入序），
+       * 语义上等价于「太久以前的补录不再去重」——这是可接受的、显式声明的降级，
+       * 而不是让文件无限增长。撤销窗口（30 批）内的 sig 永远在队尾，不会被误删。
+       */
+      const IMPORT_SIG_CAP = 3000
+      const sigKeys = Object.keys(p.importedSigs)
+      if (sigKeys.length > IMPORT_SIG_CAP) {
+        for (const k of sigKeys.slice(0, sigKeys.length - IMPORT_SIG_CAP)) delete p.importedSigs[k]
+      }
       saveProgress(wsRaw, p)
       // v9：镜像到实体表（可 SQL 审计；失败静默——JSON 台账仍是兼容写回）
       try {

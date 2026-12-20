@@ -25,6 +25,8 @@ import { join } from 'node:path'
 // cycle-61 v9：库名/schema 版本/表分组常量外提到 shared/storage（零依赖，client 侧也能引用）——
 // 本文件 re-export 保持既有 import 点零改动，且杜绝「版本号/库名」第二处字面量。
 import { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES } from '../shared/storage.js'
+// cycle-72 BL-API-10：间隔函数单一事实源（整本镜像与单条 upsert 必须同一公式）
+import { kgSrsDueAt } from '../shared/kernel.js'
 export { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES }
 
 /** 存储层 schema 版本 / 库名 / 表分组 —— 定义在 shared/storage.ts（零依赖常量，client 侧亦引用），
@@ -659,8 +661,72 @@ export async function initPoolDb(dataDir: string): Promise<boolean> {
 type QueuedWrite = () => void
 const writeQueue: QueuedWrite[] = []
 let pumping = false
+
+/**
+ * 写队列运行态计数（cycle-74 · BL-PERF-06）。
+ *
+ * ── 为什么必须有计数而不是只有深度 ──
+ *   收敛前本模块只有 `writeQueueDepth()` 一个函数，且**全仓零消费方**——
+ *   典型的「能力建成无负载」（与 BL-PERF-05 的 stats 缓存空转同族）。
+ *   更要命的是三条**静默**路径全都不可观测：
+ *     ① `try { job() } catch {}`     —— 单条写失败静默（研究 33 §4.3 点名：
+ *        「库写失败而用户无感」= 错题凭空消失，且没人能查）；
+ *     ② `if (length > 500) splice`   —— 队列溢出**丢弃最旧**静默（可重放是设计前提，
+ *        但「丢了 N 条」这件事本身必须可查，否则重放假设没人验证过）；
+ *     ③ `enqueueUserWrite` 自身 try/catch —— 入队失败静默。
+ *   三条合起来的后果：**用户态数据（错题/进度镜像）可能长期写不进去而无人知晓**。
+ *   研究 33 §4.2 明确要求「完全池化前必须补失败计数可观测」——本条即清偿。
+ *
+ * ── 口径定义（面板数字必须可解释）──
+ *   · enqueued   进程启动以来入队总数
+ *   · done       成功执行数
+ *   · failed     执行抛错数（job 内部 catch 掉的不算——那是 job 自己的事）
+ *   · dropped    队列溢出被丢弃的最旧任务数
+ *   · depth      当前积压深度
+ *   不变式：`enqueued === done + failed + dropped + depth`（守卫固化）。
+ *   它是「一条写入要么成功、要么失败、要么还在队列里、要么被丢弃」的记账恒等式。
+ */
+const writeQueueStats = { enqueued: 0, done: 0, failed: 0, dropped: 0 }
+
 /** 队列深度（白盒：能看出「有没有积压」） */
 export function writeQueueDepth(): number { return writeQueue.length }
+
+/**
+ * 写队列运行态快照（白盒/`/api/status` 消费）。
+ *
+ * 返回 `healthy` 与 `degradedReason` 而不是只给裸数字：
+ * 面板要回答的是「现在能不能相信库里的用户态数据」，不是「队列里排了几个」。
+ * 判定（阈值均为实测取值，非魔数）：
+ *   · failed > 0 且失败率 > 1% → 库写入系统性失败（磁盘满/权限/库损坏）；
+ *   · dropped > 0              → 曾溢出（宿主长时间重建或写入洪峰）；
+ *   · depth > 200              → 持续积压（写锁长期被占，重建/ingest 未让出）。
+ */
+export function writeQueueSnapshot(): {
+  enqueued: number, done: number, failed: number, dropped: number, depth: number,
+  healthy: boolean, degradedReason: string | null,
+} {
+  const depth = writeQueue.length
+  const { enqueued, done, failed, dropped } = writeQueueStats
+  const attempted = done + failed
+  const failRate = attempted > 0 ? failed / attempted : 0
+  let degradedReason: string | null = null
+  if (dropped > 0) degradedReason = `队列曾溢出，丢弃 ${dropped} 条用户态镜像写入（数据可能未落库）`
+  else if (attempted > 0 && failRate > 0.01) degradedReason = `库写入失败率 ${(failRate * 100).toFixed(1)}%（${failed}/${attempted}）`
+  else if (depth > 200) degradedReason = `写队列积压 ${depth} 条（写锁可能被重建/ingest 长期占用）`
+  return {
+    enqueued, done, failed, dropped, depth,
+    healthy: degradedReason === null,
+    degradedReason,
+  }
+}
+
+/** 测试用重置（仅测试 harness 调用；生产路径无消费方） */
+export function resetWriteQueueStats(): void {
+  writeQueueStats.enqueued = 0
+  writeQueueStats.done = 0
+  writeQueueStats.failed = 0
+  writeQueueStats.dropped = 0
+}
 
 function pumpWrites(): void {
   if (pumping) return
@@ -668,7 +734,8 @@ function pumpWrites(): void {
   const step = () => {
     const job = writeQueue.shift()
     if (!job) { pumping = false; return }
-    try { job() } catch { /* 单条失败不影响队列 */ }
+    // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知
+    try { job(); writeQueueStats.done++ } catch { writeQueueStats.failed++ }
     // 让出事件循环再取下一条（关键：否则队列本身成了一次新阻塞）
     setImmediate(step)
   }
@@ -679,9 +746,24 @@ function pumpWrites(): void {
 export function enqueueUserWrite(job: QueuedWrite): void {
   try {
     if (typeof job !== 'function') return
-    // 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）
-    if (writeQueue.length > 500) writeQueue.splice(0, writeQueue.length - 500)
+    /**
+     * 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）。
+     *
+     * ⚠️ 边界差一（cycle-74 由守卫 WRITEQ-03 实测捕获）：
+     * 旧写法 `if (length > 500) splice(0, length - 500)` 是「先超了再裁到 500」，
+     * 但裁剪发生在 push **之前**，于是 push 之后深度变成 **501**——
+     * 上限声明是 500、实际稳态是 501，面板与断言各说各话。
+     * 正解 = 为待入队这条预留一个位置：`>= MAX` 时裁到 `MAX-1`，push 后恰为 MAX。
+     */
+    const MAX_QUEUE = 500
+    if (writeQueue.length >= MAX_QUEUE) {
+      const overflow = writeQueue.length - (MAX_QUEUE - 1)
+      writeQueue.splice(0, overflow)
+      // 丢弃必须计数：可重放是**设计假设**，「丢了多少」必须可查（否则假设从没被验证）
+      writeQueueStats.dropped += overflow
+    }
     writeQueue.push(job)
+    writeQueueStats.enqueued++
     pumpWrites()
   } catch { /* 入队失败不影响主链路 */ }
 }
@@ -1004,10 +1086,27 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   const now = new Date().toISOString()
   try {
     db.exec('BEGIN')
-    // ① 错题管理（整本替换语义：progress.wrongBook 是权威，镜像跟随其增删/掌握）
+    /**
+     * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
+     *
+     * ── 收敛前是「DELETE 全删 + 全量 INSERT」 ──
+     * 那套语义会把**只有库侧才有的增强列**洗掉：JSON 快照里没有
+     * `lapses / last_result / dims / first_at`，重插时一律写 `0 / '' / NULL / lastAt`。
+     * 生产库实证（2026-12-20，185 行）：`lapses > 0` = **0 行**、`last_result` 非空 = **0 行**、
+     * `dims` 非空 = **0 行**、`first_at = last_at` = **184/185**；
+     * 而 `study_event` 里 `promoted` 5 条、`mastered` 3 条、`box≥3` 有 15 行
+     * —— 证明单条 upsert **确实写过**这些字段，随后被下一次 `saveProgress` 的整本替换抹平。
+     *
+     * 后果：白盒的遗忘曲线 / 漏了几次 / 首次入本时间 / 按考点诊断全部恒为 0；
+     * 同一题的 `lapses` 永远回到 0，**无法区分「错 1 次」与「错 8 次」**。
+     *
+     * ── 新语义 ──
+     *   · UPSERT 保留 JSON 权威的字段（wrong_count/box/mastered/last_at…）；
+     *   · **增强列用 COALESCE 保住库侧现值**（JSON 没有 → 不覆盖）；
+     *   · 删除只针对「JSON 里已不存在的 sig」（差集），不再整本清空。
+     */
     if (Array.isArray(progress.wrongBook)) {
-      const del = db.prepare('DELETE FROM wrong_book WHERE ws=?')
-      del.run(key)
+      const keepSigs: string[] = []
       const ins = db.prepare(
         // cycle-61 v9：镜像也必须带 origin_batch / historical / 增强字段——
         // 否则「saveProgress 整本替换」会把补录标记与考点信息洗成 NULL
@@ -1017,7 +1116,24 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
            group_material, group_material_no, updated_at,
            canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(ws, sig) DO UPDATE SET
+           module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
+           correct_answer=excluded.correct_answer, analysis=excluded.analysis,
+           wrong_count=excluded.wrong_count, box=excluded.box, consecutive=excluded.consecutive,
+           mastered=excluded.mastered, last_at=excluded.last_at, source=excluded.source,
+           exam=excluded.exam, year=excluded.year, paper_file=excluded.paper_file,
+           group_material=excluded.group_material, group_material_no=excluded.group_material_no,
+           updated_at=excluded.updated_at,
+           canonical_id=COALESCE(excluded.canonical_id, wrong_book.canonical_id),
+           kadian=COALESCE(excluded.kadian, wrong_book.kadian),
+           dims=COALESCE(excluded.dims, wrong_book.dims),
+           first_at=COALESCE(wrong_book.first_at, excluded.first_at),
+           lapses=MAX(COALESCE(wrong_book.lapses,0), COALESCE(excluded.lapses,0)),
+           srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
+           last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
+           historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+           origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
       for (const w of progress.wrongBook) {
         if (!w || typeof w !== 'object') continue
@@ -1031,12 +1147,37 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             w.canonicalId || null, w.kadian || (w.dims && w.dims.kadian) || null,
             w.dims ? JSON.stringify(w.dims) : null,
             Number(w.firstAt || w.lastAt || 0), Number(w.lapses || 0),
-            w.srsDueAt == null ? null : Number(w.srsDueAt), String(w.lastResult || ''),
+            /**
+             * cycle-72 BL-API-10：整本镜像也按间隔函数算 `srs_due_at`（不再原样搬运可能为 null 的字段）。
+             *
+             * 收敛前这里是 `w.srsDueAt == null ? null : Number(w.srsDueAt)`：
+             * 旧 JSON 快照根本没有 `srsDueAt` 字段 → 镜像写 NULL → 该题在库侧永不到期。
+             * 两个写口（整本替换 / 单条 upsert）各写各的，顺序依赖一旦颠倒字段互相覆盖
+             * （研究 33 §4.2 明确点名的隐患）。
+             *
+             * 现在两边都调 `kgSrsDueAt(lastAt, box)` —— **同一公式、顺序无关、幂等收敛**：
+             * 无论哪个写口先跑，同 (lastAt,box) 必得同一 due。这正是 §4.2 建议的
+             * 「让 srs_due_at 只有一个计算入口」。
+             */
+            kgSrsDueAt(Number(w.lastAt || 0) || Date.now(), w.box), String(w.lastResult || ''),
             w.historical ? 1 : 0, w.fromImport || null,
           )
+          keepSigs.push(String(w.sig || ''))
           out.wrongRows++
         } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }
       }
+      /**
+       * 差集删除：只删「JSON 里已不存在」的行（用户移除错题）。
+       * 这是整本替换语义里**唯一必要**的那一半——保留它、删掉「先全删」。
+       */
+      try {
+        if (keepSigs.length) {
+          const placeholders = keepSigs.map(() => '?').join(',')
+          db.prepare(`DELETE FROM wrong_book WHERE ws=? AND sig NOT IN (${placeholders})`).run(key, ...keepSigs)
+        } else {
+          db.prepare('DELETE FROM wrong_book WHERE ws=?').run(key)
+        }
+      } catch { /* 差集删除失败不影响已 UPSERT 的行 */ }
     }
     // ② 刷题管理/进度快照/补录台账等域对象 → user_kv（JSON 原样，新增域零 DDL）
     // 域清单：progress(byModule)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)
@@ -1627,11 +1768,72 @@ export function getCachedStats<T>(key: string, compute: () => T): { data: T, bui
   return { data, builtAt: statsCache.get(key)!.builtAt, cached: false }
 }
 
-/** 失效全部统计快照（rebuild 完成 / 增量重建 / question·relation 写入后必须调用） */
-export function invalidateStatsCache(reason = ''): number {
-  const n = statsCache.size
-  statsCache.clear()
+/**
+ * 失效统计快照。
+ *
+ * ── 为什么需要 key 粒度（BL-PERF-07 · 2026-12-20 性能实测）──
+ * 收敛前这里无条件 `statsCache.clear()`，而订阅方 `http.ts:202` 是**任何实体变化都清全部**。
+ * 后果链（实测）：`materialGroups`（材料组索引，SQL 扫 18,722 行 + 建组 = **353–444ms**）
+ * 与轻量聚合（`srcCount` / `poolStats`）**躺在同一个 Map 里** ——
+ * 用户每答一题（写 `user` 实体）就把材料组索引一起清掉，下次抽题**重新付 353ms**。
+ * 「一次性成本」被写入事件反复重置，这是冷启动 770ms 里最大的一项在**请求路径**上的原因。
+ *
+ * @param reason 审计用原因（透传到日志/白盒，便于定位谁清的）
+ * @param keys   要清的 key 集合；**缺省 = 清全部**（保留 rebuild 语义：重建后一切皆变）
+ * @returns      实际清掉的条目数
+ */
+export function invalidateStatsCache(reason = '', keys?: string[]): number {
+  /**
+   * ⚠️ `undefined` 与 `[]` 必须是**两种语义**：
+   *   · `keys === undefined` → 清全部（rebuild 语义：重建后一切皆变）
+   *   · `keys === []`        → **一个都不清**（某些实体与任何快照无关，例如写 `user`）
+   * 首版实现写成 `if (!keys || !keys.length)` 全清 —— 于是「按实体失效」在实体无依赖时
+   * 退化成全清，等于修复完全没生效（守卫 STATS-CACHE-03 当场抓住）。
+   * 教训：**「缺省」与「空集合」在 API 设计上不是一回事**，必须用 `undefined` 显式区分。
+   */
+  if (keys === undefined) {
+    const n = statsCache.size
+    statsCache.clear()
+    return n
+  }
+  let n = 0
+  for (const k of keys) if (statsCache.delete(k)) n++
   return n
+}
+
+/**
+ * 各缓存 key 的「依赖实体」声明（谁变了才清谁）。
+ *
+ * 纪律：**新增 getCachedStats 调用点时必须在此登记**，
+ * 未登记的 key 会被 `invalidateStatsCacheFor()` 兜底清空（宁可多清，不可读到脏数据）。
+ * 这与 `INVALIDATION_GRAPH`（cache.ts）是同一条「谁缓存谁负责清」契约的池侧实现。
+ */
+export const STATS_CACHE_DEPS: Record<string, string[]> = {
+  /** 题表聚合：题目增删改都要清 */
+  poolStats: ['question', 'paper', 'relation'],
+  /** 健康快照：同上（含来源/关系分布） */
+  poolHealth: ['question', 'paper', 'relation'],
+  /** 带图题计数：只与题有关 */
+  imgPool: ['question'],
+  /** 源计数：与题/卷都有关 */
+  srcCount: ['question', 'paper'],
+  /** 材料组索引：**只与题有关**（材料是题的分组属性）——用户答题写 user 实体时绝不该清它 */
+  materialGroups: ['question'],
+  /** 模块分布（dataApi）：只与题有关 */
+  'dataapi-modules': ['question'],
+}
+
+/**
+ * 按**实体**失效：只清「依赖该实体」的 key（STAts_CACHE_DEPS 驱动）。
+ *
+ * 这是性能修复的主入口：数据事件带 entity（question/paper/knowledge/relation/source/user），
+ * 此前一律清全部 → 轻量写（如判分写 user）也清掉分钟级成本的 materialGroups。
+ */
+export function invalidateStatsCacheFor(entity: string): number {
+  const hit = Object.keys(STATS_CACHE_DEPS).filter(k => STATS_CACHE_DEPS[k].includes(entity))
+  const unknown = [...statsCache.keys()].filter(k => !(k in STATS_CACHE_DEPS))
+  // 未登记依赖的 key 无法判定 → 保守清掉（绝不读到脏数据），并计入返回数目以便白盒发现漏登记
+  return invalidateStatsCache('entity:' + entity, [...hit, ...unknown])
 }
 
 /** 快照状态（白盒透出：面板显示「快照缓存命中率/构建时间」） */

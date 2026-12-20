@@ -21,6 +21,8 @@ import { h, React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, kgStorage } fro
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
+// cycle-74 BL-API-14：入模附件格式白名单事实源（与宿主 ImageMediaType 逐字一致）
+import { isAdmissibleImageMime, admissionExtensions } from '../../shared/media.js'
 // v1.38 分层抽题就地练习：复用已验证的七段卡 + QwPaperMode practice 判分容器（study-view 同构）
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 
@@ -161,7 +163,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
 function PoolSearchRow({ r, onPick }: any) {
   const sources = r.sources || []
   return (
-    <div style={{ padding: '7px 0', borderBottom: '1px solid rgba(148,163,184,.16)' }}>
+    <div style={{ padding: '7px 0', borderBottom: '1px solid rgba(148,163,184,.16)', contentVisibility: 'auto', containIntrinsicSize: 'auto 50px' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: '#4f46e5', flexShrink: 0 }}>{r.module || '未分类'}</span>
         <span style={{ fontSize: 11, lineHeight: 1.6, flex: 1, cursor: 'pointer' }} onClick={() => onPick && onPick(r.canonicalId)}>
@@ -318,11 +320,25 @@ function PoolImageSearch({ api, onHits }: any) {
     const f = e && e.target && e.target.files && e.target.files[0]
     if (!f) return
     setMsg('')
+    /**
+     * cycle-74 BL-API-14：格式判定改走**入模白名单事实源**，并诚实拒绝不支持的类型。
+     *
+     * 收敛前这里用内联正则 `/^image\/(png|jpe?g|webp|gif)$/` 判定，不匹配时
+     * **静默假报为 `image/png`**——用户拖进 SVG/HEIC/PDF 后会被当成 PNG 送去识别，
+     * 模型侧必然失败，而界面显示的是「模型调用失败」，用户完全查不到真因。
+     * 现在：不支持的格式**当场拒绝**并说明支持哪几种（错误在入口，不在下游）。
+     */
+    if (!isAdmissibleImageMime(f.type)) {
+      setImage('')
+      setExtraction(null)
+      setMsg('不支持的图片格式：' + (f.type || '(未知)') + '（请用 ' + admissionExtensions().join(' / ') + '）')
+      return
+    }
     const reader = new FileReader()
     reader.onload = () => {
       const full = String(reader.result || '')
       const comma = full.indexOf(',')
-      setMediaType((f.type && /^image\/(png|jpe?g|webp|gif)$/.test(f.type)) ? f.type : 'image/png')
+      setMediaType(f.type)
       setImage(comma >= 0 ? full.slice(comma + 1) : full)
       setExtraction(null)
     }
@@ -445,15 +461,33 @@ function PoolAddWrongBtn({ d, api }: any) {
         analysis: d.analysis || '', kadian: d.kadian || '', canonicalId: d.canonicalId || '',
         groupMaterial: d.groupMaterial || '', no: d.no || d.number || 0,
       }
-      const out = await api('/history/entries', {
+      /**
+       * cycle-79 BL-API-17：改走 `POST /api/wrong`（**主动标记为错题**），
+       * 不再复用 `/api/history/entries`（**历史补录**通道）。
+       *
+       * ── 收敛前的语义错配 ──
+       *   补录通道会给条目打 `source:'import'` + `historical:true`，于是：
+       *     · 不计入「今日新刷/趋势/打卡」（统计隔离按 source 判定）；
+       *     · 错题本显示「纸质补录」标签。
+       *   可用户是**今天在题库里看了题、主动标为错题**，与「翻出纸质错题册补录」
+       *   是两回事。原通道语义没错，错的是复用它。
+       *
+       * ── 新语义 ──
+       *   与练习中答错**同等对待**：进错题本、箱位=1、按五箱间隔算 dueAt；
+       *   但**不写 history**（用户没作答，伪造答题记录会污染正确率——
+       *   比标错 source 更严重）。
+       */
+      const out = await api('/wrong', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: [{ question, result: 'wrong', source: '统一检索' }], source: '统一检索' }),
+        body: JSON.stringify({ question }),
       })
-      // 幂等冲突也算已加入；accepted 兼容数字（ historyApi 实际形状）与数组两种口径
-      const acceptedN = out && (typeof out.accepted === 'number' ? out.accepted : (Array.isArray(out.accepted) ? out.accepted.length : 0))
-      const conflictsN = out && (typeof out.conflicts === 'number' ? out.conflicts : (Array.isArray(out.conflicts) ? out.conflicts.length : 0))
-      if (out && (acceptedN > 0 || conflictsN > 0)) { setState('done'); setMsg('已加入错题本') }
-      else { setState('err'); setMsg(String((out && (out.error || out.rejected?.[0]?.reason)) || '加入失败')) }
+      if (out && out.ok) {
+        setState('done')
+        // 文案带箱位信息，让用户知道它已进入 SRS 调度（不只是「收进夹子」）
+        setMsg('已加入错题本（第 ' + (out.box || 1) + ' 箱，明天起可回炉）')
+      } else {
+        setState('err'); setMsg(String((out && out.error) || '加入失败'))
+      }
     } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
   }, [api, d])
   if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
@@ -461,6 +495,61 @@ function PoolAddWrongBtn({ d, api }: any) {
     <span>
       <button style={KV_BTN} disabled={state === 'busy'} onClick={add}>{state === 'busy' ? '加入中…' : '加入错题本'}</button>
       {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER, marginLeft: 6 }}>{msg}</span> : null}
+    </span>
+  )
+}
+
+/**
+ * 人工校验答案按钮（cycle-81 · BL-API-18）。
+ *
+ * ── 为什么需要它 ──
+ *   `POST /api/pool/review` 是本插件**唯一的写库端点**（写入 `review` 表：
+ *   official→verified 答案校验），实现完整——含统计快照失效 + `broadcast('question')`
+ *   让图谱/检索/统计级联刷新。但它**既无 UI 消费也无任何测试**（client grep=0,
+ *   tests grep=0），是审计标记的 P0-3「零消费零守卫的写端点」。
+ *
+ *   后果不是「功能少一点」，而是：
+ *     · 题库里答案有争议的题（多源冲突时尤其常见）**无法人工裁决**——
+ *       用户只能看着两个不同答案，没有任何入口把它标成「已核对」；
+ *     · 这条写路径一旦语义漂移（如 officialAnswer 覆盖 verified），无人发现。
+ *
+ * ── 设计 ──
+ *   · 不弹窗、不新页面：按钮就在详情「答案」段旁，点开内联一行输入；
+ *   · 默认值取当前答案（`d.answer`），用户改了才提交——减少无意义写入；
+ *   · 成功后就地显示「已校验」并**不**自动关闭（用户可能还要继续看解析）；
+ *   · 失败保留输入并显示原因（不假装成功）。
+ */
+function PoolReviewBtn({ d, api }: any) {
+  const [open, setOpen] = React.useState(false)
+  const [val, setVal] = React.useState('')
+  const [state, setState] = React.useState('idle')  // idle | busy | done | err
+  const [msg, setMsg] = React.useState('')
+  const cur = String((d && (d.answer || d.correctAnswer)) || '')
+  const start = () => { setVal(cur); setMsg(''); setOpen(true) }
+  const submit = React.useCallback(async () => {
+    const v = String(val || '').trim()
+    if (!v) { setState('err'); setMsg('答案不能为空'); return }
+    if (!d || !d.canonicalId) { setState('err'); setMsg('缺少 canonicalId，无法校验'); return }
+    setState('busy')
+    try {
+      const out = await api('/pool/review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canonicalId: d.canonicalId, officialAnswer: cur, verifiedAnswer: v, status: 'confirmed' }),
+      })
+      if (out && out.ok) { setState('done'); setMsg('已校验为 ' + v); setOpen(false) }
+      else { setState('err'); setMsg(String((out && out.error) || '校验失败')) }
+    } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
+  }, [api, d, val, cur])
+  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
+  if (!open) return <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{'校验答案'}</button>
+  return (
+    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      <input value={val} onChange={(e: any) => setVal(e.target.value)} placeholder="人工核对后的答案"
+        data-kg-review-input="1"
+        style={{ fontSize: 11, width: 120, padding: '3px 6px', borderRadius: 6, border: '1px solid rgba(148,163,184,.4)' }} />
+      <button style={KV_BTN} disabled={state === 'busy'} data-kg-review-submit="1" onClick={submit}>{state === 'busy' ? '提交中…' : '确认'}</button>
+      <button style={KV_BTN} onClick={() => { setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
+      {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
     </span>
   )
 }
@@ -483,6 +572,8 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
         {onGo && d.kadian ? <button style={KV_BTN} onClick={() => onGo('practice', { kadian: d.kadian })}>{[h(KgIcon, { key: 'ic', name: 'practice', decorative: true }), ' 练此知识点 ›']}</button> : null}
         {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
+        {/* cycle-81 BL-API-18：人工校验入口（此前 /api/pool/review 零消费零守卫） */}
+        {api ? <PoolReviewBtn d={d} api={api} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
       </div>
       {/* ① 来源/题型/题号 */}

@@ -126,8 +126,14 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
     register({
       id: 'kadian', endpoint: '/api/pool/kadians', domain: 'pool', requiresPool: true,
       search: async (q, o) => {
-        // ctx.pool 是 domains.poolApi（域工厂注入名见 createSearchRegistry 的类型声明）
-        const raw = await ctx.pool.handle('/api/pool/kadians', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
+        // AUDIT-01（P0-1）：必须与 pool provider 共用 poolOf() 唯一解析点——
+        // 装配期 ctx 的池句柄键名是 poolApi（http.ts:133），旧代码写 ctx.pool →
+        // TypeError 被 search() 的 catch 静默收敛为 total:0，用户面「考点检索恒空」。
+        const pool = poolOf()
+        if (!pool || typeof pool.handle !== 'function') {
+          return { query: q, results: [], total: 0, error: '统一池句柄缺失（poolApi/pool 均不可用）' }
+        }
+        const raw = await pool.handle('/api/pool/kadians', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.kadian || r.k || ''), source: 'naoku', title: String(r.kadian || r.k || ''),
           meta: { count: r.count, category: r.category, module: r.module },

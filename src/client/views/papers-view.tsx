@@ -18,7 +18,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 // 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
 import { useApiData } from '../hooks/index.js'
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
-import { KgIcon } from '../components/primitives/KgIcon.js'
+import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
@@ -188,12 +188,18 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
     interface NativePapersViewProps {
       api: ViewApi
       initialSubject?: any
+      /**
+       * 视图跳转（cycle-80 BL-UI-16）：父层 `client.tsx:161` **早已注入** `onGo: go`，
+       * 但组件 props 未声明也未解构 → 未就绪时无法给「去题库管理」去路。
+       * 与 `NativePracticeView` 的 `onGo` 是同一形态（传了但没接 = 死参数）。
+       */
+      onGo?: (view: string, params?: any) => void
       /** cycle-深链融合：exam 别名路由直达答题模式（深链命中卷时自动开考） */
       initialMode?: 'answer'
       /** cycle-深链融合：深链指定的试卷 id（命中卷列表才生效，否则保持现状） */
       initialPaperId?: string
     }
-    export function NativePapersView({ api, initialSubject = '', initialMode, initialPaperId }: NativePapersViewProps) {
+    export function NativePapersView({ api, onGo, initialSubject = '', initialMode, initialPaperId }: NativePapersViewProps) {
       // cycle-13 省份维度：filters 新增 province（与 subject/year 并列，URL 构建自动透传 ?province=）
       const [filters, setFilters] = React.useState({ subject: initialSubject || '', year: '', province: '' })
       // T-019：按考点看卷
@@ -216,7 +222,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       const [openId, setOpenId] = React.useState(null)
       // 债务清理：换卷取数迁 useApiData——openId 为空 → path=null 不取数；
       // fallback 与旧 .catch 逐字等价；detail 派生加 loading 守卫（换卷瞬间 data 仍是旧卷 → null，防陈旧闪烁）。
-      const { data: detailData, loading: detailLoading } = useApiData(api,
+      const { data: detailData, loading: detailLoading, reload: reloadDetail } = useApiData(api,
         openId ? '/paper?id=' + encodeURIComponent(openId) : null, [],
         { fallback: { error: '加载失败' } })
       const detail: any = (openId && detailLoading) ? null : detailData
@@ -318,8 +324,33 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       // 债务清理：卷列表取数迁 useApiData（fallback {papers:[],total:0} 与旧 .catch 逐字等价；
       // path 由 filters 内容序列化——filters 是对象状态，字符串化后内容变化即重取，引用变化不重取）。
       const listQs = entries(filters).filter(([, v]) => v).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('')
-      const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
-        fallback: { papers: [], total: 0 },
+      /**
+       * cycle-80 BL-UI-16：**保留未就绪信息**（此前 fallback 只说 `{papers:[],total:0}`）。
+       *
+       * ── 缺陷 ──
+       *   服务端在卷数据未入库时返回 `{ready:false, fallback:true, ingesting, hint}`,
+       *   而 UI 的 fallback 把响应整体替换成 `{papers:[],total:0}` —— hint/ready 全丢。
+       *   未装 gwy-zhenti 的用户看到的是「真题卷库（0 套）」+ 一片空白，
+       *   既不知道原因，也没有「去题库管理」的入口 → 整条真题卷链路不可用且无从修复。
+       *   这与 BL-UI-14 的练习空态、BL-UI-12 的「自动恢复」是同一族：
+       *   **诚实降级 ≠ 死路**。
+       *
+       * 落法：fallback 保留 ready/ingesting/hint，列表头按它分流给去路。
+       */
+      /**
+       * BL-PERF-08：**删除 `?_=1` 缓存破坏参数**。
+       *
+       * 收敛前这里写死 `?_=1`，与两处服务端口径同时锁死了缓存：
+       *   ① 服务端统一 `Cache-Control: no-store`（http.ts，两处 finish 前）；
+       *   ② 客户端再叠一个 `_=1` 伪参数强制每次视为不同 URL。
+       * 结果 `/api/papers` 每次全量下发 **692 KB**（实测），而它一天内几乎不变。
+       * 只改一处等于白改——必须**两侧同波次**松开（这是本注释存在的理由）。
+       *
+       * 现在：URL 稳定 → 浏览器/中间缓存可复用 + 服务端 gzip（692 KB → 41 KB）。
+       * 数据变化由 `tick` 显式刷新令牌驱动（用户点刷新/筛选变更时 URL 会带真实参数变化）。
+       */
+      const { data: list } = useApiData(api, '/papers' + listQs, [], {
+        fallback: { papers: [], total: 0, ready: false, ingesting: false, hint: '' },
       })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
@@ -356,7 +387,8 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{((detail.materials || []).length) + ' 材料 · ' + ((detail.questions || []).length) + ' 题'}</span>
             </div>
-            {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" /> : null}
+            {/* BL-UI-18：错误态必须给「重试」入口（KgErr 早就实现 onRetry，此前 9 个调用点零传参 → 按钮从未渲染） */}
+            {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" onRetry={reloadDetail} /> : null}
             {/* cycle-14：给定材料逐份折叠——每份材料头部可点击折叠/展开（含字数提示），另有「全部展开/收起」总开关 */}
             {(detail.materials || []).length > 0 ? <Card title="给定材料">
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
@@ -502,6 +534,25 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? C_SUCCESS : (answerReport.rate || 0) >= 50 ? C_BRAND : C_WARN }}>{(answerReport.rate || 0) + '%'}</span>
                       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'答 ' + answerReport.answered + ' 题 · 对 ' + answerReport.correct + ' 题 · 用时 ' + fmtAnswerClock(answerReport.elapsedSec || 0)}</span>
+                      {/**
+                        * BL-UI-19：**错题已入错题本必须对用户可见**。
+                        *
+                        * 服务端 `paper/exam/submit` 早已返回 `collected`（本轮实际入本数），
+                        * 源码注释也明写「可观测：用户能对上错题清单 N 条」——但客户端全仓
+                        * `collected` **零命中**。于是模考答错后服务端确实入本了，用户却看不到任何
+                        * 提示，只能自己去错题本猜；而练习链路（study-view）**是有**「已入错题本」
+                        * 徽章的。同一语义两条链路一可见一不可见。
+                        */}
+                      {Number(answerReport.collected || 0) > 0 ? (
+                        <span data-kg-exam-collected={String(answerReport.collected)}
+                          style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS, borderColor: 'rgba(16,185,129,.35)' }}>
+                          {'已入错题本 ' + Number(answerReport.collected) + ' 题'}
+                        </span>
+                      ) : null}
+                      {Number(answerReport.collected || 0) > 0 && onGo ? (
+                        <button className="kg-navbtn" data-kg-exam-go="wrongbook"
+                          onClick={() => onGo('wrongbook', {})}>{'去错题本回炉 ›'}</button>
+                      ) : null}
                       <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'再来一次'}</button>
                     </div>
                     {(answerReport.modules || []).map((m: any) =>
@@ -608,6 +659,33 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
       return (
         <div>
           <Card title={'真题卷库' + (list ? '（' + list.total + ' 套）' : '')}>
+            {/*
+              cycle-80 BL-UI-16：**未就绪分流提示**（此前 fallback 吞掉 ready/hint，
+              用户只看到「0 套」而不知原因、也无去路）。
+              三档语义与 dataGate 的 ingestMode 一一对应：
+                · 正在入库 → 说明后台在装 + 重试；
+                · 未就绪无 hint → 去题库管理安装/重建；
+                · 有 hint → 原样显示服务端原因。
+            */}
+            {list && list.ready === false
+              ? <div data-kg-papers-notready={list.ingesting ? 'ingesting' : 'not-ready'}
+                  style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 10, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.28)' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>
+                    {list.ingesting ? '真题卷正在后台入库' : '真题卷数据尚未就绪'}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.6 }}>
+                    {list.hint || (list.ingesting
+                      ? '首次入库约 2-3 分钟（1683 套卷逐卷解析），完成后本页刷新即可'
+                      : '请在「题库管理」安装 gwy-zhenti 并重建统一题库')}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button style={KV_BTN} data-kg-papers-retry="1"
+                      onClick={() => { try { window.location.reload() } catch { /* 兜底：无 location 环境忽略 */ } }}>{'刷新重试'}</button>
+                    {onGo ? <button style={KV_BTN} data-kg-papers-gorepos="1"
+                      onClick={() => onGo('repos')}>{'去题库管理'}</button> : null}
+                  </div>
+                </div>
+              : null}
             {/* T-019 浏览模式：按科目/年份 或 按考点反查 */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'浏览'}</span>
@@ -767,7 +845,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                 data-kg-channel={c.id}
                 style={{ ...KV_BTN, padding: '8px 18px', fontSize: 13, ...(c.id === channel ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }}
                 onClick={() => setChannel(c.id)}
-              >{c.icon + ' ' + c.name + '频道'}</button>)}
+              >{isKgIconName(c.icon) ? <KgIcon name={c.icon} decorative={true} /> : null} {c.name + '频道'}</button>)}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 14 }}>
             <Stat v={st.paperTotal} l="真题卷总数" color={C_BRAND} />
@@ -832,10 +910,18 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
         <div>
           {tabRow}
           {visited.overview ? wrap('overview', overview) : null}
-          {visited.practice ? wrap('practice', <NativePracticeView {...{ key: 'topic-practice' }} api={api} initialModule={initialModule || ''} onGoWrongbook={onGo ? () => onGo('wrongbook', {}) : undefined} />) : null}
-          {visited.tuxing ? wrap('tuxing', <NativeTuxingView {...{ key: 'topic-tuxing' }} api={api} />) : null}
-          {visited.essay ? wrap('essay', <NativeEssayView {...{ key: 'topic-essay' }} api={api} initialType="" />) : null}
-          {visited.method ? wrap('method', <TopicMethodHub {...{ key: 'topic-method-hub' }} api={api} />) : null}
+          {/**
+            * BL-UI-19：**四个分区挂载点必须透传 onGo**。
+            *
+            * 收敛前这里全部没传，而枢纽自己是有 onGo 的（`NativeTopicsView` 已解构）——
+            * 后果：枢纽内「行测刷题」抽不到题时，「去题库管理」按钮因 `{onGo ? … : null}`
+            * 直接不渲染；「图形推理」降级卡更是纯灰字（无任何可点去路）。
+            * 这是 cycle-49「消灭死胡同」只做到一级视图、**没穿透到枢纽内部**的残留。
+            */}
+          {visited.practice ? wrap('practice', <NativePracticeView {...{ key: 'topic-practice' }} api={api} initialModule={initialModule || ''} onGo={onGo} onGoWrongbook={onGo ? () => onGo('wrongbook', {}) : undefined} />) : null}
+          {visited.tuxing ? wrap('tuxing', <NativeTuxingView {...{ key: 'topic-tuxing' }} api={api} onGo={onGo} />) : null}
+          {visited.essay ? wrap('essay', <NativeEssayView {...{ key: 'topic-essay' }} api={api} initialType="" onGo={onGo} />) : null}
+          {visited.method ? wrap('method', <TopicMethodHub {...{ key: 'topic-method-hub' }} api={api} onGo={onGo} />) : null}
         </div>
       )
     }
@@ -974,12 +1060,13 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
      *
      * R9：真组件，hook 数恒定（1 个 useState 管折叠态），子视图经 h() 挂载。
      */
-    interface TopicMethodHubProps { api: ViewApi }
-    export function TopicMethodHub({ api }: TopicMethodHubProps) {
+    /** BL-UI-19：枢纽必须能向子视图转发跨视图出口（否则语料未安装时「去题库管理」是死链） */
+    interface TopicMethodHubProps { api: ViewApi; onGo?: (v: string, params?: any) => void }
+    export function TopicMethodHub({ api, onGo }: TopicMethodHubProps) {
       const [showLegacy, setShowLegacy] = React.useState(false)
       return (
         <div>
-          <NativeHuasheng13View key="hs13-in-hub" api={api} initialSection="overview" />
+          <NativeHuasheng13View key="hs13-in-hub" api={api} initialSection="overview" onGo={onGo} />
           <div style={{ marginTop: 14, borderTop: '1px dashed rgba(148,163,184,.35)', paddingTop: 12 }}>
             <button
               key="legacy-toggle"
@@ -998,8 +1085,9 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
     }
 
     /** 申论练习 + 离线评改 */
-    interface NativeEssayViewProps { api: ViewApi; initialType?: any }
-    export function NativeEssayView({ api, initialType = '' }: NativeEssayViewProps) {
+    /** BL-UI-19：补 `onGo`（申论视图的评价历史空态需要「去整卷模考」等出口） */
+    interface NativeEssayViewProps { api: ViewApi; initialType?: any; onGo?: (v: string, params?: any) => void }
+    export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayViewProps) {
       const [type, setType] = React.useState(initialType || '')
       const [list, setList] = React.useState(null)
       const [cur, setCur] = React.useState(null)

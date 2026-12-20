@@ -254,6 +254,17 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       }
       const hasRaw = String(params.get('has') || '').trim()
       const count = Math.min(50, Math.max(1, parseInt(params.get('count') || params.get('limit') || '10')))
+      /**
+       * cycle-80 BL-UI-16：透明化三件套的**原始请求量**（截断前的值）。
+       *
+       * 这一行必须放在 `count` 的 `Math.min(50, …)` **之前语义上取值**——
+       * 即直接从 params 读原始量，不能从已经被夹紧的 `count` 反推
+       * （反推永远得 ≤50，`capped` 恒 false，等于判据失效）。
+       * 这是教训㊼「截断两侧各写一个数字」在服务端的形态：上限与请求量是两个量。
+       */
+      const requestedRaw0 = parseInt(params.get('count') || params.get('limit') || '10')
+      const requested = Number.isFinite(requestedRaw0) ? requestedRaw0 : 10
+      const capped = requested > 50
       const where: string[] = []
       const args: any[] = []
       if (moduleName) { where.push('module = ?'); args.push(moduleName) }
@@ -439,6 +450,29 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         questions, count: questions.length, source, module: moduleName, kadian,
         strategy: '模块弱点（SRS 1/(rate+0.15)）× 多出处加成',
         candidates: cand.length,
+        /**
+         * cycle-80 BL-UI-16：**补齐透明化三件套**（此前只有 `sampleQuestions` 那条路径有）。
+         *
+         * ── 缺陷 ──
+         *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
+         *   「库里就这么多」不再同形（教训㊼）。但那只加在 `sampleQuestions`（GET
+         *   `/api/questions` 的供数路径）上；而**练习页实际走的是本端点**
+         *   `/api/pool/questions` —— 它一直只返回 `{questions, count, candidates}`，
+         *   三件套缺失。真机实测印证：`requested=` 全空。
+         *
+         *   于是「客户端接线」与「服务端在某条路径上根本没生产」叠加成双重缺口：
+         *   前端就算读了也永远拿到 undefined。
+         *
+         * ── 口径（与本文件 sampleQuestions 严格同源）──
+         *   requested = 用户原始请求量（未清洗）
+         *   capped    = 是否被单次上限（50）截断
+         *   available = 本次可用的候选总量（`cand` 候选窗口的真实规模，
+         *               **不是**返回条数——后者是 `count`）
+         * 三者关系可机器校验：`requested → min(50) → n → 受库存约束 → count ≤ available`。
+         */
+        requested,
+        capped,
+        available: cand.length,
       }
     }
 
@@ -1115,7 +1149,23 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       { name: 'dims', cap: n },
       { name: 'fallback', cap: n },
     ])
-    const needOf = (i: number): number => Math.max(0, Math.min(plan[i], n - picked.length))
+    /**
+     * ── BL-ALGO-01（2026-12-20 算法审计实测）：**L2/L3 必须能兜底补足** ──
+     *
+     * 收敛前用 `needOf(i) = min(plan[i], n - picked.length)`，而 `plan` 是「上限式」配额：
+     * 前两层 cap 各为 `ceil(n/2)`，两者之和 **≥ n** → `plan[2] = plan[3] = 0`。
+     * 于是只要 L0/L1 库存不足（材料组少、带图题少），缺口**永远补不满**：
+     *   实测 n=10 抽到 5~9 题、n=50 抽到 25~42 题；申论（无材料组无图）**直接报「无可用题」**。
+     * 用户体感是「题目越抽越少」，而 `quotaPlan` 本身没错——错在**调用方把兜底层也当成了有上限的层**。
+     *
+     * 修法：前两层仍按 plan 的确定性配额（保「⌈n/2⌉ 必带图」的 IMG-04 语义），
+     * **后两层改为「剩余全额」**（不受 plan 约束），即兜底层一定能填满缺口。
+     * 这样既保住确定性下限，又让「库存不足 → 用其它层补」成立。
+     */
+    const needOf = (i: number): number => Math.max(0, Math.min(
+      i >= 2 ? n : plan[i],          // L2/L3：剩余全额（兜底不留缺口）
+      n - picked.length,
+    ))
     // ── L0 材料组层（cycle-43 材料保真·用户报修「抽到题目没有对应的材料」）──
     // 一个材料对应多个题目（资料分析 1 材料带 4-5 题；naoku 上游同 ref 组实测 703 组）。
     // 旧三层配额只看「带图/五维」，材料题与无材料题混抽 → 三个衍生缺陷：

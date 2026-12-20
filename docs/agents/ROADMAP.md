@@ -111,10 +111,11 @@ updated: 2026-11-26
 | **阶段 3 · 检索层升级** | ① 统一检索 + **跨源内容级去重** · ② 图推桥接（服务 issue #4 P0/P1） | ✅ **cycle-39/40 完成**（源多样性轮转「和谐」4 源 + 内容指纹合并 140465→86454 行 + 来源全标记 231719 + 解析多版本 141121——研究 20/21；图推桥接已在阶段 4（v1.36）完成：模型读图 → 规律类型+特征描述 → 匹配解析列，无需图像 embedding） | 阶段 2 ✅ |
 | **阶段 4 · 模型接入** | ① `ctx.llm` 直连 + ImageBlock · ② 模型自选 UI（provider/model 下拉） · ③ 图推桥接（阶段 3 ②） | ✅ **v1.36 完成**（issue #4）：C5 inject 扩 `['tools','llm']`（PR #15，R11b 三重验证）→ `ai-bridge` 桥接 `ctx.attachments.admitPromptContent` + `ctx.llm.stream`（duck typing 零宿主包依赖）→ 三端点 `/api/img-search/{models,analyze,match}` → `imgsearch` 视图（上传/识别/匹配/加入错题本）。provider/model 下拉走宿主路由（零自建凭据），图推规律特征进 `extractionQuery`。**验证边界**：链路端到端已测（沙箱 models 返回真实 provider、analyze 走 attachments 校验）；真实识别准确率依赖用户模型配置，诚实登记为待用户验收 | 阶段 3 ✅ |
 
-**阶段 2 的具体缺口（可立即开工）**：
-- `/api/questions` 虽已走存储层，但返回对象**未带五维标注**（`dims`）→ 练习卡片看不到「解题思路/最快解法/易错陷阱」。
-- 抽题的**多源策略**目前是「全部模块池内随机 + 弱点加权」，尚未做「按源分层配额」（如真题卷 40% / 深度库 40% / 专项 20%）。
-- `study_event` 表已建但**只写不读**（研究 15 C7：阶段 1 先只写表，阶段 2 再切读路径）——**避免双事实源**。
+**阶段 2 的具体缺口（历史快照 · cycle-35 时点，非当前待办）**：
+> 🕰️ 本节由研究36 闭环核对标注：三项均已在后续 cycle 收口或转登记，**不再是「可立即开工」待办**；现状以本节标注与 [ARCH-CONVERGENCE-BASELINE.md](./ARCH-CONVERGENCE-BASELINE.md) 为准。
+- ~~`/api/questions` 未带五维标注（`dims`）~~ → ✅ **已落地**：cycle-38/39 dims 注入（练习卡片已显示解题思路/最快解法/易错陷阱，零客户端改动）。
+- ~~抽题未做「按源分层配额」~~ → ✅ **已落地**：cycle-38/39 源多样性轮转（4 源「和谐」分配）；固定百分比配额未采用——轮转策略已满足防偏斜目标，见研究20/32。
+- ~~`study_event` 只写不读~~ → 🟡 **已转登记**：读侧切库涉及双事实源风险，终态待决策，见 **BL-API-12**（研究36 §2.2 G3）。
 
 
 ## 已清偿
@@ -152,10 +153,10 @@ updated: 2026-11-26
 3. **不破坏纪律**：每加一个视图/端点，同步加断言 + 更新 docs/agents。
 4. **沙箱先行**：任何宿主交互改动，先沙箱跑通再动主力。
 5. **数据/代码分离**：语料与题库一律走数据根，包内不携带内容数据（v1.13 方法论语料同此）。
-| T-022 | 工具展示契约 presentCall/presentResult 全接线（R29 命令窗口根治三案收官） | cycle-29 |
-| T-023 | 图谱子图按需加载（neighborhood/impact UI 消费闭环） | cycle-29 |
-| T-024 | bundler 支持 export async 形态 + SRS 抽题过滤 README（R30/R31 flaky 双根治愈） | cycle-29 |
-| T-025 | 掌握卡 NaN 修复（R32 沙箱视觉验证捕捉的形状漂移） | cycle-29 |
-| T-026 | 真题卷 browse 态答案选择交互恢复（自答对照：点选→揭示判色→重做；C30-01..05 + RENDER-PP-30） | cycle-30 |
+| T-022b | 工具展示契约 presentCall/presentResult 全接线（R29 命令窗口根治三案收官） | cycle-29 |
+| T-023b | 图谱子图按需加载（neighborhood/impact UI 消费闭环） | cycle-29 |
+| T-024b | bundler 支持 export async 形态 + SRS 抽题过滤 README（R30/R31 flaky 双根治愈） | cycle-29 |
+| T-025b | 掌握卡 NaN 修复（R32 沙箱视觉验证捕捉的形状漂移） | cycle-29 |
+| T-026b | 真题卷 browse 态答案选择交互恢复（自答对照：点选→揭示判色→重做；C30-01..05 + RENDER-PP-30） | cycle-30 |
 | T-027 | 学习计划智能排程（/api/plan/schedule：弱度 1/(rate+0.15)×积压放大，每日侧重+题量 softmax 守恒，SMOKE-SCHED-01..05） | cycle-30 |
 | T-031 | 方法论语料更新提示（trace.corpus.updateHint：mtime 探测+30 天陈旧告警+跳题库管理入口） | cycle-30 |

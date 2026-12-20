@@ -8,6 +8,12 @@ updated: 2026-11-26
 > dsh-kaogong 研究文档 · cycle-35 · 架构升级：新建项目自有数据库
 > 配套设计契约：[../design/unified-storage-architecture.md](../design/unified-storage-architecture.md)
 > 状态：**研究已定，尚未实施**
+
+> 🕰️ **历史快照声明**（由研究 35 §5.2 治理补入）：
+> 下方正文中的状态/数字为 **cycle-35/49 时点快照**，**不是当前事实**；
+> 本研究的算法/模型结论仍有效，但「是否已实施」「端点/题量/断言数字」以现状事实源为准：
+> [../agents/ARCH-CONVERGENCE-BASELINE.md](../agents/ARCH-CONVERGENCE-BASELINE.md)（v9：schema/26 表已实现）· `docs/facts.json` + `/api/pool/health`（题量/端点）+ `npm run test:all` 退出码（断言数）
+> 逐篇兑现度判定见 [35-研究落地审计与子系统协同架构.md](./35-研究落地审计与子系统协同架构.md) §2.1。
 > 📌 **本篇是整体的一环，实施须按 [15-全局整合分析.md](./15-全局整合分析.md) 的统一主线走。**
 > 统一口径：canonical_id 以 **qid 优先** · 存储层名 **`.kaogong.db`** · 阶段编号 **阶段 0-4**（不再用各篇自定的 S/P/K 编号）。
 

@@ -29,17 +29,45 @@ function planPhaseColor(i: number): string {
 }
 
 export function NativePlanView({ api }: PlanViewProps) {
-    // cycle-48：取数迁 useApiMany（语义逐字等价——plan 主源 err 收敛 + sched 弱依赖 fallbackNull）
-  const { data: dApi, loading, err: schedErr } = useApiMany(api, [
+  /**
+   * 日进度刷新令牌（教训「永久 spinner」同源：清空数据 + 依赖驱动重取必须有一个
+   * 显式刷新令牌参与依赖，否则设置同一天时 effect 不重跑 → 界面停在旧值）。
+   */
+  const [progTick, setProgTick] = React.useState(0)
+  /** 写日进度中（防重复点击 + 按钮 loading 态） */
+  const [dayBusy, setDayBusy] = React.useState(false)
+  /**
+   * cycle-75 BL-UI-14：**新增第三个数据源 `/progress`**。
+   *
+   * ── 收敛前的真实缺陷（P0：日进度无法推进）──
+   *   本视图的 `curDay` 取自 `plan.day`，但 `/api/plan` 只返回**学习计划模板**
+   *   （`makeStudyPlan` → `{phases, days, raw}`，源码 `dataApi.ts:25-35`），
+   *   **根本没有 `day` 字段** → `curDay` 恒为 1 → 日历永远高亮 D1。
+   *   而 `day` 的唯一真实来源是 `/api/progress`（`progress.day`，主 profile 与
+   *   legacy SPA 都在用），**原生 UI 从未请求过它**（`/api/progress` 的
+   *   consumers 声明里的 ui:dashboard/ui:plan 是假声明）。
+   *
+   *   连带后果：`/api/plan/schedule` 同样不含 day（它只排「侧重」），
+   *   于是「排程画像」「今日建议题量」「阶段高亮」全部锚在 D1 上。
+   *
+   * 为什么是「加一个源」而不是「让 /api/plan 顺带返回 day」：
+   *   `/api/plan` 是**模板**端点的语义边界（模板与用户态严格分离，
+   *   与 STORAGE-LAYER 的「模板不读用户态」一致）；把用户态混进模板会让
+   *   端点语义分裂，且模板端点就带上了 ws 维度（缓存/隔离都要重算）。
+   */
+  const { data: dApi, loading, err: schedErr, reload: reloadPlan } = useApiMany(api, [
     { key: 'plan', path: '/plan' },
     { key: 'sched', path: '/plan/schedule', fallbackNull: true },
-  ], [api])
+    // 日进度真实来源（弱依赖：取不到就退回 D1，不阻断整页）
+    { key: 'prog', path: '/progress', fallbackNull: true },
+  ], [api, progTick])
   const plan = dApi && dApi.plan
   const sched = dApi && dApi.sched
+  const prog = dApi && dApi.prog
   const err = schedErr || (!plan && loading ? '' : (!plan ? '计划数据不可用' : ''))
 
   if (loading) return <KgLoad flex />
-  if (err || !plan) return <KgErr msg={err || '无数据'} label="学习计划加载失败" />
+  if (err || !plan) return <KgErr msg={err || '无数据'} label="学习计划加载失败" onRetry={reloadPlan} />
 
   const days: any[] = Array.isArray(plan.days) ? plan.days : []
   const phases: any[] = Array.isArray(plan.phases) ? plan.phases : []
@@ -47,7 +75,48 @@ export function NativePlanView({ api }: PlanViewProps) {
   const schedByDay = new Map<number, any>()
   for (const d of schedDays) schedByDay.set(Number(d.day), d)
   const profile = sched && sched.profile
-  const curDay = (plan.day != null && plan.day >= 1 && plan.day <= 30) ? Number(plan.day) : 1
+  /**
+   * cycle-75 BL-UI-14：今日进度**以 /api/progress 为唯一来源**（此前错取 plan.day，
+   * 而 /api/plan 是模板端点、不含该字段 → 恒 D1）。
+   * 三级取值的最后一档退回 1 并**在界面标注「进度不可用」**，不假装是 D1。
+   */
+  const maxDay = days.length || 30
+  const progDayRaw = prog && prog.day
+  const hasProg = progDayRaw != null && Number(progDayRaw) >= 1
+  const curDay = hasProg ? Math.min(maxDay, Math.max(1, Number(progDayRaw))) : 1
+
+  /**
+   * 写入日进度（`POST /api/progress {day}`）。
+   * 写成功后自增 progTick 触发重取（显式刷新令牌），而不是假设 effect 会自己重跑。
+   */
+  const setDay = async (next: number) => {
+    const d = Math.min(maxDay, Math.max(1, Math.floor(next)))
+    if (dayBusy || d === curDay) return
+    setDayBusy(true)
+    try {
+      /**
+       * ⚠️ body 必须 `JSON.stringify` + 显式 `Content-Type`：
+       * `api()` 是 `fetch` 的薄包装（`client.tsx:130-134`），不做序列化。
+       * 直接传对象会变成 `[object Object]`，服务端 `JSON.parse` 失败 → 静默 400
+       * （复用既有 POST 调用的正确形态，见 pool-view 的 rebuild 调用）。
+       */
+      const r = await api('/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ day: d }),
+      })
+      void r
+    } catch { /* 写失败：下面统一重取，界面回到服务端真实值（不做乐观假设） */ }
+    finally {
+      /**
+       * 无论成败都在 finally 里重取一次：
+       * 显示值必须来自事实源（服务端真值），而不是本地的乐观值——
+       * 否则「写失败但界面跳到第 N 天」就是虚假承诺（BL-UI-12 同族）。
+       */
+      setProgTick((k: number) => k + 1)
+      setDayBusy(false)
+    }
+  }
 
   return (
     <div>
@@ -58,20 +127,71 @@ export function NativePlanView({ api }: PlanViewProps) {
           {sched ? ' · 智能排程已按画像重排侧重' : ''}
         </span>
       </div>
-      {/* 画像摘要（排程域透出的可解释字段；缺则整卡隐藏） */}
+
+      {/*
+        cycle-75 BL-UI-14：**日进度控件**（此前完全缺失）。
+
+        ── 缺陷 ──
+        `progress.day` 的唯一写入口是 `POST /api/progress {day}`（http.ts），
+        而原生 UI 全仓没有任何 setDay 控件（只有 legacy SPA 有滑块）。
+        于是用户永远停在 D1：日历高亮错位、排程画像天数错位、
+        仪表盘「计划进度 D1」恒不变——**数字自相矛盾**（用户可见）。
+
+        ── 设计取舍 ──
+        不做「自动按日期推进」：备考节奏因人而异（有人一天三章、有人隔天练），
+        自动推进会把「用户真实进度」变成「日历流逝」。给显式控件 + 当前值可见，
+        让进度是**用户声明的**事实而非系统猜测。
+      */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, padding: '8px 12px',
+        borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
+        <span style={{ fontSize: 12, fontWeight: 700 }}>当前进度</span>
+        <span style={{ fontSize: 12.5, color: '#4338ca', fontWeight: 800 }} data-kg-cur-day={curDay}>{'第 ' + curDay + ' 天'}</span>
+        {!hasProg
+          ? <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>（进度未记录，按第 1 天显示）</span>
+          : null}
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button type="button" disabled={dayBusy || curDay <= 1} onClick={() => setDay(curDay - 1)}
+            style={{ ...KV_TAG, cursor: (dayBusy || curDay <= 1) ? 'default' : 'pointer', opacity: (dayBusy || curDay <= 1) ? .45 : 1, border: 0 }}
+            aria-label="回到前一天">前一天</button>
+          <button type="button" disabled={dayBusy || curDay >= maxDay} onClick={() => setDay(curDay + 1)}
+            style={{ ...KV_TAG, cursor: (dayBusy || curDay >= maxDay) ? 'default' : 'pointer', opacity: (dayBusy || curDay >= maxDay) ? .45 : 1, border: 0 }}
+            aria-label="推进到后一天">{dayBusy ? '保存中…' : '完成今日'}</button>
+        </div>
+      </div>
+      {/**
+        * 画像摘要（排程域透出的可解释字段；缺则整卡隐藏）。
+        *
+        * BL-UI-19：**字段名对齐**。收敛前这里读 `profile.focus`，而服务端
+        * `/api/plan/schedule` 的 `profile` 只有 `{hasProfile, modules, openWrong, strategy}`
+        * ——`focus` 是**日级**字段（`schedule[i].focus`），不是 profile 级。
+        * 结果：`profile` 为真值 → 卡片渲染 → `profile.focus` 为 undefined →
+        * 内部 map 空数组 → 用户看到一张**有标题没内容的空卡**。
+        * 现在读 `modules`；`rate` 服务端给的是 '62%' 字符串（见 planSchedule.ts），
+        * 这里两种形态都兼容（数值按比例渲染、字符串原样显示），不假设单一形状。
+        */}
       {profile ? (
         <Card title="画像侧重（弱点 积压，1/(rate+0.15) 同源模型）">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>
-            {(profile.focus || []).slice(0, 6).map((f: any, i: number) => (
-              <div key={String(f.module) + i} style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
-                <div style={{ fontWeight: 700, fontSize: 12 }}>{f.module}</div>
-                <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {typeof f.primaryRate === 'number' ? '正确率 ' + Math.round(f.primaryRate * 100) + '%' : '无作答数据'}
-                  {typeof f.backlog === 'number' && f.backlog > 0 ? ' · 积压 ' + f.backlog : ''}
+            {((profile.modules || profile.focus || []) as any[]).slice(0, 6).map((f: any, i: number) => {
+              const rateText = typeof f.rate === 'number' ? '正确率 ' + Math.round(f.rate * 100) + '%'
+                : typeof f.rate === 'string' && f.rate ? '正确率 ' + f.rate
+                : typeof f.primaryRate === 'number' ? '正确率 ' + Math.round(f.primaryRate * 100) + '%'
+                : '无作答数据'
+              return (
+                <div key={String(f.module) + i} data-kg-plan-profile={String(f.module || '')}
+                  style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>{f.module}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {rateText}
+                    {typeof f.backlog === 'number' && f.backlog > 0 ? ' · 积压 ' + f.backlog : ''}
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
+          {profile.strategy ? (
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 8 }}>{String(profile.strategy)}</div>
+          ) : null}
         </Card>
       ) : null}
       {/* 30 天日历：静态任务 + 排程侧重标注 + 建议题量 */}
@@ -197,7 +317,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         </button>
       </div>
       {busy ? <KgLoad label="全文扫描中…" /> : null}
-      {!busy && err ? <KgErr msg={err} label="检索失败" /> : null}
+      {!busy && err ? <KgErr msg={err} label="检索失败" onRetry={() => run(q)} /> : null}
       {!busy && results !== null && !err ? (
         (results as any[]).length
           ? <div>{(results as any[]).map((r, i) => (
@@ -230,7 +350,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   const [err, setErr] = React.useState('')
   // 债务清理：主取数 /methods 迁 useApiData（transform 过滤 exists，fallback []）——
   // 与旧 .then 内派生逐字等价；cancelled 防御由 hook 统一承担（R9：hook 全在顶部）。
-  const { data: topics, loading, err: fetchErr } = useApiData(api, '/methods', [], {
+  const { data: topics, loading, err: fetchErr, reload: reloadMethods } = useApiData(api, '/methods', [], {
     transform: (r: any) => (Array.isArray(r && r.topics) ? r.topics.filter((t: any) => t && t.exists) : []),
     fallback: [],
   })
@@ -262,7 +382,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   }, [api])
 
   if (loading) return <KgLoad flex />
-  if (err && !topics) return <KgErr msg={err} label="方法参考加载失败" />
+  if (err && !topics) return <KgErr msg={err} label="方法参考加载失败" onRetry={reloadMethods} />
 
   return (
     <div>
@@ -279,7 +399,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>
-      {err ? <KgErr msg={err} label="读取失败" /> : null}
+      {err ? <KgErr msg={err} label="读取失败" onRetry={reloadMethods} /> : null}
       {!cur && !err ? <KgEmpty text="点上方主题标签读取对应参考文档" pad={20} /> : null}
       {cur ? (
         <Card title={(cur.file || '') + '（' + String(cur.content || '').length + ' 字符）'}>

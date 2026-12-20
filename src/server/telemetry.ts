@@ -54,9 +54,24 @@ export function isDeclaredEndpoint(path: any, declaredSet: Set<string>): boolean
   return declaredSet.has(p)
 }
 
-/** 记录一次请求（计数 + 延迟样本 + 时间戳窗口） */
+/**
+ * 记录一次请求（计数 + 延迟样本 + 时间戳窗口）。
+ *
+ * ── BL-SEC-05（sec-audit 实测）──
+ * 收敛前 `key = declared === false ? UNMATCHED_BUCKET : path`，而调用方传的是
+ * `isDeclaredEndpoint(...)` —— 该函数对**非 `/api/` 路径一律返回 true**（UI/静态不分桶）。
+ * 于是任意非 API 路径都会以**自身全名**成为 endpoints 表的新 key：
+ * 实测扫 30 次 `/probe-N` → endpoints 从 8 涨到 38，且
+ * `/api/capabilities.reconciliation.missingProducers` 冒出 30 条垃圾路径（**污染对账**）。
+ *
+ * 与 cycle-18 ㉗「影子端点」、cycle-19 ㉞「UI 壳混入对账」是同族：**记什么**必须显式收窄。
+ * 现在：只有 `/api/` 前缀才可能进端点表，其余（UI/静态/扫描探针）一律进 `__unmatched__` 桶
+ * ——观测余量保留（能看到有人扫），但对账不被污染。
+ */
 export function recordRequest(telemetry: TelemetryState, path: any, ms: any, isError: any, declared?: boolean): void {
-  const key = declared === false ? UNMATCHED_BUCKET : path
+  const p = String(path || '')
+  const isApiPath = p.startsWith('/api/')
+  const key = (declared === false || !isApiPath) ? UNMATCHED_BUCKET : p
   const t = (telemetry.endpoints[key] = telemetry.endpoints[key] || { count: 0, errors: 0, lat: [] })
   t.count++
   if (isError) t.errors++

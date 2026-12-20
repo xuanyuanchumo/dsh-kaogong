@@ -144,6 +144,32 @@ UI 曾大规模手写 `/api/*` 导致漂移（`q.answer` vs `q.correctAnswer`、
 2. 端点返回字段名以 server 实现为准，UI 只消费 manifest 声明的端点。
 3. 字段改名必须同时在：manifest 描述、server、client、smoke 断言、本文档 API-REFERENCE。
 
+### 3.1 跨半共享的「业务常量」必须放 `shared/` 零依赖层（cycle-73 · BL-API-13）
+
+**问题形态**：行测六模块名单曾在**六处各写一份字面量**且顺序不一致（`repoData` / `planSchedule` /
+`poolTopics` / `ws` / `manifest` / `study-view`）。根因不是「忘了抽公共」——而是
+**客户端根本 import 不了 `adapters/repoData.ts`**：它 `import node:fs`，会把 fs 拉进浏览器 bundle
+（违反 SMOKE-KERNEL-01）。于是客户端只能手抄，抄的顺序还不同 → 练习页模块卡与统计面板长期不一致。
+
+**判据**（新增常量前逐条自问）：
+
+| 问题 | 若答「是」 |
+|---|---|
+| 服务端与客户端都要读它吗（模块名/枚举/标签/顺序）？ | 放 `src/shared/` |
+| 它只描述磁盘布局/上游目录（如 `01-政治理论`）？ | 留在 `adapters/`，由 shared 常量**派生** |
+| 它在 shared 层可以完全不碰 `node:*` / fs / 时钟？ | 才能进 bundler 的 `EXTRA_MODULES` 白名单 |
+
+**两条硬纪律**：
+
+1. **`src/shared/` 只放零 IO**：`kernel.ts`（纯算法）、`modules.ts`（模块名与归一）、`storage.ts`（库元信息）等
+   一律禁 `node:*`、禁 `Date.now`/`Math.random`（确定性）。守卫：`MODULE-SSOT-04` / `SMOKE-KERNEL-02`。
+2. **白名单收编要配套守卫**：往 `scripts/bundle-client.mjs` 的 `EXTRA_MODULES` 加模块前，
+   先确认它零 `node:*` 依赖；加完同步断言（`MODULE-SSOT-10`），否则客户端解析失败只在宿主运行期暴露。
+
+**「收敛桶」与「业务枚举」必须分开**：`未分类` 是脏数据的收敛桶（计数守恒用），**不是**要学习的模块——
+`xingceModules()` 返回考纲六模块（不含它），`XINGCE_MODULE_SET` 白名单含它（否则读取侧归一后又是脏键）。
+把两者混在一个数组里，用户会看到「未分类」出现在练习页模块选择卡上。
+
 ## 四、Git/文件纪律
 
 - 生成物（`data/.paper-index.json`、`data/.naoku.db`、`.cycles/.eval-cache.json`）不入提交。

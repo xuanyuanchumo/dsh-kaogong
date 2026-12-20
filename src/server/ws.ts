@@ -2,9 +2,11 @@
  * server/ws.js — 工作区隔离命名空间域（v1.3 复杂度拆分自 http.js）
  * slug + sha1 短哈希双段文件名：可读、防碰撞、跨项目零污染。
  */
-import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+// cycle-73 BL-API-13：合法模块名集合唯一事实源（此前这里手写白名单 Set）
+import { XINGCE_MODULE_SET, normalizeModuleName } from '../shared/modules.js'
 
 function safeReaddir(d: any) { try { return readdirSync(d) } catch { return [] } }
 
@@ -34,7 +36,13 @@ export function makeWsStore(progressDir: any) {
    * ── 计数守恒 ──
    * 并入而非丢弃：`answered`/`correct` 必须等于各模块之和，否则统计面板自相矛盾（教训㊼）。
    */
-  const MODULE_WHITELIST = new Set(['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析', '未分类'])
+  /**
+   * cycle-73 BL-API-13：白名单改由 `shared/modules.ts` 派生。
+   * 此前这里手写 `new Set([...])`，与 `/api/check` 写入侧的白名单是**两份独立字面量**——
+   * 两侧一旦不同步，就会出现「写入侧放行、读取侧归零」或反之的静默数据错位。
+   * 现在两侧都调 `normalizeModuleName` / `XINGCE_MODULE_SET`，物理上不可能漂移。
+   */
+  const MODULE_WHITELIST = XINGCE_MODULE_SET
   function normalizeByModule(p: any): any {
     const bm = p && p.byModule
     if (!bm || typeof bm !== 'object') return p
@@ -42,7 +50,7 @@ export function makeWsStore(progressDir: any) {
     if (!keys.some(k => !MODULE_WHITELIST.has(k))) return p   // 快路径：无脏键直接返回原对象
     const out: any = {}
     for (const k of keys) {
-      const dst = MODULE_WHITELIST.has(k) ? k : '未分类'
+      const dst = normalizeModuleName(k)
       const s = bm[k] || {}
       const cur = out[dst] || { answered: 0, correct: 0 }
       cur.answered += Number(s.answered) || 0
@@ -55,11 +63,48 @@ export function makeWsStore(progressDir: any) {
     try {
       const j = JSON.parse(readFileSync(progressFile(raw), 'utf-8'))
       if (j && typeof j === 'object') return normalizeByModule({ day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {}, ...j })
-    } catch { /* 损坏文件走默认 */ }
+    } catch (e: any) {
+      /**
+       * BL-DATA-03：**损坏文件必须留证，不得静默归零**。
+       *
+       * 收敛前这里只有一句 `catch { /* 走默认 *\/ }` —— 文件损坏/半截 JSON 时
+       * 直接返回空档 `{day:1, answered:0, …}`，用户视角是「我的进度和错题本没了」，
+       * 而下一题判分又把这个空档**写回覆盖**原文件 → **原数据永久消失**、无任何痕迹。
+       *
+       * 现在：ENOENT（新用户，正常）→ 静默空档；**其它错误（解析失败/权限/截断）**
+       * → 把原文件重命名为 `.corrupt-<ts>` 留证（不删、不覆盖），再返回空档。
+       * 用户/维护者事后能从 `.corrupt-*` 里捞回数据，白盒面板也能看到异常文件名。
+       */
+      const benign = e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')
+      if (!benign) {
+        try {
+          const src = progressFile(raw)
+          renameSync(src, src + '.corrupt-' + new Date().toISOString().replace(/[:.]/g, '-'))
+        } catch { /* 留证失败也不能拖垮读路径 */ }
+      }
+    }
     return { day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {} }
   }
   function saveProgress(raw: any, p: any): void {
-    try { mkdirSync(progressDir, { recursive: true }); writeFileSync(progressFile(raw), JSON.stringify(p, null, 2)) } catch {}
+    /**
+     * BL-DATA-03：**原子写**（tmp + rename）。
+     *
+     * 收敛前直接 `writeFileSync(目标)` —— 进程在写入中途被杀（崩溃/断电/强退）
+     * 会留下**半截 JSON**；而 `loadProgress` 的 catch 会把解析失败当成「新用户」
+     * 返回 `{day:1, answered:0, …}` 空档 → 用户视角=**进度与错题本清零**，
+     * 且下一题判分就把它写回成真的空档（静默数据丢失，无任何告警）。
+     *
+     * tmp + rename 让读者永远只见完整文件（同目录 rename 在 NTFS/POSIX 上是原子操作）。
+     * 这与 dataRoot.ts 的迁移写、poolDb 的产物写是同一条纪律：
+     * **凡「整文件替换」的写路径，必须让中间态对读者不可见。**
+     */
+    try {
+      mkdirSync(progressDir, { recursive: true })
+      const target = progressFile(raw)
+      const tmp = target + '.tmp-' + process.pid + '-' + Date.now().toString(36)
+      writeFileSync(tmp, JSON.stringify(p, null, 2))
+      renameSync(tmp, target)
+    } catch { /* 写失败不拖垮主链路；下次判分会重新写 */ }
     // cycle-60 管理数据双写：progress.json 仍是读侧权威，本步把错题/进度/补录等管理域
     // 镜像进 .kaogong.db 的 wrong_book / user_kv（ws 前缀隔离，rebuild 不清）。
     // 动态 import 避免模块加载期拉起 sqlite（node:sqlite 必须延迟加载——cycle-16 教训）；

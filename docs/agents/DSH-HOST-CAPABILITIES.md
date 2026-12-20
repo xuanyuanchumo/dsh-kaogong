@@ -21,7 +21,7 @@ updated: 2026-11-26
 | **样式** | `styles.insert(css)`（可能不存在）→ `<style>` 兜底 | 全部 UI 样式 | combo 环境未必有 `styles` 全局（R11） |
 | **本地化** | `ctx.locale.register({...})` | 面板文案 `t()` | 注册必须在 `try/catch` 内，locale 服务缺失时降级为原文 |
 | **生命周期/热重载** | `ctx.effect(fn, label)` | 路由挂载、样式注入 | 本代资源一律闭包局部变量；模块级可变状态 + cleanup = 热重载竞态源（R7） |
-| **兼容性闸门** | `package.json` 的 `engines.dsh`（**唯一判定源**）+ `peerDependencies` + `dsh.compatibility.dshReleases`（**元数据，宿主不读**） | `engines.dsh` 与 peer 同源：`>=0.2.0-rc.2 \|\| >=0.2.1-rc.0 \|\| >=0.2.2-rc.0 \|\| >=0.3.0-rc.0`——**只设下界、不设上界**（见下方 cycle-35 取证）。node-semver 对不含预发布标签的比较符会静默排除所有 rc 版，故每段必须带 rc 分支；awesome-dsh-plugin 贡献规范明文要求 | 缺声明时 guardian 报「兼容性未知」，闸门无法保护 |
+| **兼容性闸门** | `package.json` 的 `engines.dsh`（**唯一判定源**）+ `peerDependencies` + `dsh.compatibility.dshReleases`（**元数据，宿主不读**） | `engines.dsh` 与 peer 同源：`>=0.2.3-alpha.1 \|\| >=0.3.0-rc.0`——**只设下界、不设上界**（见下方 cycle-35 取证与 cycle-39 安全抬升）。下界抬到 0.2.3-alpha.1 是因为更早版本未声明 `auth` 的路由默认公开；node-semver 对不含预发布标签的比较符会静默排除所有 rc 版，故每段必须带 rc/alpha 分支；awesome-dsh-plugin 贡献规范明文要求 | 缺声明时 guardian 报「兼容性未知」，闸门无法保护 |
 | **Plugin Manager** | `plugin_manager install_bundle / set_plugin` | 安装与热重载 | 重装前先 `remove_bundle`；`link:` 挂载改源码即刻生效 |
 | **Node 内置能力** | `node:sqlite`（22.19+）、`node:crypto`、`node:fs`、`node:child_process` | 深度题库只读查询、签名、索引、**题库一键克隆（spawn git）** | `node:sqlite` 必须**动态 import**（顶层 import 会让旧 Node 整插件加载失败）；spawn 必须 `windowsHide:true`（否则 Windows 每次调用闪控制台窗口，v1.12 修）+ `on('error')` 接住 + `GIT_TERMINAL_PROMPT=0` 防无 TTY 挂起 |
 | **插件市场元数据** | `dsh.bundle.patch` + `dsh.client` + `icon.svg` + `assets/icon-180.png` + `screenshots.json` + GitHub topic `dsh-plugin` | awesome-dsh-plugin / dsh-market 收录形态（v1.12 齐备） | 市场条目 YAML 只放 `data/plugins/<owner>__<repo>.yml` 一个文件提交；npm 包的 `repository` 字段必须回指仓库（自动关联下载量） |
@@ -91,10 +91,18 @@ updated: 2026-11-26
 | 规范条目（KB 原文口径） | 本项目状态 | 证据 |
 |---|---|---|
 | `ToolDefinition.output` 必需 `{schema, render}`，`render` 是纯投影、绝不泄漏到模型请求 | ✅ 6 工具全量 `output: textOutput`；render 防御式读取（cycle-58 加固：value 非对象时降级空文本，不抛错） | `src/host/index.ts:37-42` |
-| `presentCall/presentResult` 必须是 total 纯函数（live streaming + session-log replay 反复调用，只依赖入参） | ✅ 双 try/catch 收敛 undefined = 保留宿主兜底 | `src/host/index.ts:52-73` |
+| `presentCall/presentResult` 必须是 total 纯函数（live streaming + session-log replay 反复调用，只依赖入参）；**`content` 类型是 `ContentBlock[]`，不是 string** | ✅ 双 try/catch 收敛 undefined = 保留宿主兜底；**cycle-74（BL-API-14）修正 content 形状**：改为 `[{type:'text',text}]`（此前直传字符串，JS 层不校验故长期隐形）。⚠️ **内置 Web Client 不消费这两个方法**（走 `tool.call.toolview` keyed slot）——C29「声明它们可改善 GUI 卡片」的结论**已撤回**；它们只对消费 presentCall 的外接 UI 有效 | `src/host/index.ts`（`kgTextBlock`） |
 | client combo factory（`window.__ModuleLoader__.load` + `return {inject,apply}`），禁裸 ESM | ✅ 22 模块拓扑序合并 + assert-combo 硬守卫；行首 import/export = 0 | `scripts/bundle-client.mjs` / `scripts/assert-combo.mjs` |
 | `ctx.inject(['webServer'], cb)` 处理懒到达服务 | ✅ 同源路由经 inject；R10 已根治首启 404 | `src/host/index.ts:100` |
 | sidebar 双注册 + guide 函数式字段 | ✅ 左栏 panellist/main + 右栏 tabs/keyed slot，guide 字段函数式 | `src/client/client.tsx` |
 | 全组合唯一 `require('react')` 在 ui-kit | ✅ 其余模块 import {React,h} from ui-kit；jsx:"react" classic runtime | `tsconfig.json` / `ui-kit.tsx:11` |
 
 **结论**：本轮改动未引入规范漂移；`output.render` 的 total 防御为本次审计新增加固点。KB 版本感知横幅提示镜像与宿主可能有差异——最终结论仍以 loader 真机 17/17 + combo 守卫为准。
+
+### 附件 / 隔离 / 兼容元数据三处契约（cycle-74 · BL-API-14 · 宿主 0.3.0-rc.4 asar 取证）
+
+| 契约面 | 宿主事实（源码级） | 本项目落点 | 易错点 |
+|---|---|---|---|
+| **入模图片类型** | `ImageMediaType = 'image/png' \| 'image/jpeg' \| 'image/webp' \| 'image/gif'`（`dsh-attachment/src/types.ts`）——**只有四值，不含 SVG** | `shared/media.ts` 拆两表：`IMAGE_MIME`（出图端点，含 svg）/ `ADMISSION_MIME`（入模，四值）；`imageSearchApi` 与上传控件都查入模表 | **两个语义面不可共用一张表**：出图能吐 SVG ≠ 模型能吃 SVG。共用会让 svg 放行后在 `admitPromptContent` 抛 `UNSUPPORTED_IMAGE_TYPE`，被 catch 成「模型调用失败」——用户查不到真因 |
+| **会话工作区路径** | `sessions.scope(sessionId)` 返回 `AgentContext = Omit<Context,'remote'> & {remote}`——**无 `workspacePath`/`workspace`/`binding`**；全 asar 扫 `workspacePath` 仅 12 处命中，全在 `dsh-api-workspace-files` / `dsh-app-boot/profile` / chat-import，**session-controller 与 SessionSummary 零命中** | `client.tsx` `resolveWorkspaceKey` 返回 `{key, basis}`；面板显式显示「按会话隔离 / 按工作区隔离」（`data-kg-ws-basis`） | 三级兜底 `a \|\| b \|\| c` 全不命中时 **try/catch 让它静默成功** → 「看起来在工作」的分支最危险。隔离口径必须**如实标注**，不能靠代码暗示；探针保留，宿主将来补字段即自动升级 |
+| **`dsh.compatibility.dshReleases`** | **宿主零引用**（全量 21454 文件 + 1754 unpacked 条目双重扫描 0 命中）；真正的闸门是 `engines.dsh`（存在即独占判定，`semver.satisfies(..., {includePrerelease:true})`） | 元数据保留但**不得当作限制**；已补 `0.3.0-rc.4`（真机版本） | 元数据陈旧是**用户可见缺陷**（市场页/文档读者会当真，㉘ 同族）；把社区元数据说成「兼容性闸门」是事实错误，已在本文件 §兼容性闸门 更正 |

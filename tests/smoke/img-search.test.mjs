@@ -29,7 +29,14 @@ test('IMGSEARCH-01 manifest 三端点归 ui:pool，无独立 imgsearch 视图（
 test('IMGSEARCH-02 Host 注入 AI bridge，server 层零宿主包 import（依赖反转）', () => {
   const host = readSrc('src/host/index.ts')
   expect(host.includes('createAiBridge') && host.includes('aiBridge'), 'Host 未注入 bridge').toBe(true)
-  expect(/inject\s*=\s*\['tools',\s*'llm'\]/.test(host), 'inject 未含 llm').toBe(true)
+  /**
+   * BL-HOST-01 形态更新：llm **不再是必需 inject**（可选能力必须 omit + ctx.get 探测，
+   * 否则未挂 dsh-llm 的组合上整插件不加载）。原断言把缺陷固化成了守卫。
+   * 意图不变：AI bridge 仍由 Host 注入、server 层零宿主包 import。
+   */
+  expect(/inject\s*=\s*\['tools'\]/.test(host), 'inject 应恰为 [tools]（llm 为可选能力）').toBe(true)
+  expect(/inject\s*=\s*\['tools',\s*'llm'\]/.test(host), 'llm 重回必需 inject（缺 llm 的组合将整插件不加载）').toBe(false)
+  expect(readSrc('src/host/ai-bridge.ts').includes("ctx.get('llm')"), 'llm 未经 ctx.get 探测').toBe(true)
   const apiSrc = readSrc('src/server/imageSearchApi.ts')
   const bridgeSrc = readSrc('src/host/ai-bridge.ts')
   // server 域不得 import 宿主包（零 npm 运行时依赖）；桥接只在 host 半用 duck typing

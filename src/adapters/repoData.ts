@@ -6,6 +6,8 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+// cycle-73 BL-API-13：六大模块名的唯一事实源（shared 层零 IO，客户端也能 import）
+import { XINGCE_MODULE_NAMES } from '../shared/modules.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 export const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -29,14 +31,19 @@ export const REPOS = {
   yunduanqiqu:            '公考资料免费分享（申论范文/面试真题/素材）',
 }
 
-export const XINGCE_MODULES = {
-  '政治理论': '01-政治理论',
-  '常识判断': '02-常识判断',
-  '言语理解与表达': '03-言语理解与表达',
-  '数量关系': '04-数量关系',
-  '判断推理': '05-判断推理',
-  '资料分析': '06-资料分析',
-}
+/**
+ * 模块 → **磁盘目录名**映射（适配器内部细节，cycle-73 BL-API-13 拆出）。
+ *
+ * 模块名本体已下沉到 `shared/modules.ts`（`XINGCE_MODULE_NAMES`，唯一事实源）；
+ * 这里只保留「模块名 ↔ 题库目录名」的对应关系——这是**上游仓库的物理布局**，
+ * 属适配层知识，客户端不需要知道「资料分析」在磁盘上叫 `06-资料分析`。
+ *
+ * 顺序由 `XINGCE_MODULE_NAMES` 派生（不在这里重排），保证与 UI/统计口径一致。
+ * 目录名规律 `0N-<模块名>` 是上游约定；若某天上游改名，只改这张表。
+ */
+export const XINGCE_MODULES: Record<string, string> = Object.fromEntries(
+  XINGCE_MODULE_NAMES.map((name, i) => [name, String(i + 1).padStart(2, '0') + '-' + name]),
+)
 
 export const METHOD_MAP = { '行测': 'xingce.md', '申论': 'shenlun.md', '职测': 'zhice.md', '综应': 'zongying.md', '公基': 'gongji.md', '公文': 'gongwen.md', '面试': 'mianshi.md', '时政': 'shizheng.md', '报考': 'baokao.md', '复盘': 'review.md' }
 

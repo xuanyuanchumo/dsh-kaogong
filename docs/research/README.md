@@ -10,42 +10,48 @@ updated: 2026-11-26
 
 ## 阅读矩阵（按需求选路）
 
-| 你想理解… | 读 | 核心模型 | 代码落点 |
-|---|---|---|---|
-| 出题优先级/重要性怎么算 | [01-PageRank幂迭代与知识点优先级.md](01-PageRank幂迭代与知识点优先级.md) | PageRank d=0.85 幂迭代 | `graph-analytics.ts:80` |
-| 方法论检索为什么准 | [02-BM25与中文双粒度检索.md](02-BM25与中文双粒度检索.md) | BM25 k1=1.2 b=0.75 + bigram | `huasheng13.ts:56` |
-| 错题怎么排下次复习 | [03-五箱SRS与遗忘曲线.md](03-五箱SRS与遗忘曲线.md) | 五箱 SRS + 遗忘曲线 | `srs.ts` |
-| 知识地图为什么好看 | [04-力导向布局与知识地图.md](04-力导向布局与知识地图.md) | FR 力导向 k=√(area/V) | `graph-physics.ts` |
-| 缓存/并发怎么不失控 | [05-LRU环形缓冲与代际令牌.md](05-LRU环形缓冲与代际令牌.md) | LRU/环形/代际令牌 | `http.ts:326` `paperData.ts` |
-| 哪些能力牵一发动全身 | [06-中介中心性与社区发现.md](06-中介中心性与社区发现.md) | Brandes/标签传播/并查集 | `graph-analytics.ts:106` |
-| 数据为什么不会写坏 | [07-内容寻址与原子写与Merkle.md](07-内容寻址与原子写与Merkle.md) | sha1 寻址/tmp+rename/Merkle | `dataRoot.ts:42` |
-| 白盒面板的数字怎么读 | [08-遥测分位数与控制带.md](08-遥测分位数与控制带.md) | p50/p95/WE 规则 | `http.ts` 遥测域 |
-| 参考插件学到了什么 | [09-参考插件技巧实证清单.md](09-参考插件技巧实证清单.md) | dsh-ops 12 条 + dsh-context 7 条 | 各处（表内✅） |
-| 图上的粒子在表达什么 | [10-流动语义与桑基思维.md](10-流动语义与桑基思维.md) | 流网络守恒律 | `graph-physics.ts:18` |
-| 多库题怎么统一检索/选模型 | [11-统一存储与模型自选架构.md](11-统一存储与模型自选架构.md) | canonical_id + FTS5 trigram + provider/model 路由 | `adapters/naoku.ts` `adapters/tuxing.ts` |
-| 刷题能不能跨题库/怎么不偏斜 | [12-统一题目池与多源抽题.md](12-统一题目池与多源抽题.md) | 跨仓 qid 身份 + 分层加权采样 | `adapters/repoData.ts` `adapters/naoku.ts` |
-| 题库和关系怎么统一入库 | [13-kaogong-db统一知识库.md](13-kaogong-db统一知识库.md) | 统一边表关系 + 可重建派生库 | `adapters/naoku.ts` `server/http.ts` |
-| 什么算本项目内核/边界在哪 | [14-内核边界契约.md](14-内核边界契约.md) | 四层依赖 + 六条不变量 | `adapters/repoData.ts` `server/http.ts` |
-| **四篇怎么合起来做** | [15-全局整合分析.md](15-全局整合分析.md) | 统一口径 + 单条主线 + 一致性核对 | 全部 `src/**` |
-| 题库覆盖到底全不全 | [16-题库覆盖审计.md](16-题库覆盖审计.md) | 16 仓库 × 摄入矩阵 | `adapters/poolSources.ts` |
-| 白盒面板的性能数字归因 | [17-性能研究白盒面板.md](17-性能研究白盒面板.md) | 分位数归因 + 优化路径 | `server/poolObservability.ts` |
-| 研究怎么闭环回代码 | [18-研究迭代闭环T032T033.md](18-研究迭代闭环T032T033.md) | T-033 检索降权 + T-032 重建作业化 | `server/poolApi.ts` |
-| 取题层怎么升级的 | [19-阶段2取题层升级.md](19-阶段2取题层升级.md) | 五维贯通 + 学习事件双写 | `server/srs.ts` `src/client/views/study-view.tsx` |
-| 外源题库最后一公里 | [20-端到端打通与主题适配.md](20-端到端打通与主题适配.md) | 端到端链路 + 主题适配 | `src/client/views/**` |
-| 跨源重复题怎么合并 | [21-跨源去重治理.md](21-跨源去重治理.md) | 内容指纹 + 来源全标记 + 解析多版本 | `adapters/poolUpsert.ts` `adapters/poolDb.ts` |
-| 间歇假红怎么根治 | [22-IMG04间歇假红根治.md](22-IMG04间歇假红根治.md) | 概率补捞 → 确定性两级配额 | `adapters/poolDb.ts` `src/server/dataApi.ts` |
-| issue 与分支治理怎么落地 | [23-GitHub开放issue分析与分支治理.md](23-GitHub开放issue分析与分支治理.md) | gitflow 血缘嫁接 + PR #7 | `docs/agents/BRANCHING-STRATEGY.md` |
-| 纸质补录为何「好像没实现」 | [2026-11-14-issue3-history-import-gap.md](2026-11-14-issue3-history-import-gap.md) | 搜索三通道 + 随机抽样失效根因 | `adapters/paperData.ts` `src/server/historyApi.ts` |
-| issue #1/#2/#3 关闭核对 | [2026-11-14-issues-1-2-3-implementation-audit.md](2026-11-14-issues-1-2-3-implementation-audit.md) | 实现全量核对审计 | 全部 `src/**` |
-| **统一架构的数学模型总纲** | [25-统一架构的数学模型与数据结构.md](25-统一架构的数学模型与数据结构.md) | canonical 身份 + 统一边图 + 租户分区 + 新鲜度单调闸门 + 四维缓存键 | `poolDb.ts` `kernel.ts` `cache.ts` `poolObservability.ts` |
-| **v9 统一架构（六层收敛）** | [26-统一架构数学模型v9.md](26-统一架构数学模型v9.md) | 域五元组 + 检索信封 + 键空间·失效图 + 配额函数 + 权威库·镜像 + 视图注册表 | `shared/domains.ts` `server/dataGate.ts` `server/cache.ts` `server/dataEvents.ts` `shared/kernel.ts` `server/reviewStore.ts` `client/view-registry.ts` |
-| **v9 数据层库表设计** | [27-数据层库表设计v9.md](27-数据层库表设计v9.md) | 派生/用户/控制三分组 + 26 表设计依据 + 7 条迁移纪律 + 3 条扩展路径 | `shared/storage.ts` `adapters/poolDb.ts` `server/reviewStore.ts` |
-| **架构收敛实施账本** | [24-架构收敛实施账本.md](24-架构收敛实施账本.md) | cycle-49~59 收敛任务逐条账本（做什么/落点/验证） | 全部 `src/**` |
-| **前端现代化与组件架构重构研究** | [28-前端现代化与组件架构重构研究.md](28-前端现代化与组件架构重构研究.md) | emoji 三口径 + 规范审计（React/TS/DSH）+ 质量属性 + P0/P1/P2 优先级 | `src/client/**` |
-| **兼容性判定源与度量口径治理** | [29-兼容性判定源与度量口径治理.md](29-兼容性判定源与度量口径治理.md) | 判定源唯一性 + 只设下界策略 + 截断三件套不变式 + 健康度去时间维度 | `package.json` `server/http.ts` `server/poolPaper.ts` `client/views/obs-view.tsx` |
-| **虚假承诺治理** | [30-虚假承诺治理.md](30-虚假承诺治理.md) | 承诺可证伪判据（retry∧visible∧manual）+ 指数退避无抖动 + 错误分类不空转 | `client/hooks/useAutoRetry.ts` `views/{repos,graph,huasheng13}-view.tsx` |
-| **图推选项图可恢复性判定** | [31-图形推理选项图可恢复性判定.md](31-图形推理选项图可恢复性判定.md) | 互信息 I(s;c)≈0 证明题干不可作对齐键 + 分类降级消误报 | `client/views/study-view.tsx` `adapters/poolDb.ts` |
-| **能力空转与截断透明化** | [32-能力空转与截断透明化.md](32-能力空转与截断透明化.md) | 空转机制识别（建成无消费方）+ 截断三件套（requested/capped/available）+ 中间层静默丢弃点 | `server/poolTopics.ts` `server/poolApi.ts` `adapters/repoData.ts` |
+| 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
+|---|---|---|---|---|
+| 出题优先级/重要性怎么算 | [01-PageRank幂迭代与知识点优先级.md](01-PageRank幂迭代与知识点优先级.md) | PageRank d=0.85 幂迭代 | `graph-analytics.ts:80` | ✅ 已落地 |
+| 方法论检索为什么准 | [02-BM25与中文双粒度检索.md](02-BM25与中文双粒度检索.md) | BM25 k1=1.2 b=0.75 + bigram | `huasheng13.ts:56` | 🟡 部分落地 |
+| 错题怎么排下次复习 | [03-五箱SRS与遗忘曲线.md](03-五箱SRS与遗忘曲线.md) | 五箱 SRS + 遗忘曲线 | `srs.ts` | ✅ 已落地 |
+| 知识地图为什么好看 | [04-力导向布局与知识地图.md](04-力导向布局与知识地图.md) | FR 力导向 k=√(area/V) | `graph-physics.ts` | 🟡 部分落地 |
+| 缓存/并发怎么不失控 | [05-LRU环形缓冲与代际令牌.md](05-LRU环形缓冲与代际令牌.md) | LRU/环形/代际令牌 | `http.ts:326` `paperData.ts` | 🟡 部分落地 |
+| 哪些能力牵一发动全身 | [06-中介中心性与社区发现.md](06-中介中心性与社区发现.md) | Brandes/标签传播/并查集 | `graph-analytics.ts:106` | 🟡 部分落地 |
+| 数据为什么不会写坏 | [07-内容寻址与原子写与Merkle.md](07-内容寻址与原子写与Merkle.md) | sha1 寻址/tmp+rename/Merkle | `dataRoot.ts:42` | ✅ 已落地 |
+| 白盒面板的数字怎么读 | [08-遥测分位数与控制带.md](08-遥测分位数与控制带.md) | p50/p95/WE 规则 | `http.ts` 遥测域 | ✅ 已落地 |
+| 参考插件学到了什么 | [09-参考插件技巧实证清单.md](09-参考插件技巧实证清单.md) | dsh-ops 12 条 + dsh-context 7 条 | 各处（表内✅） | ✅ 已落地 |
+| 图上的粒子在表达什么 | [10-流动语义与桑基思维.md](10-流动语义与桑基思维.md) | 流网络守恒律 | `graph-physics.ts:18` | 🟡 部分落地 |
+| 多库题怎么统一检索/选模型 | [11-统一存储与模型自选架构.md](11-统一存储与模型自选架构.md) | canonical_id + FTS5 trigram + provider/model 路由 | `adapters/naoku.ts` `adapters/tuxing.ts` | 🟡 部分落地 |
+| 刷题能不能跨题库/怎么不偏斜 | [12-统一题目池与多源抽题.md](12-统一题目池与多源抽题.md) | 跨仓 qid 身份 + 分层加权采样 | `adapters/repoData.ts` `adapters/naoku.ts` | ✅ 已落地 |
+| 题库和关系怎么统一入库 | [13-kaogong-db统一知识库.md](13-kaogong-db统一知识库.md) | 统一边表关系 + 可重建派生库 | `adapters/naoku.ts` `server/http.ts` | ⚠️ 历史快照 |
+| 什么算本项目内核/边界在哪 | [14-内核边界契约.md](14-内核边界契约.md) | 四层依赖 + 六条不变量 | `adapters/repoData.ts` `server/http.ts` | ⚠️ 历史快照 |
+| **四篇怎么合起来做** | [15-全局整合分析.md](15-全局整合分析.md) | 统一口径 + 单条主线 + 一致性核对 | 全部 `src/**` | ⚠️ 历史快照 |
+| 题库覆盖到底全不全 | [16-题库覆盖审计.md](16-题库覆盖审计.md) | 16 仓库 × 摄入矩阵 | `adapters/poolSources.ts` | 🟡 部分落地 |
+| 白盒面板的性能数字归因 | [17-性能研究白盒面板.md](17-性能研究白盒面板.md) | 分位数归因 + 优化路径 | `server/poolObservability.ts` | ✅ 已落地 |
+| 研究怎么闭环回代码 | [18-研究迭代闭环T032T033.md](18-研究迭代闭环T032T033.md) | T-033 检索降权 + T-032 重建作业化 | `server/poolApi.ts` | ✅ 已落地 |
+| 取题层怎么升级的 | [19-阶段2取题层升级.md](19-阶段2取题层升级.md) | 五维贯通 + 学习事件双写 | `server/srs.ts` `src/client/views/study-view.tsx` | ✅ 已落地 |
+| 外源题库最后一公里 | [20-端到端打通与主题适配.md](20-端到端打通与主题适配.md) | 端到端链路 + 主题适配 | `src/client/views/**` | ✅ 已落地 |
+| 跨源重复题怎么合并 | [21-跨源去重治理.md](21-跨源去重治理.md) | 内容指纹 + 来源全标记 + 解析多版本 | `adapters/poolUpsert.ts` `adapters/poolDb.ts` | ✅ 已落地 |
+| 间歇假红怎么根治 | [22-IMG04间歇假红根治.md](22-IMG04间歇假红根治.md) | 概率补捞 → 确定性两级配额 | `adapters/poolDb.ts` `src/server/dataApi.ts` | ✅ 已落地 |
+| issue 与分支治理怎么落地 | [23-GitHub开放issue分析与分支治理.md](23-GitHub开放issue分析与分支治理.md) | gitflow 血缘嫁接 + PR #7 | `docs/agents/BRANCHING-STRATEGY.md` | 🟡 部分落地 |
+| 纸质补录为何「好像没实现」 | [2026-11-14-issue3-history-import-gap.md](2026-11-14-issue3-history-import-gap.md) | 搜索三通道 + 随机抽样失效根因 | `adapters/paperData.ts` `src/server/historyApi.ts`  | ✅ 已落地 |
+| issue #1/#2/#3 关闭核对 | [2026-11-14-issues-1-2-3-implementation-audit.md](2026-11-14-issues-1-2-3-implementation-audit.md) | 实现全量核对审计 | 全部 `src/**`  | ✅ 已落地 |
+| **统一架构的数学模型总纲** | [25-统一架构的数学模型与数据结构.md](25-统一架构的数学模型与数据结构.md) | canonical 身份 + 统一边图 + 租户分区 + 新鲜度单调闸门 + 四维缓存键 | `poolDb.ts` `kernel.ts` `cache.ts` `poolObservability.ts` | 🟡 部分落地 |
+| **v9 统一架构（六层收敛）** | [26-统一架构数学模型v9.md](26-统一架构数学模型v9.md) | 域五元组 + 检索信封 + 键空间·失效图 + 配额函数 + 权威库·镜像 + 视图注册表 | `shared/domains.ts` `server/dataGate.ts` `server/cache.ts` `server/dataEvents.ts` `shared/kernel.ts` `server/reviewStore.ts` `client/view-registry.ts` | ✅ 已落地 |
+| **v9 数据层库表设计** | [27-数据层库表设计v9.md](27-数据层库表设计v9.md) | 派生/用户/控制三分组 + 26 表设计依据 + 7 条迁移纪律 + 3 条扩展路径 | `shared/storage.ts` `adapters/poolDb.ts` `server/reviewStore.ts` | ✅ 已落地 |
+| **架构收敛实施账本** | [24-架构收敛实施账本.md](24-架构收敛实施账本.md) | cycle-49~59 收敛任务逐条账本（做什么/落点/验证） | 全部 `src/**` | ⚠️ 历史快照 |
+| **前端现代化与组件架构重构研究** | [28-前端现代化与组件架构重构研究.md](28-前端现代化与组件架构重构研究.md) | emoji 三口径 + 规范审计（React/TS/DSH）+ 质量属性 + P0/P1/P2 优先级 | `src/client/**` | ⬜ 方案型研究 |
+| **兼容性判定源与度量口径治理** | [29-兼容性判定源与度量口径治理.md](29-兼容性判定源与度量口径治理.md) | 判定源唯一性 + 只设下界策略 + 截断三件套不变式 + 健康度去时间维度 | `package.json` `server/http.ts` `server/poolPaper.ts` `client/views/obs-view.tsx` | ✅ 已落地 |
+| **虚假承诺治理** | [30-虚假承诺治理.md](30-虚假承诺治理.md) | 承诺可证伪判据（retry∧visible∧manual）+ 指数退避无抖动 + 错误分类不空转 | `client/hooks/useAutoRetry.ts` `views/{repos,graph,huasheng13}-view.tsx` | ✅ 已落地 |
+| **图推选项图可恢复性判定** | [31-图形推理选项图可恢复性判定.md](31-图形推理选项图可恢复性判定.md) | 互信息 I(s;c)≈0 证明题干不可作对齐键 + 分类降级消误报 | `client/views/study-view.tsx` `adapters/poolDb.ts` | ✅ 已落地 |
+| **SRS 统一池化研究** | [33-SRS统一池化研究.md](33-SRS统一池化研究.md) | 五箱间隔数学模型 dueAt + 三读路径双源分裂取证 + 四期池化方案 + 16 条验收断言 | `server/srs.ts` `server/reviewStore.ts` `server/http.ts` `adapters/poolDb.ts` `shared/kernel.ts` | 🟡 部分落地（cycle-72：§1.1 间隔函数 + §4.1 P1 写侧同源 + 到期优先回炉已落地；P2/P3 切库读路径待办） |
+| **分层子系统架构构想** | [34-分层子系统架构构想.md](34-分层子系统架构构想.md) | 五层职责映射（域/应用/基础设施/宿主适配/UI）+ 依赖 DAG + 耦合/内聚/影响半径 + 对账同源不变量 + 过拟合判据 | `shared/kernel.ts` `server/cache.ts` `client/view-registry.ts` `client/component-registry.ts` | 🟡 部分落地 |
+| **研究落地审计与子系统协同架构** | [35-研究落地审计与子系统协同架构.md](35-研究落地审计与子系统协同架构.md) | 01–34 兑现度矩阵（16落地/11部分/2未落地/4漂移）+ 5 类漂移模式 + 15 子系统协同链路 + 功能性/非功能性质量属性评分 | `docs/research/**` `src/**` | ✅ 已落地 |
+| **研究与落地闭环总览** | [36-研究与落地闭环总览.md](36-研究与落地闭环总览.md) | 终态四分类 + 4 类悬空断点治理 + 3 条新 BL 登记 | docs/agents/BACKLOG.md docs/agents/ROADMAP.md | ✅ 已落地 |
+| **跨平台假红审计与 BL 实测决策** | [37-跨平台假红审计与BL实测决策.md](37-跨平台假红审计与BL实测决策.md) | 外部命令跨平台判据 + 图谱 6 档规模实测（stride 降级有效）+ 列表 739 行渲染 13.4ms | graph-physics.ts paperApi.ts 	ests/smoke/* | ✅ 已落地 |
+| **性能实测基线** | [38-性能实测基线.md](38-性能实测基线.md) | 真机 9 端点 p50/max 取样（稳态全 ≤51ms）+ 长尾归因（topics 缓存命中 226→3ms、questions 冷路径 604ms 非稳态）+ 三条未测项诚实标注 | `server/poolTopics.ts` `server/cache.ts` `server/poolApi.ts` | ✅ 已落地（只记录实测，未测项显式标注） |
+| **能力空转与截断透明化** | [32-能力空转与截断透明化.md](32-能力空转与截断透明化.md) | 空转机制识别（建成无消费方）+ 截断三件套（requested/capped/available）+ 中间层静默丢弃点 | `server/poolTopics.ts` `server/poolApi.ts` `adapters/repoData.ts` | ✅ 已落地 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

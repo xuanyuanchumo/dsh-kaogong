@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.43.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.44.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -58,7 +58,7 @@
 | 项 | 要求 | 说明 |
 |---|---|---|
 | Node.js | **≥ 22.19** | 与 DSH 宿主一致；统一题库池使用内置 `node:sqlite` |
-| DSH 宿主 | `>=0.2.0-rc.2` \|\| `>=0.2.1-rc.0` \|\| `>=0.2.2-rc.0` \|\| `>=0.3.0-rc.0`（**只设下界，不设上界**） | `package.json` 的 `engines.dsh`（宿主唯一判定源）与 `peerDependencies` 逐字同源。不设上界的原因：宿主 `app-boot` 以 `includePrerelease:true` 求值，`<0.4.0-0` 会排除整个 0.4 系列——**未验证 ≠ 不兼容**，宿主升级不该导致拒装。已实测兼容 0.2.1-rc.5 与 0.3.0-rc.1 |
+| DSH 宿主 | `>=0.2.3-alpha.1` \|\| `>=0.3.0-rc.0`（**只设下界，不设上界**） | `package.json` 的 `engines.dsh`（宿主唯一判定源）与 `peerDependencies` 逐字同源。下界抬到 0.2.3-alpha.1 是因为更早版本未声明 `auth` 的路由默认公开（安全原因）；不设上界的原因：宿主 `app-boot` 以 `includePrerelease:true` 求值，`<0.4.0-0` 会排除整个 0.4 系列——**未验证 ≠ 不兼容**，宿主升级不该导致拒装。已实测兼容 0.2.3-alpha.4 / 0.3.0-rc.1 / 0.3.0-rc.2，语义上覆盖 0.4.0-rc.1 |
 | **`git`** | 任意近期版本 | **题库管理靠 `git` 浅克隆下载数据**（`repoManager.ts` 的 `spawn('git', …, { windowsHide: true })`）；无 git 时安装会受控报错而不会崩宿主 |
 | 磁盘 | 必选约 **360MB**，全量约 **2.2GB** | 按需分层安装，可选包不必一次拉全 |
 | 网络 | 首次装数据需可访问 GitHub | 国内建议配镜像代理 |
@@ -382,7 +382,7 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 | **GitHub** | [xuanyuanchumo/dsh-kaogong](https://github.com/xuanyuanchumo/dsh-kaogong)（topic `dsh-plugin`） | 源码安装 / issue 反馈 |
 | **市场卡片** | `icon-180.png`（GitHub 托管位图）+ `screenshots.json`（4 图） | 符合市场图标与截图规范 |
 
-**能力事实（维护者可对代码核对）**：**82** 个 HTTP 端点 · **6** 个宿主工具 · **17** 个视图 ·
+**能力事实（维护者可对代码核对）**：**82** 个 HTTP 端点 · **6** 个宿主工具 · **16** 个视图 ·
 **16** 个上游仓库（按需安装）· 统一题库池 **86,454** 题 / **229,732** 出处行 / **141,121** 解析版本 ·
 测试 **vitest 508 断言 × 62 分域文件**（`npm run test:all` 实测）。端点/工具/视图数来自 `src/shared/manifest.ts`（单一事实源）
 与 `docs/facts.json`（`node scripts/docs/gen-facts.mjs` 自动生成）；**测试数字不进 facts**——唯一质量门是 `npm run test:all` 的退出码（见 `gen-facts.mjs` 头部说明）。

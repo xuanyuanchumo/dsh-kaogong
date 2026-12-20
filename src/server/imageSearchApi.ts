@@ -23,7 +23,8 @@
  * · provider/model 必须来自 listProviders/listModels 白名单，绝不信任客户端透传的任意值。
  * · 抽取输出按 JSON schema 强约束 + 容错解析；失败一律结构化降级，绝不抛穿宿主。
  */
-import { IMAGE_MIME } from '../shared/media.js'
+// cycle-74 BL-API-14：入模附件白名单与出图白名单是两个语义面，本文件只用**入模**那套
+import { isAdmissibleImageMime, admissionExtensions } from '../shared/media.js'
 
 /** AI 能力桥（由 Host 半注入；server 层零宿主包依赖） */
 export interface AiBridge {
@@ -143,9 +144,18 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       const model = String((post && post.model) || '')
       if (!image || !BASE64_RE.test(image)) return { ok: false, error: '图片数据无效（需 base64）' }
       if (Buffer.byteLength(image, 'utf8') > MAX_IMAGE_BYTES) return { ok: false, error: '图片过大（上限 8MB）' }
-      // MIME 白名单：客户端声明的 mediaType 必须是我们认识的类型
-      const mimeOk = Object.values(IMAGE_MIME).includes(mediaType)
-      if (!mimeOk) return { ok: false, error: '不支持的图片类型' }
+      /**
+       * MIME 白名单：必须用**入模**白名单（ADMISSION_MIME），不是**出图**白名单（IMAGE_MIME）。
+       *
+       * cycle-74 BL-API-14 修复：收敛前这里查的是 `IMAGE_MIME`（含 `.svg`），
+       * 而宿主 `ImageMediaType` 只有 png/jpeg/webp/gif 四值（实测 asar 源码）——
+       * 用户上传 SVG 时本端点放行，随后 `admitPromptContent` 抛 `UNSUPPORTED_IMAGE_TYPE`，
+       * 错误被 catch 成「模型调用失败」，**用户查不到真因**（格式不支持）。
+       * 现在在这里就诚实拒绝并给出可操作提示（含支持格式列表）。
+       */
+      if (!isAdmissibleImageMime(mediaType)) {
+        return { ok: false, error: '不支持的图片类型：' + (mediaType || '(空)') + '（模型只接受 ' + admissionExtensions().join(' / ') + '）' }
+      }
       // provider/model 白名单（兑现本文件安全契约：绝不信任客户端透传的任意值）
       if (!provider || !bridge.listProviders().some(p => p.id === provider)) {
         return { ok: false, error: '未注册的 provider' }

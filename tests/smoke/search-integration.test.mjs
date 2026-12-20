@@ -48,12 +48,23 @@ test('SEARCHINT-03 检索结果七段渲染（题干/选项/答案/题号/材料
   expect(pool.includes('官方解析') && pool.includes('3000'), '解析未完整渲染').toBe(true)
 })
 
-test('SEARCHINT-04 加入错题本走真实补录契约（非假按钮）', () => {
+test('SEARCHINT-04 加入错题本走真实写入（非假按钮）', () => {
+  /**
+   * cycle-79 BL-API-17 形态更新（教训④「形态守卫必须跟架构变更同步」）：
+   * 原断言锁定「走 `/api/history/entries` 补录通道」，而本轮正是**把那个通道换掉**——
+   * 补录语义（`source:'import'` + `historical:true`）会把「今天主动标记」记成
+   * 「历史补录」：不计入今日统计、错题本显示「纸质补录」。原通道语义没错，错的是复用它。
+   *
+   * 守卫**意图**是「按钮是真的会写库，不是假按钮」——保持不变；
+   * 但判据改为「走 `POST /api/wrong` 主动标记通道」。
+   * 反向断言（不得回退补录通道）由 `wrong-manual-mark.test.mjs` MARK-06 承担。
+   */
   const pool = readSrc('src/client/views/pool-view.tsx')
   expect(pool.includes('PoolAddWrongBtn'), '缺加入错题本组件').toBe(true)
-  expect(pool.includes("api('/history/entries'"), '未走 /api/history/entries 真实补录').toBe(true)
-  expect(pool.includes("result: 'wrong'"), '补录结果应为 wrong').toBe(true)
-  expect(pool.includes('conflicts'), '幂等冲突未视为已加入').toBe(true)
+  expect(pool.includes("api('/wrong'"), '未走 /api/wrong 主动标记通道（真实写入）').toBe(true)
+  expect(pool.includes("method: 'POST'"), '加入错题本未发 POST').toBe(true)
+  // 成功判定必须看服务端 ok（不是乐观本地态）
+  expect(pool.includes('out.ok'), '未以服务端 out.ok 判定成功（可能乐观假成功）').toBe(true)
   expect(pool.includes('加入错题本'), '缺按钮文案').toBe(true)
 })
 

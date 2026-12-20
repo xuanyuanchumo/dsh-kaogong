@@ -98,12 +98,51 @@ export async function ensurePoolReady(base) {
  * 上一轮的 importedSigs 台账残留 → 补录幂等闸误判「此前已补录」→ accepted=0。
  * 旧 smoke 有全量清理段（PROJ_ 前缀），分域文件各自负责自己的 ws。
  *
+ * ── cycle-78 补漏：**必须同时清库侧**（否则 v9 库优先读路径下清理是假的）──
+ *   实测事故：`EXAMWB-01` 反复假红，报「交卷后错题本没有新增（135 不大于 135）」。
+ *   根因不是业务代码，而是本函数**只删 JSON 不删库**：
+ *   `/api/wrong` 是「库优先 + JSON 降级」（`reviewStore.readWrongBook`），
+ *   上一轮写进 `wrong_book` 表的 135 行仍在 → 新一轮读到的还是旧 135 行，
+ *   新交卷的错题要么被签名去重命中（不新增）、要么淹没在旧数据里。
+ *   这与 cycle-21 的「progress 外置后 smoke 清理段还指包内目录」是同一类教训：
+ *   **改数据位置必须同波次改所有写/读/清理路径**，库侧是 v9 新增的第二个落点。
+ *
  * @param {string} ws 测试命名空间（如 PROJ_VTEST_HIST）
  */
 export async function clearProgressNamespace(ws) {
   try {
-    const { PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
+    /**
+     * ⚠️ 两个目录**不能混用**（本轮实证事故）：
+     *   · `USER_DATA_ROOT`  = 用户数据根（库 `.kaogong.db` 在这里）
+     *   · `PROGRESS_DIR_USER` = `<数据根>/progress`（只有 progress JSON，**没有库**）
+     * 首次实现误把 `PROGRESS_DIR_USER` 传给 `initPoolDb`，结果在
+     * `<数据根>/progress/.kaogong.db` 建出一个**空库**并把它设为「就绪」，
+     * 于是同一 vitest 进程内后续所有测试读到 `questions=0`
+     * （`SMOKE-PERF-05b` 检索恒空、`/api/pool/status.stats` 全零）。
+     * 这类错误的形态是「传了一个长得很像的路径」——两个常量名都以 DIR 结尾、
+     * 都以用户数据根为前缀，肉眼几乎不可分辨。
+     * 纪律：涉及库路径时只认 `USER_DATA_ROOT`；`PROGRESS_DIR_USER` 只用于 JSON 文件。
+     */
+    const { USER_DATA_ROOT, PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
     const fs = await import('node:fs')
+    /* ── ① 库侧：按 ws 前缀删用户态表行（v9 库优先读路径的第二落点）── */
+    try {
+      const { initPoolDb, poolDb } = await import('../../dist/adapters/poolDb.js')
+      initPoolDb(USER_DATA_ROOT)   // ← 必须是数据根，不是 progress 子目录
+      const db = poolDb()
+      if (db) {
+        /**
+         * 用 `ws LIKE ?` 前缀匹配而非等值：测试命名空间常带 `_SUFFIX` 变体
+         * （EXAMWB / EXAMWB_UNANS / EXAMWB_RIGHT / EXAMWB_DEDUP），
+         * 清理主 ws 时应连带清掉它的所有变体，否则各测试互相污染。
+         */
+        const like = ws + '%'
+        for (const tb of ['wrong_book', 'user_kv', 'study_event', 'import_batch', 'import_item', 'practice_session']) {
+          try { db.prepare(`DELETE FROM ${tb} WHERE ws LIKE ?`).run(like) } catch { /* 表不存在跳过 */ }
+        }
+      }
+    } catch { /* 库不可用：JSON 清理仍有意义，继续 */ }
+    /* ── ② JSON 侧：删同名/同前缀 progress 文件 ── */
     const dir = PROGRESS_DIR_USER
     if (!fs.existsSync(dir)) return 0
     let removed = 0

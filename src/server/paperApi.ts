@@ -27,6 +27,12 @@ import { poolListPapers, poolLoadPaper } from './poolPaper.js'
 import { poolBuildTopicTreeCached, poolEssayList, buildTopicsFromPool } from './poolTopics.js'
 import { ensureDomain } from './dataGate.js'
 import { imageMime } from '../shared/media.js'
+/**
+ * cycle-78 BL-API-16：模考错题入本**复用练习链路的同一实现**。
+ * 禁止在 paperApi 里另写一套箱位迁移/去重/容量逻辑——那会让
+ * 「同一道题从刷题页答错」与「从模考答错」产生两份不同的 SRS 状态。
+ */
+import { srsHooks } from './srs.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -42,19 +48,25 @@ const PAPER_REPO = 'gwy-zhenti'
 function servePaperImage(repoRoot: any, paperId: any, relPath: any, res: any) {
   const root = resolve(repoRoot, PAPER_REPO)
   const paperDir = resolve(root, dirname(paperId))
-  const target = resolve(paperDir, relPath)
   const rootPrefix = root + sep
-  if (!(target === root || target.startsWith(rootPrefix))) {
-    res.writeHead(403); res.end('forbidden'); return
+  // 第七轮：上游 2026 卷把素材从「与 md 同级」改为「图片/ 子目录」——
+  // 旧布局 paperDir/assets-xxx/hash.png；新布局 paperDir/图片/assets-xxx/hash.png。
+  // 按候选顺序回退（先旧后新），两者都在 gwy-zhenti 安全边界内才取流。
+  // 这与 v1.16 kg-img 的扩展名探测回退同族：渲染层 rel_path 保持稳定，服务端兼容多布局。
+  const candidates = [resolve(paperDir, relPath), resolve(paperDir, '图片', relPath)]
+  let target: any = null
+  let stat: any = null
+  for (const cand of candidates) {
+    if (!(cand === root || cand.startsWith(rootPrefix))) { res.writeHead(403); res.end('forbidden'); return }
+    try {
+      const s = existsSync(cand) ? statSync(cand) : null
+      if (s && s.isFile()) { target = cand; stat = s; break }
+    } catch { /* 候选不可达 → 试下一个 */ }
   }
-  const ext = extname(target).toLowerCase()
+  const ext = extname(target || candidates[0]).toLowerCase()
   const mime = imageMime(ext)
   if (!mime) { res.writeHead(415); res.end('unsupported'); return }
-  let stat
-  try {
-    stat = existsSync(target) ? statSync(target) : null
-  } catch { stat = null }
-  if (!stat || !stat.isFile()) { res.writeHead(404); res.end('not found'); return }
+  if (!stat || !target) { res.writeHead(404); res.end('not found'); return }
   // 头一旦发出，后续任何异常都不能再 writeHead（会二次写头破坏响应）
   try {
     res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=86400' })
@@ -323,6 +335,59 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         answered, correct, rate: acc, scored, totalScore, elapsedSec,
       })
       if (progress.examRecords.length > 100) progress.examRecords = progress.examRecords.slice(-100)
+
+      /**
+       * cycle-78 BL-API-16：**模考错题入错题本**（此前只写 examRecords，链路断在这里）。
+       *
+       * ── 缺陷 ──
+       *   用户交卷后看到「错题清单」（detail 里 isCorrect=false 的条目），
+       *   但**回错题本是空的**——因为交卷只把汇总写进 `progress.examRecords`，
+       *   对错题没有任何入本动作。而练习链路（`/api/check`）答错是自动入本的
+       *   （`srsHooks.upsertWrong`），两条链路的错题处理**语义不一致**：
+       *   同样答错一道判断推理，在刷题页进本、在模考里消失。
+       *   这正是 C30「换容器时交互语义静默丢失」的第二次复发形态
+       *   （第一次是 browse 只读态吞掉自答对照），只是这次丢的是数据。
+       *
+       * ── 落法（复用，不另造）──
+       *   · 复用 `srsHooks.upsertWrong`——箱位迁移/去重签名/容量环形/出处快照
+       *     全部沿用练习链路的同一实现（单一事实源，禁止第二套入本逻辑）；
+       *   · 只对**真的答错且未答对**的题入本：空答案（未作答）**不入本**——
+       *     没作答不等于不会，把空白题塞进错题本会污染「弱点」画像；
+       *   · 申论等主观题无字母答案（`right` 为空）不入本——无法判定对错；
+       *   · 入本失败静默（不影响交卷结果返回），但计数透出供白盒观测。
+       */
+      let collected = 0
+      try {
+        for (const q of (paper.questions || [])) {
+          const mine = String(answers[q.no] || '').toUpperCase().trim()
+          const right = String(q.correctAnswer || '').toUpperCase().trim()
+          // 只有「有正确答案 + 用户真的作答了 + 答错」三条同时成立才入本
+          if (!right || !mine || mine === right) continue
+          srsHooks.upsertWrong(progress, {
+            module: q.module || q.type || '未分类',
+            type: q.type || '',
+            stem: q.stem,
+            options: q.options,
+            correctAnswer: q.correctAnswer,
+            analysis: q.analysis,
+            // 出处标注：模考来源可溯源（回炉时 UI 显示「哪个卷子」）
+            source: '模考',
+            exam: paper.subject || '',
+            year: paper.year || '',
+            paperFile: id,
+            // 卷内序号/材料：回炉时复现作答语境（cycle-43 材料保真的推论）
+            no: q.no,
+            seq: q.no,
+            materialRef: q.materialRef || '',
+            groupMaterial: q.groupMaterial || '',
+            groupMaterialNo: q.groupMaterialNo || 0,
+            canonicalId: q.id || '',
+            kadian: (q.dims && q.dims.kadian) || q.kadian || '',
+          })
+          collected++
+        }
+      } catch { collected = 0 /* 入本失败不影响交卷；计数归零如实反映 */ }
+      // 单次落盘：examRecords + 错题入本在同一个 progress 对象上，无需分两次写
       saveProgress(wsRaw, progress)
 
       return {
@@ -330,6 +395,8 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         answered, correct, rate: acc, scored, totalScore,
         elapsedSec, durationSec: paper.subject === '申论' ? 9000 : 7200,
         modules, detail,
+        /** 本次模考自动收入错题本的题数（可观测：用户能对上「错题清单 N 条」） */
+        collected,
       }
     }
 

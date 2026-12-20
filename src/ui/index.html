@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>考公学习平台</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z' fill='none' stroke='%236366f1' stroke-width='2'/><path d='M8 7h8M8 11h8' stroke='%236366f1' stroke-width='2'/></svg>">
 <!--
   dsh-kaogong 独立 SPA（零依赖单文件，CSS 由服务端内联 app.css）
   v1.8（cycle-12）：交互式可交互知识图谱（力导向/分层·缩放平移·拖拽·悬停·过滤·搜索·路径）
@@ -16,13 +16,13 @@
 </head>
 <body>
 <div class="nav">
-  <div class="brand">📚 考公学习</div>
+  <div class="brand">考公学习</div>
   <div class="tabs" id="tabs"></div>
   <div class="nav-right">
     <span class="ws-tag" id="ws-tag" title="当前工作区隔离命名空间">…</span>
     <span class="beacon down" id="beacon"></span>
     <span id="beacon-txt">连接中</span>
-    <button class="icon-btn" id="theme-btn" title="切换主题（跟随系统 / 浅色 / 深色）" aria-label="切换主题">🌗</button>
+    <button class="icon-btn" id="theme-btn" title="切换主题（跟随系统 / 浅色 / 深色）" aria-label="切换主题">主题</button>
   </div>
 </div>
 <div class="content" id="app"></div>
@@ -123,7 +123,7 @@ function toast(msg, type = 'info', ms = 2600) {
 }
 function skel(n = 3) { return el('div', { class: 'card' }, Array.from({ length: n }, (_, i) => el('div', { class: 'skel ' + (i === 0 ? 'mid' : 'big') }))) }
 /** 降级提示条（接口不可用 / 数据缺失时替代白屏） */
-function notice(msg, kind = 'warn') { return el('div', { class: 'notice ' + kind }, '⚠️ ', msg) }
+function notice(msg, kind = 'warn') { return el('div', { class: 'notice ' + kind }, '', msg) }
 function fmtDur(s) {
   if (s == null || isNaN(s)) return '—'
   if (s < 60) return s + 's'
@@ -174,7 +174,7 @@ function svgHeat(days) {
 /* ═══════════════════════════════════════════════════════════════
    导航与路由
    ═══════════════════════════════════════════════════════════════ */
-const VIEWS = [['dashboard', '📊 仪表盘'], ['practice', '✏️ 刷题'], ['wrongbook', '📕 错题本'], ['plan', '📅 计划'], ['search', '🔍 检索'], ['method', '📖 方法论'], ['graph', '🕸️ 图谱'], ['obs', '📡 可观测']]
+const VIEWS = [['dashboard', '仪表盘'], ['practice', '刷题'], ['wrongbook', '错题本'], ['plan', '计划'], ['search', '检索'], ['method', '方法论'], ['graph', '图谱'], ['obs', '可观测']]
 let cur = localStorage.getItem('kg-view') || 'dashboard'; if (!VIEWS.some(v => v[0] === cur)) cur = 'dashboard'
 const tabsEl = document.getElementById('tabs')
 VIEWS.forEach(([id, label]) => { const b = el('button', { class: 'tab' + (id === cur ? ' on' : ''), onclick: () => go(id) }, label); b.dataset.v = id; tabsEl.appendChild(b) })
@@ -199,13 +199,13 @@ async function render() {
     else if (cur === 'graph') await vGraph(wrap);
     else if (cur === 'obs') { await vObs(wrap); obsTimer = setTimeout(() => { if (cur === 'obs') render() }, 5000) }
   } catch (e) {
-    wrap.innerHTML = ''; wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '⚠️'), '加载失败: ' + e.message, el('button', { class: 'btn o', style: 'margin-top:12px', onclick: render }, '重试')))
+    wrap.innerHTML = ''; wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '注意'), '加载失败: ' + e.message, el('button', { class: 'btn o', style: 'margin-top:12px', onclick: render }, '重试')))
   }
 }
 function paintBeacon(st) {
   document.getElementById('beacon').className = 'beacon' + (st ? '' : ' down')
-  document.getElementById('beacon-txt').textContent = st ? (BASE === '/kaogong' ? '🏠 宿主同源' : `:${st.port} 就绪`) : '离线'
-  document.getElementById('ws-tag').textContent = '📁 ' + String(WS).split(/[\\\\/]/).pop()
+  document.getElementById('beacon-txt').textContent = st ? (BASE === '/kaogong' ? '宿主同源' : `:${st.port} 就绪`) : '离线'
+  document.getElementById('ws-tag').textContent = '' + String(WS).split(/[\\\\/]/).pop()
   document.getElementById('ws-tag').title = WS
 }
 
@@ -223,16 +223,16 @@ async function vDashboard(wrap) {
     el('div', { class: 'card stat ' + rc }, el('div', { class: 'v' }, rate + '%'), el('div', { class: 'l' }, '总体正确率')),
     el('div', { class: 'card stat c-warn' }, el('div', { class: 'v' }, 'D' + (stats.day || 1)), el('div', { class: 'l' }, '计划进度日'))))
   const cards = el('div', { class: 'grid g2' })
-  cards.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '📈 近 14 日趋势', stats.streak > 1 ? el('span', { class: 'streak-badge', style: 'margin-left:auto' }, '🔥 连续 ' + stats.streak + ' 天') : null), svgLine(stats.days)))
-  cards.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '🎯 模块能力雷达（正确率×置信）'), svgRadar(stats.mastery)))
+  cards.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '近 14 日趋势', stats.streak > 1 ? el('span', { class: 'streak-badge', style: 'margin-left:auto' }, ' 连续 ' + stats.streak + ' 天') : null), svgLine(stats.days)))
+  cards.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '模块能力雷达（正确率×置信）'), svgRadar(stats.mastery)))
   wrap.appendChild(cards)
-  wrap.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '🗓️ 学习热力', el('span', { style: 'margin-left:auto;font-size:11.5px;color:var(--muted)' }, `📕 待消灭 ${stats.wrong.open} · 已掌握 ${stats.wrong.mastered}`)), svgHeat(stats.days)))
-  wrap.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '🚀 快速开始'),
+  wrap.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '学习热力', el('span', { style: 'margin-left:auto;font-size:11.5px;color:var(--muted)' }, ` 待消灭 ${stats.wrong.open} · 已掌握 ${stats.wrong.mastered}`)), svgHeat(stats.days)))
+  wrap.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '快速开始'),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-      el('button', { class: 'btn p', onclick: () => { PS.srs = true; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; go('practice') } }, '🧠 智能刷题(SRS)'),
-      el('button', { class: 'btn o', onclick: () => go('wrongbook') }, '📕 错题回炉' + (stats.wrong.open ? ` (${stats.wrong.open})` : '')),
-      el('button', { class: 'btn o', onclick: () => go('plan') }, '📅 查看计划'),
-      el('button', { class: 'btn o', onclick: () => go('search') }, '🔍 知识检索'))))
+      el('button', { class: 'btn p', onclick: () => { PS.srs = true; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; go('practice') } }, '智能刷题（SRS）'),
+      el('button', { class: 'btn o', onclick: () => go('wrongbook') }, '错题回炉' + (stats.wrong.open ? ` (${stats.wrong.open})` : '')),
+      el('button', { class: 'btn o', onclick: () => go('plan') }, '查看计划'),
+      el('button', { class: 'btn o', onclick: () => go('search') }, '知识检索'))))
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -244,9 +244,9 @@ async function vPractice(wrap) {
     const { modules } = await api('/api/modules')
     const c = el('div', { class: 'card' }, el('div', { class: 'ct' }, '选择练习模式'), el('div', { class: 'grid g4' }))
     c.lastChild.appendChild(el('div', { class: 'modcard', style: 'border-color:var(--primary);background:var(--chip)', onclick: () => { PS.srs = true; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; loadQ().then(render) } },
-      el('div', { class: 'n' }, '🧠 智能 SRS'), el('div', { class: 'm' }, '错题回炉优先 + 弱点加权')))
+      el('div', { class: 'n' }, '智能 SRS'), el('div', { class: 'm' }, '错题回炉优先 + 弱点加权')))
     c.lastChild.appendChild(el('div', { class: 'modcard', style: 'border-style:dashed', onclick: () => { PS.srs = false; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; loadQ().then(render) } },
-      el('div', { class: 'n' }, '🎲 纯随机'), el('div', { class: 'm' }, '六模块均匀抽')))
+      el('div', { class: 'n' }, '纯随机'), el('div', { class: 'm' }, '六模块均匀抽')))
     Object.entries(modules).forEach(([name, info]) => c.lastChild.appendChild(el('div', { class: 'modcard', onclick: () => { PS.srs = true; PS.module = name; PS.all = []; PS.qi = 0; PS.q = null; loadQ().then(render) } },
       el('div', { class: 'n' }, name), el('div', { class: 'm' }, `${info.fileCount} 套真题`))))
     c.appendChild(el('div', { style: 'font-size:11px;color:var(--muted);margin-top:10px' }, '快捷键：<span class="kbd">A</span>~<span class="kbd">D</span> 选择 · <span class="kbd">Enter</span> 提交 · <span class="kbd">N</span> 下一题'))
@@ -254,15 +254,15 @@ async function vPractice(wrap) {
   }
   if (!PS.q) await loadQ()
   const q = PS.q
-  if (!q) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '📭'), '暂无可解析题目', el('button', { class: 'btn o', style: 'margin-top:12px', onclick: () => { PS.module = null; render() } }, '返回'))); return }
+  if (!q) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '空'), '暂无可解析题目', el('button', { class: 'btn o', style: 'margin-top:12px', onclick: () => { PS.module = null; render() } }, '返回'))); return }
   PS.t0 = Date.now()
   const head = el('div', { style: 'display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap' },
     el('button', { class: 'btn o', onclick: () => { PS.module = null; PS.q = null; render() } }, '← 模式'),
     el('span', { class: 'tag' }, q.module), el('span', { class: 'tag' }, q.type),
-    q.fromWrongBook ? el('span', { class: 'srsonly' }, '📕 回炉 · 箱' + q.box + ' · 错' + q.wrongCount + '次') : null,
+    q.fromWrongBook ? el('span', { class: 'srsonly' }, '回炉 · 箱' + q.box + ' · 错' + q.wrongCount + '次') : null,
     q.year ? el('span', { class: 'tag' }, q.year + '年') : null,
     el('span', { class: 'timer-pill', id: 'ptimer' }, '00:00'),
-    PS.streak >= 3 ? el('span', { class: 'streak-badge' }, '🔥×' + PS.streak) : null,
+    PS.streak >= 3 ? el('span', { class: 'streak-badge' }, '连续 ' + PS.streak) : null,
     el('span', { style: 'margin-left:auto;font-size:11px;color:var(--muted)' }, `${PS.qi}/${PS.all.length}`))
   const c = el('div', { class: 'card' }, head, el('div', { class: 'qstem' }, q.stem))
   Object.entries(q.options || {}).forEach(([L, text]) => {
@@ -274,7 +274,7 @@ async function vPractice(wrap) {
   if (!PS.answered && PS.sel) c.appendChild(el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn p', onclick: submit }, '提交答案 (Enter)')))
   if (PS.answered) {
     const ok = PS.sel === q.correctAnswer
-    c.appendChild(el('div', { class: 'analysis' }, el('div', { style: `font-weight:800;margin-bottom:8px;color:${ok ? 'var(--ok)' : 'var(--bad)'}` }, ok ? '✅ 回答正确' : `❌ 错误 · 正确答案 ${q.correctAnswer}`), q.analysis || '（该题无官方解析）'))
+    c.appendChild(el('div', { class: 'analysis' }, el('div', { style: `font-weight:800;margin-bottom:8px;color:${ok ? 'var(--ok)' : 'var(--bad)'}` }, ok ? ' 回答正确' : `错误 · 正确答案 ${q.correctAnswer}`), q.analysis || '（该题无官方解析）'))
     c.appendChild(el('div', { style: 'margin-top:12px;display:flex;gap:8px' },
       el('button', { class: 'btn p', onclick: next }, '下一题 (N)'),
       el('button', { class: 'btn o', onclick: () => { PS.sel = null; PS.answered = false; render() } }, '重答'),
@@ -301,7 +301,7 @@ async function loadQ() {
     const m = PS.module === '综合' ? 'all' : PS.module
     const data = PS.srs ? await api('/api/questions?module=' + encodeURIComponent(m) + '&count=6&sort=srs') : await api('/api/questions?module=' + encodeURIComponent(m) + '&count=6')
     PS.all = data.questions || []; PS.qi = 0
-    if (PS.srs && data.mode === 'weighted' && m === 'all') toast('🧠 SRS 弱点加权 → ' + data.weightedModule, 'info', 1800)
+    if (PS.srs && data.mode === 'weighted' && m === 'all') toast('SRS 弱点加权 → ' + data.weightedModule, 'info', 1800)
   }
   PS.q = PS.all[PS.qi++] || null
 }
@@ -310,10 +310,10 @@ async function submit() {
   PS.answered = true
   if (r.isCorrect) {
     PS.streak++
-    if (r.wrongEvent && r.wrongEvent.type === 'mastered') toast('🎉 错题已掌握（连对' + r.wrongEvent.consecutive + '次·箱' + r.wrongEvent.box + '）', 'ok', 3200)
-    else if (r.wrongEvent && r.wrongEvent.type === 'promoted') toast('⬆ 回炉成功，升箱至 ' + r.wrongEvent.box + '/5', 'ok', 2000)
+    if (r.wrongEvent && r.wrongEvent.type === 'mastered') toast('错题已掌握（连对' + r.wrongEvent.consecutive + '次·箱' + r.wrongEvent.box + '）', 'ok', 3200)
+    else if (r.wrongEvent && r.wrongEvent.type === 'promoted') toast('回炉成功，升箱至 ' + r.wrongEvent.box + '/5', 'ok', 2000)
   }
-  else { PS.streak = 0; toast('📕 已收入错题本（降箱重练）', 'warn', 2400) }
+  else { PS.streak = 0; toast('已收入错题本（降箱重练）', 'warn', 2400) }
   render()
 }
 function next() { PS.q = null; PS.sel = null; PS.answered = false; render() }
@@ -326,11 +326,11 @@ async function vWrongbook(wrap) {
   const { wrong, summary } = await api('/api/wrong')
   wrap.innerHTML = ''
   wrap.appendChild(el('div', { class: 'grid g4' },
-    kv0('🔥 待消灭', summary.open), kv0('✅ 已掌握', summary.mastered),
+    kv0('待消灭', summary.open), kv0('已掌握', summary.mastered),
     el('div', { class: 'card stat' }, el('div', { class: 'v', style: 'font-size:14px;line-height:1.5' }, 'SRS 五箱'), el('div', { class: 'l' }, '答错降箱·答对升箱·箱≥3连对2=掌握')),
-    el('div', { class: 'card stat' }, el('div', { class: 'v', style: 'font-size:15px' }, '✏️'), el('div', { class: 'l' }, '回炉入口'), el('button', { class: 'btn p', style: 'margin-top:6px;padding:5px 12px;font-size:11.5px', onclick: () => { PS.srs = true; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; go('practice') } }, '智能刷题'))))
-  if (!wrong.length) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '🎉'), '错题本空空如也 — 保持！')); return }
-  const c = el('div', { class: 'card' }, el('div', { class: 'ct' }, '📕 错题清单（未掌握优先 · 最久未复习先出）'))
+    el('div', { class: 'card stat' }, el('div', { class: 'v', style: 'font-size:15px' }, '练'), el('div', { class: 'l' }, '回炉入口'), el('button', { class: 'btn p', style: 'margin-top:6px;padding:5px 12px;font-size:11.5px', onclick: () => { PS.srs = true; PS.module = '综合'; PS.all = []; PS.qi = 0; PS.q = null; go('practice') } }, '智能刷题'))))
+  if (!wrong.length) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '完成'), '错题本空空如也 — 保持！')); return }
+  const c = el('div', { class: 'card' }, el('div', { class: 'ct' }, '错题清单（未掌握优先 · 最久未复习先出）'))
   wrong.forEach(w => {
     const dots = el('span', { class: 'boxdots', title: 'SRS 箱位 ' + w.box + '/5' }, Array.from({ length: 5 }, (_, i) => el('i', { class: i < w.box ? (w.mastered ? 'mst' : 'on') : '' })))
     c.appendChild(el('div', { class: 'wcard' + (w.mastered ? ' done' : '') },
@@ -338,7 +338,7 @@ async function vWrongbook(wrap) {
         el('span', { class: 'tag' }, w.module), el('span', { class: 'tag' }, '错' + w.wrongCount + '次'), dots,
         el('span', { style: 'font-size:10.5px;color:var(--muted)' }, new Date(w.lastAt).toLocaleDateString()),
         w.mastered ? el('span', { class: 'tag', style: 'background:rgba(16,185,129,.15);color:var(--ok)' }, '已掌握') : null,
-        el('button', { class: 'btn o', style: 'margin-left:auto;padding:3px 10px;font-size:11px', onclick: async () => { await api('/api/wrong/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sig: w.sig }) }); toast('已移除', 'info', 1500); render() } }, '✕')),
+        el('button', { class: 'btn o', style: 'margin-left:auto;padding:3px 10px;font-size:11px', onclick: async () => { await api('/api/wrong/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sig: w.sig }) }); toast('已移除', 'info', 1500); render() } }, '×')),
       el('div', { style: 'font-size:12.5px;line-height:1.65;max-height:66px;overflow:hidden;cursor:pointer', title: '点击展开/折叠', onclick: e => e.target.style.maxHeight = e.target.style.maxHeight === 'none' ? '66px' : 'none' }, w.stem)))
   })
   wrap.appendChild(c)
@@ -350,11 +350,11 @@ async function vWrongbook(wrap) {
 async function vPlan(wrap) {
   const [plan, pg, sched] = await Promise.all([api('/api/plan'), api('/api/progress'), api('/api/plan/schedule').catch(() => null)])
   const curDay = pg.day || 1
-  if (!plan.phases || !plan.phases.length) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '📄'), plan.plan || '无计划数据')); return }
+  if (!plan.phases || !plan.phases.length) { wrap.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '文档'), plan.plan || '无计划数据')); return }
   // cycle-30（T-027）：智能排程卡——按「模块正确率 + 错题积压」给出今日侧重与题量分配。
   // 静态日历不动（阶段/天数是模板事实），排程只重排每日「训练侧重」建议，可解释可回退。
   if (sched && !sched.error && sched.profile) {
-    const sc = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🎯 智能排程（弱点×积压加权）'))
+    const sc = el('div', { class: 'card' }, el('div', { class: 'ct' }, '智能排程（弱点×积压加权）'))
     sc.appendChild(el('div', { style: 'font-size:11px;color:var(--muted);margin-bottom:8px' }, sched.profile.strategy + ' · 未掌握错题 ' + sched.profile.openWrong + ' 题'))
     const today = (sched.schedule || []).find(d => d.day === curDay) || sched.schedule[0]
     if (today && today.focus && today.focus.length) {
@@ -370,7 +370,7 @@ async function vPlan(wrap) {
     }
     wrap.appendChild(sc)
   }
-  const ov = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🗓️ 30天四阶段'))
+  const ov = el('div', { class: 'card' }, el('div', { class: 'ct' }, '30 天四阶段'))
   plan.phases.forEach(ph => {
     const pct = Math.max(0, Math.min(1, (curDay - ph.startDay) / (ph.endDay - ph.startDay + 1)))
     ov.appendChild(el('div', { style: 'margin-bottom:10px' },
@@ -396,7 +396,7 @@ async function vPlan(wrap) {
     })
     wrap.appendChild(c)
   })
-  const foot = el('div', { class: 'card' }, el('div', { class: 'ct' }, '⚙️ 切换当前进度日'),
+  const foot = el('div', { class: 'card' }, el('div', { class: 'ct' }, '切换当前进度日'),
     el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
       el('input', { type: 'range', min: 1, max: 30, value: curDay, style: 'flex:1;min-width:150px', id: 'dayslider' }),
       el('span', { id: 'daylabel', style: 'font-weight:800;width:34px' }, 'D' + curDay),
@@ -410,7 +410,7 @@ async function vPlan(wrap) {
    ═══════════════════════════════════════════════════════════════ */
 async function vSearch(wrap) {
   const banks = await api('/api/banks')
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🔍 跨仓库知识检索（本地全文）'), el('input', { class: 'sin', placeholder: '输入关键词回车，如：增长率 / 申论范文 / 上岸策略 …', id: 'sin' }))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '跨仓库知识检索（本地全文）'), el('input', { class: 'sin', placeholder: '输入关键词回车，如：增长率 / 申论范文 / 上岸策略 …', id: 'sin' }))
   const sel = el('select', { class: 'sin', style: 'margin-top:8px' }); card.appendChild(sel)
   sel.appendChild(el('option', { value: '' }, '默认三库（sakib / kaogong-skill / developer2gwy）'))
   Object.entries(banks.banks).filter(([, v]) => v.exists).forEach(([k, v]) => sel.appendChild(el('option', { value: k }, k + ' — ' + v.desc.slice(0, 24))))
@@ -422,9 +422,9 @@ async function vSearch(wrap) {
     out.innerHTML = ''; out.appendChild(el('div', { class: 'empty' }, el('div', { class: 'spin' }), '搜索中…'))
     const { results } = await api('/api/search?q=' + encodeURIComponent(inp.value.trim()) + (sel.value ? '&repo=' + encodeURIComponent(sel.value) : ''))
     out.innerHTML = ''
-    if (!results.length) { out.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '🔍'), '未找到相关内容')); return }
+    if (!results.length) { out.appendChild(el('div', { class: 'empty' }, el('div', { class: 'i' }, '检索'), '未找到相关内容')); return }
     out.appendChild(el('div', { style: 'font-size:12px;color:var(--muted);margin-bottom:10px' }, results.length + ' 条命中'))
-    results.forEach(r => out.appendChild(el('div', { class: 'sres' }, el('div', { class: 'f' }, '📄 ' + r.file), el('div', { class: 'sn' }, r.snippet))))
+    results.forEach(r => out.appendChild(el('div', { class: 'sres' }, el('div', { class: 'f' }, '文档 ' + r.file), el('div', { class: 'sn' }, r.snippet))))
   })
   inp.focus()
 }
@@ -434,7 +434,7 @@ async function vSearch(wrap) {
    ═══════════════════════════════════════════════════════════════ */
 async function vMethod(wrap) {
   const { topics } = await api('/api/methods')
-  const pick = el('div', { class: 'card' }, el('div', { class: 'ct' }, '📖 方法论主题'), el('div', { class: 'grid g4' }))
+  const pick = el('div', { class: 'card' }, el('div', { class: 'ct' }, '方法论主题'), el('div', { class: 'grid g4' }))
   topics.forEach(t => pick.lastChild.appendChild(el('div', { class: 'modcard', style: t.exists ? '' : 'opacity:.45', onclick: () => openM(t.id) }, el('div', { class: 'n' }, t.label), el('div', { class: 'm' }, t.file + (t.exists ? '' : ' 缺失')))))
   wrap.appendChild(pick)
   wrap.appendChild(el('div', { id: 'mbody' }))
@@ -442,10 +442,10 @@ async function vMethod(wrap) {
 }
 async function openM(topic) {
   const b = document.getElementById('mbody'); if (!b) return
-  b.innerHTML = ''; b.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '📖 ' + topic), el('div', { class: 'spin' })))
+  b.innerHTML = ''; b.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '' + topic), el('div', { class: 'spin' })))
   const d = await api('/api/method?topic=' + encodeURIComponent(topic))
   b.innerHTML = ''
-  b.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '📖 ' + (d.topic || topic) + ' · ' + (d.file || '')),
+  b.appendChild(el('div', { class: 'card' }, el('div', { class: 'ct' }, '' + (d.topic || topic) + ' · ' + (d.file || '')),
     el('div', { style: 'font-size:13px;line-height:1.8;white-space:pre-wrap;max-height:56vh;overflow-y:auto' }, d.content || d.error || '无内容')))
 }
 
@@ -457,18 +457,18 @@ async function openM(topic) {
    - 数据优先 /api/graph 的 nodeMeta/analytics/layout，缺失时本地计算降级
    ═══════════════════════════════════════════════════════════════ */
 const NODE_META_FALLBACK = {
-  plugin: { label: '插件', color: '#6366f1', icon: '📦', layer: 0 },
-  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '🔁', layer: 1 },
-  entry: { label: '入口', color: '#8b5cf6', icon: '🚪', layer: 1 },
-  channel: { label: '通道', color: '#14b8a6', icon: '🔌', layer: 1 },
-  view: { label: '视图', color: '#f59e0b', icon: '🖥', layer: 2 },
-  endpoint: { label: '端点', color: '#3b82f6', icon: '🔗', layer: 2 },
-  tool: { label: '工具', color: '#ec4899', icon: '🧰', layer: 2 },
-  domain: { label: '数据域', color: '#10b981', icon: '🗂', layer: 3 },
-  repo: { label: '仓库', color: '#64748b', icon: '📚', layer: 4 },
-  module: { label: '模块', color: '#84cc16', icon: '🧩', layer: 5 },
-  method: { label: '方法论', color: '#a855f7', icon: '📖', layer: 5 },
-  phase: { label: '阶段', color: '#f97316', icon: '📅', layer: 5 },
+  plugin: { label: '插件', color: '#6366f1', icon: '', layer: 0 },
+  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '', layer: 1 },
+  entry: { label: '入口', color: '#8b5cf6', icon: '', layer: 1 },
+  channel: { label: '通道', color: '#14b8a6', icon: '', layer: 1 },
+  view: { label: '视图', color: '#f59e0b', icon: '', layer: 2 },
+  endpoint: { label: '端点', color: '#3b82f6', icon: '', layer: 2 },
+  tool: { label: '工具', color: '#ec4899', icon: '', layer: 2 },
+  domain: { label: '数据域', color: '#10b981', icon: '', layer: 3 },
+  repo: { label: '仓库', color: '#64748b', icon: '', layer: 4 },
+  module: { label: '模块', color: '#84cc16', icon: '', layer: 5 },
+  method: { label: '方法论', color: '#a855f7', icon: '', layer: 5 },
+  phase: { label: '阶段', color: '#f97316', icon: '', layer: 5 },
   day: { label: '日', color: '#94a3b8', icon: '·', layer: 6 },
 }
 const EDGE_META_FALLBACK = {
@@ -830,7 +830,7 @@ function gRenderPanel() {
   const head = el('div', { class: 'g-phead' },
     el('span', { class: 'g-icon', style: 'background:' + meta.color }, meta.icon || '•'),
     el('div', { class: 'g-title' }, el('div', { class: 'g-name' }, String(n.label == null ? n.id : n.label)), el('div', { class: 'g-sub' }, (meta.label || n.type) + ' · ' + String(n.id))),
-    el('button', { class: 'close', title: '关闭', onclick: () => { G.sel = null; gRenderPanel(); gKick(1) } }, '✕'))
+    el('button', { class: 'close', title: '关闭', onclick: () => { G.sel = null; gRenderPanel(); gKick(1) } }, '×'))
   const stats = el('div', { class: 'g-stats' },
     el('div', { class: 'g-stat' }, el('b', null, String(n.inDeg)), el('span', null, '入度')),
     el('div', { class: 'g-stat' }, el('b', null, String(n.outDeg)), el('span', null, '出度')),
@@ -840,13 +840,13 @@ function gRenderPanel() {
     el('div', { class: 'g-stat' }, el('b', null, (n.bw || 0).toFixed(3)), el('span', null, '介数')))
   const extra = []
   if (n.desc) extra.push(el('div', { class: 'g-desc' }, String(n.desc)))
-  if (n.title) extra.push(el('div', { class: 'g-desc' }, '📅 ' + String(n.title)))
-  if (n.files != null) extra.push(el('div', { class: 'g-desc' }, '📄 ' + String(n.files) + ' 套真题'))
-  if (n.exists !== undefined) extra.push(el('div', { class: 'g-desc' }, n.exists ? '✅ 数据就绪' : '❌ 数据缺失'))
+  if (n.title) extra.push(el('div', { class: 'g-desc' }, '' + String(n.title)))
+  if (n.files != null) extra.push(el('div', { class: 'g-desc' }, '文档 ' + String(n.files) + ' 套真题'))
+  if (n.exists !== undefined) extra.push(el('div', { class: 'g-desc' }, n.exists ? '数据就绪' : '数据缺失'))
   const acts = el('div', { class: 'g-pacts' },
-    pathBtn(G.pathFrom === n.id ? '◉ 起点 ✓' : '◉ 设为起点', () => { G.pathFrom = n.id; G.path = null; gRenderPanel(); gPathInfo(); gKick(1) }),
-    pathBtn(G.pathTo === n.id ? '◎ 终点 ✓' : '◎ 设为终点', () => { G.pathTo = n.id; G.path = null; gRenderPanel(); gPathInfo(); gKick(1) }),
-    pathBtn(G.solo ? '↩ 退出邻域' : '🎯 只看邻域', () => {
+    pathBtn(G.pathFrom === n.id ? '◉ 起点 ·' : '◉ 设为起点', () => { G.pathFrom = n.id; G.path = null; gRenderPanel(); gPathInfo(); gKick(1) }),
+    pathBtn(G.pathTo === n.id ? '◎ 终点 ·' : '◎ 设为终点', () => { G.pathTo = n.id; G.path = null; gRenderPanel(); gPathInfo(); gKick(1) }),
+    pathBtn(G.solo ? '↩ 退出邻域' : '只看邻域', () => {
       if (G.solo) G.solo = null
       else { G.solo = new Set([n.id]); (n.nb || []).forEach(id => G.solo.add(id)) }
       gRenderPanel(); gKick(2)
@@ -870,7 +870,7 @@ async function gComputePath() {
   if (!r) r = gLocalPath(G.pathFrom, G.pathTo)
   if (r && r.found && r.path && r.path.length) {
     G.path = r.path
-    toast('🧭 路径长度 ' + r.length + ' 跳（全局最短路）', 'ok', 2400)
+    toast('路径长度 ' + r.length + ' 跳（全局最短路）', 'ok', 2400)
   } else { G.path = null; toast('两点之间不存在连通路径', 'warn', 2400) }
   gKick(2); gRenderPanel()
 }
@@ -939,7 +939,7 @@ function gRenderMetrics() {
     el('div', { class: 'g-metric' }, el('b', { class: 'hl' }, String(d.commCount)), el('span', null, '社区数')),
     el('div', { class: 'g-metric' }, el('b', null, Number(d.clAvg).toFixed(3)), el('span', null, '平均集聚')),
     el('div', { class: 'g-metric' }, el('b', { class: 'hl' }, H ? String(H.total) : '—'), el('span', null, '健康度')))
-  const head = el('div', { class: 'ct' }, '🧮 图论指标（白盒）',
+  const head = el('div', { class: 'ct' }, '图论指标（白盒）',
     el('span', { class: 'src-tag', title: '数据来源：服务端分析优先，缺失时本地计算' }, served ? '服务端分析' : '本地降级计算'))
   box.replaceChildren(head, cards)
   if (H && H.factors && H.weights) {
@@ -959,7 +959,7 @@ function gRenderMetrics() {
     box.appendChild(bars)
   }
   if (Array.isArray(M.orphans) && M.orphans.length) {
-    box.appendChild(el('div', { class: 'g-orphans' }, '⚠ 孤儿（无入边）节点：',
+    box.appendChild(el('div', { class: 'g-orphans' }, '注意孤儿（无入边）节点：',
       el('div', { class: 'chips' }, M.orphans.slice(0, 40).map(id => el('span', { class: 'pill bad' }, String(id).replace(/^[a-z-]+:/, ''))))))
   }
 }
@@ -967,7 +967,7 @@ function gRenderExtra() {
   const box = document.getElementById('g-extra'); if (!box || !G.data) return
   const d = G.data
   // 中心节点
-  const rankCard = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🏆 中心节点（PageRank TOP 12）'))
+  const rankCard = el('div', { class: 'card' }, el('div', { class: 'ct' }, '中心节点（PageRank TOP 12）'))
   const idx = {}; d.nodes.forEach(n => idx[n.id] = n)
   if (d.rank.length) {
     d.rank.forEach(r => {
@@ -980,7 +980,7 @@ function gRenderExtra() {
     })
   } else rankCard.appendChild(el('div', { class: 'muted sm' }, '暂无 PageRank 数据'))
   // 社区分布
-  const commCard = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🏘️ 社区分布（标签传播）'))
+  const commCard = el('div', { class: 'card' }, el('div', { class: 'ct' }, '社区分布（标签传播）'))
   if (d.commSizes.length) {
     const max = Math.max(...d.commSizes.map(c => c.size), 1)
     d.commSizes.forEach(c => commCard.appendChild(el('div', { class: 'hbar' },
@@ -996,12 +996,12 @@ async function vGraph(wrap0) {
   // 工具条
   const q = el('input', { class: 'sin g-q', id: 'g-q', placeholder: '搜索节点：输入名称定位…', autocomplete: 'off' })
   const sug = el('div', { class: 'gsug', id: 'g-sug' })
-  const layoutBtn = el('button', { class: 'btn o gm' }, '🧲 力导向')
-  const fitBtn = el('button', { class: 'btn o gm' }, '⛶ 适配')
+  const layoutBtn = el('button', { class: 'btn o gm' }, '力导向')
+  const fitBtn = el('button', { class: 'btn o gm' }, '适配')
   const resetBtn = el('button', { class: 'btn o gm' }, '↺ 重置')
-  const labelBtn = el('button', { class: 'btn o gm' }, '🏷 标签')
-  const orphanBtn = el('button', { class: 'btn o gm' }, '🔗 孤儿')
-  const pathBtn = el('button', { class: 'btn o gm' }, '🧭 计算路径')
+  const labelBtn = el('button', { class: 'btn o gm' }, '标签')
+  const orphanBtn = el('button', { class: 'btn o gm' }, '孤儿')
+  const pathBtn = el('button', { class: 'btn o gm' }, '计算路径')
   const pathInfo = el('span', { class: 'g-path', id: 'g-path' }, '未选起终点（在节点详情里设置）')
   const tool = el('div', { class: 'gtool' },
     el('div', { class: 'gsbox' }, q, sug),
@@ -1014,14 +1014,14 @@ async function vGraph(wrap0) {
   const panel = el('aside', { class: 'g-panel', id: 'g-panel' })
   const cvWrap = el('div', { class: 'gcv', id: 'g-cv' }, cv, legend, tip, panel)
   const wrap = el('div', { class: 'gwrap', id: 'graphwrap' }, tool, chips, cvWrap)
-  const metrics = el('div', { class: 'card', id: 'g-metrics' }, el('div', { class: 'ct' }, '🧮 图论指标（白盒）'), el('div', { class: 'skel big' }))
+  const metrics = el('div', { class: 'card', id: 'g-metrics' }, el('div', { class: 'ct' }, '图论指标（白盒）'), el('div', { class: 'skel big' }))
   const extra = el('div', { class: 'grid g2', id: 'g-extra' })
   wrap0.append(wrap, metrics, extra)
 
   let raw = null
   try { raw = await api('/api/graph') } catch (e) { raw = null }
   if (!raw || !Array.isArray(raw.nodes) || !raw.nodes.length) {
-    metrics.replaceChildren(el('div', { class: 'ct' }, '🧮 图论指标（白盒）'),
+    metrics.replaceChildren(el('div', { class: 'ct' }, '图论指标（白盒）'),
       notice('图谱接口不可用或返回空数据' + (raw && raw.error ? '（' + raw.error + '）' : '') + '，视图已降级。服务恢复后切换标签页自动重试。', 'error'))
     return
   }
@@ -1040,8 +1040,8 @@ async function vGraph(wrap0) {
     n.x = r * Math.cos(a); n.y = r * Math.sin(a)
   })
   gRenderChips(); gRenderLegend(); gRenderMetrics(); gRenderExtra(); gRenderPanel()
-  layoutBtn.textContent = '🧲 力导向'
-  orphanBtn.textContent = '🔗 孤儿显示中'
+  layoutBtn.textContent = '力导向'
+  orphanBtn.textContent = '孤儿显示中'
 
   // 搜索建议
   const suggest = text => {
@@ -1065,13 +1065,13 @@ async function vGraph(wrap0) {
 
   // 工具条动作
   layoutBtn.onclick = () => {
-    if (G.layout === 'force') { G.layout = 'layered'; gApplyLayered(); layoutBtn.textContent = '🗂 分层'; gKick(2) }
-    else { G.layout = 'force'; G.alpha = 1; G.data.nodes.forEach(n => { n.fx = null; n.fy = null }); layoutBtn.textContent = '🧲 力导向'; gKick(2) }
+    if (G.layout === 'force') { G.layout = 'layered'; gApplyLayered(); layoutBtn.textContent = '分层'; gKick(2) }
+    else { G.layout = 'force'; G.alpha = 1; G.data.nodes.forEach(n => { n.fx = null; n.fy = null }); layoutBtn.textContent = '力导向'; gKick(2) }
   }
   fitBtn.onclick = () => gFit()
-  resetBtn.onclick = () => { G.layout = 'force'; layoutBtn.textContent = '🧲 力导向'; G.view = { x: GEL.w / 2, y: GEL.h / 2, k: 1 }; G.alpha = 1; G.data.nodes.forEach(n => { n.fx = null; n.fy = null; n.vx = 0; n.vy = 0 }); G.solo = null; G.path = null; G.pathFrom = null; G.pathTo = null; G.sel = null; gPathInfo(); gRenderPanel(); gKick(2) }
+  resetBtn.onclick = () => { G.layout = 'force'; layoutBtn.textContent = '力导向'; G.view = { x: GEL.w / 2, y: GEL.h / 2, k: 1 }; G.alpha = 1; G.data.nodes.forEach(n => { n.fx = null; n.fy = null; n.vx = 0; n.vy = 0 }); G.solo = null; G.path = null; G.pathFrom = null; G.pathTo = null; G.sel = null; gPathInfo(); gRenderPanel(); gKick(2) }
   labelBtn.onclick = () => { G.showLabels = !G.showLabels; labelBtn.classList.toggle('on', G.showLabels); gKick(1) }
-  orphanBtn.onclick = () => { G.showOrphans = !G.showOrphans; orphanBtn.textContent = G.showOrphans ? '🔗 孤儿显示中' : '🔗 孤儿已隐藏'; gKick(2) }
+  orphanBtn.onclick = () => { G.showOrphans = !G.showOrphans; orphanBtn.textContent = G.showOrphans ? '孤儿显示中' : '孤儿已隐藏'; gKick(2) }
   pathBtn.onclick = gComputePath
   labelBtn.classList.add('on')
 
@@ -1251,7 +1251,7 @@ function obsLocalStages(caps, tel) {
   return defs.map((s, i) => ({ stage: s.stage, desc: s.desc, state: i < curIdx ? 'done' : i === curIdx ? 'current' : 'pending' }))
 }
 function obsLifeCard(life, caps, tel) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '♻️ 生命周期状态机'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '生命周期状态机'))
   if (!life && !caps) { card.appendChild(notice('生命周期接口不可用，已用本地启发式降级')); }
   const stages = (life && Array.isArray(life.stages) && life.stages.length) ? life.stages : obsLocalStages(caps, tel)
   const stp = el('div', { class: 'stepper' })
@@ -1259,7 +1259,7 @@ function obsLifeCard(life, caps, tel) {
     const state = s.state || 'pending'
     if (i > 0) stp.appendChild(el('div', { class: 'sline' + (state === 'done' || state === 'current' ? ' done' : '') }))
     stp.appendChild(el('div', { class: 'step ' + state },
-      el('i', { class: 'dot' }, state === 'done' ? '✓' : state === 'current' ? '●' : ''),
+      el('i', { class: 'dot' }, state === 'done' ? '·' : state === 'current' ? '●' : ''),
       el('div', { class: 'sbody' },
         el('div', { class: 'sname' }, String(s.stage || ('阶段' + (i + 1)))),
         el('div', { class: 'sdesc' }, String(s.desc || '')),
@@ -1293,7 +1293,7 @@ function obsRecon(caps, tel) {
   }
 }
 function obsReconCard(caps, tel) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🧩 能力对账（注册 → 生产 → 消费）'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '能力对账（注册 → 生产 → 消费）'))
   if (!caps) { card.appendChild(notice('能力矩阵接口不可用，对账已降级为运行态推断')); }
   const r = obsRecon(caps, tel)
   const rows = [
@@ -1324,7 +1324,7 @@ function obsReconCard(caps, tel) {
   return card
 }
 function obsPerfCard(tel) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '📊 端点性能（点击表头排序）'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '端点性能（点击表头排序）'))
   if (!tel) { card.appendChild(notice('遥测接口不可用，端点性能表已降级隐藏')); return card }
   const rows = Object.entries(tel.endpoints || {}).map(([p, d]) => ({
     path: p, count: d.count || 0, errors: d.errors || 0, errRate: d.errRate || 0,
@@ -1373,17 +1373,17 @@ function obsPerfCard(tel) {
   card.appendChild(el('div', { class: 'tablewrap' }, table))
   if (Array.isArray(tel.topSlow) && tel.topSlow.length) {
     card.appendChild(el('div', { class: 'chips', style: 'margin-top:10px' },
-      el('span', { class: 'muted sm' }, '🐢 最慢端点（p95）：'),
+      el('span', { class: 'muted sm' }, ' 最慢端点（p95）：'),
       tel.topSlow.slice(0, 6).map(s => el('span', { class: 'pill warn' }, s.path + ' · ' + s.p95 + 'ms'))))
   }
   return card
 }
 function obsAlertsCard(tel) {
   const list = obsAlerts(tel)
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🚨 告警',
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '告警',
     el('span', { class: 'src-tag' }, list.length ? list.length + ' 条' : '无告警')))
   if (!tel) { card.appendChild(notice('遥测接口不可用，告警不可评估')); return card }
-  if (!list.length) { card.appendChild(el('div', { class: 'notice ok' }, '✅ 全部端点 p95 < 200ms 且错误率 < 1%')); return card }
+  if (!list.length) { card.appendChild(el('div', { class: 'notice ok' }, '全部端点 p95 < 200ms 且错误率 < 1%')); return card }
   const box = el('div', { class: 'alerts' })
   list.forEach(a => box.appendChild(el('div', { class: 'alert ' + (a.level || 'info') },
     el('span', { class: 'alert-lv' }, a.level === 'error' ? 'ERROR' : a.level === 'warn' ? 'WARN' : 'INFO'),
@@ -1392,7 +1392,7 @@ function obsAlertsCard(tel) {
   return card
 }
 function obsHistCard(hist) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '📈 全局延迟直方图（有序统计）'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '全局延迟直方图（有序统计）'))
   if (!hist) { card.appendChild(notice('暂无延迟样本', 'info')); return card }
   const max = Math.max(hist.p99 || 0, hist.max || 0, 1)
   ;[['p50', hist.p50], ['p90', hist.p90], ['p95', hist.p95], ['p99', hist.p99], ['max', hist.max]].forEach(([k, v]) => {
@@ -1404,7 +1404,7 @@ function obsHistCard(hist) {
   return card
 }
 function obsWsCard(wss) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🗂️ 工作区隔离命名空间'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '工作区隔离命名空间'))
   if (!wss) { card.appendChild(notice('工作区接口不可用')); return card }
   card.appendChild(el('div', { class: 'muted sm', style: 'margin-bottom:8px' }, '当前：' + WS))
   const list = wss.workspaces || []
@@ -1418,7 +1418,7 @@ function obsWsCard(wss) {
   return card
 }
 function obsCapsCard(caps, tel) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🗺️ 能力矩阵（端点 × 消费者）'))
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '能力矩阵（端点 × 消费者）'))
   if (!caps) { card.appendChild(notice('能力矩阵接口不可用')); return card }
   const consumed = new Set(Object.keys((tel && tel.endpoints) || {}))
   const list = caps.endpoints || []
@@ -1436,8 +1436,8 @@ function obsCapsCard(caps, tel) {
   return card
 }
 function obsActionsCard(getData) {
-  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '🛠️ 管理动作'))
-  const btnRefresh = el('button', { class: 'btn p', onclick: () => { toast('正在刷新…', 'info', 1200); render() } }, '🔄 刷新')
+  const card = el('div', { class: 'card' }, el('div', { class: 'ct' }, '管理动作'))
+  const btnRefresh = el('button', { class: 'btn p', onclick: () => { toast('正在刷新…', 'info', 1200); render() } }, '刷新')
   const btnExport = el('button', { class: 'btn o', onclick: () => {
     const d = getData()
     const blob = new Blob([JSON.stringify({ generatedAt: new Date().toISOString(), ws: WS, ...d }, null, 2)], { type: 'application/json' })
@@ -1446,7 +1446,7 @@ function obsActionsCard(getData) {
     document.body.appendChild(a); a.click(); a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 3000)
     toast('诊断快照已导出', 'ok', 1800)
-  } }, '📥 导出诊断 JSON')
+  } }, '导出诊断 JSON')
   const btnCopy = el('button', { class: 'btn o', onclick: () => {
     const d = getData()
     const tel = d.telemetry || {}, caps = d.capabilities || {}
@@ -1456,7 +1456,7 @@ function obsActionsCard(getData) {
       `alerts=${(tel.alerts || []).length}`].join('\n')
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => toast('能力摘要已复制', 'ok', 1600)).catch(() => toast('复制失败（浏览器未授权）', 'bad', 2000))
     else toast('当前环境不支持剪贴板', 'warn', 2000)
-  } }, '📋 复制能力摘要')
+  } }, '复制能力摘要')
   card.appendChild(el('div', { class: 'obs-actions' }, btnRefresh, btnExport, btnCopy))
   card.appendChild(el('div', { class: 'muted sm', style: 'margin-top:8px' }, '导出内容含遥测/能力矩阵/生命周期/命名空间快照，便于离线排障。'))
   return card
@@ -1475,7 +1475,7 @@ async function vObs(wrap) {
     .filter(([, r]) => !r.ok).map(([n, r]) => n + '（' + r.err + '）')
   if (failed.length) {
     wrap.appendChild(el('div', { class: 'card failcard' },
-      el('div', { class: 'ct' }, '⚠️ 部分接口不可用（已分区降级，页面仍可用）'),
+      el('div', { class: 'ct' }, '部分接口不可用（已分区降级，页面仍可用）'),
       el('div', { class: 'muted sm' }, failed.join(' · '))))
   }
   const hist = obsHistogram(tel)

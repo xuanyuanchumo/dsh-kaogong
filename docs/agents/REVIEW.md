@@ -81,14 +81,22 @@ CI **不能**验证的事，恰恰是最容易出事的地方：
 这是本规范最重要的一条。每次新增守卫/断言，必须做一次**变异测试**：
 
 ```bash
-# 1. 故意制造违规
+# 1. 先备份「将要注入违规的单个文件」到临时副本（不要依赖 git）
+cp package.json /tmp/pkg.before-negative-test.json
+# 2. 故意制造违规
 #    例：临时移除 package.json files 中的 cordis.patch.yml
-# 2. 运行守卫，确认它变红（非 0 退出 / 断言失败）
+# 3. 运行守卫，确认它变红（非 0 退出 / 断言失败）
 node smoke.test.mjs          # 期望：R28 断言失败
-# 3. 撤销违规，确认恢复绿
-git checkout -- package.json
+# 4. 从备份精确还原（★ 绝不用 `git checkout -- <file>`）
+cp /tmp/pkg.before-negative-test.json package.json
 node smoke.test.mjs          # 期望：全绿
 ```
+
+> ⚠️ **禁止用 `git checkout -- <file>` 撤销负向验证注入**（R40 事故）：该命令会把文件恢复到
+> **最后一次提交**的形态，连带抹掉同文件里尚未提交的合法改动（本轮一次负向验证中，
+> 它把 ROADMAP.md 里两处已做但未提交的合法修改一并回滚，被迫用脚本重做）。
+> 正确做法永远是「注入前备份单文件 → 从备份还原」，把恢复范围限定在被测文件、
+> 且不越过提交边界。同理，`git checkout -- .` / `git reset --hard` 更不能在负向验证中使用。
 
 **必须做负向验证的场景**：
 
@@ -109,6 +117,7 @@ node smoke.test.mjs          # 期望：全绿
 | 2026-11-20 | 能力计数同源 | 篡改 README 端点 78→99 / 工具 6→9 | ✅ `check-facts.mjs` exit 1 |
 | 2026-11-20 | 反模式清理 | 移除断言数基线门禁后确认：测试质量仍由 test:all 退出码保证 | ✅ loader 17/17 · smoke 437/437 · render 66/66 |
 | 2026-11-20 | 提交信息门禁 | 提交 `bad commit message` | ✅ `commit-msg` 拒绝 |
+| 2026-12-17 | C7 T-编号唯一（docs:check） | 注入重复 `T-030` 事项行 | ✅ 报 `C7 … T-030 被 2 个不同事项复用`、exit=1；从备份还原后绿 |
 
 ---
 

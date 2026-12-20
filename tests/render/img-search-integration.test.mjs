@@ -84,10 +84,17 @@ test('ISINT-03 检索结果七段渲染（题号/选项/答案/材料）', async
   expect(t.includes('给定材料'), '缺材料渲染').toBe(true)
 })
 
-test('ISINT-04 详情内有「加入错题本」按钮（可点，走真实补录）', async () => {
+test('ISINT-04 详情内有「加入错题本」按钮（可点，走真实写入）', async () => {
+  /**
+   * cycle-79 BL-API-17：按钮通道从「历史补录」改为「主动标记」（`POST /api/wrong`），
+   * 文案相应带上箱位信息（让用户知道它进了 SRS 调度而不只是收进夹子）。
+   * 断言判据从「已加入错题本」改为包含该前缀即可（容忍文案细化）。
+   */
   const add = btns().find(x => txt(x.props.children).includes('加入错题本'))
   expect(!!add, '详情内无加入错题本按钮').toBe(true)
   await click(add, 200)
   const t = snap()
   expect(t.includes('已加入错题本'), '点击后未显示已加入状态').toBe(true)
+  // 文案应体现「进入 SRS 调度」（箱位），而不是笼统的「已加入」
+  expect(t.includes('箱'), '加入后未提示箱位/回炉信息（用户不知道它进了调度）').toBe(true)
 })

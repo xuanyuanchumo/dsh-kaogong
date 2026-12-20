@@ -22,7 +22,7 @@ PR(v) = (1-d)/N + d · Σ_{u∈In(v)} PR(u)/Out(u)
 
 | 落点 | 内容 |
 |---|---|
-| `src/client/graph-analytics.ts:80` `graphLocalPageRank(nodes, edges)` | **本地全量 PageRank**：幂迭代 40 轮，d=0.85，初始 1/N。服务端 analytics 只下发 top12，着色/抽屉需要任意节点值 → 本地补全 |
+| `src/shared/kernel.ts:67-92` `pageRank(nodes, edges)`（客户端 `src/client/graph-analytics.ts:88-92` re-export） | **共享全量 PageRank**：幂迭代 40 轮，d=0.85，初始 1/N。cycle-60 起服务端/客户端同源（旧文档落点 `graph-analytics.ts:80 graphLocalPageRank` 已漂移——实现体已外提 kernel，client 仅 re-export） |
 | `src/server/http.ts`（图谱域，经 graphCache 按 wsKey 分槽） | 服务端 PageRank：健康度加权模型的一部分，输出 top12 概览 |
 | `src/shared/manifest.ts` | `NODE_META` 声明 pagerank 着色档位（五停渐变 min-max 归一） |
 
