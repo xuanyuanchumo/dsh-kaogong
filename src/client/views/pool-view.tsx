@@ -163,7 +163,7 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
 function PoolSearchRow({ r, onPick }: any) {
   const sources = r.sources || []
   return (
-    <div style={{ padding: '7px 0', borderBottom: '1px solid rgba(148,163,184,.16)' }}>
+    <div style={{ padding: '7px 0', borderBottom: '1px solid rgba(148,163,184,.16)', contentVisibility: 'auto', containIntrinsicSize: 'auto 50px' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: '#4f46e5', flexShrink: 0 }}>{r.module || '未分类'}</span>
         <span style={{ fontSize: 11, lineHeight: 1.6, flex: 1, cursor: 'pointer' }} onClick={() => onPick && onPick(r.canonicalId)}>

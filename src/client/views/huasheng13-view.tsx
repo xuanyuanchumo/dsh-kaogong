@@ -32,6 +32,7 @@
  */
 import { React, Stat, Bar, Card, KV_TAG, KV_BTN, OptionRow, KgLoad } from '../ui-kit.js';
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
+import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
 import type { ViewApi } from '../ui-kit.js'
 import { hs13Num, Hs13Markdown, Hs13Snippet } from './huasheng13-md.js';
 import { useAutoRetry } from '../hooks/index.js'
@@ -201,7 +202,7 @@ function Hs13ModuleCard(props: Hs13ModuleCardProps) {
         }} onClick={pick ? () => pick(m) : undefined}>
             <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: color }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span style={{ fontSize: 19, lineHeight: 1 }}>{m.icon || ''}</span>
+                <span style={{ display: 'inline-flex', color: color }}>{isKgIconName(m.icon) ? <KgIcon name={m.icon} size={18} decorative={true} /> : null}</span>
                 <span style={{ fontWeight: 800, fontSize: 13.5 }}>{m.label || m.id || '模块'}</span>
                 <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, color: color }}>{pct.toFixed(0) + '%'}</span>
             </div>
@@ -445,7 +446,7 @@ function Hs13Catalog(props: Hs13CatalogProps) {
                             ...KV_BTN, border: 0, padding: '5px 10px', fontSize: 11.5, fontWeight: 700, borderRadius: 8,
                             ...(cur && cur.id === g.id ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff' } : {}),
                         }}
-                        onClick={() => { setModId(g.id); setFile(''); }}>{g.icon + ' ' + g.label}</button>)
+                        onClick={() => { setModId(g.id); setFile(''); }}>{isKgIconName(g.icon) ? <KgIcon name={g.icon} decorative={true} /> : null} {g.label}</button>)
                     : <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{cat ? '目录暂缺' : '读取目录…'}</span>}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>

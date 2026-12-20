@@ -138,7 +138,7 @@ export function apply(ctx: any) {
     try {
       const unmount = attachWebRoute(ws, MOUNT_PATH, { aiBridge })
       runtime.mounted = true
-      console.log(`[dsh-kaogong] 🏠 宿主同源路由已挂载: ${MOUNT_PATH}/*`)
+      console.log(`[dsh-kaogong]  宿主同源路由已挂载: ${MOUNT_PATH}/*`)
       return () => {
         try { unmount() } catch {}
         runtime.mounted = false
@@ -159,7 +159,7 @@ export function apply(ctx: any) {
       runtime.port = port
       runtime.adopted = adopted
       runtime.boot = 'ready'
-      console.log(`[dsh-kaogong] 📚 学习平台就绪: ${base()} (${adopted ? 'adopt 既有实例' : '新绑定'})`)
+      console.log(`[dsh-kaogong]  学习平台就绪: ${base()} (${adopted ? 'adopt 既有实例' : '新绑定'})`)
     })
     .catch((e) => {
       runtime.boot = 'failed'
@@ -168,10 +168,10 @@ export function apply(ctx: any) {
 
   ctx.tools.register({
     name: 'kaogong_launch',
-    description: '考公学习平台状态与引导（全部字段实时取自服务，非硬编码）。平台双入口：左栏「考公学习」全屏面板 + 右侧 Sidebar 标签。完全离线可用；题库数据未就绪时引导用户到「📦 题库管理」一键安装。',
+    description: '考公学习平台状态与引导（全部字段实时取自服务，非硬编码）。平台双入口：左栏「考公学习」全屏面板 + 右侧 Sidebar 标签。完全离线可用；题库数据未就绪时引导用户到「题库管理」一键安装。',
     parameters: { type: 'object', properties: { workspace: { type: 'string', description: '可选：当前项目工作区绝对路径（用于隔离进度查询）' } } },
     output: textOutput,
-    ...kgToolCard('📚 考公学习平台 · 状态引导'),
+    ...kgToolCard('考公学习平台 · 状态引导'),
     async execute(args: any) {
       // cycle-17：消灭「工具输出陈旧显示」——视图/工具/端点/仓库/数据根全部来自
       // /api/capabilities + /api/status + /api/repos 实时数据，杜绝手写模板漂移
@@ -184,8 +184,8 @@ export function apply(ctx: any) {
       const toolsN = ((caps && caps.tools) || []).length
       const epN = ((caps && caps.endpoints) || []).length
       const lines = [
-        `## 📚 考公学习平台 · v${(caps && caps.plugin && caps.plugin.version) || CAPABILITIES.plugin.version}`,
-        `**服务状态**: ${up ? `✅ ${base()}（同源路由 ${MOUNT_PATH}/* · 运行 ${status.uptimeSec}s · pid ${status.pid}）` : `❌ 未就绪（宿主启动=${runtime.boot}；查看 data/runtime.json 与 lifecycle.jsonl）`}`,
+        `## 考公学习平台 · v${(caps && caps.plugin && caps.plugin.version) || CAPABILITIES.plugin.version}`,
+        `**服务状态**: ${up ? `就绪 ${base()}（同源路由 ${MOUNT_PATH}/* · 运行 ${status.uptimeSec}s · pid ${status.pid}）` : `未就绪（宿主启动=${runtime.boot}；查看 data/runtime.json 与 lifecycle.jsonl）`}`,
         `**数据根**: ${status.repoRoot || '—'}（${repos && repos.rootSource === 'config' ? '自定义' : '自动解析'}）`,
         `**GUI 入口**: 左栏「考公学习」全屏面板（主）+ 右侧边栏标签摘要（引导页亦有入口）`,
         '',
@@ -198,8 +198,8 @@ export function apply(ctx: any) {
       if (up && repos) {
         const miss = (repos.summary && repos.summary.requiredMissing) || []
         lines.push('', `### 题库数据：${repos.summary.present}/${repos.summary.total} 仓库就绪`)
-        if (miss.length) lines.push(`⚠️ 必选缺失：${miss.join('、')} —— 打开「📦 题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
-        else lines.push('✅ 必选/推荐数据齐备')
+        if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
+        else lines.push('必选/推荐数据齐备')
       }
       if (up && status.progress) lines.push('', `**当前进度**：第${status.progress.day}天 · ${status.progress.answered}题 · 正确率${status.progress.rate}%`)
       // R-OUT-1 标记行：版本锚（单一事实源 CAPABILITIES）/服务态/隔离键三要素
@@ -222,7 +222,7 @@ export function apply(ctx: any) {
       required: ['module'],
     },
     output: textOutput,
-    ...kgToolCard((a: any) => '🧑‍🏫 AI辅导 · ' + String((a && a.module) || '') + ((a && a.question_type) ? ' · ' + a.question_type : '')),
+    ...kgToolCard((a: any) => 'AI 辅导 · ' + String((a && a.module) || '') + ((a && a.question_type) ? ' · ' + a.question_type : '')),
     async execute(args: any) {
       let method: any = {}, search: any = { results: [] }
       try { method = await callApi(`/api/method?topic=${encodeURIComponent('行测')}`, args.workspace) } catch {}
@@ -243,7 +243,7 @@ export function apply(ctx: any) {
     description: '【可选·需模型】拉取当前工作区的学习进度与各模块正确率，供模型生成个性化建议。离线看GUI仪表盘。',
     parameters: { type: 'object', properties: { workspace: { type: 'string', description: '工作区路径（隔离命名空间）' } } },
     output: textOutput,
-    ...kgToolCard('📈 学习进度 · 个性化建议素材'),
+    ...kgToolCard('学习进度 · 个性化建议素材'),
     async execute(args: any) {
       let p: any = {}
       try { p = await callApi('/api/progress', args.workspace) } catch {}
@@ -254,7 +254,7 @@ export function apply(ctx: any) {
         lines.push('### 各模块（按弱到强）')
         for (const [mod, s] of sorted) {
           const rate = s.answered ? Math.round(s.correct / s.answered * 100) : 0
-          lines.push(`- ${mod}: ${s.correct}/${s.answered} (${rate}%) ${rate < 60 ? '⚠️薄弱' : rate < 80 ? '一般' : '良好'}`)
+          lines.push(`- ${mod}: ${s.correct}/${s.answered} (${rate}%) ${rate < 60 ? '薄弱' : rate < 80 ? '一般' : '良好'}`)
         }
         lines.push(`\n最薄弱: ${sorted[0][0]}，建议今天重点训练并复盘错题。`)
       } else lines.push('暂无练习记录，建议从「判断推理」或「言语理解」开始。')
@@ -276,7 +276,7 @@ export function apply(ctx: any) {
       required: ['question', 'answer'],
     },
     output: textOutput,
-    ...kgToolCard('✍️ 申论批改素材'),
+    ...kgToolCard('申论批改素材'),
     async execute(args: any) {
       let method: any = {}
       try { method = await callApi('/api/method?topic=申论', args.workspace) } catch {}
@@ -307,7 +307,7 @@ export function apply(ctx: any) {
       required: ['answer'],
     },
     output: textOutput,
-    ...kgToolCard((a: any) => '📝 申论深度点评' + ((a && a.mode === 'article') ? ' · 大作文' : ((a && a.paperId) ? ' · ' + a.paperId : ''))),
+    ...kgToolCard((a: any) => '申论深度点评' + ((a && a.mode === 'article') ? ' · 大作文' : ((a && a.paperId) ? ' · ' + a.paperId : ''))),
     async execute(args: any) {
       const isArticle = args.mode === 'article'
       // 取离线基线分（POST 到本地规则引擎）
@@ -359,7 +359,7 @@ export function apply(ctx: any) {
   // 本工具专走 /api/huasheng13/*（语料在数据根，需先在题库管理安装 huasheng13）。
   ctx.tools.register({
     name: 'kaogong_ai_method',
-    description: '【可选·需模型】花生十三体系方法论检索：在已安装的花生十三语料（需先在📦题库管理安装 huasheng13，六模块 + 策略层 25 篇）里按 BM25 检索，返回命中片段、覆盖矩阵与原文，供模型讲解解题方法与速算技巧。纯本地离线，不上传数据。',
+    description: '【可选·需模型】花生十三体系方法论检索：在已安装的花生十三语料（需先在题库管理安装 huasheng13，六模块 + 策略层 25 篇）里按 BM25 检索，返回命中片段、覆盖矩阵与原文，供模型讲解解题方法与速算技巧。纯本地离线，不上传数据。',
     parameters: {
       type: 'object',
       properties: {
@@ -370,10 +370,10 @@ export function apply(ctx: any) {
       },
     },
     output: textOutput,
-    ...kgToolCard((a: any) => (a && a.file) ? '📖 方法论全文 · ' + a.file : '📖 方法论检索 · ' + String((a && a.query) || '')),
+    ...kgToolCard((a: any) => (a && a.file) ? '方法论全文 · ' + a.file : '方法论检索 · ' + String((a && a.query) || '')),
     async execute(args: any) {
       const limit = Math.min(20, Math.max(1, Math.floor(Number(args.limit) || 5)))
-      const lines: string[] = ['## 📖 花生十三体系方法论', '']
+      const lines: string[] = ['## 花生十三体系方法论', '']
 
       // 目录与覆盖：让模型知道「体系里有什么、哪里是缺口」
       let cov: any = null
@@ -394,7 +394,7 @@ export function apply(ctx: any) {
         if (doc && !doc.error && doc.markdown) {
           lines.push(`### 全文：${doc.title || args.file}`, '', doc.markdown.slice(0, 8000))
         } else {
-          lines.push(`⚠️ 未取到语料「${args.file}」：${(doc && doc.error) || '服务未就绪'}`)
+          lines.push(`未取到语料「${args.file}」：${(doc && doc.error) || '服务未就绪'}`)
         }
         return { text: lines.join('\n') }
       }
