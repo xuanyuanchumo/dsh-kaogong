@@ -150,7 +150,21 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
      * `kgSrsDueAtOf` 由 `(lastAt, box)` 用与三个写口**同一公式**补算，
      * 下次 saveProgress 自然写回 → 幂等收敛，无需迁移脚本。
      */
-    const open = (p.wrongBook || [])
+    /**
+     * ── BL-ALGO-03：回炉读源与 `/api/wrong` **统一**（库优先 + JSON 降级）──
+     *
+     * 收敛前回炉只读 JSON 快照，而 `/api/wrong` 读库（库有行即 tier='db'，忽略 JSON）。
+     * 生产实测（2026-12-20）：库内 `wrong_book` 覆盖 15 个 ws / 185 行，其中
+     * **10 个 ws 没有对应 progress.json**（如 `REAL_EXAMWB_170149` 库 5 行、JSON 无文件）。
+     * 于是这些工作区在错题本页**看得到**、回炉却判「无错题」并退化为按模块弱点随机抽题。
+     * 同一份数据两个所有者 = 「读路径库权威、调度路径 JSON 权威」的分裂。
+     *
+     * 现在：与 `/api/wrong` 同源（`readWrongBook`），顺带拿到 `canonicalId/kadian/lapses` 等
+     * 库侧增强字段；库空时自动降级 JSON（新用户/老数据不丢）。
+     * `tier` 通过响应透出，白盒仍能分辨数据来自库还是 JSON 降级。
+     */
+    const wrongRead = readWrongBook(wsKeyOf(wsRaw), p.wrongBook)
+    const open = (wrongRead.list || [])
       .filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
       .map((w: any) => {
         const due = kgSrsDueAtOf(w, now)
@@ -175,6 +189,8 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
         srsDueBased: dueList.length > 0,
         srsDueCount: dueList.length,
         srsPendingCount: fallback.length,
+        /** 数据来源（BL-ALGO-03）：'db' 库权威 / 'json' 降级 / 'none' 空。白盒与 UI 可据此分辨 */
+        srsTier: wrongRead.tier,
         /**
          * cycle-64 架构收敛（用户指出「两者应该是同一个数据层，只是取题算法不同」）：
          * 错题回炉**不再手写题目对象**——凡快照记了 canonicalId 的，回池取同一条映射
