@@ -12,7 +12,7 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 
@@ -141,11 +141,25 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
      * 两分支都强制 `!mastered`（毕业题不再点名——mastered 是毕业典礼）。
      */
     const now = Date.now()
-    const open = (p.wrongBook || []).filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
-    // L1：到期集（无 srsDueAt 的旧数据视为「未知到期」→ 归入降级集，绝不臆造已到期）
+    /**
+     * BL-API-19：**读侧归一到期时刻**（存量数据自愈）。
+     *
+     * 收敛前这里直接读 `w.srsDueAt`——而 cycle-72 之前的快照条目没有这个字段，
+     * 于是 `kgSrsIsDue(undefined) === false` 把**全部存量错题**归入 L2 降级集，
+     * L1「到期优先」主分支对老用户恒空（生产实测：库 10 道到期 → 回炉 0 道）。
+     * `kgSrsDueAtOf` 由 `(lastAt, box)` 用与三个写口**同一公式**补算，
+     * 下次 saveProgress 自然写回 → 幂等收敛，无需迁移脚本。
+     */
+    const open = (p.wrongBook || [])
+      .filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
+      .map((w: any) => {
+        const due = kgSrsDueAtOf(w, now)
+        return due == null ? w : { ...w, srsDueAt: due }
+      })
+    // L1：到期集（无法推导 dueAt 的条目 → 归入降级集，绝不臆造已到期）
     const dueList = open.filter((w: any) => w.srsDueAt != null && kgSrsIsDue(w.srsDueAt, now))
       .sort((a: any, b: any) => (Number(a.srsDueAt) - Number(b.srsDueAt)) || (a.lastAt - b.lastAt))
-    // L2：降级集（未到期 ∪ 旧数据无 srsDueAt）；仅当 L1 为空才启用
+    // L2：降级集（未到期 ∪ 无法推导 dueAt 的旧数据）；仅当 L1 为空才启用
     const fallback = open.filter((w: any) => !(w.srsDueAt != null && kgSrsIsDue(w.srsDueAt, now)))
       .sort((a: any, b: any) => a.lastAt - b.lastAt)
     const queue = dueList.length ? dueList : fallback

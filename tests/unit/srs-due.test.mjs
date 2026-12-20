@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KG_DAY_MS, KG_SRS_INTERVALS, kgSrsBox, kgSrsIntervalDays, kgSrsDueAt, kgSrsIsDue,
+  KG_DAY_MS, KG_SRS_INTERVALS, kgSrsBox, kgSrsIntervalDays, kgSrsDueAt, kgSrsIsDue, kgSrsDueAtOf,
 } from '../../dist/shared/kernel.js'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -152,7 +152,9 @@ test('SRS-DUE-09 回炉队列有「到期优先 + 降级 FIFO」两层且都强�
   // L2 降级 FIFO：到期集为空时才启用
   expect(body.includes('dueList.length ? dueList : fallback'), '缺「到期优先 → FIFO 降级」二选一').toBe(true)
   // 两分支都必须过滤 mastered（毕业题不再点名）
-  expect(/const open = \(p\.wrongBook \|\| \[\]\)\.filter\(\(w: any\) => !w\.mastered/.test(body),
+  // BL-API-19：open 已改为「过滤 + 读侧归一 dueAt」的链式形态，
+  // 判据跟随形态但语义不变——必须是 wrongBook 的 filter 且含 !w.mastered。
+  expect(/const open = \(p\.wrongBook \|\| \[\]\)\s*\n?\s*\.filter\(\(w: any\) => !w\.mastered/.test(body),
     '回炉缺 !mastered 过滤（毕业题会回潮）').toBe(true)
   // 调度口径可观测（诚实降级要可解释）
   expect(body.includes('srsDueBased:'), '回炉未透出 srsDueBased（用户无从分辨到期/提前）').toBe(true)
@@ -166,4 +168,54 @@ test('SRS-DUE-10 回炉出站形状带间隔透明化字段（UI 可显示「箱
   const view = readSrc('src/client/views/study-view.tsx')
   expect(view.includes('srsIntervalDays') || view.includes('kgSrsIntervalDays'), '客户端未消费间隔档（空转字段）').toBe(true)
   expect(view.includes('kgSrsDay(w.srsDueAt)'), '错题本未展示下次复习日期').toBe(true)
+})
+
+/* ══ D. 存量数据自愈（BL-API-19：读侧归一） ══ */
+
+test('SRS-DUE-11 kgSrsDueAtOf：合法 dueAt 原样返回，缺失则由 (lastAt,box) 推导', () => {
+  const t = 1_700_000_000_000
+  // ① 已物化且合法 → 原样（写口是权威，读侧不得覆盖）
+  expect(kgSrsDueAtOf({ srsDueAt: t, lastAt: t - 999, box: 5 })).toBe(t)
+  expect(kgSrsDueAtOf({ srsDueAt: '1700000000000', lastAt: 0, box: 1 })).toBe(t)
+  // ② 缺失 → 由 (lastAt, box) 推导（与写口同一公式）
+  expect(kgSrsDueAtOf({ lastAt: t, box: 1 })).toBe(t + 1 * KG_DAY_MS)
+  expect(kgSrsDueAtOf({ lastAt: t, box: 5 })).toBe(t + 15 * KG_DAY_MS)
+  expect(kgSrsDueAtOf({ lastAt: t }), '缺 box 应归一为箱 1').toBe(t + 1 * KG_DAY_MS)
+  // ③ 非法 dueAt 视同缺失（不信任脏值，但也不臆造到期）
+  expect(kgSrsDueAtOf({ srsDueAt: null, lastAt: t, box: 2 })).toBe(t + 2 * KG_DAY_MS)
+  expect(kgSrsDueAtOf({ srsDueAt: 0, lastAt: t, box: 2 })).toBe(t + 2 * KG_DAY_MS)
+  expect(kgSrsDueAtOf({ srsDueAt: NaN, lastAt: t, box: 2 })).toBe(t + 2 * KG_DAY_MS)
+  expect(kgSrsDueAtOf({ srsDueAt: -5, lastAt: t, box: 2 })).toBe(t + 2 * KG_DAY_MS)
+})
+
+test('SRS-DUE-12 kgSrsDueAtOf：无 lastAt 时返回 null（绝不臆造到期，交给降级 FIFO）', () => {
+  for (const bad of [null, undefined, {}, { lastAt: null }, { lastAt: 0 }, { lastAt: NaN },
+    { lastAt: -1 }, { lastAt: 'x' }, { lastAt: Infinity }, 'not-an-object', 42]) {
+    expect(kgSrsDueAtOf(bad), '无法推导时不得返回时间戳: ' + JSON.stringify(bad)).toBeNull()
+  }
+  // null 经 kgSrsIsDue 不算到期（与空值纪律一致）
+  expect(kgSrsIsDue(kgSrsDueAtOf({}), 1_800_000_000_000)).toBe(false)
+})
+
+test('SRS-DUE-13 kgSrsDueAtOf：幂等收敛（同输入两次深相等，写回后再读不变）', () => {
+  const now = 1_800_000_000_000
+  const item = { lastAt: 1_700_000_000_000, box: 3 }
+  const once = kgSrsDueAtOf(item, now)
+  expect(kgSrsDueAtOf(item, now)).toBe(once)
+  // 模拟「下次 saveProgress 写回新字段」后重读：必须仍是同一个 due（写口/读口同源）
+  const persisted = { ...item, srsDueAt: once }
+  expect(kgSrsDueAtOf(persisted, now)).toBe(once)
+})
+
+test('SRS-DUE-14 回炉必须经读侧归一（负向：直接读 w.srsDueAt 会让存量永不到期）', () => {
+  const srs = stripComments(readSrc('src/server/srs.ts'))
+  const fn = srs.slice(srs.indexOf('function srsQuestions'))
+  const body = fn.slice(0, fn.indexOf('\nfunction statsSnapshot') >= 0 ? fn.indexOf('\nfunction statsSnapshot') : fn.length)
+  // ① 必须调用归一函数（存量自愈的唯一入口）
+  expect(body.includes('kgSrsDueAtOf('), '回炉未做读侧归一（存量错题将永不到期）').toBe(true)
+  // ② 归一必须发生在到期判定之前（否则过滤用的还是旧值）
+  expect(body.indexOf('kgSrsDueAtOf('), 'kgSrsDueAtOf 必须在 dueList 计算前调用')
+    .toBeLessThan(body.indexOf('const dueList'))
+  // ③ 负向：open 不得再直接读裸 wrongBook 而不映射（旧形态）
+  expect(/const open = \(p\.wrongBook \|\| \[\]\)\.filter\(/.test(body), '回炉退回裸读 wrongBook 形态').toBe(false)
 })

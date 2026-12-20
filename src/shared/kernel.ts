@@ -311,3 +311,41 @@ export function kgSrsIsDue(dueAt: any, now: number = Date.now()): boolean {
   if (d <= 0) return false                // 时间戳非正 = 无意义值，按缺失处理
   return d <= Number(now)
 }
+
+/**
+ * 读侧归一的到期时刻（**存量数据自愈**，BL-API-19）。
+ *
+ * ── 为什么要一个「读侧」版本 ──
+ * cycle-72 把 `kgSrsDueAt` 接到了**三个写口**（JSON 快照升降箱、单条 upsert、整本镜像），
+ * 但存量 JSON 快照是写口改造**之前**产生的：那些条目根本没有 `srsDueAt` 字段。
+ * 后果（2026-12-20 生产数据实测）：库里 10 道已到期题，回炉读 JSON 得到 0 道到期
+ * （`kgSrsIsDue(undefined) === false`）→ L1 主分支恒空 → 间隔调度对存量用户完全失效。
+ *
+ * ── 设计取舍：为什么不是「启动时批量迁移一次」 ──
+ * 迁移会改写用户文件（不可逆、要备份、要处理半途失败），而这里的信息**本来就可再生**：
+ * `(lastAt, box)` 是快照里已有的字段，`due = lastAt + interval(box)` 是纯函数。
+ * 所以正解是**读时惰性归一**：老条目第一次被读到就得到正确的 due，
+ * 下次 `saveProgress` 自然写回新字段（写口已是同一公式 → 幂等收敛、无迁移脚本、无数据风险）。
+ *
+ * ── 语义边界（缺一不可） ──
+ * · 快照已有合法 `srsDueAt` → **原样返回**（绝不重算，尊重写口可能引入的偏移策略）；
+ * · 缺失/非法 → 由 `(lastAt, box)` 推导；
+ * · `lastAt` 也缺失/非法 → 返回 `null`（**不臆造到期**，交由 L2 降级 FIFO 处理）——
+ *   这正是 `kgSrsIsDue` 对空值返回 false 的同一条纪律。
+ *
+ * @returns 毫秒时间戳；无法可靠推导时 `null`
+ */
+export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null {
+  if (!item || typeof item !== 'object') return null
+  // ① 已物化且合法 → 原样（写口是权威，读侧不覆盖）
+  const existing = item.srsDueAt
+  if (existing !== null && existing !== undefined && existing !== '') {
+    const n = Number(existing)
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  // ② 缺失 → 由 (lastAt, box) 推导（与三个写口同一公式）
+  const lastAt = Number(item.lastAt)
+  if (!Number.isFinite(lastAt) || lastAt <= 0) return null
+  const d = kgSrsDueAt(lastAt, item.box, now)
+  return Number.isFinite(d) ? d : null
+}
