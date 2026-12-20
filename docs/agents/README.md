@@ -31,7 +31,7 @@ updated: 2026-11-26
 |---|---|---|
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 双半结构、combo 工厂、域工厂重建与数据根四级解析、方法论域装配与边界 | 新增分层/入口/域时 |
 | [**STORAGE-LAYER.md**](./STORAGE-LAYER.md) | **统一题目池 `.kaogong.db`：四层依赖 + 六不变量 + schema + 源注册表（可扩展）+ 白盒健康快照（可观测）+ 兼容硬约束 + 坑速查** | **改存储层/关系层/新增源时必读** |
-| [API-REFERENCE.md](./API-REFERENCE.md) | **82 个端点** + 6 个工具 + 17 个视图的契约（含 `/api/pool/*` 九端点、6 个 `/api/huasheng13/*` 与 3 个 `/api/img-search/*`） | 改端点时（必须同步） |
+| [API-REFERENCE.md](./API-REFERENCE.md) | **82 个端点** + 6 个工具 + 16 个视图的契约（含 `/api/pool/*` 九端点、6 个 `/api/huasheng13/*` 与 3 个 `/api/img-search/*`） | 改端点时（必须同步） |
 | [**METHODOLOGY.md**](./METHODOLOGY.md) | 花生十三体系适配库：数据来源/授权、25 篇清单、单一事实源四步法、BM25+bigram、覆盖矩阵口径、74 题练习、降级语义 | **新增/修改方法论语料或检索时必读** |
 | [CONVENTIONS.md](./CONVENTIONS.md) | 编码规范、技术选型理由、纪律条款（含 `hs13/Hs13` 前缀与导航收敛） | 引入新约定时 |
 | [DSH-HOST-CAPABILITIES.md](./DSH-HOST-CAPABILITIES.md) | 宿主能力盘点：已用/可用未用/市场合规 | 发现新宿主能力时 |

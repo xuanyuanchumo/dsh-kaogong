@@ -78,6 +78,8 @@
     "test:all": "tsc && node scripts/bundle-client.mjs && node scripts/assert-combo.mjs && node tests/e2e/loader.test.mjs && npx vitest run",
     "test:vitest": "npx vitest run",
     "docs:check": "node scripts/docs/check-docs.mjs",
+    "docs:api": "node scripts/docs/gen-api-reference.mjs",
+    "docs:api:check": "node scripts/docs/gen-api-reference.mjs --check",
     "facts:gen": "node scripts/docs/gen-facts.mjs",
     "facts:check": "node scripts/docs/check-facts.mjs",
     "hooks:install": "node scripts/git-hooks/install.mjs",
