@@ -207,6 +207,23 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
       // 台账环形：批次最多留 30（撤销窗口），超限淘汰最旧（其 sigs 台账保留，仅批次索引淘汰）
       const bKeys = Object.keys(p.importBatches)
       if (bKeys.length > 30) for (const k of bKeys.slice(0, bKeys.length - 30)) delete p.importBatches[k]
+      /**
+       * BL-DATA-04：**importedSigs 必须有界**（perf-audit 实测的唯一无界增长点）。
+       *
+       * 收敛前这张表「只增不删」——只有 `undo` 才 delete。批次索引淘汰时
+       * 注释明确写「其 sigs 台账保留」→ 长期使用后 progress.json 无界膨胀，
+       * 而**每次判分都要整文件读写**（实测测试 namespace 461KB / 生产 90KB）。
+       *
+       * 上界取 **3000**（≈ 10 倍批次窗口 × 单批题量，够覆盖「历史补录」的幂等需求）：
+       * 超限按**插入顺序**淘汰最旧（JS 对象字符串键保持插入序），
+       * 语义上等价于「太久以前的补录不再去重」——这是可接受的、显式声明的降级，
+       * 而不是让文件无限增长。撤销窗口（30 批）内的 sig 永远在队尾，不会被误删。
+       */
+      const IMPORT_SIG_CAP = 3000
+      const sigKeys = Object.keys(p.importedSigs)
+      if (sigKeys.length > IMPORT_SIG_CAP) {
+        for (const k of sigKeys.slice(0, sigKeys.length - IMPORT_SIG_CAP)) delete p.importedSigs[k]
+      }
       saveProgress(wsRaw, p)
       // v9：镜像到实体表（可 SQL 审计；失败静默——JSON 台账仍是兼容写回）
       try {
