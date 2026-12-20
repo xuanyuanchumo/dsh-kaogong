@@ -995,6 +995,39 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
 export const KG_GZIP_MIN_BYTES = 1024
 
 /**
+ * **实时性端点**：必须 `no-store`，不得被 30s 私有缓存覆盖（BL-HOST-06）。
+ *
+ * ── 为什么需要（host-audit 实测）──
+ * BL-PERF-08 给 GET 加了 `private, max-age=30`（为 `/api/papers` 692 KB 省流量），
+ * 但它**没有排除信标与状态类端点**。而客户端 `useChannel` 每 3s 轮询 `/api/status`
+ * 判断 `app === 'dsh-kaogong'` —— 一旦命中 30s 缓存：
+ *   · 服务刚崩/刚重启 → 浏览器仍返回缓存 200「就绪」，面板显示正常但后续请求全失败；
+ *   · 服务刚起 → 可能读到缓存里的旧失败结果，最多 30s 白屏加载态。
+ * 这两条都是「用户看到的状态与事实相反」，比省几 KB 严重得多。
+ *
+ * 纪律：**缓存策略必须回答「这个响应陈旧 30s 会不会误导用户」**——
+ * 信标、能力矩阵、作业进度、模考历史这类「要立刻反映当前事实」的端点一律 no-store。
+ */
+const KG_NO_STORE_PATHS = new Set([
+  '/api/status', '/api/capabilities', '/api/data-domains', '/api/pool/rebuild/status',
+  '/api/repos/jobs', '/api/repos/job', '/api/lifecycle', '/api/telemetry', '/api/cache',
+  '/api/paper/exam/history', '/api/workspaces',
+])
+
+/**
+ * 按路径 + 方法给出 Cache-Control（**两条通道共用的唯一事实源**）。
+ *
+ * 为什么抽成纯函数：同源通道与独立端口各写一遍曾是「只改一处等于白改」的事故源
+ * （BL-PERF-08 的 `?_=1` 双重锁死就是同族）。两侧口径必须由同一函数派生。
+ */
+export function cacheControlFor(path: any, method: any): string {
+  const m = String(method || 'GET').toUpperCase()
+  if (m !== 'GET' && m !== 'HEAD') return 'no-store'      // 写响应绝不可缓存
+  if (KG_NO_STORE_PATHS.has(String(path || ''))) return 'no-store'   // 实时性端点
+  return 'private, max-age=30'
+}
+
+/**
  * POST 请求体上限（字节）。
  *
  * 收敛前两处 `req.on('data', c => body += c)` **无任何上限**——单个畸形/恶意请求
@@ -1116,8 +1149,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
      * 收敛前无条件 `no-store` → 宿主面板每次切视图都全量重传 `/api/papers`（692 KB）。
      * 见下方独立端口分支的同款注释（两侧必须同源，否则只改一处等于白改）。
      */
-    res.setHeader('Cache-Control',
-      (req.method === 'GET' || req.method === 'HEAD') ? 'private, max-age=30' : 'no-store')
+    // BL-HOST-06：走共用纯函数（实时性端点 no-store，其余 GET 可缓存）——两侧同源
+    res.setHeader('Cache-Control', cacheControlFor(rel, req.method))
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
     if (rel === '/' || rel === '/index.html') {
       const ui = renderUI()
@@ -1256,8 +1289,8 @@ function buildHttpServer(port: any) {
        * 又短到用户改完数据刷新就能看到）；非 GET → `no-store`（写响应绝不可缓存）。
        * `private` 而非 `public`：响应含 per-ws 进度，不能被中间代理共享。
        */
-      res.setHeader('Cache-Control',
-        (req.method === 'GET' || req.method === 'HEAD') ? 'private, max-age=30' : 'no-store')
+      // BL-HOST-06：与同源通道共用 cacheControlFor（实时性端点 no-store）
+      res.setHeader('Cache-Control', cacheControlFor(path, req.method))
       // 变更类请求的跨站拦截（CORS 管不住写副作用，必须服务端拒绝）
       if (!originOk && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })

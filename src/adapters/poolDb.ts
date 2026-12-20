@@ -1086,10 +1086,27 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   const now = new Date().toISOString()
   try {
     db.exec('BEGIN')
-    // ① 错题管理（整本替换语义：progress.wrongBook 是权威，镜像跟随其增删/掌握）
+    /**
+     * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
+     *
+     * ── 收敛前是「DELETE 全删 + 全量 INSERT」 ──
+     * 那套语义会把**只有库侧才有的增强列**洗掉：JSON 快照里没有
+     * `lapses / last_result / dims / first_at`，重插时一律写 `0 / '' / NULL / lastAt`。
+     * 生产库实证（2026-12-20，185 行）：`lapses > 0` = **0 行**、`last_result` 非空 = **0 行**、
+     * `dims` 非空 = **0 行**、`first_at = last_at` = **184/185**；
+     * 而 `study_event` 里 `promoted` 5 条、`mastered` 3 条、`box≥3` 有 15 行
+     * —— 证明单条 upsert **确实写过**这些字段，随后被下一次 `saveProgress` 的整本替换抹平。
+     *
+     * 后果：白盒的遗忘曲线 / 漏了几次 / 首次入本时间 / 按考点诊断全部恒为 0；
+     * 同一题的 `lapses` 永远回到 0，**无法区分「错 1 次」与「错 8 次」**。
+     *
+     * ── 新语义 ──
+     *   · UPSERT 保留 JSON 权威的字段（wrong_count/box/mastered/last_at…）；
+     *   · **增强列用 COALESCE 保住库侧现值**（JSON 没有 → 不覆盖）；
+     *   · 删除只针对「JSON 里已不存在的 sig」（差集），不再整本清空。
+     */
     if (Array.isArray(progress.wrongBook)) {
-      const del = db.prepare('DELETE FROM wrong_book WHERE ws=?')
-      del.run(key)
+      const keepSigs: string[] = []
       const ins = db.prepare(
         // cycle-61 v9：镜像也必须带 origin_batch / historical / 增强字段——
         // 否则「saveProgress 整本替换」会把补录标记与考点信息洗成 NULL
@@ -1099,7 +1116,24 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
            group_material, group_material_no, updated_at,
            canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(ws, sig) DO UPDATE SET
+           module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
+           correct_answer=excluded.correct_answer, analysis=excluded.analysis,
+           wrong_count=excluded.wrong_count, box=excluded.box, consecutive=excluded.consecutive,
+           mastered=excluded.mastered, last_at=excluded.last_at, source=excluded.source,
+           exam=excluded.exam, year=excluded.year, paper_file=excluded.paper_file,
+           group_material=excluded.group_material, group_material_no=excluded.group_material_no,
+           updated_at=excluded.updated_at,
+           canonical_id=COALESCE(excluded.canonical_id, wrong_book.canonical_id),
+           kadian=COALESCE(excluded.kadian, wrong_book.kadian),
+           dims=COALESCE(excluded.dims, wrong_book.dims),
+           first_at=COALESCE(wrong_book.first_at, excluded.first_at),
+           lapses=MAX(COALESCE(wrong_book.lapses,0), COALESCE(excluded.lapses,0)),
+           srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
+           last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
+           historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+           origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
       for (const w of progress.wrongBook) {
         if (!w || typeof w !== 'object') continue
@@ -1128,9 +1162,22 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             kgSrsDueAt(Number(w.lastAt || 0) || Date.now(), w.box), String(w.lastResult || ''),
             w.historical ? 1 : 0, w.fromImport || null,
           )
+          keepSigs.push(String(w.sig || ''))
           out.wrongRows++
         } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }
       }
+      /**
+       * 差集删除：只删「JSON 里已不存在」的行（用户移除错题）。
+       * 这是整本替换语义里**唯一必要**的那一半——保留它、删掉「先全删」。
+       */
+      try {
+        if (keepSigs.length) {
+          const placeholders = keepSigs.map(() => '?').join(',')
+          db.prepare(`DELETE FROM wrong_book WHERE ws=? AND sig NOT IN (${placeholders})`).run(key, ...keepSigs)
+        } else {
+          db.prepare('DELETE FROM wrong_book WHERE ws=?').run(key)
+        }
+      } catch { /* 差集删除失败不影响已 UPSERT 的行 */ }
     }
     // ② 刷题管理/进度快照/补录台账等域对象 → user_kv（JSON 原样，新增域零 DDL）
     // 域清单：progress(byModule)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)
