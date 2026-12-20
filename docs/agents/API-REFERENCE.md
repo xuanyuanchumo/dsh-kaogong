@@ -47,7 +47,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/banks` | GET | 题库清单 | ui:dashboard |
 | `/api/modules` | GET | 模块索引 | ui:practice |
 | `/api/stats` | GET | 学习统计 | ui:dashboard · ui:wrongbook |
-| `/api/progress` | GET | 进度 | ui:dashboard · ui:plan · tool:kaogong_ai_plan |
+| `/api/progress` | GET|POST | 进度 | ui:dashboard · ui:plan · tool:kaogong_ai_plan |
 | `/api/capabilities` | GET | 能力矩阵 | ui:observability |
 | `/api/workspaces` | GET | 命名空间清单 | ui:observability |
 
@@ -56,10 +56,10 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
 | `/api/questions` | GET | 抽题(含SRS) | ui:practice · ui:wrongbook |
-| `/api/check` | GET | 判分+错题收集 | ui:practice · ui:wrongbook |
+| `/api/check` | POST | 判分+错题收集 | ui:practice · ui:wrongbook |
 | `/api/wrong` | GET|POST | 错题清单/主动标记 | ui:wrongbook · ui:pool |
 | `/api/wrong/remove` | POST | 错题移除 | ui:wrongbook |
-| `/api/memory` | GET | 专项刷题记忆 | ui:practice · ui:tuxing |
+| `/api/memory` | GET|POST | 专项刷题记忆 | ui:practice · ui:tuxing |
 
 ### 真题卷 / 专题 / 申论 / 配图（12）
 
@@ -69,13 +69,13 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/paper` | GET | 单卷详情(材料+题+答案) | ui:papers · ui:essay |
 | `/api/topics` | GET | 专题聚合 | ui:topics |
 | `/api/essay/list` | GET | 申论题目聚合 | ui:essay |
-| `/api/essay/grade` | GET | 申论离线评分 | ui:essay · tool:kaogong_ai_shenlun |
+| `/api/essay/grade` | POST | 申论离线评分 | ui:essay · tool:kaogong_ai_shenlun |
 | `/api/essay/history` | GET | 申论历史 | ui:essay · ui:dashboard |
-| `/api/essay/article` | GET | 大作文分档评估 | ui:essay |
+| `/api/essay/article` | POST | 大作文分档评估 | ui:essay |
 | `/api/paper-img` | GET | 题目配图服务 | ui:papers · ui:practice |
 | `/api/kg-img` | GET | 题库占位配图服务(kgimg://) | ui:practice · ui:topics |
 | `/api/paper/exam/start` | GET | 整卷模考开始 | ui:exam |
-| `/api/paper/exam/submit` | GET | 整卷模考交卷 | ui:exam |
+| `/api/paper/exam/submit` | POST | 整卷模考交卷 | ui:exam |
 | `/api/paper/exam/history` | GET | 模考历史 | ui:exam · ui:dashboard |
 
 ### 深度题库（历史端点收敛后仅存配图）（1）
@@ -134,13 +134,13 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
 | `/api/repos` | GET | 题库状态总览 | ui:repos |
-| `/api/repos/install` | GET | 题库安装/更新 | ui:repos |
+| `/api/repos/install` | POST | 题库安装/更新 | ui:repos |
 | `/api/repos/job` | GET | 题库作业查询 | ui:repos |
-| `/api/repos/cancel` | GET | 题库作业取消 | ui:repos |
-| `/api/repos/remove` | GET | 题库删除 | ui:repos |
+| `/api/repos/cancel` | POST | 题库作业取消 | ui:repos |
+| `/api/repos/remove` | POST | 题库删除 | ui:repos |
 | `/api/repos/browse` | GET | 题库目录浏览 | ui:repos |
-| `/api/repos/config` | GET | 数据根与镜像配置 | ui:repos |
-| `/api/repos/install-batch` | GET | 必选仓库一键批量安装 | ui:repos |
+| `/api/repos/config` | POST | 数据根与镜像配置 | ui:repos |
+| `/api/repos/install-batch` | POST | 必选仓库一键批量安装 | ui:repos |
 | `/api/repos/batch` | GET | 批量安装批次进度 | ui:repos |
 | `/api/repos/jobs` | GET | 题库作业历史 | ui:repos · ui:observability |
 
@@ -150,8 +150,8 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 |---|---|---|---|
 | `/api/data-location` | GET | 数据位置白盒 | ui:repos · ui:observability |
 | `/api/history/search` | GET | 题干关键词搜索(补录候选) | ui:wrongbook |
-| `/api/history/entries` | GET | 纸质补录(逐题/批量) | ui:wrongbook |
-| `/api/history/undo` | GET | 补录批次撤销 | ui:wrongbook |
+| `/api/history/entries` | POST | 纸质补录(逐题/批量) | ui:wrongbook |
+| `/api/history/undo` | POST | 补录批次撤销 | ui:wrongbook |
 | `/api/history/batches` | GET | 补录批次台账 | ui:wrongbook |
 
 ### 统一题目池（`.kaogong.db` 存储层）（14）
@@ -177,7 +177,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
-| `/api/img-search/models` | GET | 图像搜题·provider清单 | ui:pool |
+| `/api/img-search/models` | GET|POST | 图像搜题·provider清单 | ui:pool |
 | `/api/img-search/analyze` | POST | 图像搜题·结构化抽取 | ui:pool |
 | `/api/img-search/match` | POST | 图像搜题·原题匹配 | ui:pool |
 
