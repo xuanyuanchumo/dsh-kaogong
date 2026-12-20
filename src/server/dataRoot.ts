@@ -127,7 +127,7 @@ export function isInside(base: string, candidate: string): boolean {
 /** 迁移结果（白盒透出：/api/data-location 消费） */
 export interface MigrationReport {
   performed: boolean       // 本次进程是否执行了迁移动作
-  status: 'not-needed' | 'migrated' | 'already-migrated' | 'failed'
+  status: 'not-needed' | 'migrated' | 'already-migrated' | 'failed' | 'skipped-same-path'
   movedCount: number       // 搬迁条目数（目录/文件）
   failedItem?: string      // 首个失败项（降级排查线索）
   pkgResidual: string[]    // 包内仍残留的用户数据条目（迁移失败时非空）
@@ -175,6 +175,26 @@ export function migratePkgData(): MigrationReport {
   const report: MigrationReport = { performed: false, status: 'not-needed', movedCount: 0, pkgResidual: [] }
   try {
     if (existsSync(MIGRATED_MARK)) { report.status = 'already-migrated'; return report }
+    /**
+     * BL-SEC-03（**数据丢失，已复现**）：源与目标**是同一个目录**时必须直接退出。
+     *
+     * 触发面：`KG_DATA_DIR` 指向包内 `data/`（这是文档化 env），或任何让
+     * `USER_DATA_ROOT === PKG_DATA_DIR` 的部署。此时下面 `existsSync(dst)` 恒真，
+     * 走「目标已存在 → 保守收敛」分支，而该分支的收敛判据是
+     * `readFileSync(src).equals(readFileSync(dst))` —— **src 与 dst 是同一个文件**，
+     * 内容必然相等 → `rmSync(src)` → **把用户数据删空**（lifecycle 特例更是无条件删）。
+     *
+     * 实测复现（临时目录）：BEFORE 4 个文件 → AFTER 只剩 `.migrated` + 模板，
+     * 而返回值仍是 `{status:'migrated'}`（**报成功**）——这是最危险的一种：
+     * 数据没了，日志说没问题。
+     *
+     * 修法：入口先比 `resolve()` 后相等即 `skipped-same-path`。
+     * 顺带把「目标已存在时删源」整体收紧为**只在字面一致且源目标确实不同**时才删。
+     */
+    const samePath = (() => {
+      try { return resolve(PKG_DATA_DIR) === resolve(USER_DATA_ROOT) } catch { return false }
+    })()
+    if (samePath) { report.status = 'skipped-same-path'; return report }
     const entries = pkgMigrateEntries()
     if (!entries.length) { report.status = 'not-needed'; return report }
     mkdirSync(USER_DATA_ROOT, { recursive: true })
