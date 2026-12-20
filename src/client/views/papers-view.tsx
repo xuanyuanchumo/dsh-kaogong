@@ -18,7 +18,7 @@ import { QwQuestionCard, QwZoomHost, QwPaperMode } from '../question/question-ki
 // 债务清理：TopicMethodView 两处单端点取数迁统一 hook（cancelled 防御 + fallback 收敛）
 import { useApiData } from '../hooks/index.js'
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
-import { KgIcon } from '../components/primitives/KgIcon.js'
+import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
 
     /* ══ v1.6 新增：真题卷 / 专题 / 申论评改（全部宿主原生渲染，组件自管数据）══ */
 
@@ -813,7 +813,7 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
                 data-kg-channel={c.id}
                 style={{ ...KV_BTN, padding: '8px 18px', fontSize: 13, ...(c.id === channel ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}) }}
                 onClick={() => setChannel(c.id)}
-              >{c.icon + ' ' + c.name + '频道'}</button>)}
+              >{isKgIconName(c.icon) ? <KgIcon name={c.icon} decorative={true} /> : null} {c.name + '频道'}</button>)}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10, marginBottom: 14 }}>
             <Stat v={st.paperTotal} l="真题卷总数" color={C_BRAND} />

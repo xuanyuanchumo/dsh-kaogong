@@ -300,7 +300,7 @@ export const HUASHENG13_META = {
   // 模块 → 语料（六模块对应行测六大题型；strategy/beikao 为跨模块策略层）
   modules: [
     {
-      id: 'ziliao', label: '资料分析', icon: '📊', color: '#0ea5e9',
+      id: 'ziliao', label: '资料分析', icon: 'chart-bar', color: '#0ea5e9',
       weight: 1.15, targetMinutes: 28, targetQuestions: 20,
       docs: [
         { file: 'ziliao-fenxi',   title: 'ABRX 四要素体系', desc: '现期/基期/增长率/增长量的互推关系与全部子题型公式' },
@@ -310,7 +310,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'ziliao-lianxi', title: '资料分析练习 10 题' }],
     },
     {
-      id: 'shuliang', label: '数量关系', icon: '🔢', color: '#f59e0b',
+      id: 'shuliang', label: '数量关系', icon: 'dices', color: '#f59e0b',
       weight: 1.0, targetMinutes: 10, targetQuestions: 7,
       docs: [
         { file: 'shuliang-guanxi',  title: '全题型解法',   desc: '工程/行程/利润/排列组合/概率/容斥/最值/年龄/几何/溶液/牛吃草' },
@@ -319,7 +319,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'shuliang-lianxi', title: '数量关系练习 18 题' }],
     },
     {
-      id: 'yanyu', label: '言语理解', icon: '💬', color: '#10b981',
+      id: 'yanyu', label: '言语理解', icon: 'file-text', color: '#10b981',
       weight: 0.6, targetMinutes: 35, targetQuestions: 40,
       docs: [
         { file: 'yanyu-lianjie',    title: '逻辑填空与片段阅读', desc: '语境分析 · 中心理解 · 细节判断 · 语句排序 · 篇章阅读' },
@@ -329,7 +329,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'yanyu-lianxi', title: '言语理解练习 15 题' }],
     },
     {
-      id: 'panduan', label: '判断推理', icon: '🧩', color: '#8b5cf6',
+      id: 'panduan', label: '判断推理', icon: 'puzzle', color: '#8b5cf6',
       weight: 0.7, targetMinutes: 35, targetQuestions: 40,
       docs: [
         { file: 'panduan-tuili',  title: '图形·定义·类比·逻辑', desc: '四类题型规律体系与翻译推理公式' },
@@ -339,7 +339,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'panduan-lianxi', title: '判断推理练习 18 题' }],
     },
     {
-      id: 'changshi', label: '常识判断', icon: '🌍', color: '#14b8a6',
+      id: 'changshi', label: '常识判断', icon: 'compass', color: '#14b8a6',
       weight: 0.5, targetMinutes: 9, targetQuestions: 20,
       // 常识不考公式：考核维度=文档齐备 + 表格（考点清单）+ 时政素材
       dims: { formula: false, table: true, example: false },
@@ -350,7 +350,7 @@ export const HUASHENG13_META = {
       examples: [],
     },
     {
-      id: 'shenlun', label: '申论', icon: '✍️', color: '#ec4899',
+      id: 'shenlun', label: '申论', icon: 'file-text', color: '#ec4899',
       weight: 1.0, targetMinutes: 150, targetQuestions: 5,
       // 申论是写作科目：不考公式；考核文档齐备 + 素材/规范表 + 配套练习
       dims: { formula: false, table: true, example: true },
@@ -666,18 +666,20 @@ export function healthScore({ metrics, telemetry, banks, endpointsCount }: any =
  * layer 同时作为 layeredLayout 的兜底分层语义（拓扑分层失败时仍可排布）。
  */
 export const NODE_META = {
-  plugin:    { label: '插件',   color: '#6366f1', icon: '📦', layer: 0 },
-  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '🔁', layer: 1 },
-  entry:     { label: '入口',   color: '#8b5cf6', icon: '🚪', layer: 1 },
-  channel:   { label: '通道',   color: '#14b8a6', icon: '🔌', layer: 1 },
-  view:      { label: '视图',   color: '#f59e0b', icon: '🖥', layer: 2 },
-  endpoint:  { label: '端点',   color: '#3b82f6', icon: '🔗', layer: 2 },
-  tool:      { label: '工具',   color: '#ec4899', icon: '🧰', layer: 2 },
-  domain:    { label: '数据域', color: '#10b981', icon: '🗂', layer: 3 },
-  repo:      { label: '仓库',   color: '#64748b', icon: '📚', layer: 4 },
-  module:    { label: '模块',   color: '#84cc16', icon: '🧩', layer: 5 },
-  method:    { label: '方法论', color: '#a855f7', icon: '📖', layer: 5 },
-  phase:     { label: '阶段',   color: '#f97316', icon: '📅', layer: 5 },
+  // icon 空串 = 图谱用「色点 + 文字」表达节点类型（与 client graph-analytics 降级副本同构）；
+  // 历史曾用 emoji 作文本前缀，跨字体渲染漂移且屏幕阅读器会朗读图标名，故统一去字形。
+  plugin:    { label: '插件',   color: '#6366f1', icon: '', layer: 0 },
+  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '', layer: 1 },
+  entry:     { label: '入口',   color: '#8b5cf6', icon: '', layer: 1 },
+  channel:   { label: '通道',   color: '#14b8a6', icon: '', layer: 1 },
+  view:      { label: '视图',   color: '#f59e0b', icon: '', layer: 2 },
+  endpoint:  { label: '端点',   color: '#3b82f6', icon: '', layer: 2 },
+  tool:      { label: '工具',   color: '#ec4899', icon: '', layer: 2 },
+  domain:    { label: '数据域', color: '#10b981', icon: '', layer: 3 },
+  repo:      { label: '仓库',   color: '#64748b', icon: '', layer: 4 },
+  module:    { label: '模块',   color: '#84cc16', icon: '', layer: 5 },
+  method:    { label: '方法论', color: '#a855f7', icon: '', layer: 5 },
+  phase:     { label: '阶段',   color: '#f97316', icon: '', layer: 5 },
   day:       { label: '日',     color: '#94a3b8', icon: '·',  layer: 6 },
 }
 

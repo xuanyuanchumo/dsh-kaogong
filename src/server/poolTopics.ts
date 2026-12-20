@@ -125,7 +125,7 @@ function buildTopicTreeUncached(): any {
   const subjTopics = buildTopicsFromPool().map((s: any) => ({ ...s, channel: s.title }))
   return {
     channels: [
-      { id: 'xingce', name: '行测', icon: '📐',
+      { id: 'xingce', name: '行测', icon: 'chart-bar',
         desc: naokuTotal ? `深度题库 ${naokuTotal} 题 + 真题卷 ${xingcePapers} 套` : `真题卷 ${xingcePapers} 套`,
         topics: xcTopics,
         entries: [
@@ -136,7 +136,7 @@ function buildTopicTreeUncached(): any {
           { label: '整卷模考', view: 'exam', params: {} },
           { label: '真题卷库', view: 'papers', params: { subject: '行测' } },
         ] },
-      { id: 'shenlun', name: '申论', icon: '✍️',
+      { id: 'shenlun', name: '申论', icon: 'file-text',
         desc: `真题卷 ${essayPapers} 套 · 离线评改（小题采分点制 / 大作文分档）`,
         topics: slTopics,
         entries: [
