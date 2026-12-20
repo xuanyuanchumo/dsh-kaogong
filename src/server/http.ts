@@ -1206,7 +1206,37 @@ function buildHttpServer(port: any) {
        * 故同时对**变更类方法**做 Origin 校验：非法来源直接 403，不执行任何写操作。
        */
       const origin = String(req.headers.origin || '')
-      const originOk = !origin || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin)
+      /**
+       * BL-SEC-04（sec-audit 实测）：**Origin 只放行本服务自己的端口**。
+       *
+       * 收敛前正则是 `…(:\d+)?$`——**任意 localhost 端口都放行**。
+       * 实测：`Origin: http://localhost:3000` 的 GET 会被回显 ACAO（可读响应），
+       * POST 也能写成功。这意味着用户本机**跑着任何别的 web 服务**（开发服务器、
+       * 笔记本/编辑器内置预览、恶意 npm postinstall 起的服务）都能读写本插件的全部数据。
+       * 现在：只认 `127.0.0.1:<本端口>` / `localhost:<本端口>` / `[::1]:<本端口>`，
+       * 以及不带端口的形态（同源导航在 80/443 之外的等价表达，浏览器极少这样发）。
+       */
+      const selfPort = String(port || '')
+      const loopbackRe = new RegExp('^https?://(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::' + selfPort + ')?$')
+      const originOk = !origin || loopbackRe.test(origin)
+      /**
+       * BL-SEC-04：**Host 白名单**（防 DNS rebinding）。
+       *
+       * Origin 能挡「跨站页面发请求」，但挡不住 DNS rebinding：
+       * 攻击者让 `evil.com` 先解析到自己的服务器、再改解析到 127.0.0.1，
+       * 此时页面**同源**（Origin 是 evil.com），浏览器不会加 CORS 限制，
+       * 而请求确实打到本机端口。实测收敛前 `Host: evil.com:8400` 返回 200 且带 `ACAO: null`。
+       * 正解 = 校验 Host 头必须是本机回环（这是防 rebinding 的标准手段）：
+       * rebinding 场景下 Host 仍是 `evil.com`，会被这里拒掉。
+       */
+      const host = String(req.headers.host || '')
+      const hostOk = !host || new RegExp('^(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::' + selfPort + ')?$').test(host)
+      if (!hostOk) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: '拒绝非本机 Host（疑似 DNS rebinding）', host }))
+        return
+      }
       if (originOk) {
         // 回显具体来源而非 `*`：`*` 会让任何站点都能读；回显回环来源则只对同源生效
         res.setHeader('Access-Control-Allow-Origin', origin || 'null')
