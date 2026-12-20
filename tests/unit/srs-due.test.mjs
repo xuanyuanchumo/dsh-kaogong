@@ -152,9 +152,9 @@ test('SRS-DUE-09 回炉队列有「到期优先 + 降级 FIFO」两层且都强�
   // L2 降级 FIFO：到期集为空时才启用
   expect(body.includes('dueList.length ? dueList : fallback'), '缺「到期优先 → FIFO 降级」二选一').toBe(true)
   // 两分支都必须过滤 mastered（毕业题不再点名）
-  // BL-API-19：open 已改为「过滤 + 读侧归一 dueAt」的链式形态，
-  // 判据跟随形态但语义不变——必须是 wrongBook 的 filter 且含 !w.mastered。
-  expect(/const open = \(p\.wrongBook \|\| \[\]\)\s*\n?\s*\.filter\(\(w: any\) => !w\.mastered/.test(body),
+  // BL-API-19/ALGO-03：open 已改为「readWrongBook 取源 → filter → 归一 dueAt」的链式形态，
+  // 判据跟随形态但语义不变：必须是 !w.mastered 过滤。
+  expect(/\.filter\(\(w: any\) => !w\.mastered/.test(body),
     '回炉缺 !mastered 过滤（毕业题会回潮）').toBe(true)
   // 调度口径可观测（诚实降级要可解释）
   expect(body.includes('srsDueBased:'), '回炉未透出 srsDueBased（用户无从分辨到期/提前）').toBe(true)
@@ -218,4 +218,22 @@ test('SRS-DUE-14 回炉必须经读侧归一（负向：直接读 w.srsDueAt 会
     .toBeLessThan(body.indexOf('const dueList'))
   // ③ 负向：open 不得再直接读裸 wrongBook 而不映射（旧形态）
   expect(/const open = \(p\.wrongBook \|\| \[\]\)\.filter\(/.test(body), '回炉退回裸读 wrongBook 形态').toBe(false)
+})
+
+/* ══ E. 双源统一（BL-ALGO-03） ══ */
+
+test('SRS-DUE-15 回炉读源必须与 /api/wrong 同源（库优先 + JSON 降级）', () => {
+  const srs = stripComments(readSrc('src/server/srs.ts'))
+  const fn = srs.slice(srs.indexOf('function srsQuestions'))
+  const body = fn.slice(0, fn.indexOf('function statsSnapshot') >= 0 ? fn.indexOf('function statsSnapshot') : fn.length)
+  /**
+   * 缺陷形态：回炉只读 `loadProgress(ws).wrongBook`（JSON），而 `/api/wrong` 走
+   * `readWrongBook`（库优先）→ 生产实测 10 个 ws「库有行、JSON 无文件」时，
+   * 错题本页看得到、回炉判「无错题」。
+   */
+  expect(/readWrongBook\(/.test(body), '回炉未复用 readWrongBook（双源分裂）').toBe(true)
+  // 负向：不得退回裸读 JSON 快照作为唯一来源
+  expect(/const open = \(p\.wrongBook \|\| \[\]\)/.test(body), '回炉退回只读 JSON 快照').toBe(false)
+  // 数据来源必须可观测（白盒/UI 能分辨库 vs 降级）
+  expect(/srsTier:/.test(body), '回炉未透出数据来源 tier（无法分辨库/JSON）').toBe(true)
 })
