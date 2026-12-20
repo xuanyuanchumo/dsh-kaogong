@@ -12,6 +12,7 @@
  */
 
 import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import { writeFileSync, appendFileSync, mkdirSync, createReadStream, statSync } from 'node:fs'
 import { join, resolve, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -945,13 +946,90 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
   throw Object.assign(new Error('端口区间不可用'), { code: 'NO_PORT' })
 }
 
+/**
+ * gzip 压缩阈值（字节）。低于此值压缩反而增大字节量（gzip 头 18B + 膨胀），得不偿失。
+ * 实测参考：`/api/papers` 692 KB → 41 KB；小响应（<1KB）压后常常更大。
+ */
+export const KG_GZIP_MIN_BYTES = 1024
+
+/**
+ * POST 请求体上限（字节）。
+ *
+ * 收敛前两处 `req.on('data', c => body += c)` **无任何上限**——单个畸形/恶意请求
+ * 可以把整个 JSON 读进内存直到 OOM（本项目只绑 127.0.0.1，风险面窄，但纵深不足：
+ * 浏览器里任何页面都能向 localhost 发 POST，跨站写虽被 Origin 校验拦住，
+ * 但**不带 Origin 头**的请求（curl/脚本/某些扩展）仍可直达）。
+ *
+ * 1 MB 的依据：最大的合法写体是判分（整题对象含材料，实测 < 100 KB）与
+ * 补录批量（逐题 ≤ 8KB 的业务约束），1 MB 已有 10 倍余量。
+ */
+export const KG_MAX_BODY_BYTES = 1024 * 1024
+
+/**
+ * 读请求体（带上限）。超限时**停止累积并标记超限**，由调用方回 413。
+ *
+ * 注意：不 `req.destroy()`——宿主同源通道里 destroy 会连带断开 keep-alive 复用连接，
+ * 让同页后续请求莫名失败。改为「读完丢弃 + 标记」，语义更稳。
+ */
+export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean }> {
+  return new Promise((resolvePromise) => {
+    let body = ''
+    let tooLarge = false
+    req.on('data', (c: any) => {
+      if (tooLarge) return
+      body += c
+      if (body.length > limit) { tooLarge = true; body = '' }
+    })
+    req.on('end', () => resolvePromise({ body: tooLarge ? '' : body, tooLarge }))
+    req.on('error', () => resolvePromise({ body: '', tooLarge: false }))
+  })
+}
+
 // ══ 宿主同源路由适配器（ctx.webServer，v1.4 cycle-3）══
 /**
- * 把同一套路由挂进 DSH 宿主 Web 服务器（如 /kaogong/*），UI 与 API 走宿主同源：
- * 无 CORS、无独立端口依赖、天然继承宿主认证。独立端口 server 降级为兜底通道。
- * @param webServer - ctx.webServer（register 返回 disposer）
- * @param mountPath - 挂载前缀，绝对 pathname 无尾斜杠
+ * JSON 响应统一出口：**可选 gzip + 体积守卫**（BL-PERF-08）。
+ *
+ * ── 为什么需要（2026-12-20 实测）──
+ * `/api/papers` 单响应 **692,246 B**、`/api/pool/health` 数十 KB、17 个只读端点合计 977 KB；
+ * 全仓 grep `gzip|zlib|brotli|Content-Encoding` = **0 命中**。gzip 后 `/api/papers` → 41,576 B（6.0%），
+ * 17 端点合计 → 113,602 B（**省 88.4%**）。局域网 100Mbps 下单次纯传输 55ms → 3ms。
+ * 本项目零 npm 依赖，`node:zlib` 是标准库，不违背定位。
+ *
+ * ── 阈值与协商 ──
+ * · 只压缩 **> 1KB** 的 JSON（小响应压缩反而增加字节与 CPU）；
+ * · 只在客户端声明 `Accept-Encoding: gzip` 时压缩（HTTP 协商，不猜）；
+ * · `Vary: Accept-Encoding` 让中间缓存不会把两种编码混用。
+ *
+ * @param res       Node ServerResponse（或宿主等价对象）
+ * @param status    HTTP 状态
+ * @param type      Content-Type
+ * @param body      已序列化的响应体（string）
+ * @param req       请求对象（读 Accept-Encoding；缺省则不压缩）
  */
+export function sendBody(res: any, status: any, type: any, body: any, req?: any) {
+  try {
+    const s = typeof body === 'string' ? body : String(body ?? '')
+    const acceptsGzip = !!(req && /\bgzip\b/i.test(String((req.headers && req.headers['accept-encoding']) || '')))
+    const isJson = /application\/json/i.test(String(type || ''))
+    if (acceptsGzip && isJson && Buffer.byteLength(s) > KG_GZIP_MIN_BYTES) {
+      const buf = gzipSync(Buffer.from(s, 'utf-8'))
+      res.writeHead(status, {
+        'Content-Type': type,
+        'Content-Encoding': 'gzip',
+        'Content-Length': buf.length,
+        Vary: 'Accept-Encoding',
+      })
+      res.end(buf)
+      return
+    }
+    res.writeHead(status, { 'Content-Type': type })
+    res.end(s)
+  } catch {
+    // 头已发出 / 压缩失败 → 受控放弃（绝不因压缩失败拖垮请求链）
+    try { res.end() } catch { /* ignore */ }
+  }
+}
+
 export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: any = {}) {
   setAiBridge(options.aiBridge)
   const handler = (req: any, res: any) => {
@@ -961,14 +1039,19 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     const params = url.searchParams
     const wsRaw = params.get('ws') || undefined
     const finish = (status: any, type: any, body: any) => {
-      res.writeHead(status, { 'Content-Type': type })
-      res.end(body)
+      sendBody(res, status, type, body, req)
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
       // → 能力对账永远匹配不上 → 全部端点被判「未声明」，白盒面板失去意义（假阳性）。
       recordRequest(telemetry, rel, Date.now() - t0, status >= 400, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
     }
-    res.setHeader('Cache-Control', 'no-store')
+    /**
+     * BL-PERF-08：同源通道同样按方法分流缓存策略（与独立端口同口径）。
+     * 收敛前无条件 `no-store` → 宿主面板每次切视图都全量重传 `/api/papers`（692 KB）。
+     * 见下方独立端口分支的同款注释（两侧必须同源，否则只改一处等于白改）。
+     */
+    res.setHeader('Cache-Control',
+      (req.method === 'GET' || req.method === 'HEAD') ? 'private, max-age=30' : 'no-store')
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
     if (rel === '/' || rel === '/index.html') {
       const ui = renderUI()
@@ -981,9 +1064,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       if (rel === '/api/tuxing-img') { domains.tuxingApi.serveImage(params, res); return }
       // cycle-21（issue #1）：xingcezhenti 题库图（题目图/公式图）——中立占位 kgimg:// 的服务端
       if (rel === '/api/kg-img') { serveKgImage(params, res); return }
-      let body = ''
-      req.on('data', (c: any) => body += c)
-      req.on('end', async () => {
+      void readBody(req).then(async ({ body, tooLarge }) => {
+        if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
         try {
           const post = body ? JSON.parse(body) : {}
           finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(rel, params, post, req.method, wsRaw, 0)))
@@ -1069,7 +1151,17 @@ function buildHttpServer(port: any) {
       }
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-      res.setHeader('Cache-Control', 'no-store')
+      /**
+       * BL-PERF-08：**只读 GET 允许私有缓存，写请求仍 no-store**。
+       *
+       * 收敛前无条件 `no-store`，把「HTTP 缓存」整层关掉：`/api/papers`（692 KB）、
+       * `/api/capabilities`、`/api/pool/health` 等几乎不变的只读响应每次全量重传。
+       * 现在：GET → `private, max-age=30`（私有缓存 30s，够吸收一次页面内的重复取数，
+       * 又短到用户改完数据刷新就能看到）；非 GET → `no-store`（写响应绝不可缓存）。
+       * `private` 而非 `public`：响应含 per-ws 进度，不能被中间代理共享。
+       */
+      res.setHeader('Cache-Control',
+        (req.method === 'GET' || req.method === 'HEAD') ? 'private, max-age=30' : 'no-store')
       // 变更类请求的跨站拦截（CORS 管不住写副作用，必须服务端拒绝）
       if (!originOk && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -1077,8 +1169,7 @@ function buildHttpServer(port: any) {
         return
       }
       const finish = (status: any, type: any, body: any) => {
-        res.writeHead(status, { 'Content-Type': type })
-        res.end(body)
+        sendBody(res, status, type, body, req)
         recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
       }
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
@@ -1092,9 +1183,8 @@ function buildHttpServer(port: any) {
         if (path === '/api/naoku-img') { domains.naokuApi.serveImage(params, res); return }
         if (path === '/api/tuxing-img') { domains.tuxingApi.serveImage(params, res); return }
         if (path === '/api/kg-img') { serveKgImage(params, res); return }
-        let body = ''
-        req.on('data', c => body += c)
-        req.on('end', async () => {
+        void readBody(req).then(async ({ body, tooLarge }) => {
+          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
           try {
             const post = body ? JSON.parse(body) : {}
             finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(path, params, post, req.method, wsRaw, port)))
