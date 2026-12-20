@@ -31,6 +31,20 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
   const [data, setData] = React.useState(null)
   const [loading, setLoading] = React.useState(!!path)
   const [err, setErr] = React.useState('')
+  /**
+   * BL-UI-18：**重试令牌**。
+   *
+   * 收敛前本 hook 只暴露 {data, loading, err}，没有「重新取数」的入口——
+   * 于是所有错误态都只能渲染 `<KgErr msg=… />`（无 onRetry），用户唯一出路是
+   * 切走再切回或刷新整个 GUI。而 `KgErr` 本身早就实现了 `onRetry` 按钮
+   * （`KgState.tsx`），**9 个调用点传参次数为 0** —— 按钮从未被渲染过。
+   * 这是「生产了能力但没人接线」的第六例（前五例见 BL-UI-16）。
+   *
+   * 加一个自增令牌参与 effect 依赖即可：`reload()` → 依赖变化 → effect 重跑。
+   * 这与「永久 spinner」教训要求的「显式刷新令牌参与依赖」是同一条纪律。
+   */
+  const [reloadTick, setReloadTick] = React.useState(0)
+  const reload = React.useCallback(() => { setReloadTick((n: number) => n + 1) }, [])
   React.useEffect(() => {
     if (!path) { setLoading(false); return }
     let cancelled = false
@@ -65,8 +79,8 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
       }
     })()
     return () => { cancelled = true }
-  }, [path, ...deps])
-  return { data, loading, err, setErr }
+  }, [path, ...deps, reloadTick])
+  return { data, loading, err, setErr, reload }
 }
 
 /**

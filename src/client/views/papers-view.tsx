@@ -222,7 +222,7 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const [openId, setOpenId] = React.useState(null)
       // 债务清理：换卷取数迁 useApiData——openId 为空 → path=null 不取数；
       // fallback 与旧 .catch 逐字等价；detail 派生加 loading 守卫（换卷瞬间 data 仍是旧卷 → null，防陈旧闪烁）。
-      const { data: detailData, loading: detailLoading } = useApiData(api,
+      const { data: detailData, loading: detailLoading, reload: reloadDetail } = useApiData(api,
         openId ? '/paper?id=' + encodeURIComponent(openId) : null, [],
         { fallback: { error: '加载失败' } })
       const detail: any = (openId && detailLoading) ? null : detailData
@@ -387,7 +387,8 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
               {detail.paperType ? <span style={KV_TAG}>{detail.paperType}</span> : null}
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{((detail.materials || []).length) + ' 材料 · ' + ((detail.questions || []).length) + ' 题'}</span>
             </div>
-            {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" /> : null}
+            {/* BL-UI-18：错误态必须给「重试」入口（KgErr 早就实现 onRetry，此前 9 个调用点零传参 → 按钮从未渲染） */}
+            {detail.error ? <KgErr msg={detail.error} label="试卷加载失败" onRetry={reloadDetail} /> : null}
             {/* cycle-14：给定材料逐份折叠——每份材料头部可点击折叠/展开（含字数提示），另有「全部展开/收起」总开关 */}
             {(detail.materials || []).length > 0 ? <Card title="给定材料">
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>

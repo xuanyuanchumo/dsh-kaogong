@@ -96,7 +96,7 @@ function KgMemBanner(props: KgMemBannerProps) {
       // 债务清理：5 源手写 cancelled effect 迁 useApiMany（cancelled 防御 + pathsKey 依赖由 hook 统一承担）。
       // 主源 status/stats 失败即 err（弱依赖不阻塞）；3 个弱依赖 fallbackNull=true（失败时不进 err，
       // 派生 extra 用 || 默认值兜底——与旧 .catch(() => 默认对象) 逐字等价）。
-      const { data: dApi, loading, err } = useApiMany(api, [
+      const { data: dApi, loading, err, reload: reloadDash } = useApiMany(api, [
         { key: 'st', path: '/status' },
         { key: 'stats', path: '/stats' },
         { key: 'papers', path: '/papers?_=1', fallbackNull: true },
@@ -104,7 +104,7 @@ function KgMemBanner(props: KgMemBannerProps) {
         { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
       ], [api])
       if (loading) return <KgLoad flex />
-      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
+      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" onRetry={reloadDash} />
       const st: any = dApi.st || {}
       const stats: any = dApi.stats || {}
       const papers: any = dApi.papers
@@ -863,13 +863,13 @@ function KgMemBanner(props: KgMemBannerProps) {
       const [confirmSig, setConfirmSig] = React.useState('')   // 进入二次确认态的条目
       const [rmBusy, setRmBusy] = React.useState('')
       const [rmErr, setRmErr] = React.useState('')
-      const { data: wb, loading, err } = useApiData(api, '/wrong', [wbTick])
+      const { data: wb, loading, err, reload: reloadWb } = useApiData(api, '/wrong', [wbTick])
       const [modFilter, setModFilter] = React.useState('')
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
       if (loading) return <KgLoad flex />
-      if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" />
+      if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" onRetry={reloadWb} />
       const { wrong, summary } = wb as any
       /**
        * 移除一条错题（cycle-77 BL-UI-15）。

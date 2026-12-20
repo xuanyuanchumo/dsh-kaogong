@@ -27,6 +27,12 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
   const [loading, setLoading] = React.useState(paths.some(p => p.path))
   const [err, setErr] = React.useState('')
   /**
+   * BL-UI-18：重试令牌（与 useApiData 同款语义，两处必须一致）。
+   * 理由见 useApiData 内注释：KgErr 的 onRetry 按钮存在但 9 个调用点零传参 → 从未渲染。
+   */
+  const [reloadTick, setReloadTick] = React.useState(0)
+  const reload = React.useCallback(() => { setReloadTick((n: number) => n + 1) }, [])
+  /**
    * cycle-54 修复（状态管理基建正确性）：原 effect 依赖仅 [deps]，paths 内容变化时
    * 不重取——调用方内联构造 paths（每次渲染新数组）时若 path 含动态参数（wsKey/刷新令牌/
    * 筛选条件），会得到 stale data（「永久 spinner」家族：依赖未覆盖全部取数输入）。
@@ -59,6 +65,6 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
       }
     })()
     return () => { cancelled = true }
-  }, [...deps, pathsKey])
-  return { data, loading, err }
+  }, [...deps, pathsKey, reloadTick])
+  return { data, loading, err, reload }
 }
