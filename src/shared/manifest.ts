@@ -111,9 +111,9 @@ export const CAPABILITIES = {
 
   // 服务端点（生产者）
   endpoints: [
-    { path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
-    { path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
-    { path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
+    { method: 'GET', path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
+    { method: 'GET', path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
     { method: 'GET', path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
     { method: 'POST', path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
     /**
@@ -124,7 +124,7 @@ export const CAPABILITIES = {
      */
     { path: '/api/wrong', label: '错题清单/主动标记', method: 'GET|POST', consumers: ['ui:wrongbook', 'ui:pool'] },
     { path: '/api/wrong/remove', label: '错题移除', method: 'POST', consumers: ['ui:wrongbook'] },
-    { path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
+    { method: 'GET', path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
     // cycle-13 省份维度：/api/papers 新增 province 查询参数（省考卷=省级目录名、国考卷=「全国」）；
     // 响应透出 provinces facet（[{name,total,minYear,maxYear,subjects}]，码点升序）——端点路径不变，避免口径漂移
     { method: 'GET', path: '/api/papers', label: '真题卷列表', consumers: ['ui:papers'] },
@@ -134,9 +134,9 @@ export const CAPABILITIES = {
     { method: 'POST', path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
     { method: 'GET', path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
     { method: 'POST', path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
-    { path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
+    { method: 'GET', path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
     // cycle-22：kg-img 占位配图服务补登记（cycle-21 起服务端已实现、RichText 已消费，但漏声明 → 能力对账假漂移）
-    { path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
+    { method: 'GET', path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
     { method: 'GET', path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
     { method: 'POST', path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
     { method: 'GET', path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
@@ -147,18 +147,18 @@ export const CAPABILITIES = {
     //   /api/naoku/papers                          → /api/pool/papers-by-kadian
     //   /api/naoku/questions + /api/naoku/status   → 已由 /api/pool/questions + /api/pool/status 覆盖
     // 保留 naoku-img：图片是媒体引用（L3 不做 BLOB），不是题目事实直读。
-    { path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['ui:practice'] },
     // cycle-21 数据外置白盒端点（issue #2）：用户数据根位置 / 迁移状态 / 包内残留透出
-    { path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
-    { path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing-img', label: '图形推理配图', consumers: ['ui:tuxing'] },
-    { path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
+    { method: 'GET', path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
+    { method: 'GET', path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing-img', label: '图形推理配图', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
     // cycle-30（T-027 清偿）：学习计划智能排程——按「剩余天数 + 模块正确率 + 错题积压」
     // 加权重排 30 天日历的任务侧重；纯函数（输入 progress + plan 结构，输出排序建议）
-    { path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
-    { path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
+    { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
     { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
     { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
@@ -168,8 +168,8 @@ export const CAPABILITIES = {
     { method: 'POST', path: '/api/img-search/analyze', label: '图像搜题·结构化抽取', consumers: ['ui:pool'], desc: '{image(base64),mediaType,kind,provider,model} → attachments 持久化 + llm 抽取题干/图表数据/图形特征' },
     { method: 'POST', path: '/api/img-search/match', label: '图像搜题·原题匹配', consumers: ['ui:pool'], desc: '{extraction,limit,provider} → 复用统一检索层跨源匹配 → {hits(含canonicalId),groups}' },
     // cycle-13：专题枢纽方法论分区消费（ui:topics）——声明口径与实际消费方一致
-    { path: '/api/method', label: '方法论', consumers: ['ui:method', 'ui:topics', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/methods', label: '方法论目录', consumers: ['ui:method', 'ui:topics'] },
+    { method: 'GET', path: '/api/method', label: '方法论', consumers: ['ui:method', 'ui:topics', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/methods', label: '方法论目录', consumers: ['ui:method', 'ui:topics'] },
     { method: 'GET|POST', path: '/api/progress', label: '进度', consumers: ['ui:dashboard', 'ui:plan', 'tool:kaogong_ai_plan'] },
     // cycle-15 专项刷题记忆：按工作区命名空间隔离的「上次练到 xx 的 xx 题」；
     // 消费方=三个专项视图（刷题/图形推理/深度题库），进入视图时读、翻题时写
@@ -221,17 +221,17 @@ export const CAPABILITIES = {
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
     { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入 official→verified 答案校验（review 表）' },
-    { path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
     // v1.8 交互式图谱三端点 + 生命周期状态机（白盒链路：client 视图消费）
-    { path: '/api/graph/neighborhood', label: '图谱·k跳邻域', consumers: ['ui:graph'] },
-    { path: '/api/graph/path', label: '图谱·最短路', consumers: ['ui:graph'] },
-    { path: '/api/graph/impact', label: '图谱·影响面', consumers: ['ui:graph'] },
-    { path: '/api/lifecycle', label: '生命周期状态机', consumers: ['ui:observability'] },
-    { path: '/api/telemetry', label: '遥测', consumers: ['ui:observability'] },
-    { path: '/api/cache', label: '统一缓存白盒(命中率/快照/失效图)', consumers: ['ui:observability'], desc: '每域命中率 + 快照清单 + 失效级联图 + 策略（TTL/槽位）' },
-    { path: '/api/data-domains', label: '数据域就绪矩阵(单一 .kaogong.db)', consumers: ['ui:observability', 'ui:repos'], desc: '六域就绪谓词实测值 + 缺源 + 归属视图 + 整库质量门；前端据此轮询「入库中」' },
-    { path: '/api/capabilities', label: '能力矩阵', consumers: ['ui:observability'] },
-    { path: '/api/workspaces', label: '命名空间清单', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/graph/neighborhood', label: '图谱·k跳邻域', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph/path', label: '图谱·最短路', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph/impact', label: '图谱·影响面', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/lifecycle', label: '生命周期状态机', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/telemetry', label: '遥测', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/cache', label: '统一缓存白盒(命中率/快照/失效图)', consumers: ['ui:observability'], desc: '每域命中率 + 快照清单 + 失效级联图 + 策略（TTL/槽位）' },
+    { method: 'GET', path: '/api/data-domains', label: '数据域就绪矩阵(单一 .kaogong.db)', consumers: ['ui:observability', 'ui:repos'], desc: '六域就绪谓词实测值 + 缺源 + 归属视图 + 整库质量门；前端据此轮询「入库中」' },
+    { method: 'GET', path: '/api/capabilities', label: '能力矩阵', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/workspaces', label: '命名空间清单', consumers: ['ui:observability'] },
   ],
 
   // 宿主 AI 工具（可选消费者，模型增强）
