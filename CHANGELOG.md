@@ -91,6 +91,45 @@ POST 端点仍可用、gzip + `Vary`、GET 可缓存、超大体 413、同源 40
 
 全量：**82 文件 / 708 断言绿**。
 
+### 算法与数据模型（第二轮审计追加）
+
+- **抽题缺口永远补不满**：`quotaPlan(n, [{cap:半},{cap:半},{cap:n},{cap:n}])`
+  前两层上限之和 ≥ n → `plan[2]=plan[3]=0`，而消费侧把 0 当成「这层不许取」。
+  实测 n=10 只发 5~9 题、n=50 只发 25~42、**申论直接报「无可用题」**（无材料组无图）。
+  修法：兜底层改为「剩余全额」。真机实证：申论 10/20/50 三档全部发满。
+- **整本镜像洗掉增强列**：`DELETE` 全删 + 全量 `INSERT`，而 JSON 快照没有
+  `lapses/last_result/dims/first_at` → 重插写 0/空/NULL。生产库实证（185 行）：
+  `lapses>0` = **0 行**、`last_result` 非空 = **0 行**、`first_at=last_at` = **184/185**，
+  而 `box≥3` 有 15 行、`study_event` 有 promoted 5 / mastered 3 → 证明 upsert 写过、被抹平。
+  修法：`ON CONFLICT` UPSERT + `COALESCE` 保库侧值 + 差集删除；`lapses` 用 `MAX` 单调不减。
+- **SRS 双源分裂**：回炉只读 JSON、`/api/wrong` 读库。生产实证：库内 15 个 ws / 185 行，
+  其中 **10 个 ws 无对应 progress.json**（`REAL_EXAMWB_170149` 库 5 行、JSON 无文件）
+  → 错题本看得到、回炉判「无错题」并退化为随机抽题。修法：回炉改 `readWrongBook`（库优先）。
+  真机实证：`srsDueBased: true`、`dueCount: 10`（修复前为 0），两端点 tier 均为 `db`。
+
+### 宿主契约（第二轮审计追加）
+
+- **可选能力被声明为必需注入**：`inject = ['tools','llm']`，而 `ai-bridge.ts` 本就用
+  `ctx.get('llm')` 探测并诚实降级。官方语义：inject 里的服务缺失 → **插件不加载**。
+  于是在任何未挂 `dsh-llm` 的组合上，**离线面板 + 82 端点 + 6 工具全部不可用**。
+  现有 e2e 主动提供 llm 桩，掩盖了这条路径。修法：`inject = ['tools']`；
+  loader e2e 新增「不装 llm 的独立 run」断言仍激活。
+- **工作区键被 root keyed slot 冻结**：宿主 `cachedRootInject` 以注册项对象为键永久缓存
+  inject 结果（机制内无失效路径），而 `main` 正是 root keyed slot。原 inject 返回
+  `wsKey: lastWsKey`（模块级 `let`）→ 面板首帧拿到 `default` 后**永久冻结**。
+  生产磁盘实证：27 个命名空间中唯一活跃用户命名空间是 `default-7505d64a.json`，
+  而 workspace 派生的 `D_Projects_...-9c22330f.json` 存在（证明解析执行过）
+  → **「按工作区隔离」标注了但从未生效**。修法：订阅式 store + `useSyncExternalStore`。
+- **npm 安装态 SPA 404**：`renderUI()` 从 `<包根>/src/ui/index.html` 读，但 `files`
+  白名单只列 `dist` → 安装态独立端口 `GET /` 恒 404。这是 R28 族的**反向形态**：
+  不是「声明了但没打进」，而是「**代码读了但没声明**」。修法：`files` 补 `src/ui`。
+- **peer 版本区间在 npm 侧静默排除未来 rc**：`>=0.3.0-rc.0` 在 npm 默认语义下
+  排除 `0.3.1-rc.1` / `0.4.0-rc.1`（实测）→ 用户在新 rc 宿主上 `npm i` 撞 ERESOLVE。
+  修法：逐 tuple 写 `-0` 后缀（`>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0`），两条通道都覆盖。
+- **`Cache-Control` 覆盖到信标**：30s 私有缓存套在 `/api/status` 上，
+  而客户端每 3s 轮询它判断服务是否就绪 → 服务刚崩/刚起时**状态与事实相反**（最多 30s）。
+  修法：抽出 `cacheControlFor(path, method)` 纯函数（两通道共用），实时性端点强制 `no-store`。
+
 ### 已知边界（诚实登记，未在本轮做）
 
 - `/api/pool/health` 冷启 1.5s：两条 `COUNT(*)` 无索引全表扫（403/453ms）。
@@ -99,6 +138,11 @@ POST 端点仍可用、gzip + `Vary`、GET 可缓存、超大体 413、同源 40
 FTS5 trigram 最小 3 字符，2 字需另设前缀子索引，收益不抵复杂度。
 - `consumers` 声明有 27 处与真实消费方不符（白盒只校验视图 id 存在，不校验
 真消费）——已登记，修法需机械对账守卫先行。
+- **LRU 淘汰把刚写入的条目自身淘汰**（`cache.ts`：新条目 `hits=0` 排最前被删）→
+  第 25 个工作区起图谱缓存永不命中。修法简单（按最后访问时间排序），本轮未做。
+- **`quotaPlan`/`weightedPickIndex` 全 0 退化**：注释自称「退化为均匀」，实现是
+  「恒取第一个未用」。当前不可达（权重恒 ≥1.5），属潜在缺陷。
+- **环形 300 淘汰判据不是「最旧」**（先找任意 mastered），且补录路径**完全无上限**。
 
 ## [1.43.0] - 2026-12-15
 
