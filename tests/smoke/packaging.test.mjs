@@ -133,12 +133,44 @@ test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同
   expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
   // ② 无硬上界（`<x.y.z-0` 形式）
   expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
-  // ③ 每个 `||` 分段都必须是 `>=` 且带预发布标签（rc 分支），否则静默排除全部 rc 宿主
+  /**
+   * ③ 每个 `||` 分段都必须是 `>=` 且带预发布后缀，否则静默排除 rc 宿主。
+   *
+   * BL-HOST-05 形态更新：后缀允许 `-0`（semver 的「该 tuple 的任意预发布」写法）。
+   * 为什么必须放宽：原判据只认 `-(rc|alpha|beta).`，于是只能逐 tuple 写死
+   * `>=0.3.0-rc.0` —— 而 `>=0.3.0-rc.0` 在 **npm 默认语义**（无 includePrerelease）下
+   * **静默排除 `0.3.1-rc.1`、`0.4.0-rc.1`**（实测），也就是「下一个 rc tuple 立即复发」。
+   * 改成 `>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0` 后两条通道都通过（见 COMPAT-02b）。
+   */
   const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
   expect(segs.length > 0).toBe(true)
   for (const seg of segs) {
     expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
-    expect(/-(rc|alpha|beta)\./.test(seg), '每段必须带预发布分支（否则排除所有 rc 宿主）: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\.|-\d+$/.test(seg), '每段必须带预发布后缀（否则排除 rc 宿主）: ' + seg).toBe(true)
+  }
+})
+
+/**
+ * COMPAT-02b（BL-HOST-05 · npm 默认口径）
+ *
+ * COMPAT-02 只调了 `{ includePrerelease: true }`（宿主闸门口径），
+ * 于是 **npm/pnpm 安装侧**的判定从来没被测过。实测原区间
+ * `>=0.2.3-alpha.1 || >=0.3.0-rc.0` 在 npm 默认语义下：
+ *   · 0.3.0-rc.4 → true
+ *   · 0.3.1-rc.1 → **false**（用户在新 rc 宿主上 `npm i` 会撞 ERESOLVE）
+ *   · 0.4.0-rc.1 → **false**
+ * 这条守卫锁死后两个必须也通过（且仍不得引入上界——1.0.0-rc.1 通过、2.0.0 通过，
+ * 因为不写上界；真正的拒绝发生在低于下界时）。
+ */
+test('COMPAT-02b npm 默认语义（无 includePrerelease）也覆盖后续 rc 宿主', () => {
+  const semver = require('semver')
+  const range = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
+  for (const v of ['0.3.0-rc.4', '0.3.1-rc.1', '0.4.0-rc.1']) {
+    expect(semver.satisfies(v, range), 'npm 默认语义排除 rc 宿主（安装会 ERESOLVE）: ' + v).toBe(true)
+  }
+  // 下界仍然生效
+  for (const v of ['0.2.0-rc.1', '0.2.1-rc.5', '0.2.2-rc.1']) {
+    expect(semver.satisfies(v, range), '低于下界却判兼容: ' + v).toBe(false)
   }
 })
 

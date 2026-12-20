@@ -142,7 +142,12 @@ test('HOSTC-08 dshReleases 元数据覆盖真机版本（陈旧即用户可见�
 test('HOSTC-09 上界仍开放（不写死 <0.4.0-0）且每段带预发布分支', () => {
   const pkg = readJson('package.json')
   const range = String(pkg.engines?.dsh || '')
-  expect(/\d+\.\d+\.\d+-0/.test(range), '声明了硬上界（未验证≠不兼容）').toBe(false)
+  /**
+   * BL-HOST-05 形态更新：原判据 `/\d+\.\d+\.\d+-0/` 会把**下界**写法 `>=0.3.1-0`
+   * 误判成「硬上界」——而 `-0` 恰恰是修 npm 侧 rc 排除问题所需的正解。
+   * 判据收紧为「不得出现上界比较符 `<` / `<=`」（那才是预先拒绝未来版本）。
+   */
+  expect(/<=?\d+\.\d+\.\d+/.test(range), '声明了硬上界（未验证≠不兼容）: ' + range).toBe(false)
   // 两处同源（宿主只认 engines.dsh，但 npm 会用 peer——漂移会给相反结论）
   expect(String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')).toBe(range)
 })

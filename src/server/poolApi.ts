@@ -1149,7 +1149,23 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       { name: 'dims', cap: n },
       { name: 'fallback', cap: n },
     ])
-    const needOf = (i: number): number => Math.max(0, Math.min(plan[i], n - picked.length))
+    /**
+     * ── BL-ALGO-01（2026-12-20 算法审计实测）：**L2/L3 必须能兜底补足** ──
+     *
+     * 收敛前用 `needOf(i) = min(plan[i], n - picked.length)`，而 `plan` 是「上限式」配额：
+     * 前两层 cap 各为 `ceil(n/2)`，两者之和 **≥ n** → `plan[2] = plan[3] = 0`。
+     * 于是只要 L0/L1 库存不足（材料组少、带图题少），缺口**永远补不满**：
+     *   实测 n=10 抽到 5~9 题、n=50 抽到 25~42 题；申论（无材料组无图）**直接报「无可用题」**。
+     * 用户体感是「题目越抽越少」，而 `quotaPlan` 本身没错——错在**调用方把兜底层也当成了有上限的层**。
+     *
+     * 修法：前两层仍按 plan 的确定性配额（保「⌈n/2⌉ 必带图」的 IMG-04 语义），
+     * **后两层改为「剩余全额」**（不受 plan 约束），即兜底层一定能填满缺口。
+     * 这样既保住确定性下限，又让「库存不足 → 用其它层补」成立。
+     */
+    const needOf = (i: number): number => Math.max(0, Math.min(
+      i >= 2 ? n : plan[i],          // L2/L3：剩余全额（兜底不留缺口）
+      n - picked.length,
+    ))
     // ── L0 材料组层（cycle-43 材料保真·用户报修「抽到题目没有对应的材料」）──
     // 一个材料对应多个题目（资料分析 1 材料带 4-5 题；naoku 上游同 ref 组实测 703 组）。
     // 旧三层配额只看「带图/五维」，材料题与无材料题混抽 → 三个衍生缺陷：
