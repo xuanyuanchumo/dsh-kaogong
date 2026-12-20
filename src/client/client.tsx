@@ -48,13 +48,46 @@ import { useChannel } from './hooks/index.js'
   factory(require: any) {
     const PANEL_ID = 'dsh-kaogong'
     const TAB_KIND = 'kaogong'
-    let lastWsKey = 'default'
     /**
-     * 隔离口径标记（cycle-74 BL-API-14）：`session` = 按会话隔离（当前宿主能力），
-     * `workspace` = 按工作区隔离（宿主若未来提供 workspacePath 则自动升级）。
-     * 透出给面板显示，避免「以为同一工作区共享进度」的误解。
+     * ── BL-HOST-02：工作区键必须是**订阅式 store**，不能是模块级 `let` ──
+     *
+     * 收敛前这里是 `let lastWsKey = 'default'`，`main` 的 slot inject 直接读它：
+     *     inject: () => ({ wsKey: lastWsKey, … })          // client.tsx:519
+     * 而宿主对 **root scope 的 keyed slot** 用 `cachedRootInject(entry)` 缓存 inject 结果
+     * （键 = 注册项对象本身，机制内**没有任何失效路径**）。`main` 正是
+     * `{ kind:'keyed', scope:'root' }`（宿主 ui-layout 实测）→ **inject 只执行一次**。
+     *
+     * 后果（生产磁盘实证，决定性）：`~/.dsh/kaogong/progress/` 有 27 个命名空间，
+     * 唯一活跃的用户命名空间是 `default-7505d64a.json`（91KB），而
+     * `D_Projects_TraeProjects_kaogong-9c22330f.json` 的存在证明 `resolveWorkspaceKey`
+     * 的 workspace 分支**确实执行过**——但只发生在右侧 tab 的 inject 里，
+     * 改写的变量**传达不到主面板**（主面板首帧拿到 'default' 后永久冻结）。
+     * 即：**「按工作区隔离」标注了但从未生效**，所有会话进度写进同一个 default 槽。
+     *
+     * 官方语义（dsh-plugin-dev-kb · slots.md）：inject factory 是「渲染期私有数据工厂」，
+     * **不是响应式通道**；跨 entry 共享的可变视图状态应走 store。
+     * 故这里改为最小 store（零依赖，combo 单作用域内自洽）+ 主面板 `useSyncExternalStore` 订阅。
      */
-    let lastWsBasis = 'default'
+    const kgWsStore = (() => {
+      let key = 'default'
+      let basis = 'default'
+      const subs = new Set<() => void>()
+      const notify = () => { for (const fn of subs) { try { fn() } catch { /* 单个订阅者失败不拖垮其余 */ } } }
+      return {
+        getKey: () => key,
+        getBasis: () => basis,
+        subscribe(fn: () => void) { subs.add(fn); return () => { subs.delete(fn) } },
+        /** 仅在真变化时通知（避免每次 inject 都触发重渲染） */
+        set(nextKey: string, nextBasis: string) {
+          if (nextKey === key && nextBasis === basis) return
+          key = nextKey
+          basis = nextBasis
+          notify()
+        },
+      }
+    })()
+    /** 一次性告警标记：sidebar-right 缺席时只提示一次（避免每帧刷日志） */
+    let warnedNoSidebarRight = false
     const DICTS = {
       zh: { title: '考公学习', guideDesc: '离线题库 · 30天计划 · SRS错题本 · 知识图谱 · 可观测仪表盘（多源离线题库）', loading: '正在连接学习服务…', down: '本地学习服务未运行', downHint: 'Host 插件加载时自动启动；若刚崩溃请执行热重载', openExternal: '浏览器标签', retry: '', probe: '项目', native: '宿主原生', fallback: 'iframe 兜底' },
       en: { title: 'Exam Study', guideDesc: 'Offline bank · 30-day plan · SRS wrong-book · knowledge graph · observability', loading: 'Connecting to study service…', down: 'Local study service not running', downHint: 'It starts when the Host plugin loads; hot-reload if it crashed', openExternal: 'Browser tab', retry: '', probe: 'project', native: 'native', fallback: 'iframe fallback' },
@@ -107,7 +140,19 @@ import { useChannel } from './hooks/index.js'
     }
 
     /** 宿主原生面板：同源 fetch + React 渲染（左栏 main 席位，全屏沉浸） */
-    function KaogongMainPanel({ wsKey, wsBasis, t }: any) {
+/**
+ * 主面板：**工作区键改为订阅 store**（BL-HOST-02）。
+ *
+ * props 里的 `wsKey/wsBasis` 仍保留为**首帧初始值**（向后兼容，且 store 未就绪时有值），
+ * 但只要 store 变化就用 `useSyncExternalStore` 拿到新值 —— 这样右栏 tab 解析出的
+ * workspace 键能真正传达给主面板（此前被 root keyed slot 的 inject 缓存永久冻结）。
+ * `useSyncExternalStore` 是 React 18+ 官方订阅 API（宿主跑 19，兼容）；
+ * 两参数形态（无 getServerSnapshot）在纯客户端组件里合法。
+ */
+function KaogongMainPanel(props: any) {
+      const t = props && props.t
+      const wsKey = React.useSyncExternalStore(kgWsStore.subscribe, kgWsStore.getKey, kgWsStore.getKey)
+      const wsBasis = React.useSyncExternalStore(kgWsStore.subscribe, kgWsStore.getBasis, kgWsStore.getBasis)
       const channel = useChannel()
       const [view, setViewRaw] = React.useState(() => kgStorage.get('kg-native-view', 'dashboard'))
       const [viewParams, setViewParams] = React.useState({})   // v1.7.1：专题 entry 传参（模块/题型/科目）
@@ -359,7 +404,22 @@ import { useChannel } from './hooks/index.js'
     return {
       inject: ['slots', 'locale'],
       apply(ctx: any) {
+      /**
+       * BL-HOST-04：locale 注册必须走 `ctx.effect`（由框架管 disposer）。
+       *
+       * 宿主 `dsh-client-locale` 对**重复注册同一 namespace 的同一 locale 会抛错**
+       * （实测 `locale namespace "x" already has locale "zh"`）。而本项目 R7 教训明确：
+       * 热重载时**新代 apply 早于旧代 cleanup**。于是每次热重载新代注册必抛，
+       * 被这里的 catch 吞掉 → `bind('dsh-kaogong')` 仍命中**旧代**字典 →
+       * 改了文案热重载看不到变化（三级回退还会把差异掩盖成「原来就长这样」）。
+       * 正解与官方示例一致：注册放进 effect，卸载时框架自动反注册，新代就能干净重注册。
+       */
+      ctx.effect(() => {
         try { ctx.locale.register('dsh-kaogong', { zh: DICTS.zh, en: DICTS.en }) } catch { /* locale 缺席不影响核心 */ }
+        // locale 服务的 register 无返回值 disposer（宿主内部靠 namespace 生命周期），
+        // 这里显式声明「本代无额外资源需释放」，形态与其它 effect 一致。
+        return () => { /* 无需清理：宿主在 namespace 被移除时自行清理字典 */ }
+      }, 'kaogong locale')
         const t = (k: any) => {
           try {
             const tt = ctx.locale.bind('dsh-kaogong')
@@ -516,7 +576,13 @@ import { useChannel } from './hooks/index.js'
 
         ctx.effect(() => ctx.slots.inject('main', () =>
           ctx.slots.register(
-            { name: 'main', key: PANEL_ID, inject: () => ({ wsKey: lastWsKey, wsBasis: lastWsBasis, t }) },
+            /**
+             * ⚠️ BL-HOST-02：这里**只能传稳定值**（`t`），绝不能读可变的工作区键——
+             * root keyed slot 的 inject 结果被宿主 `cachedRootInject` 永久缓存，
+             * 传进来的 `wsKey` 会冻结在首帧。工作区键由面板内部订阅 `kgWsStore` 获取。
+             * 守卫：`HOSTC-12` 断言此处不出现 `wsKey:`。
+             */
+            { name: 'main', key: PANEL_ID, inject: () => ({ t }) },
             KaogongMainBounded,
           )
         ), 'kaogong main panel')
@@ -540,11 +606,11 @@ import { useChannel } from './hooks/index.js'
                 inject: (sessionId: any) => {
                   // cycle-74：返回值改为 {key, basis}——同步更新全部消费点（教训⑯）
                   const resolved = resolveWorkspaceKey(ctx, sessionId)
-                  lastWsKey = resolved.key
-                  lastWsBasis = resolved.basis
+                  // BL-HOST-02：写入订阅式 store（主面板通过 useSyncExternalStore 跟随）
+                  kgWsStore.set(resolved.key, resolved.basis)
                   const sidebarRight = ctx.get('sidebarRight') || null
                   return {
-                    wsKey: lastWsKey, wsBasis: lastWsBasis, t,
+                    wsKey: resolved.key, wsBasis: resolved.basis, t,
                     onOpenBrowser: (url: string) => {
                       try {
                         if (sidebarRight && sidebarRight.openTab) sidebarRight.openTab('browser', { params: { url } })
@@ -560,6 +626,25 @@ import { useChannel } from './hooks/index.js'
           console.log('kaogong 双入口已注册 (left=panel, right=tab, 宿主原生面板优先)')
           return () => { for (const d of disposers) { try { d() } catch {} } }
         })
+        /**
+         * BL-HOST-03：`sidebarRightTabs` 缺席时 `ctx.inject` 的回调**根本不会执行**
+         * （服务不存在 → 回调不跑），所以上面那句 `console.error` 只在「服务存在但为 null」
+         * 时才会打。精简组合（未挂 `@dsh-client-ui-sidebar-right`）下右侧入口会**静默消失**，
+         * 日志里一行都没有——与项目「诚实降级要可见」的纪律相悖。
+         * 这里加一次性延迟探测：3s 后仍无服务 → warn 一次（定时器挂在 effect 上，卸载即清）。
+         */
+        ctx.effect(() => {
+          const timer = setTimeout(() => {
+            if (warnedNoSidebarRight) return
+            let has = false
+            try { has = !!ctx.get('sidebarRightTabs') } catch { has = false }
+            if (!has) {
+              warnedNoSidebarRight = true
+              console.warn('[dsh-kaogong] sidebarRightTabs 未就绪：右侧标签入口缺席（组合未挂载 sidebar-right？）。左栏面板不受影响。')
+            }
+          }, 3000)
+          return () => { try { clearTimeout(timer) } catch { /* 已清 */ } }
+        }, 'kaogong sidebar-right probe')
       },
     }
   },
