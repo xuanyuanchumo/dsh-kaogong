@@ -207,6 +207,34 @@ test('R28 本地调试 overlay 不得入包（含绝对路径会污染他人环�
   expect(filesList.some(f => /cordis\.local\.yml$/.test(String(f)))).toBe(false)
 })
 
+/**
+ * R28c（BL-HOST-07 · npm 安装态 404）
+ *
+ * `http.ts` 的 `renderUI()` 从 `<包根>/src/ui/index.html` 读离线 SPA，
+ * 但 `package.json.files` 白名单**只列了 dist** —— 于是 npm 安装态下
+ * 独立端口 `GET /` 恒返回 404 "UI not found"（同源 React 面板不受影响，
+ * 所以本地开发与 CI 都发现不了：开发态文件当然在）。
+ *
+ * 这是 R28 族「声明的文件必须在包里」的**反向形态**：不是「声明了但没打进」，
+ * 而是「**代码读了但没声明**」——同样的断链，只是断在读取侧。
+ * 守卫必须用**真实 pack 结果**断言（读 package.json 只是自我声明）。
+ */
+test('R28c 运行期读取的 src/ui 必须真实打进 npm 包（否则安装态 SPA 404）', () => {
+  const filesList = (Array.isArray(pkg.files) ? pkg.files : []).map(f => String(f).replace(/^\.\//, ''))
+  // ① 声明侧：白名单必须覆盖 src/ui
+  expect(filesList.some(f => f === 'src/ui' || f.startsWith('src/ui/')),
+    'package.json files 未列 src/ui（安装态独立端口 SPA 会 404）').toBe(true)
+  // ② 实体侧：真实 pack 产物里必须有那两个文件（声明 ≠ 实体）
+  if (Array.isArray(packNames) && packNames.length) {
+    expect(packNames.some(p => p === 'src/ui/index.html'), 'pack 产物缺 src/ui/index.html').toBe(true)
+    expect(packNames.some(p => p === 'src/ui/app.css'), 'pack 产物缺 src/ui/app.css').toBe(true)
+  }
+  // ③ 代码侧：确实是从 src/ui 读（防止改了读取路径却没改白名单）
+  const http = readSrc('src/server/http.ts')
+  expect(/join\(PKG_ROOT, 'src', 'ui', 'index\.html'\)/.test(http),
+    'UI 读取路径已变，本守卫需同步').toBe(true)
+})
+
 test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明实体双查）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   expect(filesList.some(f => String(f).replace(/^\.\//, '') === 'data/study-plan.md'), '白名单未声明').toBe(true)
