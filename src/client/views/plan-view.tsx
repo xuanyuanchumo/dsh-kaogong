@@ -55,7 +55,7 @@ export function NativePlanView({ api }: PlanViewProps) {
    *   与 STORAGE-LAYER 的「模板不读用户态」一致）；把用户态混进模板会让
    *   端点语义分裂，且模板端点就带上了 ws 维度（缓存/隔离都要重算）。
    */
-  const { data: dApi, loading, err: schedErr } = useApiMany(api, [
+  const { data: dApi, loading, err: schedErr, reload: reloadPlan } = useApiMany(api, [
     { key: 'plan', path: '/plan' },
     { key: 'sched', path: '/plan/schedule', fallbackNull: true },
     // 日进度真实来源（弱依赖：取不到就退回 D1，不阻断整页）
@@ -67,7 +67,7 @@ export function NativePlanView({ api }: PlanViewProps) {
   const err = schedErr || (!plan && loading ? '' : (!plan ? '计划数据不可用' : ''))
 
   if (loading) return <KgLoad flex />
-  if (err || !plan) return <KgErr msg={err || '无数据'} label="学习计划加载失败" />
+  if (err || !plan) return <KgErr msg={err || '无数据'} label="学习计划加载失败" onRetry={reloadPlan} />
 
   const days: any[] = Array.isArray(plan.days) ? plan.days : []
   const phases: any[] = Array.isArray(plan.phases) ? plan.phases : []
@@ -297,7 +297,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         </button>
       </div>
       {busy ? <KgLoad label="全文扫描中…" /> : null}
-      {!busy && err ? <KgErr msg={err} label="检索失败" /> : null}
+      {!busy && err ? <KgErr msg={err} label="检索失败" onRetry={() => run(q)} /> : null}
       {!busy && results !== null && !err ? (
         (results as any[]).length
           ? <div>{(results as any[]).map((r, i) => (
@@ -330,7 +330,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   const [err, setErr] = React.useState('')
   // 债务清理：主取数 /methods 迁 useApiData（transform 过滤 exists，fallback []）——
   // 与旧 .then 内派生逐字等价；cancelled 防御由 hook 统一承担（R9：hook 全在顶部）。
-  const { data: topics, loading, err: fetchErr } = useApiData(api, '/methods', [], {
+  const { data: topics, loading, err: fetchErr, reload: reloadMethods } = useApiData(api, '/methods', [], {
     transform: (r: any) => (Array.isArray(r && r.topics) ? r.topics.filter((t: any) => t && t.exists) : []),
     fallback: [],
   })
@@ -362,7 +362,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
   }, [api])
 
   if (loading) return <KgLoad flex />
-  if (err && !topics) return <KgErr msg={err} label="方法参考加载失败" />
+  if (err && !topics) return <KgErr msg={err} label="方法参考加载失败" onRetry={reloadMethods} />
 
   return (
     <div>
@@ -379,7 +379,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>
-      {err ? <KgErr msg={err} label="读取失败" /> : null}
+      {err ? <KgErr msg={err} label="读取失败" onRetry={reloadMethods} /> : null}
       {!cur && !err ? <KgEmpty text="点上方主题标签读取对应参考文档" pad={20} /> : null}
       {cur ? (
         <Card title={(cur.file || '') + '（' + String(cur.content || '').length + ' 字符）'}>
