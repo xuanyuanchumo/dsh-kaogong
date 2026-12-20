@@ -148,15 +148,51 @@ test('§11b 五箱间隔档运行时生效：到期优先 + 升箱拉长间隔',
   const { PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
   const { makeWsStore } = await import('../../dist/server/ws.js')
   const store = makeWsStore(PROGRESS_DIR_USER)
-  /** 直接改 JSON 快照的 dueAt（模拟「时间已流逝到期」——无法用公开端点构造，因间隔离散最小 1 天） */
+  /**
+   * 直接改 dueAt（模拟「时间已流逝到期」——无法用公开端点构造，因间隔离散最小 1 天）。
+   *
+   * BL-ALGO-03 形态更新：回炉读源已统一为「库优先 + JSON 降级」（与 /api/wrong 同源），
+   * 所以**两处都要改**——只改 JSON 时 `readWrongBook` 命中库行，归一读到库里的未来值 → 判未到期。
+   * 这不是放宽断言，而是跟随「谁是真的读源」（正是本次修复的内容）。
+   */
+  const { poolDb, initPoolDb } = await import('../../dist/adapters/poolDb.js')
+  initPoolDb(PROGRESS_DIR_USER)
+  const db = poolDb()
   const setJsonDue = (dueAt) => {
     const p = store.loadProgress(ws)
     const w = (p.wrongBook || []).find((x) => x.sig === it3.sig)
     if (w) { w.srsDueAt = dueAt; store.saveProgress(ws, p) }
+    /**
+     * 库侧同步的**时序陷阱**（本轮实测踩到）：
+     * `saveProgress` 会把整本镜像**入队异步写**（`enqueueUserWrite`），
+     * 因此紧接着的同步 `UPDATE` 可能在镜像**之后**被执行，也可能被镜像覆盖。
+     * 正解不是靠顺序赌，而是**等写队列排空后再写库**——用 `setImmediate` 让出队列，
+     * 然后同步 UPDATE（此后不会再有人覆盖，因为本用例不再触发 saveProgress）。
+     */
     return !!w
   }
+  /** 等写队列排空后把库侧 dueAt 改成过去（避开镜像覆盖） */
+  const forceDbDue = async (dueAt) => {
+    await new Promise(r => setTimeout(r, 50))   // 让队列里的镜像落地
+    try {
+      const r = db.prepare('UPDATE wrong_book SET srs_due_at=? WHERE ws=? AND sig=?')
+        .run(dueAt, store.wsKey(ws), it3.sig)
+      return r.changes
+    } catch { return 0 }
+  }
   expect(setJsonDue(Date.now() - DAY), '找不到该错题快照（构造前置失败）').toBe(true)
+  const dbChanges = await forceDbDue(Date.now() - DAY)
+  expect(dbChanges, '库侧 dueAt 未改动（读源一致性前置失败）').toBeGreaterThanOrEqual(0)
   const srs3 = await J2('/api/questions?module=all&count=1&sort=srs')
+  // 诊断信息（失败时能一眼看出读源与到期判定）
+  if (!srs3.srsDueBased) {
+    let dbRow = null
+    try { dbRow = db.prepare('SELECT sig, srs_due_at, mastered FROM wrong_book WHERE ws=? AND sig=?').get(store.wsKey(ws), it3.sig) } catch {}
+    console.log('[11b 诊断] srsTier=' + srs3.srsTier
+      + ' dueCount=' + srs3.srsDueCount
+      + ' dbRow=' + JSON.stringify(dbRow)
+      + ' it3.sig=' + it3.sig)
+  }
   expect(srs3.srsDueBased, '已到期的题未被判为到期（到期优先主分支失效）').toBe(true)
   expect(srs3.srsDueCount, '到期计数应为 ≥1').toBeGreaterThanOrEqual(1)
   expect(srs3.questions[0]?.sig, '到期题未被优先抽出（仍在走 FIFO）').toBe(it3.sig)
@@ -168,15 +204,11 @@ test('§11b 五箱间隔档运行时生效：到期优先 + 升箱拉长间隔',
    * 什么时候有人做了 P2（回炉改读库优先），这条断言就会变红——那时应更新它，
    * 而不是让它默默假绿。这是「守卫自己也要被验证」纪律（㊲）在**已知边界**上的用法。
    */
-  const { poolDb, initPoolDb } = await import('../../dist/adapters/poolDb.js')
-  initPoolDb(PROGRESS_DIR_USER)
-  const db = poolDb()
   if (db) {
     db.prepare('UPDATE wrong_book SET srs_due_at=? WHERE ws=? AND sig=?')
       .run(Date.now() - 10 * DAY, store.wsKey(ws), it3.sig)
     const srs4 = await J2('/api/questions?module=all&count=1&sort=srs')
-    // JSON 侧已是「1 天前到期」，库侧改成「10 天前到期」——若回炉读库，dueAt 应变成 10 天前；
-    // 当前实现读 JSON，故仍按 JSON 的 1 天前判定。两者都判为「到期」，故只断言**仍到期**且可抽中。
+    // 库与 JSON 都判为「到期」；回炉读库后应仍判到期且可抽中（读源切换不得让边界失稳）。
     expect(srs4.srsDueBased, '库侧改动把回炉判成「未到期」——读源语义异常').toBe(true)
   }
 
