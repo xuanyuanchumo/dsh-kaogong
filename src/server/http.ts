@@ -49,7 +49,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
@@ -198,8 +198,16 @@ bindCache(kgCache)
  */
 subscribeDataEvents({
   name: 'poolDb.statsCache',
-  // 任何实体变化都会影响统计聚合（题/卷/知识/关系/源/用户态）
-  clear: () => { invalidateStatsCache('data-event') },
+  /**
+   * BL-PERF-07：**按实体失效**，不再一律清空。
+   *
+   * 收敛前是 `clear: () => invalidateStatsCache('data-event')`（无条件全清）。
+   * 实测后果：`materialGroups` 材料组索引（353–444ms，扫 18,722 行）与轻量聚合同住一个
+   * Map → 用户每答一题（写 user 实体）就把它一起清掉 → 下次抽题**重新付 353ms**。
+   * 现在只清「依赖该实体」的 key（依赖表在 `STATS_CACHE_DEPS`）；
+   * 未登记依赖的 key 由 `invalidateStatsCacheFor` 保守清掉并可在白盒发现漏登记。
+   */
+  clear: (entity: any) => { invalidateStatsCacheFor(String(entity || '')) },
 })
 subscribeDataEvents({
   name: 'methodology.idxSlot',
