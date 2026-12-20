@@ -84,4 +84,33 @@ try {
   process.exit(1)
 }
 
+/**
+ * BL-DOC-06（cycle-80）：API 参考受管区必须与 manifest 一致。
+ *
+ * 为什么单独一条而不是塞进 check-facts：check-facts 校验的是**数字**，
+ * 这条校验的是**端点集合本身**（路径集合双向对账 + 视图清单不复制）。
+ * 2026-12-20 审计实证：本文件此前手写，停在 60 端点、还列着 cycle-62 已删的 6 个 /api/naoku/*，
+ * 而三道既有文档门全绿——因为没有任何一条在比对「文档里的端点 == manifest 的端点」。
+ *
+ * --check 需要 dist/shared/manifest.js；构建产物缺失时**跳过而非失败**（提交不该被构建状态绑架）。
+ */
+try {
+  const out = execFileSync(process.execPath, ['scripts/docs/gen-api-reference.mjs', '--check'], {
+    encoding: 'utf-8',
+    stdio: 'pipe',
+  })
+  process.stdout.write(out)
+} catch (e) {
+  const msg = String((e.stderr || '') + (e.stdout || ''))
+  if (/缺少构建产物/.test(msg)) {
+    console.warn('[pre-commit] ⚠️  跳过 API 参考一致性校验（缺少 dist/shared/manifest.js，先 npm run build）')
+  } else {
+    if (e.stdout) process.stdout.write(e.stdout)
+    if (e.stderr) process.stderr.write(e.stderr)
+    console.error('[pre-commit] ❌ API 参考受管区与 manifest 不一致（见上方详情）')
+    console.error('  修复：node scripts/docs/gen-api-reference.mjs 并提交；确需跳过：SKIP_DOCS_CHECK=1')
+    process.exit(1)
+  }
+}
+
 console.log('[pre-commit] ✅ 文档门禁通过')
