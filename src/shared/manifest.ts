@@ -114,8 +114,8 @@ export const CAPABILITIES = {
     { path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
     { path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
     { path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
-    { path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
-    { path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
+    { method: 'GET', path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
+    { method: 'POST', path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
     /**
      * cycle-79 BL-API-17：`/api/wrong` 增 POST（主动标记为错题）。
      * consumers 补 `ui:pool`——统一题库详情的「加入错题本」按钮现在走这里
@@ -127,19 +127,19 @@ export const CAPABILITIES = {
     { path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
     // cycle-13 省份维度：/api/papers 新增 province 查询参数（省考卷=省级目录名、国考卷=「全国」）；
     // 响应透出 provinces facet（[{name,total,minYear,maxYear,subjects}]，码点升序）——端点路径不变，避免口径漂移
-    { path: '/api/papers', label: '真题卷列表', consumers: ['ui:papers'] },
-    { path: '/api/paper', label: '单卷详情(材料+题+答案)', consumers: ['ui:papers', 'ui:essay'] },
-    { path: '/api/topics', label: '专题聚合', consumers: ['ui:topics'] },
-    { path: '/api/essay/list', label: '申论题目聚合', consumers: ['ui:essay'] },
-    { path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
-    { path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
+    { method: 'GET', path: '/api/papers', label: '真题卷列表', consumers: ['ui:papers'] },
+    { method: 'GET', path: '/api/paper', label: '单卷详情(材料+题+答案)', consumers: ['ui:papers', 'ui:essay'] },
+    { method: 'GET', path: '/api/topics', label: '专题聚合', consumers: ['ui:topics'] },
+    { method: 'GET', path: '/api/essay/list', label: '申论题目聚合', consumers: ['ui:essay'] },
+    { method: 'POST', path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
+    { method: 'POST', path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
     { path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
     // cycle-22：kg-img 占位配图服务补登记（cycle-21 起服务端已实现、RichText 已消费，但漏声明 → 能力对账假漂移）
     { path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
-    { path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
-    { path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
-    { path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
+    { method: 'GET', path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
+    { method: 'POST', path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
+    { method: 'GET', path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
     // cycle-62 端点收敛：/api/naoku/* 六端点退役（数据层自 v9 起已是统一池，
     // 双端点只是漂移面）。3 个「池没有等价能力」的语义下沉为池端点（见下 /api/pool/* 区）：
     //   /api/naoku/kadian + /api/naoku/categories → /api/pool/kadians
@@ -160,47 +160,47 @@ export const CAPABILITIES = {
     { path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
     { path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
-    { path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
-    { path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
+    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
+    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
     // 阶段 4（issue #4 图片搜题）：上传题目图片 → 宿主 LLM 结构化抽取 → 统一检索匹配原题
     // 阶段 4（issue #4 图片搜题）：能力并入「统一题库 → 跨源统一检索」区（用户 2026-11-28 反馈，不设独立视图）
-    { method: 'GET', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
+    { method: 'GET|POST', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
     { method: 'POST', path: '/api/img-search/analyze', label: '图像搜题·结构化抽取', consumers: ['ui:pool'], desc: '{image(base64),mediaType,kind,provider,model} → attachments 持久化 + llm 抽取题干/图表数据/图形特征' },
     { method: 'POST', path: '/api/img-search/match', label: '图像搜题·原题匹配', consumers: ['ui:pool'], desc: '{extraction,limit,provider} → 复用统一检索层跨源匹配 → {hits(含canonicalId),groups}' },
     // cycle-13：专题枢纽方法论分区消费（ui:topics）——声明口径与实际消费方一致
     { path: '/api/method', label: '方法论', consumers: ['ui:method', 'ui:topics', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
     { path: '/api/methods', label: '方法论目录', consumers: ['ui:method', 'ui:topics'] },
-    { path: '/api/progress', label: '进度', consumers: ['ui:dashboard', 'ui:plan', 'tool:kaogong_ai_plan'] },
+    { method: 'GET|POST', path: '/api/progress', label: '进度', consumers: ['ui:dashboard', 'ui:plan', 'tool:kaogong_ai_plan'] },
     // cycle-15 专项刷题记忆：按工作区命名空间隔离的「上次练到 xx 的 xx 题」；
     // 消费方=三个专项视图（刷题/图形推理/深度题库），进入视图时读、翻题时写
-    { path: '/api/memory', label: '专项刷题记忆', consumers: ['ui:practice', 'ui:tuxing'] },
+    { method: 'GET|POST', path: '/api/memory', label: '专项刷题记忆', consumers: ['ui:practice', 'ui:tuxing'] },
     // cycle-16 题库管理：原始仓库一键安装/更新/删除/浏览/自定义数据根/镜像代理
-    { path: '/api/repos', label: '题库状态总览', consumers: ['ui:repos'] },
-    { path: '/api/repos/install', label: '题库安装/更新', consumers: ['ui:repos'] },
-    { path: '/api/repos/job', label: '题库作业查询', consumers: ['ui:repos'] },
-    { path: '/api/repos/cancel', label: '题库作业取消', consumers: ['ui:repos'] },
-    { path: '/api/repos/remove', label: '题库删除', consumers: ['ui:repos'] },
-    { path: '/api/repos/browse', label: '题库目录浏览', consumers: ['ui:repos'] },
-    { path: '/api/repos/config', label: '数据根与镜像配置', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos', label: '题库状态总览', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/install', label: '题库安装/更新', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/job', label: '题库作业查询', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/cancel', label: '题库作业取消', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/remove', label: '题库删除', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/browse', label: '题库目录浏览', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/config', label: '数据根与镜像配置', consumers: ['ui:repos'] },
     // cycle-20 题库管理流程优化：批量安装/批次进度/作业归档（声明→生产→消费闭环）
-    { path: '/api/repos/install-batch', label: '必选仓库一键批量安装', consumers: ['ui:repos'] },
-    { path: '/api/repos/batch', label: '批量安装批次进度', consumers: ['ui:repos'] },
-    { path: '/api/repos/jobs', label: '题库作业历史', consumers: ['ui:repos', 'ui:observability'] },
+    { method: 'POST', path: '/api/repos/install-batch', label: '必选仓库一键批量安装', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/batch', label: '批量安装批次进度', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/jobs', label: '题库作业历史', consumers: ['ui:repos', 'ui:observability'] },
     // ── cycle-18 花生十三体系方法论适配库 ──
     // 语料与其它题库同等对待：**不随包分发**，由「📦 题库管理」统一下载到数据根
     // （数据根/huasheng13，20 references + 5 examples ≈ 336KB，上游 huasheng13-skill）。
     // 未安装时这组端点必须返回 degraded=true + 明确引导，绝不崩、也绝不假装有内容。
-    { path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics', 'tool:kaogong_ai_tutor'] },
-    { path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_tutor'] },
-    { path: '/api/huasheng13/coverage', label: '六模块×体系覆盖矩阵', consumers: ['ui:huasheng13', 'ui:observability'] },
-    { path: '/api/huasheng13/practice', label: '方法论配套练习抽取', consumers: ['ui:huasheng13'] },
-    { path: '/api/huasheng13/trace', label: '方法论消费链路追踪', consumers: ['ui:huasheng13', 'ui:observability'] },
+    { method: 'GET', path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/huasheng13/coverage', label: '六模块×体系覆盖矩阵', consumers: ['ui:huasheng13', 'ui:observability'] },
+    { method: 'GET', path: '/api/huasheng13/practice', label: '方法论配套练习抽取', consumers: ['ui:huasheng13'] },
+    { method: 'GET', path: '/api/huasheng13/trace', label: '方法论消费链路追踪', consumers: ['ui:huasheng13', 'ui:observability'] },
     // cycle-21 纸质练习历史补录（issue #3 第一阶段）：搜索现有题库 / 补录历史对错 / 批次撤销
-    { path: '/api/history/search', label: '题干关键词搜索(补录候选)', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/entries', label: '纸质补录(逐题/批量)', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/undo', label: '补录批次撤销', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/batches', label: '补录批次台账', consumers: ['ui:wrongbook'] },
+    { method: 'GET', path: '/api/history/search', label: '题干关键词搜索(补录候选)', consumers: ['ui:wrongbook'] },
+    { method: 'POST', path: '/api/history/entries', label: '纸质补录(逐题/批量)', consumers: ['ui:wrongbook'] },
+    { method: 'POST', path: '/api/history/undo', label: '补录批次撤销', consumers: ['ui:wrongbook'] },
+    { method: 'GET', path: '/api/history/batches', label: '补录批次台账', consumers: ['ui:wrongbook'] },
     // cycle-34 阶段 1：统一题目池（`.kaogong.db` 存储层；设计 §9c.4 八端点）
     // 端点四步纪律：manifest → server → UI → smoke（manifest 是唯一事实源，对账只认声明）
     { method: 'GET', path: '/api/pool/status', label: '统一池状态(库/构建/覆盖)', consumers: ['ui:pool', 'tool:kaogong_launch'], desc: '库就绪/构建时间/表结构/统计/健康/逐源诊断' },

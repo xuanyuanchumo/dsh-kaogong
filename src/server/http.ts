@@ -320,6 +320,19 @@ const telemetry = createTelemetry()
 /** 已声明端点集合（由 CAPABILITIES 单一事实源派生，供遥测判「是否影子端点」） */
 const DECLARED_ENDPOINT_SET = new Set(CAPABILITIES.endpoints.map((e: any) => e.path))
 
+/**
+ * 端点 → 声明方法（BL-API-20 方法守卫的唯一事实源）。
+ *
+ * 只收「显式声明了 method」的端点：未声明的**不放进表**，因此不会被误拦
+ * （「不假装知道」——与 kgSrsDueAtOf 对非法 lastAt 返回 null 是同一条纪律）。
+ * 缺失项由 `METHOD-04` 守卫与 `docs:api:check` 追着补全，而不是靠兜底默认值掩盖。
+ */
+const DECLARED_METHOD = new Map<string, string>(
+  CAPABILITIES.endpoints
+    .filter((e: any) => e && e.path && e.method)
+    .map((e: any) => [String(e.path), String(e.method)]),
+)
+
 // ══ v1.8 生命周期状态机（data/lifecycle.jsonl 最近事件 + CAPABILITIES.lifecycle 合成）══
 /**
  * 读取生命周期环形日志（最多 limit 条，按文件顺序 = 时间升序）。
@@ -542,6 +555,32 @@ function registerApiDomains() {
 }
 
 async function handleApi(path: any, params: any, post: any, method: any, wsRaw: any, port: any) {
+  /**
+   * BL-API-20：**声明式方法守卫**（纵深）。
+   *
+   * ── 为什么需要（2026-12-20 沙箱实测）──
+   * 35 个只读端点中，**8 个对 POST 同样返回 200**（`/api/pool/status`、`/health`、`/questions`、
+   * `/search`、`/kadians`、`/relations`、`/graph`、`/rebuild/status`）——因为 `/api/pool/*`
+   * 是「前缀分发 + 各端点只判路径不判方法」，只有 rebuild/review 两条显式查了 POST。
+   * 影响：这不是「能读到数据」那么简单——一个只读端点被 POST 触发时，
+   * 若将来该端点内部有写副作用（缓存刷新、按需摄入、审计记账），语义就变成
+   * 「读端点可被写调用」，且调用方拿不到任何错误信号（静默成功最危险）。
+   *
+   * ── 为什么放在 handleApi 而不是逐个改成 !== 'POST' ──
+   * 82 个端点逐个加判据 = 82 个可能漏写的地方，且**声明与实现仍然是两份**。
+   * 放这里 = 以 `CAPABILITIES.endpoints[].method` 为唯一事实源做集中准入：
+   * 声明是 GET 却收到 POST → 405。这正是「声明 vs 运行态同源」纪律的执行点。
+   * 未声明 method 的端点（历史遗留）一律放行——**不假装知道**，避免把合法调用拦掉；
+   * 这类端点由 `docs:api:check` 与 METHOD-04 守卫盯着补全。
+   */
+  const declaredMethod = DECLARED_METHOD.get(String(path))
+  if (declaredMethod) {
+    const m = String(method || 'GET').toUpperCase()
+    const allowed = declaredMethod.split('|').map((x: string) => x.trim().toUpperCase())
+    if (!allowed.includes(m)) {
+      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}` }
+    }
+  }
   // cycle-16 题库管理域（异步：git 作业控制面）——前置于域链，仅接管 /api/repos*
   if (path.startsWith('/api/repos')) {
     const r = await repoManager.handle(path, params, post, method)
@@ -968,19 +1007,43 @@ export const KG_MAX_BODY_BYTES = 1024 * 1024
 /**
  * 读请求体（带上限）。超限时**停止累积并标记超限**，由调用方回 413。
  *
- * 注意：不 `req.destroy()`——宿主同源通道里 destroy 会连带断开 keep-alive 复用连接，
- * 让同页后续请求莫名失败。改为「读完丢弃 + 标记」，语义更稳。
+ * ── 为什么必须累积 Buffer 而不是 `body += chunk`（BL-DATA-03 · 实测）──
+ * `c` 是 Buffer，`body += c` 会**逐块隐式调用 toString('utf8')**。
+ * Node 的 http 分块（默认 16KB）必然切在多字节字符（汉字 3 字节）中间 →
+ * 每跨块的半个字符变成 U+FFFD（替换符）。
+ * 实测（120,000 个汉字 / 360,000 字节）：
+ *   · 16KB 分块 → 字符数 120,021（多 21 个）+ **35 个 U+FFFD**
+ *   · 8KB 分块  → 字符数 120,043（多 43 个）+ **72 个 U+FFFD**
+ * 影响面：申论大作文**按字数分档评分**（`gradeEssayArticle` 的字数五档），
+ * 用户提交 60,000 字会被服务端算成 60,003 字；正文里混入的替换符还会被
+ * 「语言表达」维度扣分——**用户没写错任何字，分数却被自己的传输层改坏**。
+ * 正解：累积 Buffer 到 end 再**一次性** `Buffer.concat().toString('utf8')`，
+ * 多字节序列完整跨界（同一实测：字符数 120,000、U+FFFD 0）。
+ *
+ * ── 为什么不 `req.destroy()` ──
+ * 宿主同源通道里 destroy 会连带断开 keep-alive 复用连接，让同页后续请求莫名失败。
+ * 改为「读完丢弃 + 标记」，语义更稳。
  */
 export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean }> {
   return new Promise((resolvePromise) => {
-    let body = ''
+    /** 按块累积原始字节；超限后停止累积（只置旗标，不再 push） */
+    const chunks: Buffer[] = []
+    let bytes = 0
     let tooLarge = false
     req.on('data', (c: any) => {
       if (tooLarge) return
-      body += c
-      if (body.length > limit) { tooLarge = true; body = '' }
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
+      bytes += buf.length
+      // 以**字节数**判上限（字符数不是内存占用量：一个汉字 3 字节）
+      if (bytes > limit) { tooLarge = true; chunks.length = 0; return }
+      chunks.push(buf)
     })
-    req.on('end', () => resolvePromise({ body: tooLarge ? '' : body, tooLarge }))
+    req.on('end', () => {
+      if (tooLarge) { resolvePromise({ body: '', tooLarge: true }); return }
+      let body = ''
+      try { body = Buffer.concat(chunks).toString('utf8') } catch { body = '' }
+      resolvePromise({ body, tooLarge: false })
+    })
     req.on('error', () => resolvePromise({ body: '', tooLarge: false }))
   })
 }
