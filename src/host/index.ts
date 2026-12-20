@@ -116,11 +116,27 @@ async function callApi(path: any, ws?: any): Promise<any> {
 }
 
 export const name = CAPABILITIES.plugin.name
-// 阶段 4（issue #4 图片搜题）前置缺口 C5：声明 llm 注入，供后续「读图→结构化抽取」使用。
-// R11b 风险：inject 声明 boot 图不存在的服务会让整个条目永不激活——本分支先用
-// loader.test 的 llm 桩 + 沙箱实测确认激活正常，再在函数实现里真正调用 ctx.get('llm')。
-// 本 PR 只验证声明安全性，不改变任何现有行为（无工具/端点/视图变化）。
-export const inject = ['tools', 'llm']
+/**
+ * 必需注入 = 只有 `tools`。
+ *
+ * ── BL-HOST-01：`llm` 曾是**顶层必需**注入，但它其实是可选能力 ──
+ * 官方语义（dsh-plugin-dev-kb · develop/framework/service.md）：
+ *   · 「Required: the plugin does not load while the service is absent.」→ `inject`
+ *   · 「Optional: omit inject and query with `ctx.get()` at the use site.」→ 可选能力
+ * `ai-bridge.ts` **本来就是**用 `ctx.get('llm')` 探测并要求 `typeof llm.stream === 'function'`，
+ * 缺失时 `bridge = null`、server 层诚实降级。所以 inject 里那个 `'llm'`
+ * **既冗余又有害**：
+ *   ① 组合里没挂 `@deepseek-ai/dsh-llm`（精简 profile / 本地能力优先 / CI 最小组合）时，
+ *      **整个插件都不激活**——离线面板、82 个端点、6 个工具全部不可用，
+ *      用户看到的是「插件加载失败」，而不是「AI 功能不可用」；
+ *   ② 必需服务消失时框架会 dispose 并等它回来 → 换模型 provider / 重载 llm 适配器
+ *      会让整个插件（含 HTTP 路由）被卸载重挂。
+ * 与本插件「离线核心与模型解耦（无模型全部功能可用）」的定位直接矛盾。
+ *
+ * 现有 e2e 掩盖了它：`loader.test.mjs` 主动提供 llm 桩，所以「缺 llm 仍激活」从未被测。
+ * 守卫：`HOSTC-10` 断言 inject 恰为 `['tools']`；`HOSTC-11` 断言 ai-bridge 仍走 ctx.get 探测。
+ */
+export const inject = ['tools']
 
 export function apply(ctx: any) {
   // 阶段 4（issue #4）：宿主 AI 能力桥（llm 已 inject，attachments 延迟取）——
