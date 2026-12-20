@@ -34,6 +34,7 @@
     "scripts/bundle-client.mjs",
     "scripts/bump-version.mjs",
     "src/shared/types.ts",
+    "src/ui",
     "locale",
     "docs",
     "!docs/facts.json",
