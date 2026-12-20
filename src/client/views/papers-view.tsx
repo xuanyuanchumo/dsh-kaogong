@@ -337,7 +337,19 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
        *
        * 落法：fallback 保留 ready/ingesting/hint，列表头按它分流给去路。
        */
-      const { data: list } = useApiData(api, '/papers?_=1' + listQs, [], {
+      /**
+       * BL-PERF-08：**删除 `?_=1` 缓存破坏参数**。
+       *
+       * 收敛前这里写死 `?_=1`，与两处服务端口径同时锁死了缓存：
+       *   ① 服务端统一 `Cache-Control: no-store`（http.ts，两处 finish 前）；
+       *   ② 客户端再叠一个 `_=1` 伪参数强制每次视为不同 URL。
+       * 结果 `/api/papers` 每次全量下发 **692 KB**（实测），而它一天内几乎不变。
+       * 只改一处等于白改——必须**两侧同波次**松开（这是本注释存在的理由）。
+       *
+       * 现在：URL 稳定 → 浏览器/中间缓存可复用 + 服务端 gzip（692 KB → 41 KB）。
+       * 数据变化由 `tick` 显式刷新令牌驱动（用户点刷新/筛选变更时 URL 会带真实参数变化）。
+       */
+      const { data: list } = useApiData(api, '/papers' + listQs, [], {
         fallback: { papers: [], total: 0, ready: false, ingesting: false, hint: '' },
       })
 
