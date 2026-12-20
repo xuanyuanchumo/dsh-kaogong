@@ -667,7 +667,9 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)
-    if (post.label && !progress.label) progress.label = post.label
+    // BL-DATA-04：label 有界（sec-audit 实测 900KB label 使 progress.json 91KB→1.09MB，
+    // 而每次判分都整文件重写 → 写放大 + 环形/快照全部被拖累）。标签是短显示名，64 字符足够。
+    if (post.label && !progress.label) progress.label = String(post.label).slice(0, 64)
     progress.answered++
     if (isCorrect) progress.correct++; else progress.wrong++
     progress.byModule = progress.byModule || {}
@@ -781,7 +783,8 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
   if (path === '/api/progress' && method === 'POST') {
     const p = domains.store.loadProgress(wsRaw || undefined)
     if (post.day) p.day = Math.max(1, Math.min(30, post.day))
-    if (post.label) p.label = post.label
+    // BL-DATA-04：同 /api/check —— label 必须截断（见上方注释；此处是唯一另一条写入口）
+    if (post.label) p.label = String(post.label).slice(0, 64)
     if (post.reset) { p.answered = 0; p.correct = 0; p.wrong = 0; p.history = []; p.byModule = {}; p.wrongBook = [] }
     domains.store.saveProgress(wsRaw, p)
     return { ...p, ws: domains.store.wsKey(wsRaw), rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 }

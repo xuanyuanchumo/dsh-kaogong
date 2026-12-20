@@ -132,6 +132,29 @@ test('DATA-07 迁移状态机包含 skipped-same-path（可观测，不假装成
   expect(m[1].includes('skipped-same-path'), '联合类型缺 skipped-same-path').toBe(true)
 })
 
+/* ══ 有界性（BL-DATA-04 · 防 progress.json 无界膨胀）══ */
+
+test('DATA-09 label 必须有长度上限（900KB label 会让 progress.json 涨 12 倍）', () => {
+  const code = stripComments(readSrc('src/server/http.ts'))
+  // 两处写入口（/api/check 的首次标记 + /api/progress 的改名）都必须截断
+  const writes = [...code.matchAll(/\.label = (.{0,80})/g)].map(m => m[1])
+  expect(writes.length, '未找到 label 写入点').toBeGreaterThanOrEqual(2)
+  const unbounded = writes.filter(w => !/slice\(0,\s*\d+\)/.test(w))
+  expect(unbounded, 'label 写入未截断（可被灌入超大字符串，每次判分整文件重写）').toEqual([])
+})
+
+test('DATA-10 importedSigs 必须有界（唯一无界增长点）', () => {
+  const hist = stripComments(readSrc('src/server/historyApi.ts'))
+  expect(/IMPORT_SIG_CAP/.test(hist), '缺 importedSigs 容量上限常量').toBe(true)
+  expect(/delete p\.importedSigs\[/.test(hist), '缺 importedSigs 淘汰逻辑（只增不删 → 文件无界膨胀）').toBe(true)
+  // 上界必须是个具体数字，且足够覆盖撤销窗口（30 批）
+  const m = hist.match(/IMPORT_SIG_CAP = (\d+)/)
+  expect(m, '未找到容量常量值').toBeTruthy()
+  const cap = Number(m[1])
+  expect(cap, '上限过小会误删撤销窗口内的 sig').toBeGreaterThan(300)
+  expect(cap, '上限过大等于没有上界').toBeLessThanOrEqual(20000)
+})
+
 test('DATA-08 真实文件系统实证：同路径时用户文件全部保留', async () => {
   // 不启动完整服务，只验证「判据本身」在真实路径上的行为：
   // 同一目录下 src===dst 时，任何「内容相等就删源」的逻辑都会误删。
