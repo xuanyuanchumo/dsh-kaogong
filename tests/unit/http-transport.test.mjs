@@ -126,8 +126,19 @@ test('TRANSPORT-09 readBody 上限是 1MB 量级（够判分/补录，挡得住�
 test('TRANSPORT-10 负向：两个通道都不得退回无条件 no-store（缓存层会被重新关掉）', () => {
   const src = readSrc('src/server/http.ts')
   // 只允许出现在三元表达式里（GET → private, 其它 → no-store）
-  const bare = src.split(/\r?\n/).filter(l => /setHeader\('Cache-Control',\s*'no-store'\)/.test(l))
-  expect(bare, '无条件 no-store 复辟（GET 响应将无法被缓存）').toEqual([])
+  // ⚠️ BL-SEC-04 起新增一处**合法**的裸 no-store：Host 白名单拒绝分支（403 早退），
+  // 那是安全错误响应，不是「把 GET 缓存关掉」，不属于本守卫要拦的形态。
+  // 判据因此收紧为「不得出现在正常响应路径」——按行号排除 403 早退块。
+  const lines = src.split(/\r?\n/)
+  const offenders = []
+  for (let i = 0; i < lines.length; i++) {
+    if (!/setHeader\('Cache-Control',\s*'no-store'\)/.test(lines[i])) continue
+    // 向上找 8 行内是否有 403 / writeHead(403) 的安全拒绝语境
+    const near = lines.slice(Math.max(0, i - 8), i + 2).join('\n')
+    if (/403/.test(near)) continue          // 安全拒绝分支：允许
+    offenders.push('line ' + (i + 1) + ': ' + lines[i].trim())
+  }
+  expect(offenders, '无条件 no-store 复辟（GET 响应将无法被缓存）').toEqual([])
   expect(/private, max-age=/.test(src), '缺 GET 缓存策略').toBe(true)
 })
 
