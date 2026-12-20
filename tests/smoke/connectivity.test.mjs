@@ -183,9 +183,12 @@ test('C52-03: papers-view 手写加载/错误/空态收拢到 ui-kit 三态基�
 test('C54-01: useApiMany 把 paths 内容键纳入 effect 依赖（消除 stale data / 无限重取两难）', () => {
   const hook = readSrc('src/client/hooks/useApiMany.ts')
   expect(hook.includes('const pathsKey = JSON.stringify'), 'paths 内容序列化缺失').toBe(true)
-  expect(hook.includes('}, [...deps, pathsKey])'), 'pathsKey 未纳入 effect 依赖').toBe(true)
+  // BL-UI-18 形态更新：依赖数组新增 reloadTick（重试令牌），pathsKey 仍在其中——
+  // 判据从「精确整行字面量」放宽为「依赖数组同时含 deps 展开、pathsKey、reloadTick」，
+  // 意图不变（paths 内容变化必须触发重取），且新增依赖不会被误判为回归。
+  expect(/\[\.\.\.deps, pathsKey, reloadTick\]/.test(hook), 'pathsKey 未纳入 effect 依赖').toBe(true)
   // 负向：不得退回「仅 deps」的旧形态（stale data 根因）
-  expect(/\}, deps\)\s*\n\s*return \{ data, loading, err \}/.test(hook), '旧 deps-only 依赖回归').toBe(false)
+  expect(/\}, deps\)\s*\n\s*return \{ data, loading, err/.test(hook), '旧 deps-only 依赖回归').toBe(false)
 })
 
 /**

@@ -58,7 +58,8 @@ test('DEADFIELD-02 配额三件套被 UI 渲染（分辨「库存不足」vs「�
 test('DEADFIELD-03 真题卷未就绪保留 hint/ready/ingesting 并给去路', () => {
   const papers = stripComments(readSrc('src/client/views/papers-view.tsx'))
   // ① fallback 必须保留字段（缺陷形态是只给 papers/total）
-  const i = papers.indexOf("useApiData(api, '/papers?_=1'")
+  // BL-PERF-08 形态更新：`?_=1` 缓存破坏参数已删除，锚点跟随新形态（意图不变）。
+  const i = papers.indexOf("useApiData(api, '/papers' + listQs")
   expect(i).toBeGreaterThan(-1)
   const block = papers.slice(i, i + 400)
   expect(block.includes('ready: false'), 'fallback 丢了 ready').toBe(true)

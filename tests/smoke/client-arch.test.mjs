@@ -551,7 +551,9 @@ test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fall
 
 test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容驱动 path）', () => {
   const pv = readSrc('src/client/views/papers-view.tsx')
-  expect(/useApiData\(api, '\/papers\?_=1' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)
+  // BL-PERF-08：`?_=1` 缓存破坏参数已删除（服务端已加 gzip + GET 缓存策略），
+  // 判据跟随形态、意图不变——卷列表取数仍走 useApiData 且 path 由 filters 内容驱动。
+  expect(/useApiData\(api, '\/papers' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)
   /**
    * cycle-80 BL-UI-16 形态更新（教训④：形态守卫必须跟架构变更同步）：
    * 原断言锁定 `fallback: { papers: [], total: 0 }` —— 而本轮正是**给它补字段**：
@@ -561,7 +563,7 @@ test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容
    * 守卫**意图**（fallback 必须给出可退化的空卷形状）保持不变；
    * 判据放宽为「含 papers/total 且含未就绪三字段」，不再锁死整行字面量。
    */
-  const fb = pv.slice(pv.indexOf("useApiData(api, '/papers?_=1'"), pv.indexOf("useApiData(api, '/papers?_=1'") + 400)
+  const fb = pv.slice(pv.indexOf("useApiData(api, '/papers' + listQs"), pv.indexOf("useApiData(api, '/papers' + listQs") + 400)
   expect(/fallback: \{[^}]*papers: \[\]/.test(fb), '卷列表 fallback 缺 papers 空数组').toBe(true)
   expect(/fallback: \{[^}]*total: 0/.test(fb), '卷列表 fallback 缺 total: 0').toBe(true)
   expect(/fallback: \{[^}]*ready: false/.test(fb), 'fallback 丢了 ready（未就绪无去路）').toBe(true)
