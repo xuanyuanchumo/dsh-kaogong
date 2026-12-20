@@ -158,20 +158,40 @@ export function NativePlanView({ api }: PlanViewProps) {
             aria-label="推进到后一天">{dayBusy ? '保存中…' : '完成今日'}</button>
         </div>
       </div>
-      {/* 画像摘要（排程域透出的可解释字段；缺则整卡隐藏） */}
+      {/**
+        * 画像摘要（排程域透出的可解释字段；缺则整卡隐藏）。
+        *
+        * BL-UI-19：**字段名对齐**。收敛前这里读 `profile.focus`，而服务端
+        * `/api/plan/schedule` 的 `profile` 只有 `{hasProfile, modules, openWrong, strategy}`
+        * ——`focus` 是**日级**字段（`schedule[i].focus`），不是 profile 级。
+        * 结果：`profile` 为真值 → 卡片渲染 → `profile.focus` 为 undefined →
+        * 内部 map 空数组 → 用户看到一张**有标题没内容的空卡**。
+        * 现在读 `modules`；`rate` 服务端给的是 '62%' 字符串（见 planSchedule.ts），
+        * 这里两种形态都兼容（数值按比例渲染、字符串原样显示），不假设单一形状。
+        */}
       {profile ? (
         <Card title="画像侧重（弱点 积压，1/(rate+0.15) 同源模型）">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>
-            {(profile.focus || []).slice(0, 6).map((f: any, i: number) => (
-              <div key={String(f.module) + i} style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
-                <div style={{ fontWeight: 700, fontSize: 12 }}>{f.module}</div>
-                <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {typeof f.primaryRate === 'number' ? '正确率 ' + Math.round(f.primaryRate * 100) + '%' : '无作答数据'}
-                  {typeof f.backlog === 'number' && f.backlog > 0 ? ' · 积压 ' + f.backlog : ''}
+            {((profile.modules || profile.focus || []) as any[]).slice(0, 6).map((f: any, i: number) => {
+              const rateText = typeof f.rate === 'number' ? '正确率 ' + Math.round(f.rate * 100) + '%'
+                : typeof f.rate === 'string' && f.rate ? '正确率 ' + f.rate
+                : typeof f.primaryRate === 'number' ? '正确率 ' + Math.round(f.primaryRate * 100) + '%'
+                : '无作答数据'
+              return (
+                <div key={String(f.module) + i} data-kg-plan-profile={String(f.module || '')}
+                  style={{ background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '8px 10px' }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>{f.module}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {rateText}
+                    {typeof f.backlog === 'number' && f.backlog > 0 ? ' · 积压 ' + f.backlog : ''}
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
+          {profile.strategy ? (
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 8 }}>{String(profile.strategy)}</div>
+          ) : null}
         </Card>
       ) : null}
       {/* 30 天日历：静态任务 + 排程侧重标注 + 建议题量 */}

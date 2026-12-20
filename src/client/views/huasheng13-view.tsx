@@ -998,7 +998,20 @@ function hs13Kv(k: any, v: any) {
  * 带 data-kg-hs13-tab 锚点供测试定位（分区是组件内 tab，非路由）。
  */
 /** NativeHuasheng13View props（initialSection 供宿主路由注入口） */
-interface NativeHuasheng13ViewProps { api?: ViewApi; initialSection?: string, key?: string }
+    /**
+     * BL-UI-19：补 `onGo`。
+     *
+     * 收敛前接口没有这个字段，而函数体里**已经在调用** `props.onGo('repos', {})`
+     * （语料未安装 / 超 30 天未更新时的「去题库管理更新」按钮）。因为 `props` 是 any 形态的
+     * 逐字段读取 + `try/catch` 包裹，这个死链**静默无反应**——用户点了没反应，控制台也没报错。
+     * 这是 C32「降级≠死路」被违反的隐蔽形态：降级提示给了，去路是假的。
+     */
+    interface NativeHuasheng13ViewProps {
+      api?: ViewApi
+      initialSection?: string
+      key?: string
+      onGo?: (v: string, params?: any) => void
+    }
 export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
     const api = props && props.api;
     const [sec, setSec] = React.useState(String((props && props.initialSection) || 'overview'));

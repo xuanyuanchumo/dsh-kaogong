@@ -534,6 +534,25 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 36, fontWeight: 800, color: (answerReport.rate || 0) >= 75 ? C_SUCCESS : (answerReport.rate || 0) >= 50 ? C_BRAND : C_WARN }}>{(answerReport.rate || 0) + '%'}</span>
                       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'答 ' + answerReport.answered + ' 题 · 对 ' + answerReport.correct + ' 题 · 用时 ' + fmtAnswerClock(answerReport.elapsedSec || 0)}</span>
+                      {/**
+                        * BL-UI-19：**错题已入错题本必须对用户可见**。
+                        *
+                        * 服务端 `paper/exam/submit` 早已返回 `collected`（本轮实际入本数），
+                        * 源码注释也明写「可观测：用户能对上错题清单 N 条」——但客户端全仓
+                        * `collected` **零命中**。于是模考答错后服务端确实入本了，用户却看不到任何
+                        * 提示，只能自己去错题本猜；而练习链路（study-view）**是有**「已入错题本」
+                        * 徽章的。同一语义两条链路一可见一不可见。
+                        */}
+                      {Number(answerReport.collected || 0) > 0 ? (
+                        <span data-kg-exam-collected={String(answerReport.collected)}
+                          style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS, borderColor: 'rgba(16,185,129,.35)' }}>
+                          {'已入错题本 ' + Number(answerReport.collected) + ' 题'}
+                        </span>
+                      ) : null}
+                      {Number(answerReport.collected || 0) > 0 && onGo ? (
+                        <button className="kg-navbtn" data-kg-exam-go="wrongbook"
+                          onClick={() => onGo('wrongbook', {})}>{'去错题本回炉 ›'}</button>
+                      ) : null}
                       <button style={{ ...KV_BTN, marginLeft: 'auto' }} onClick={() => { setAnswerReport(null); setAnswerExam(null); setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0) }}>{'再来一次'}</button>
                     </div>
                     {(answerReport.modules || []).map((m: any) =>
@@ -891,10 +910,18 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
         <div>
           {tabRow}
           {visited.overview ? wrap('overview', overview) : null}
-          {visited.practice ? wrap('practice', <NativePracticeView {...{ key: 'topic-practice' }} api={api} initialModule={initialModule || ''} onGoWrongbook={onGo ? () => onGo('wrongbook', {}) : undefined} />) : null}
-          {visited.tuxing ? wrap('tuxing', <NativeTuxingView {...{ key: 'topic-tuxing' }} api={api} />) : null}
-          {visited.essay ? wrap('essay', <NativeEssayView {...{ key: 'topic-essay' }} api={api} initialType="" />) : null}
-          {visited.method ? wrap('method', <TopicMethodHub {...{ key: 'topic-method-hub' }} api={api} />) : null}
+          {/**
+            * BL-UI-19：**四个分区挂载点必须透传 onGo**。
+            *
+            * 收敛前这里全部没传，而枢纽自己是有 onGo 的（`NativeTopicsView` 已解构）——
+            * 后果：枢纽内「行测刷题」抽不到题时，「去题库管理」按钮因 `{onGo ? … : null}`
+            * 直接不渲染；「图形推理」降级卡更是纯灰字（无任何可点去路）。
+            * 这是 cycle-49「消灭死胡同」只做到一级视图、**没穿透到枢纽内部**的残留。
+            */}
+          {visited.practice ? wrap('practice', <NativePracticeView {...{ key: 'topic-practice' }} api={api} initialModule={initialModule || ''} onGo={onGo} onGoWrongbook={onGo ? () => onGo('wrongbook', {}) : undefined} />) : null}
+          {visited.tuxing ? wrap('tuxing', <NativeTuxingView {...{ key: 'topic-tuxing' }} api={api} onGo={onGo} />) : null}
+          {visited.essay ? wrap('essay', <NativeEssayView {...{ key: 'topic-essay' }} api={api} initialType="" onGo={onGo} />) : null}
+          {visited.method ? wrap('method', <TopicMethodHub {...{ key: 'topic-method-hub' }} api={api} onGo={onGo} />) : null}
         </div>
       )
     }
@@ -1033,12 +1060,13 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
      *
      * R9：真组件，hook 数恒定（1 个 useState 管折叠态），子视图经 h() 挂载。
      */
-    interface TopicMethodHubProps { api: ViewApi }
-    export function TopicMethodHub({ api }: TopicMethodHubProps) {
+    /** BL-UI-19：枢纽必须能向子视图转发跨视图出口（否则语料未安装时「去题库管理」是死链） */
+    interface TopicMethodHubProps { api: ViewApi; onGo?: (v: string, params?: any) => void }
+    export function TopicMethodHub({ api, onGo }: TopicMethodHubProps) {
       const [showLegacy, setShowLegacy] = React.useState(false)
       return (
         <div>
-          <NativeHuasheng13View key="hs13-in-hub" api={api} initialSection="overview" />
+          <NativeHuasheng13View key="hs13-in-hub" api={api} initialSection="overview" onGo={onGo} />
           <div style={{ marginTop: 14, borderTop: '1px dashed rgba(148,163,184,.35)', paddingTop: 12 }}>
             <button
               key="legacy-toggle"
@@ -1057,8 +1085,9 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
     }
 
     /** 申论练习 + 离线评改 */
-    interface NativeEssayViewProps { api: ViewApi; initialType?: any }
-    export function NativeEssayView({ api, initialType = '' }: NativeEssayViewProps) {
+    /** BL-UI-19：补 `onGo`（申论视图的评价历史空态需要「去整卷模考」等出口） */
+    interface NativeEssayViewProps { api: ViewApi; initialType?: any; onGo?: (v: string, params?: any) => void }
+    export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayViewProps) {
       const [type, setType] = React.useState(initialType || '')
       const [list, setList] = React.useState(null)
       const [cur, setCur] = React.useState(null)

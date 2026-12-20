@@ -1007,8 +1007,16 @@ function KgMemBanner(props: KgMemBannerProps) {
         </div>
       )
     }
-    interface NativeTuxingViewProps { api: ViewApi }
-    export function NativeTuxingView({ api }: NativeTuxingViewProps) {
+    /**
+     * BL-UI-19：补 `onGo`。
+     *
+     * 收敛前接口只有 api，而数据不可用时的降级卡（下面 `if (!cats.ready)`）
+     * 只渲染两行灰字「回落方案：用「统一题库」按规律检索，或「行测刷题」」——
+     * **一个字都不是按钮**，用户点无可点。文案提到的两个视图在结构上无法跳转。
+     * 这是 C32「降级≠死路」在图形推理专项上的直接违反。
+     */
+    interface NativeTuxingViewProps { api: ViewApi; onGo?: (v: string, params?: any) => void }
+    export function NativeTuxingView({ api, onGo }: NativeTuxingViewProps) {
       const [cats, setCats] = React.useState(null)
       const [cat, setCat] = React.useState('')
       const [list, setList] = React.useState(null)
@@ -1049,10 +1057,34 @@ function KgMemBanner(props: KgMemBannerProps) {
       if (!cats) return <KgLoad label="加载图形推理题库…" />
 
       if (!cats.ready) {
+        /**
+         * BL-UI-19：**降级必须给可点的去路**（C32「降级≠死路」）。
+         *
+         * 收敛前这里只有两行灰字，文案里提到的「统一题库」「行测刷题」**都不是按钮**，
+         * 组件 props 也没有 onGo → 结构上无法跳转 = 纯死路。
+         * 顺带修正过期诊断文案：v9 之后图形推理数据走统一池 `source_extras`，
+         * 不再是「assets/data.js 缺失」（`tuxingApi.ts` 早已改造）。
+         */
+        const ingest = !!cats.ingesting
+        const hintText = String(cats.hint || '')
         return (
           <Card title="图形推理专项">
-            <div style={{ fontSize: 13, color: C_WARN }}>{'gk-tuxing 数据不可用（assets/data.js 缺失）'}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>{'回落方案：用「统一题库」按规律检索，或「行测刷题」。'}</div>
+            <div style={{ fontSize: 13, color: C_WARN }}>
+              {ingest ? '图形推理数据正在入库…' : 'gk-tuxing 数据尚未就绪'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.7 }}>
+              {hintText || (ingest
+                ? '后台入库完成后本页会自动恢复，也可以稍后重新打开。'
+                : '未安装 gk-tuxing 题库，或统一池尚未摄入该源。可先去题库管理安装，或用下面的替代入口。')}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="pool"
+                onClick={() => onGo('pool', {})}>去统一题库</button> : null}
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="practice"
+                onClick={() => onGo('practice', { module: '判断推理' })}>去行测刷题</button> : null}
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="repos"
+                onClick={() => onGo('repos', {})}>去题库管理</button> : null}
+            </div>
           </Card>
         )
       }
