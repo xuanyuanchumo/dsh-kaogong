@@ -19,8 +19,20 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
 
 /** tier 元数据（颜色/文案/排序；与 server REPOS_META.tier 词表同源） */
 const RP_TIERS: any = {
-  required:    { label: '必选', color: C_DANGER, tip: '核心视图硬依赖：行测刷题/方法论/图形推理（约 363MB）' },
-  recommended: { label: '推荐', color: C_WARN, tip: '真题卷/整卷模考/申论评改/深度题库依赖（约 746MB）' },
+    /**
+     * BL-UI-21：tip **不写合计体积**。
+     *
+     * 收敛前 tip 写死「约 363MB」/「约 746MB」，而同一个文件的
+     * `一键安装必选包` 卡片注释（见本文件下方「cycle-18：不再写死合计约 363MB」）
+     * 早已按 R22 教训把体积改成**逐条渲染**——两处口径自相矛盾：
+     * 列表卡说「体积见下方分级卡片」，分组标题却仍给死数字。
+     *
+     * 实测（2026-12-21 真机截图）：「必选 3 个（约 363MB）」而首条 huasheng13 只有 336KB，
+     * 逐条相加与 363MB 也对不上——硬编码合计必然随版本漂移成谎报。
+     * 正解与同文件既有纪律一致：tip 只描述**依赖关系**，体积交给逐条卡片。
+     */
+    required:    { label: '必选', color: C_DANGER, tip: '核心视图硬依赖：行测刷题 / 方法论 / 图形推理（体积见下方逐条）' },
+    recommended: { label: '推荐', color: C_WARN, tip: '真题卷 / 整卷模考 / 申论评改 / 深度题库依赖（体积见下方逐条）' },
   optional:    { label: '可选', color: C_BRAND, tip: '增强素材，按需拉取避免一次下载过大' },
 }
 const RP_TIER_ORDER = ['required', 'recommended', 'optional']
