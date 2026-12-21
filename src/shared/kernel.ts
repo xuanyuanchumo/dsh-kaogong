@@ -349,3 +349,38 @@ export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null
   const d = kgSrsDueAt(lastAt, item.box, now)
   return Number.isFinite(d) ? d : null
 }
+
+/**
+ * 错题本级联淘汰（BL-DATA-05 · 容量环形的**唯一**事实源）。
+ *
+ * ── 为什么需要抽出来 ──
+ * 收敛前有**三条**写错题本的路径，各自处理容量：
+ *   · `srs.ts` 的 `upsertWrong`（答错入本）：超 300 时 `findIndex(w => w.mastered)`
+ *     —— 找的是**任意**一个已掌握条目，不是最旧的；
+ *   · `historyApi.ts` 的补录路径：**完全没有容量检查**（`p.wrongBook.push(...)` 裸调）；
+ *   · `/api/wrong` 的主动标记：复用 `upsertWrong`（同上第一处）。
+ * 于是「上限 300」在两处生效、一处不生效，且生效处删的也不是最该删的。
+ *
+ * ── 淘汰顺序（与注释承诺一致）──
+ *   ① 已掌握（mastered）优先淘汰——它们已毕业，不再回炉；
+ *   ② 同档内按 `lastAt` **升序**（最久没碰过的先走）；
+ *   ③ `lastAt` 相同或非法时退化为「数组序靠前者先走」（确定性，绝不依赖随机）。
+ *
+ * @param list 错题数组（**不修改入参**，返回新数组）
+ * @param max  上限（缺省 300，与历史行为一致）
+ * @returns    裁剪后的新数组；未超限时返回原数组引用（零拷贝）
+ */
+export function kgTrimWrongBook(list: any, max: number = 300): any[] {
+  const arr = Array.isArray(list) ? list : []
+  const cap = Math.max(1, Math.floor(kgNum(max)))
+  if (arr.length <= cap) return arr
+  /**
+   * 排序键：mastered 升序（未掌握在前 = 保留），lastAt 升序（最旧在前 = 先淘汰）。
+   * 取**后** cap 条作为保留集 → 已掌握的排在前面被丢弃，最旧的也排在前面被丢弃。
+   * 原数组顺序作为最终 tiebreak，保证确定性（同输入必得同输出）。
+   */
+  const ranked = arr
+    .map((w, i) => ({ w, i, m: w && w.mastered ? 1 : 0, t: Number(w && w.lastAt) || 0 }))
+    .sort((a, b) => (a.m - b.m) || (a.t - b.t) || (a.i - b.i))
+  return ranked.slice(ranked.length - cap).map(r => r.w)
+}
