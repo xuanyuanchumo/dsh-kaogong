@@ -51,12 +51,12 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
+      "_note": "dshReleases 是「已实测通过」的版本清单，不是兼容范围——兼容范围只看 engines.dsh。宿主运行时不读本字段（全宿主 js 产物检索 dshReleases 零命中），它只供市场索引与人工核对。为本项纪律：**未实测的版本不得列入**（列入即无依据声明）。",
       "dshReleases": {
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
         "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.4": "compatible",
-        "0.4.0-rc.1": "compatible"
+        "0.3.0-rc.4": "compatible"
       }
     },
     "client": {
