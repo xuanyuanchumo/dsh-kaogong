@@ -999,7 +999,17 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
         : picks.length === 0
           ? <Card title="母题思维 / 易错点精选">
               <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.8 }}>
-                {'深度题库未就绪（需 Node ≥ 22.19 内置 node:sqlite 且 GongkaoNaoku 分片存在），母题精选暂缺。'}
+              {/*
+                BL-COMPAT-02：原文案写「需 Node ≥ 22.19 内置 node:sqlite」——**不准确**。
+                实测 Node 官方沿革：`node:sqlite` 在 **22.5.0** 引入，但 22.x 与
+                23.0–23.3 必须加 `--experimental-sqlite` 才可用；**23.4.0 起免 flag**。
+                用户按「≥22.19」去对照版本号，会得出「我够了」的错误结论，
+                然后面对一个查不到原因的降级界面（正是㉘「陈旧文案是用户可见缺陷」同族）。
+                现在宿主自身要求 `^24.22.3 || >=26.13.1`，正常安装的宿主必然满足；
+                这条提示只在「宿主被换过 Node」或「GongkaoNaoku 分片缺失」时才有意义，
+                所以文案改为**指向真实原因**（分片/存储层），不再给版本号误导。
+              */}
+              {'深度题库未就绪（需统一的 SQLite 存储层可用，且 GongkaoNaoku 分片已安装），母题精选暂缺。'}
                 <div style={{ marginTop: 6, color: '#4f46e5' }}>{'可先阅读上方方法论；或在左栏面板「深度题库」分区练习（那里有未掌握时的回落方案）。'}</div>
               </div>
             </Card>

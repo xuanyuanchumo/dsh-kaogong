@@ -237,3 +237,32 @@ test('HOSTC-11 不得声明未使用的 peer（会误导读者并触发 npm 警�
       '声明了未 import 的 peer: ' + p).toBe(true)
   }
 })
+
+test('HOSTC-12 dshReleases 只能是「已实测清单」：每个 key 必须落在 engines.dsh 内', () => {
+  const pkg = readJson('package.json')
+  const eng = String(pkg.engines?.dsh || '')
+  const rel = pkg.dsh?.compatibility?.dshReleases || {}
+  /**
+   * 语义纪律（KB `plugin-engines-dsh` + 实机取证）：
+   *   · `engines.dsh` = **兼容范围**（宿主闸门唯一依据，includePrerelease 求值）；
+   *   · `dshReleases` = **已实测通过的版本白名单**（宿主运行时不读它，
+   *     全宿主 js 产物检索 `dshReleases` 零命中，只供市场索引与人工核对）。
+   *
+   * 曾出现过的两种病：
+   *   ① 把「未实测的版本」写进去充当兼容证据（无依据声明，比不写更糟——
+   *      读者会以为它在那个版本上验证过）；
+   *   ② 反过来，读者把白名单当成范围，以为「只支持到最后一个 key」。
+   * 本条守 ①：key 必须落在 engines.dsh 内（自洽）；并显式禁掉我一度加过的
+   * `0.4.0-rc.1`——那次改动**没有真机实测**，属于典型的 ①。
+   */
+  const keys = Object.keys(rel)
+  expect(keys.length, 'dshReleases 为空（应至少列一个真实测过的版本）').toBeGreaterThan(0)
+  for (const v of keys) {
+    expect(semver.satisfies(v, eng, { includePrerelease: true }),
+      'dshReleases 列了 engines.dsh 范围外的版本 ' + v + '（自相矛盾）').toBe(true)
+    expect(semver.valid(v), 'dshReleases key 不是合法 semver: ' + v).toBeTruthy()
+  }
+  // 必须有「语义声明」，否则读者会把白名单误读成范围
+  expect(typeof pkg.dsh?.compatibility?._note, 'dsh.compatibility._note 缺失（白名单 vs 范围会被误读）').toBe('string')
+  expect(pkg.dsh.compatibility._note.length, 'compatibility._note 过短，说不清语义').toBeGreaterThan(20)
+})
