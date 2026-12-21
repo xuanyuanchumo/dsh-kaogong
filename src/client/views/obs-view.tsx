@@ -21,7 +21,7 @@ import { useApiMany } from '../hooks/index.js'
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
    卡面混出 76% 透明度，再叠 backdrop-filter 磨砂——宿主 webview 是 Chromium，
-   color-mix/backdrop-filter 均可用（src/ui/app.css 的 .nav 已在用 color-mix）。 */
+ color-mix/backdrop-filter 均可用（宿主面板与 CSS 变量体系一致，无独立样式表依赖）。 */
 
 /** 渐变大数字（background-clip:text；Chromium 内渲染为渐变字，不支持时退化看下条） */
 const obsGradNum = (from: any, to: any): any => ({
