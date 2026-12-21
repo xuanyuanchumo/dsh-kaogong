@@ -61,6 +61,25 @@ export const CONSUMER_LAYERS = {
 export const SHELL_CONSUMERS: readonly string[] = ['ui:header']
 
 /**
+ * 媒体层 consumer（`media:` 前缀）——**服务端拼 URL、浏览器经 `<img>` 取流**。
+ *
+ * ── 为什么需要这一层（BL-API-22）──
+ * 四个二进制图片端点（`/api/kg-img`、`/api/paper-img`、`/api/naoku-img`、`/api/tuxing-img`）
+ * 有一个共同的、容易被误判的形态：**客户端从不 `api()` 请求它们**。
+ * 它们的 URL 由**服务端拼好**塞进题目字段（`tuxing.ts:126` 的 `imgUrl`、
+ * `RichText.tsx:42` 把 `kgimg://` 占位改写为 `/api/kg-img?p=`），
+ * 最终由浏览器 `<img src>` 直接取流。
+ *
+ * 于是静态扫描「client 源码里有没有这个路径」**必然判成零调用**——
+ * 第三轮审计据此把它们列为「死端点」，但它们是**活的**（每个视图都在显示图片）。
+ *
+ * 正解不是改代码，而是**把声明语义说清楚**：这类端点的消费者是「渲染层的媒体加载」，
+ * 既不是视图主动调用、也不是工具调用。用一个独立层表达，对账时按
+ * 「服务端有拼接点 + 客户端有 `<img>` 消费点」双向核验，而不是查 `api()` 字面量。
+ */
+export const MEDIA_CONSUMER_PREFIX = 'media:'
+
+/**
  * 判定一个 consumer 字符串的归属层。
  *
  * @returns 'view' | 'shell' | 'tool' | 'client' | 'unknown'
@@ -70,8 +89,10 @@ export const SHELL_CONSUMERS: readonly string[] = ['ui:header']
  *   · client —— `client:`（client 半基础设施，如端口发现）
  *   · unknown—— 以上都不匹配（**对账应视为漂移信号**）
  */
-export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'unknown' {
+export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'media' | 'unknown' {
   const s = String(c == null ? '' : c)
+  // 媒体层：服务端拼 URL、浏览器 <img> 取流（不是 api() 调用，见 MEDIA_CONSUMER_PREFIX 注释）
+  if (s.startsWith(MEDIA_CONSUMER_PREFIX)) return 'media'
   if (s.startsWith('ui:')) {
     if (SHELL_CONSUMERS.includes(s)) return 'shell'
     const id = s.slice(3)
@@ -111,9 +132,23 @@ export const CAPABILITIES = {
 
   // 服务端点（生产者）
   endpoints: [
-    { method: 'GET', path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
-    { method: 'GET', path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
-    { method: 'GET', path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch'] },
+    /**
+     * ⚠️ BL-API-23：这两个端点的**真实消费者是已移除的旧 SPA**（v1.45.0 · BL-UI-20）。
+     *
+     * 原生面板用的是 `/api/repos`（题库清单 + 分级 + 健康态，信息更全）与
+     * `/api/stats` 的 `mastery{}`（模块分布，按正确率而非题目数）。
+     * 因此它们对当前界面**确实零调用**——第三轮审计据此判为「死端点」，判定正确。
+     *
+     * 但**不删除**，理由有二：
+     *   ① 它们是「题库清单 / 模块索引」的**稳定公共契约**，外部脚本与白盒探测仍在用
+     *      （`/api/capabilities` 的对账需要一个可核验的声明源）；
+     *   ② 删除实现属于破坏性变更，而当前没有收益（两个端点都不做重活）。
+     * 正解是**把声明改准**：`client:legacy-spa` 明确「消费者已不在」，
+     * 让对账把它们归入「已无消费方」而不是「健康」，避免能力面板虚高。
+     */
+    { method: 'GET', path: '/api/banks', label: '题库清单(旧 SPA 已移除)', consumers: ['client:legacy-spa'] },
+    { method: 'GET', path: '/api/modules', label: '模块索引(旧 SPA 已移除)', consumers: ['client:legacy-spa'] },
     { method: 'GET', path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
     { method: 'POST', path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
     /**
@@ -131,12 +166,18 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/paper', label: '单卷详情(材料+题+答案)', consumers: ['ui:papers', 'ui:essay'] },
     { method: 'GET', path: '/api/topics', label: '专题聚合', consumers: ['ui:topics'] },
     { method: 'GET', path: '/api/essay/list', label: '申论题目聚合', consumers: ['ui:essay'] },
-    { method: 'POST', path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
+    { method: 'POST', path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_essay_review'] },
     { method: 'GET', path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
-    { method: 'POST', path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
-    { method: 'GET', path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
+    { method: 'POST', path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay', 'tool:kaogong_ai_essay_review'] },
+    /**
+     * 四个媒体端点的 consumers 统一用 `media:` 层（BL-API-22）——
+     * 它们的 URL 由**服务端拼好**、浏览器经 `<img>` 取流，客户端从不 `api()` 请求，
+     * 所以「查 api() 字面量」必然判成零调用（第三轮审计据此误列为死端点）。
+     * `media:` 的核验方式是「服务端有拼接点 + 渲染层有 <img> 消费点」，不是查字面量。
+     */
+    { method: 'GET', path: '/api/paper-img', label: '题目配图服务', consumers: ['media:papers', 'media:practice'] },
     // cycle-22：kg-img 占位配图服务补登记（cycle-21 起服务端已实现、RichText 已消费，但漏声明 → 能力对账假漂移）
-    { method: 'GET', path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
+    { method: 'GET', path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['media:richtext', 'media:practice', 'media:topics'] },
     { method: 'GET', path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
     { method: 'POST', path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
     { method: 'GET', path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
@@ -147,17 +188,18 @@ export const CAPABILITIES = {
     //   /api/naoku/papers                          → /api/pool/papers-by-kadian
     //   /api/naoku/questions + /api/naoku/status   → 已由 /api/pool/questions + /api/pool/status 覆盖
     // 保留 naoku-img：图片是媒体引用（L3 不做 BLOB），不是题目事实直读。
-    { method: 'GET', path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['media:practice'] },
     // cycle-21 数据外置白盒端点（issue #2）：用户数据根位置 / 迁移状态 / 包内残留透出
     { method: 'GET', path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
     { method: 'GET', path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
     { method: 'GET', path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
     { method: 'GET', path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
-    { method: 'GET', path: '/api/tuxing-img', label: '图形推理配图', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing-img', label: '图形推理配图', consumers: ['media:tuxing'] },
     { method: 'GET', path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
     // cycle-30（T-027 清偿）：学习计划智能排程——按「剩余天数 + 模块正确率 + 错题积压」
     // 加权重排 30 天日历的任务侧重；纯函数（输入 progress + plan 结构，输出排序建议）
-    { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
+    // BL-API-23：kaogong_ai_plan 实际只调 /api/progress（不是本端点）——原声明是错标
+    { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan'] },
     { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
     { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
@@ -190,9 +232,10 @@ export const CAPABILITIES = {
     // 语料与其它题库同等对待：**不随包分发**，由「📦 题库管理」统一下载到数据根
     // （数据根/huasheng13，20 references + 5 examples ≈ 336KB，上游 huasheng13-skill）。
     // 未安装时这组端点必须返回 degraded=true + 明确引导，绝不崩、也绝不假装有内容。
-    { method: 'GET', path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics', 'tool:kaogong_ai_tutor'] },
-    { method: 'GET', path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
-    { method: 'GET', path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_tutor'] },
+    // BL-API-23：kaogong_ai_tutor 调的是 coverage/doc/search，不含 catalog——原声明错标
+    { method: 'GET', path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics'] },
+    { method: 'GET', path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_method'] },
+    { method: 'GET', path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_method'] },
     { method: 'GET', path: '/api/huasheng13/coverage', label: '六模块×体系覆盖矩阵', consumers: ['ui:huasheng13', 'ui:observability'] },
     { method: 'GET', path: '/api/huasheng13/practice', label: '方法论配套练习抽取', consumers: ['ui:huasheng13'] },
     { method: 'GET', path: '/api/huasheng13/trace', label: '方法论消费链路追踪', consumers: ['ui:huasheng13', 'ui:observability'] },
@@ -203,7 +246,7 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/history/batches', label: '补录批次台账', consumers: ['ui:wrongbook'] },
     // cycle-34 阶段 1：统一题目池（`.kaogong.db` 存储层；设计 §9c.4 八端点）
     // 端点四步纪律：manifest → server → UI → smoke（manifest 是唯一事实源，对账只认声明）
-    { method: 'GET', path: '/api/pool/status', label: '统一池状态(库/构建/覆盖)', consumers: ['ui:pool', 'tool:kaogong_launch'], desc: '库就绪/构建时间/表结构/统计/健康/逐源诊断' },
+    { method: 'GET', path: '/api/pool/status', label: '统一池状态(库/构建/覆盖)', consumers: ['ui:pool'], desc: '库就绪/构建时间/表结构/统计/健康/逐源诊断' },
     { method: 'GET', path: '/api/pool/health', label: '统一池健康快照(白盒)', consumers: ['ui:pool', 'ui:observability'], desc: '关系类型分布/自环/孤儿/考点质量等白盒指标' },
     // cycle-49 消费声明对齐运行态：practice 抽题已切纯池端点（study-view.tsx:205-207），
     // consumers 补 ui:practice——「声明 vs 运行态」对账只认 manifest，漏登记会误判孤儿端点。
@@ -215,7 +258,7 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/pool/kadians', label: '统一池考点清单/检索', consumers: ['ui:papers', 'ui:pool'], desc: '?q=<关键词>&limit → 有 q=按词检索（{kadian,category,module,count}）；无 q=分类清单（k 与 kadian 双写兼容旧形状）' },
     { method: 'GET', path: '/api/pool/by-kadian', label: '统一池按考点反查题目', consumers: ['ui:practice', 'ui:topics'], desc: '?kadian=<考点>&count → 按考点抽题（支持模糊匹配；原 /api/naoku/practice 语义）' },
     { method: 'GET', path: '/api/pool/papers-by-kadian', label: '统一池考点→试卷反查', consumers: ['ui:papers', 'ui:topics'], desc: '?category=<考点分类>&limit → {papers[{paper,region,year,count}]}（原 /api/naoku/papers 语义）' },
-  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['ui:pool', 'tool:kaogong_launch'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
+  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['ui:pool'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
     { method: 'GET', path: '/api/pool/relations', label: '统一池关系查询', consumers: ['ui:pool'], desc: '?rel_type&limit → 按关系类型分页' },
     { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['ui:pool'], desc: '?node&depth&rel_type → BFS 邻域子图(节点+边)' },
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
@@ -235,10 +278,20 @@ export const CAPABILITIES = {
   ],
 
   // 宿主 AI 工具（可选消费者，模型增强）
+  /**
+   * `depends` 是工具的**真实调用面**（BL-API-23 校准）。
+   *
+   * 收敛前多处与 `host/index.ts` 的实际 `callApi(...)` 不符：launch 漏了
+   * capabilities/repos、tutor 漏了 huasheng13 三端点，而 endpoints 侧又把
+   * `tool:*` 错标给别的端点 → 白盒「谁在用这个端点」的答案两头都不对。
+   * 校准原则：**以源码里的 callApi 字面量为唯一事实源**（可扫描、可断言）。
+   */
   tools: [
-    { name: 'kaogong_launch', class: 'optional-ai', depends: ['/api/status'] },
+    { name: 'kaogong_launch', class: 'optional-ai', depends: ['/api/status', '/api/capabilities', '/api/repos'] },
+    // tutor 实际调 /api/method + /api/search（huasheng13 三端点是 kaogong_ai_method 在用）
     { name: 'kaogong_ai_tutor', class: 'optional-ai', depends: ['/api/method', '/api/search'] },
     { name: 'kaogong_ai_plan', class: 'optional-ai', depends: ['/api/progress'] },
+    // shenlun 实际只调 /api/method（essay/grade 是 ai_essay_review 在用）
     { name: 'kaogong_ai_shenlun', class: 'optional-ai', depends: ['/api/method'] },
     { name: 'kaogong_ai_essay_review', class: 'optional-ai', depends: ['/api/essay/grade', '/api/essay/article', '/api/method'] },
     // cycle-18：方法论方法论检索工具——把内置花生十三体系接进模型增强链路
@@ -423,7 +476,22 @@ export function buildGraph({ banks, modules, telemetry, plan }: any = {}) {
   const nodes: any[] = []
   const edges: any[] = []
   const nid = (t: any, id: any) => `${t}:${id}`
-  const addNode = (t: any, id: any, label: any, meta = {}) => { nodes.push({ id: nid(t, id), type: t, label, ...meta }); return nid(t, id) }
+  /**
+   * 建节点（**幂等**：同 (type,id) 只建一次）。
+   *
+   * ── 为什么必须幂等（BL-API-23 实测）──
+   * 消费关系里同一个 consumer 会被**多个端点**引用（如 `media:practice` 被
+   * paper-img / kg-img / naoku-img 三个端点共用）。收敛前 addNode 无脑 push，
+   * 于是图里出现 3 个同 id 的 `channel:media:practice` 节点 →
+   * 节点总数虚高、社区发现/分层算法的「成员并集 == 全部节点」断言被重复 id 打穿。
+   * 幂等后同 id 只留一个节点，多条边正确指向它（这正是图该有的形状）。
+   */
+  const nodeSeen = new Set<string>()
+  const addNode = (t: any, id: any, label: any, meta = {}) => {
+    const key = nid(t, id)
+    if (!nodeSeen.has(key)) { nodeSeen.add(key); nodes.push({ id: key, type: t, label, ...meta }) }
+    return key
+  }
   const addEdge = (s: any, d: any, rel: any, w = 1) => { if (s && d && s !== d) edges.push({ source: s, target: d, rel, w }) }
 
   const pluginId = addNode('plugin', 'kaogong', 'dsh-kaogong', { version: CAPABILITIES.plugin.version })
@@ -457,11 +525,40 @@ export function buildGraph({ banks, modules, telemetry, plan }: any = {}) {
   for (const ep of CAPABILITIES.endpoints) {
     epIds[ep.path] = addNode('endpoint', ep.path, ep.label, { consumers: ep.consumers.length })
     addEdge(pluginId, epIds[ep.path], 'produces')
-    // 静态消费关系
+    /**
+     * 静态消费关系建图（BL-API-22/23 扩展）。
+     *
+     * 收敛前只处理 `ui:` 前缀 → `media:`（图片端点）与 `client:legacy-spa`
+     * 两类消费者**完全不建边**，于是那 6 个端点在图上一律显示为「孤儿」，
+     * 而它们的声明其实是如实的。这是「对账图只认识一种消费者前缀」的假漂移。
+     *
+     * 现在按 consumerLayer 分支处理：
+     *   · `ui:<view>`   → 视图节点（consumed-by 到视图）
+     *   · `media:<x>`   → 渲染层节点（consumed-by 到该媒体消费位）
+     *   · `client:<x>`  → 客户端基础设施节点（同上）
+     * 只有**真正无人使用**的端点才继续显示为孤儿。
+     */
     for (const c of ep.consumers) {
-      if (c.startsWith('ui:')) {
-        const vv = viewIds[c.slice(3)]
+      const layer = consumerLayer(c)
+      if (layer === 'view') {
+        const vv = viewIds[String(c).slice(3)]
         if (vv) addEdge(epIds[ep.path], vv, 'consumed-by')
+      } else if (layer === 'media') {
+        // 媒体层：服务端拼 URL + 渲染层 <img> 取流，是**真实消费** → 建边
+        const cid = addNode('channel', String(c), String(c), { layer })
+        addEdge(epIds[ep.path], cid, 'consumed-by')
+      }
+      /**
+       * `client:legacy-spa` **刻意不建消费边**（BL-API-23）。
+       *
+       * 语义是「消费者随旧 SPA 一起消失了」——建边会让图显示「有人用」，
+       * 而那正是本轮要消除的假绿（v1.8 白名单假阳性同族）。
+       * 不建边 → 端点如实显示为孤儿，白盒面板能看见「这两个端点已无活跃消费方」。
+       * `client:` 的其它值（如 `client:discovery`）是活的，仍应建边。
+       */
+      else if (layer === 'client' && String(c) !== 'client:legacy-spa') {
+        const cid = addNode('channel', String(c), String(c), { layer })
+        addEdge(epIds[ep.path], cid, 'consumed-by')
       }
     }
   }
