@@ -568,13 +568,33 @@ function KaogongMainPanel(props: any) {
 
         // 样式注入双保险（R11 取证：combo 环境 `styles` 内置全局可能不存在，
         // 直接 styles.insert 抛 ReferenceError → 条目激活失败）
+        /**
+         * ── BL-UI-25：三条 a11y/交互样式必须**限定作用域**（第三轮规范审计 P0）──
+         *
+         * 收敛前这三条都是**全局选择器**，会穿透到宿主自身的 UI：
+         *
+         * ① 可点反馈：[style*="cursor: pointer"]:hover —— 属性选择器不限作用域，
+         *    命中宿主**每一个**行内 cursor:pointer 的元素（所有按钮/链接/可点卡片）：
+         *    用户把鼠标移到 DSH 任何按钮上亮度都被本插件改掉。
+         *    官方样式规范：全局样式表归 ui-theme，包级样式必须隔离；
+         *    且 :hover 规则必须包进 @media (hover: hover)（触屏无 hover 语义）。
+         *
+         * ② 焦点环：裸 :focus-visible 是**全站**焦点环，把宿主自己的 focus ring
+         *    强制成本插件品牌色。
+         *
+         * ③ 减弱动效：选择器是 .kg-frame * —— 而 .kg-frame **只出现在右侧 tab**，
+         *    左栏主面板的根是 .kg-page，**不在约束范围内**（主面板 transition 不受控）。
+         *
+         * 修法：三条全部收敛到插件两个根容器 .kg-shell / .kg-page 之内，
+         * hover 包进 @media (hover:hover)，reduced-motion 同时覆盖两个根。
+         * （注释放在模板字符串**外面**：CSS 文本里出现反引号会提前终止模板。）
+         */
         const CSS = `
           .kg-shell{width:100%;height:100%;display:flex;flex-direction:column}
           .kg-frame{flex:1;min-height:0;display:flex;position:relative}
           .kg-frame iframe{border:0;width:100%;height:100%;background:#fff}
           .kg-bar{display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:11.5px;color:var(--text-muted,#64748b);background:rgba(148,163,184,.08);border-bottom:1px solid rgba(148,163,184,.18);flex-shrink:0}
           .kg-bar button{border:0;background:none;cursor:pointer;font-size:11.5px;color:#6366f1;padding:2px 6px;border-radius:5px}
-          .kg-bar button:hover{background:rgba(99,102,241,.1)}
           .kg-dot{width:7px;height:7px;border-radius:50%;background:#10b981;flex-shrink:0}
           .kg-load{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#64748b;font-size:13px}
           .kg-spin{width:26px;height:26px;border:3px solid #e2e8f0;border-top-color:#6366f1;border-radius:50%;animation:kgspin .8s linear infinite}
@@ -584,18 +604,20 @@ function KaogongMainPanel(props: any) {
           .kg-page-title{font-size:15px;font-weight:800;background:linear-gradient(135deg,#6366f1,#8b5cf6);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
           .kg-page-body{flex:1;min-height:0}
           .kg-navbtn{border:0;cursor:pointer;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;font-family:inherit;background:transparent;color:var(--text-muted,#64748b)}
-          .kg-navbtn:hover{background:rgba(99,102,241,.08)}
-          /* cycle-48 全局可点反馈：cursor:pointer 元素统一 hover 提示（内联样式体系无法用 :hover 的兜底） */
-          [style*="cursor: pointer"]:hover,[style*="cursor:pointer"]:hover{filter:brightness(1.06)}
-          [style*="cursor: pointer"]:active,[style*="cursor:pointer"]:active{filter:brightness(.94)}
+          @media (hover:hover){
+            .kg-bar button:hover{background:rgba(99,102,241,.1)}
+            .kg-navbtn:hover{background:rgba(99,102,241,.08)}
+            .kg-shell [style*="cursor: pointer"]:hover,.kg-shell [style*="cursor:pointer"]:hover,
+            .kg-page [style*="cursor: pointer"]:hover,.kg-page [style*="cursor:pointer"]:hover{filter:brightness(1.06)}
+          }
+          .kg-shell [style*="cursor: pointer"]:active,.kg-shell [style*="cursor:pointer"]:active,
+          .kg-page [style*="cursor: pointer"]:active,.kg-page [style*="cursor:pointer"]:active{filter:brightness(.94)}
           .kg-navbtn.on{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff}
           .kg-tabhome{flex:1;min-height:0;display:block;width:100%}
           @media (max-width:420px){.kg-bar{font-size:10.5px;gap:5px}}
-          /* P0 a11y：键盘焦点环（:focus-visible 只在键盘导航时出现，鼠标点击不干扰） */
-          :focus-visible{outline:2px solid var(--brand,#6366f1);outline-offset:2px}
-          /* P0 a11y：尊重系统减弱动效偏好（spinner/骨架屏/过渡动画几乎瞬时完成） */
+          .kg-shell :focus-visible,.kg-page :focus-visible{outline:2px solid var(--brand,#6366f1);outline-offset:2px}
           @media (prefers-reduced-motion:reduce){
-            .kg-spin,.kg-frame *,[style*="animation"]{animation-duration:.01ms!important;transition-duration:.01ms!important}
+            .kg-shell *,.kg-page *,.kg-shell [style*="animation"],.kg-page [style*="animation"]{animation-duration:.01ms!important;transition-duration:.01ms!important}
           }
         `
         ctx.effect(() => {
