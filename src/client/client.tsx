@@ -365,8 +365,12 @@ function KaogongMainPanel(props: any) {
             }, label))),
           goHint ? h('div', { style: { fontSize: 11, color: C_SUCCESS, marginTop: 8 } }, goHint) : null))
     }
-    /** 右侧 tab 正文：同源优先原生精简体，端口兜底 iframe */
-    function KaogongTabBody({ wsKey, t, onOpenBrowser }: any) {
+    /**
+     * 右侧 tab 正文。**两条通道共用同一套原生组件**（BL-UI-22）：
+     * 同源优先精简体、端口兜底也用原生（不再 iframe 加载已删除的 SPA）。
+     * `onOpenBrowser` 参数已无消费方（原先只服务 iframe 兜底的「外部打开」按钮），一并移除。
+     */
+    function KaogongTabBody({ wsKey, t }: any) {
       const channel = useChannel()
       const [reloadKey, setReloadKey] = React.useState(0)
 
@@ -386,18 +390,28 @@ function KaogongMainPanel(props: any) {
           h('div', { className: 'kg-frame', style: { overflowY: 'auto' } },
             h(KaogongTabHome, { wsKey, t, channel, reloadKey, key: reloadKey })))
       }
-      const url = `${channel.base}/?ws=${encodeURIComponent(wsKey)}&embed=1&_r=${reloadKey}`
+      /**
+       * ── BL-UI-22：端口兜底**不再用 iframe**（旧 SPA 已随 BL-UI-20 移除）──
+       *
+       * 收敛前这里 iframe 加载 `${channel.base}/?ws=…&embed=1`，依赖 `src/ui/index.html`
+       * 那份独立 SPA。SPA 删除后该路径改为返回 `rootInfo()` JSON →
+       * **降级路径会显示一坨 JSON 文本**（用户点「在浏览器打开」也是同一坨）。
+       * 删除 SPA 与它的消费方必须同波次改，否则「降级界面」变成「降级故障」。
+       *
+       * 正解：兜底分支直接渲染**宿主原生组件**（`KaogongTabHome`，与同源分支同一个），
+       * 它不依赖任何 HTML 文件、不依赖 iframe、数据全部走 `channel.base` 的 API。
+       * 这样两条通道（同源 / 独立端口）共用同一套 UI，只差数据来源地址。
+       */
       return h('div', { className: 'kg-shell', role: 'region', 'aria-label': t('title') },
         h('div', { className: 'kg-bar' },
           h('span', { className: 'kg-dot', 'aria-hidden': 'true' }),
           h('span', null, t('fallback') + ' · ' + channel.base.replace('http://', '')),
           h('button', {
-            'aria-label': t('openExternal'), style: { marginLeft: 'auto' },
-            onClick: () => onOpenBrowser(url),
-          }, t('openExternal')),
-          h('button', { 'aria-label': t('retry'), onClick: () => setReloadKey((k: any) => k + 1) }, t('retry'))),
-        h('div', { className: 'kg-frame' },
-          h('iframe', { src: url, title: t('title'), 'aria-label': t('title'), allow: 'clipboard-write' })))
+            'aria-label': t('retry'), style: { marginLeft: 'auto' },
+            onClick: () => setReloadKey((k: any) => k + 1),
+          }, t('retry'))),
+        h('div', { className: 'kg-frame', style: { overflowY: 'auto' } },
+          h(KaogongTabHome, { wsKey, t, channel, reloadKey, key: reloadKey })))
     }
     /* ══ 插件本体：combo factory 必须返回 {inject, apply}（R11 二次取证：
        缺失 return → 加载器收到 undefined → "invalid plugin"）══ */
@@ -608,16 +622,12 @@ function KaogongMainPanel(props: any) {
                   const resolved = resolveWorkspaceKey(ctx, sessionId)
                   // BL-HOST-02：写入订阅式 store（主面板通过 useSyncExternalStore 跟随）
                   kgWsStore.set(resolved.key, resolved.basis)
-                  const sidebarRight = ctx.get('sidebarRight') || null
-                  return {
-                    wsKey: resolved.key, wsBasis: resolved.basis, t,
-                    onOpenBrowser: (url: string) => {
-                      try {
-                        if (sidebarRight && sidebarRight.openTab) sidebarRight.openTab('browser', { params: { url } })
-                        else window.open(url, '_blank')
-                      } catch { window.open(url, '_blank') }
-                    },
-                  }
+                  /**
+                   * BL-UI-22：不再注入 `onOpenBrowser`——它唯一的消费方是
+                   * 「端口兜底 iframe → 在浏览器打开」按钮，而兜底分支已改原生组件。
+                   * 保留一个无人调用的注入项 = 死参数（BL-UI-16 同族）。
+                   */
+                  return { wsKey: resolved.key, wsBasis: resolved.basis, t }
                 },
               },
               KaogongTabBounded,
