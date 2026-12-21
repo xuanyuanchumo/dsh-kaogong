@@ -123,7 +123,35 @@ function KgMemBanner(props: KgMemBannerProps) {
       return (
         <div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12, marginBottom: 14 }}>
-            <Stat v={`${st.repos.ready}/${st.repos.total}`} l="资源仓库" color={C_BRAND} />
+            {/**
+              * BL-BIZ-03：`st.repos` 必须防御式读取（UX 审计实测的崩溃级缺陷）。
+              *
+              * 收敛前是裸解引用 `${st.repos.ready}/${st.repos.total}`：
+              * `/api/status` 的 `repos` 字段一旦缺失（服务端降级、旧版本、字段重命名），
+              * 这里直接抛 `Cannot read properties of undefined (reading 'ready')`
+              * → 被 ErrorBoundary 捕获 → **整个仪表盘降级成错误页**。
+              * 同文件 `:118-119` 的其它派生量都写了 `|| 0`，唯独这处漏了
+              * ——「一处漏防御，整页不可用」正是 R12/教训「UI 工具函数必须 null 防御」的同族。
+              *
+              * 同时接上 B-1 的出口：缺仓库时这是**可点按钮**（去题库管理），
+              * 齐全时保持纯展示。此前它是死数字 —— 用户看到「0/16」却无处可去，
+              * 真正装题库要 3 跳（去练 › 抽不到题 › 去题库管理）。
+              */}
+            {(() => {
+              const rp: any = (st && st.repos) || {}
+              const ready = Number.isFinite(Number(rp.ready)) ? Number(rp.ready) : null
+              const total = Number.isFinite(Number(rp.total)) ? Number(rp.total) : null
+              const label = (ready === null || total === null) ? '—' : (ready + '/' + total)
+              const missing = ready !== null && total !== null && ready < total
+              // 缺仓库 → 可点入口；齐全/未知 → 纯展示（不制造假按钮）
+              return missing
+                ? <button className="kg-navbtn" onClick={() => onGo && onGo('repos')}
+                    title="有题库未安装，点击去题库管理" data-kg-dash-repos="1"
+                    style={{ padding: 0, border: 0, background: 'none' }}>
+                    <Stat v={label} l="资源仓库 " color={C_DANGER} />
+                  </button>
+                : <Stat v={label} l="资源仓库" color={C_BRAND} />
+            })()}
             <Stat v={stats.answered} l="累计答题" color={C_SUCCESS} />
             <Stat v={rate + '%'} l="总体正确率" color={rc} />
             {/* cycle-49：计划进度日可点直达学习计划（原纯文本展示 → 打通计划链路） */}
@@ -1205,7 +1233,44 @@ function KgMemBanner(props: KgMemBannerProps) {
             <div style={{ display: 'flex', gap: 10, marginBottom: 6 }}>{optRows}</div>
             {!revealed && sel ? <button
               style={{ ...KV_BTN, marginTop: 10, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }}
-              onClick={() => { setRevealed(true); setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) })) }}
+              onClick={() => {
+                setRevealed(true)
+                setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) }))
+                /**
+                 * ── BL-BIZ-02：图推作答必须进统计与错题本（业务闭环审计实测的阻断项）──
+                 *
+                 * 收敛前这里**只**改本地 `setStat`，不调 `/api/check`：
+                 * 用户在图推页答 20 题、对 14 题，回仪表盘看到「累计答题 0、正确率 0%」，
+                 * 错题本也空着——练了个寂寞。而 tuxingApi 三个端点全是 GET，
+                 * **服务端根本没有判分写口**，所以这条链路不是「忘了写库」而是从未接通。
+                 *
+                 * 根因是字段名不兼容：`/api/check` 要求 `question.correctAnswer`，
+                 * 而 gk-tuxing 的题用 `q.ans`（见上方 optRows 的 `L === q.ans`）。
+                 *
+                 * 修法：映射 `correctAnswer: q.ans` 后复用**同一个判分器**——
+                 * 零新端点、零新判分逻辑，模块归入「判断推理」（normalizeModuleName 白名单内），
+                 * 题型用 `q.catName` 保留图推细分（位置规律/六面体…）。
+                 * 失败静默容忍：统计写不进去不该阻断用户看思路。
+                 */
+                void (async () => {
+                  try {
+                    await api('/check', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        answer: sel,
+                        question: {
+                          ...q,
+                          module: '判断推理',
+                          type: q.catName || '',
+                          // 关键映射：让 /api/check 的 `q.correctAnswer` 有值（否则它返回「缺少题目对象」）
+                          correctAnswer: q.ans,
+                        },
+                      }),
+                    })
+                  } catch { /* 统计失败不阻断看思路 */ }
+                })()
+              }}
             >{'提交并看思路'}</button> : actionRow}
           </Card>
           {dims.length ? <div style={{ marginTop: 14 }}>{dims}</div> : null}
