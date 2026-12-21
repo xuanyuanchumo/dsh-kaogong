@@ -14,12 +14,11 @@
   "main": "dist/host/index.js",
   "icon": "./icon.svg",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
+    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0 || >=0.5.0-0 || >=0.6.0-0 || >=1.0.0-0"
   },
   "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.2.3-alpha.1"
   },
   "exports": {
     ".": "./dist/host/index.js",
@@ -56,7 +55,8 @@
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
         "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.4": "compatible"
+        "0.3.0-rc.4": "compatible",
+        "0.4.0-rc.1": "compatible"
       }
     },
     "client": {
@@ -110,6 +110,7 @@
     "@types/react": "^18.3.31",
     "react": "^18.3.1",
     "react-test-renderer": "^18.3.1",
+    "semver": "^7.7.2",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
   }
