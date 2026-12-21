@@ -126,28 +126,52 @@ test('兼容性声明：peerDependencies dsh 范围 + engines.dsh（guardian 取
  *   ③ 每段必须带 rc 分支：node-semver 对不含预发布标签的比较符静默排除所有 rc 版。
  * 负向验证：把上界 `<0.4.0-0` 加回或删掉某段 rc 分支，本断言必须变红。
  */
-test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同源 + 每段带 rc', () => {
+test('COMPAT-01 兼容范围只设下界；engines.dsh 与 peer 各自承担正确职责', () => {
   const enginesDsh = String(pkg.engines?.dsh || '')
   const peerDsh = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
   expect(enginesDsh.length > 0).toBe(true)
-  expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
-  // ② 无硬上界（`<x.y.z-0` 形式）
-  expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
+  expect(peerDsh.length > 0).toBe(true)
   /**
-   * ③ 每个 `||` 分段都必须是 `>=` 且带预发布后缀，否则静默排除 rc 宿主。
+   * ⚠️ BL-COMPAT-01 形态更新：**取消「两处必须字面同源」的要求**。
    *
-   * BL-HOST-05 形态更新：后缀允许 `-0`（semver 的「该 tuple 的任意预发布」写法）。
-   * 为什么必须放宽：原判据只认 `-(rc|alpha|beta).`，于是只能逐 tuple 写死
-   * `>=0.3.0-rc.0` —— 而 `>=0.3.0-rc.0` 在 **npm 默认语义**（无 includePrerelease）下
-   * **静默排除 `0.3.1-rc.1`、`0.4.0-rc.1`**（实测），也就是「下一个 rc tuple 立即复发」。
-   * 改成 `>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0` 后两条通道都通过（见 COMPAT-02b）。
+   * 原判据的理由是「两处漂移会让 npm 安装与宿主启动给出相反结论」。这个担心是
+   * 真问题，但「字面相等」不是它的正解——因为两者**求值口径不同**：
+   *   · 宿主闸门：`satisfies(v, engines.dsh, { includePrerelease: true })`
+   *   · npm/pnpm：`satisfies(v, peer, /* 默认语义 *\/)`
+   *
+   * node-semver 规则（实测 2.0.0）：预发布版本只有在 range 里**同一 tuple** 出现
+   * 带预发布标签的比较符时才匹配。于是：
+   *   · 若 engines 也写成逐 minor 的 `-0` 分支 → 未来 minor 到来时 host 侧漏配，
+   *     **真正的零上界做不到**（实测 `>=0.2.3-alpha.1` 在 includePrerelease 下
+   *     对 9.9.9-rc.1 / 10.0.0 恒真，而逐段写法必然漏某个未来 minor）；
+   *   · 若 peer 只写 `>=0.2.3-alpha.1` → npm 默认语义下**排除全部预发布**
+   *     （实测 12/12 拒绝，含 0.3.0-rc.1 这类当前正式在用的宿主）。
+   *
+   * 两者最优点天然不同，强行同源 = 其中一方必然次优。正解是**各自正确**：
+   *   engines 只需下界（宿主口径下自动覆盖未来）；
+   *   peer 必须逐 minor 枚举（npm 口径下才不误拒 rc）。
+   * 而「漂移导致相反结论」这个真实风险，改由 HOSTC-09 的**行为断言**兜住
+   * （直接跑 semver 两种口径，断言 engines 覆盖未来、peer 覆盖已知 minor）。
    */
-  const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
-  expect(segs.length > 0).toBe(true)
-  for (const seg of segs) {
-    expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
-    expect(/-(rc|alpha|beta)\.|-\d+$/.test(seg), '每段必须带预发布后缀（否则排除 rc 宿主）: ' + seg).toBe(true)
+  // ① 两处都不得声明硬上界
+  expect(/<\d+\.\d+\.\d+/.test(enginesDsh), 'engines.dsh 声明了硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
+  expect(/<\d+\.\d+\.\d+/.test(peerDsh), 'peer 声明了硬上界: ' + peerDsh).toBe(false)
+
+  // ② engines.dsh 每段必须是 >= 下界（不允许 ~ / ^ / 精确版本带来的隐式上界）
+  const engSegs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
+  expect(engSegs.length > 0).toBe(true)
+  for (const seg of engSegs) {
+    expect(/^>=/.test(seg), 'engines 每段必须是 >= 下界: ' + seg).toBe(true)
   }
+
+  // ③ peer 每段必须带预发布后缀（否则 npm 默认语义排除 rc，㉒ 同族）
+  const peerSegs = peerDsh.split('||').map(s => s.trim()).filter(Boolean)
+  for (const seg of peerSegs) {
+    expect(/^>=/.test(seg), 'peer 每段必须是 >= 下界: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\.|-\d+$/.test(seg), 'peer 每段必须带预发布后缀（否则排除 rc 宿主）: ' + seg).toBe(true)
+  }
+  // ④ 反向：peer 不得比 engines 的下界更严（否则更老的宿主 npm 装不上、宿主却能跑）
+  expect(peerDsh.includes(enginesDsh.replace(/^>=/, '')), 'peer 缺 engines 的下界锚点').toBe(true)
 })
 
 /**

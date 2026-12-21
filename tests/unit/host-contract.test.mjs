@@ -26,6 +26,9 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+// semver 是 devDependency 级依赖（node-semver 由 npm 自己带入），仅测试期使用，
+// 不进运行时依赖面（项目硬约束：运行时零 npm 依赖）。
+import semver from 'semver'
 import {
   ADMISSION_MIME, IMAGE_MIME, isAdmissibleImageMime, admissionExtensions,
 } from '../../dist/shared/media.js'
@@ -139,15 +142,98 @@ test('HOSTC-08 dshReleases 元数据覆盖真机版本（陈旧即用户可见�
   }
 })
 
-test('HOSTC-09 上界仍开放（不写死 <0.4.0-0）且每段带预发布分支', () => {
+test('HOSTC-09 上界仍开放（不写死 <0.4.0-0），且 engines.dsh 与 peer 各自承担正确职责', () => {
   const pkg = readJson('package.json')
-  const range = String(pkg.engines?.dsh || '')
+  const eng = String(pkg.engines?.dsh || '')
+  const peer = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
   /**
-   * BL-HOST-05 形态更新：原判据 `/\d+\.\d+\.\d+-0/` 会把**下界**写法 `>=0.3.1-0`
-   * 误判成「硬上界」——而 `-0` 恰恰是修 npm 侧 rc 排除问题所需的正解。
-   * 判据收紧为「不得出现上界比较符 `<` / `<=`」（那才是预先拒绝未来版本）。
+   * BL-COMPAT-01 形态更新：收敛前本条断言 `engines.dsh === peerDependencies.dsh`，
+   * 理由是「两处漂移会给相反结论」。**这个理由只对了一半**——
+   *
+   * 实测（semver 2.0.0 + KB `plugin-engines-dsh`）：
+   *   · 宿主闸门用 **includePrerelease** 判定 `engines.dsh`；
+   *   · npm/pnpm 的 peer 解析用 **默认语义**；
+   *   · node-semver 规则：预发布版本只有在 range 里**同 tuple** 出现带预发布标签的
+   *     比较符时才匹配 → `*` / `>=0.0.0-0` 这类无 minor 锚点的写法，
+   *     在默认语义下**排除全部预发布**（实测 12/12 拒绝）。
+   *
+   * 于是两者**最优点不同**：
+   *   · `engines.dsh` 是宿主闸门的唯一依据 → 只需下界 `>=0.2.3-alpha.1`，
+   *     includePrerelease 口径下对**任意未来版本**（含 rc/alpha）恒真 = 真正的零上界；
+   *   · `peerDependencies.dsh` 只影响 npm 安装期 → 必须逐个 minor 写 `-0` 分支，
+   *     否则用户在新 minor 的 rc 宿主上 `npm i` 会撞 ERESOLVE（㉒ 同族）。
+   *
+   * 因此**要求两者字面相等反而是错的**：相等就意味着其中一方必然次优。
+   * 判据改为「各自正确」：
+   *   ① 两处都不得出现硬上界比较符（`<` / `<=`）；
+   *   ② `engines.dsh` 必须能被宿主口径覆盖**任意**未来版本（下面用真实 semver 验）；
+   *   ③ peer 必须至少覆盖当前已知的每个 minor（防漏 minor 导致 npm 拒绝）。
    */
-  expect(/<=?\d+\.\d+\.\d+/.test(range), '声明了硬上界（未验证≠不兼容）: ' + range).toBe(false)
-  // 两处同源（宿主只认 engines.dsh，但 npm 会用 peer——漂移会给相反结论）
-  expect(String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')).toBe(range)
+  expect(/<=?\d+\.\d+\.\d+/.test(eng), 'engines.dsh 声明了硬上界: ' + eng).toBe(false)
+  expect(/<=?\d+\.\d+\.\d+/.test(peer), 'peer 声明了硬上界: ' + peer).toBe(false)
+
+  // ② engines.dsh 在宿主口径下必须对任意未来版本为真（真正的「不限制上界」）
+  const futures = ['0.3.2-rc.1', '0.5.0-alpha.1', '1.0.0-rc.1', '2.0.0-alpha.1', '9.9.9-rc.1', '10.0.0']
+  for (const v of futures) {
+    expect(semver.satisfies(v, eng, { includePrerelease: true }),
+      'engines.dsh 在宿主口径下拒绝了未来版本 ' + v + '（上界未真正开放）').toBe(true)
+  }
+
+  // ③ peer 必须覆盖已知 minor（每个 minor 都要有 -0 分支，否则 npm 侧拒绝其 rc）
+  const knownMinors = ['0.2.3', '0.3.0', '0.3.1', '0.4.0']
+  for (const m of knownMinors) {
+    const rc = m + '-rc.1'
+    expect(semver.satisfies(rc, peer) || semver.satisfies(m, peer),
+      'peer 未覆盖 ' + m + ' 系列（该 minor 的 rc 会被 npm 拒绝）').toBe(true)
+  }
+})
+
+test('HOSTC-10 engines.node 不得低于宿主自身门槛（否则 npm 装得上、运行时不可用）', () => {
+  const pkg = readJson('package.json')
+  const node = String(pkg.engines?.node || '')
+  /**
+   * KB `extra/upgrade-guide/v0.2.3-alpha.1/node-24-22-3`：宿主自身要求
+   * `^24.22.3 || >=26.13.1`（内置 undici 首次含 2026-11 安全修复的版本）。
+   * 收敛前这里写 `>=22.19` —— 比宿主宽松两代（22.19 → 24.9 → 24.22.3），
+   * 结果是用户在 Node 22 上 `npm i` 通过、插件在宿主里**不可用**（静默失败）。
+   *
+   * 声明门槛比真实门槛宽松 = 「装得上但跑不起来」，比装不上更糟。
+   */
+  expect(node, 'engines.node 为空').toBeTruthy()
+  // 必须拒绝宿主明确不支持的 Node
+  for (const bad of ['22.19.0', '24.9.0', '24.22.2', '25.0.0']) {
+    expect(semver.satisfies(bad, node), 'engines.node 放行了宿主不支持的 Node ' + bad).toBe(false)
+  }
+  // 必须放行宿主支持的 Node
+  for (const good of ['24.22.3', '24.30.0', '26.13.1', '27.0.0']) {
+    expect(semver.satisfies(good, node), 'engines.node 拒绝了宿主支持的 Node ' + good).toBe(true)
+  }
+})
+
+test('HOSTC-11 不得声明未使用的 peer（会误导读者并触发 npm 警告）', () => {
+  const pkg = readJson('package.json')
+  const peers = Object.keys(pkg.peerDependencies || {})
+  /**
+   * 收敛前声明了 `@deepseek-ai/cordis: ^4.0.1`，但 `src/**` **零 import** 它
+   * （本插件是纯函数式 combo，不扩展 cordis Service）。
+   * 官方 publish.md:108 的规矩是「需要与宿主共享实例的包才同时声明 peer + dev」——
+   * 我们既不需要共享、dev 里也没有，属于纯噪音声明。
+   */
+  const srcAll = []
+  const walk = (d) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name)
+      if (f.isDirectory()) walk(p)
+      else if (/\.(ts|tsx)$/.test(f.name)) srcAll.push(fs.readFileSync(p, 'utf8'))
+    }
+  }
+  walk(path.join(REPO, 'src'))
+  const joined = srcAll.join('\n')
+  for (const p of peers) {
+    // 只对 @deepseek-ai/* 检查（宿主核心包；第三方 peer 可能有运行时用途）
+    if (!p.startsWith('@deepseek-ai/')) continue
+    if (p === '@deepseek-ai/dsh') continue   // 宿主本身，由闸门消费
+    expect(joined.includes("'" + p + "'") || joined.includes('"' + p + '"'),
+      '声明了未 import 的 peer: ' + p).toBe(true)
+  }
 })
