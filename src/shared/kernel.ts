@@ -375,12 +375,25 @@ export function kgTrimWrongBook(list: any, max: number = 300): any[] {
   const cap = Math.max(1, Math.floor(kgNum(max)))
   if (arr.length <= cap) return arr
   /**
-   * 排序键：mastered 升序（未掌握在前 = 保留），lastAt 升序（最旧在前 = 先淘汰）。
-   * 取**后** cap 条作为保留集 → 已掌握的排在前面被丢弃，最旧的也排在前面被丢弃。
-   * 原数组顺序作为最终 tiebreak，保证确定性（同输入必得同输出）。
+   * ⚠️ 排序方向（BL-DATA-05b：**首版判据写反了**，2026-12-21 审计实测发现）
+   *
+   * 首版：`sort((a,b) => a.m - b.m || a.t - b.t)` + `slice(length - cap)` 取尾段。
+   * 升序时「未掌握(0)」在前、「已掌握(1)」在后 → **取尾段 = 优先保留已掌握**，
+   * 与注释承诺的「已掌握优先淘汰」**完全相反**：
+   *   · 错题本满 300 后，**已毕业的题永久占坑**；
+   *   · 真正要回炉的未掌握错题被挤出去。
+   * 这比收敛前更糟——收敛前 `findIndex(w => w.mastered)` 至少「已掌握优先淘汰」是对的。
+   *
+   * 正解：**降序排列后取头部 cap 条**（保留集）：
+   *   · `m` 降序 → 未掌握(0) 在**后**、已掌握(1) 在**前**？不对——
+   *     我们要的是「保留未掌握」，所以保留集应优先含未掌握：
+   *     按 `m asc`（未掌握在前）+ `t desc`（最新在前）排序，**取头部 cap 条**。
+   *     这样：未掌握全部进保留集；未掌握不足时，已掌握里**最新的**优先保留；
+   *     被淘汰的必然是「已掌握 + 同档最旧」——与注释承诺一致。
+   * 原数组顺序作 tiebreak，保证确定性（同输入必得同输出）。
    */
   const ranked = arr
     .map((w, i) => ({ w, i, m: w && w.mastered ? 1 : 0, t: Number(w && w.lastAt) || 0 }))
-    .sort((a, b) => (a.m - b.m) || (a.t - b.t) || (a.i - b.i))
-  return ranked.slice(ranked.length - cap).map(r => r.w)
+    .sort((a, b) => (a.m - b.m) || (b.t - a.t) || (a.i - b.i))
+  return ranked.slice(0, cap).map(r => r.w)
 }
