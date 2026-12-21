@@ -1080,6 +1080,21 @@ export function putStudyEvent(
 }
 
 /**
+ * ── BL-MODEL-03：`lapses` 计数器此前恒不增长（数学审计实测）──
+ *
+ * SQL 里原为 `lapses = MAX(COALESCE(库,0), COALESCE(JSON,0))`，
+ * 而 JSON 快照**从来没有 `lapses` 字段**（调用侧 `w.lapses || 0` 恒为 0），
+ * 于是 `MAX(旧值, 0)` 恒等于旧值 → 计数器**写一次就冻结**。
+ *
+ * 生产实证（185 行）：`Σwrong_count = 293` 而 `Σlapses = 7`；
+ * `wrong_count=18` 的题 `lapses` 只有 0~1。用户后果：「错 1 次」与「错 8 次」
+ * 在库侧无差别，遗忘相关诊断全部失真——而这一列本就是为了
+ * 「漏一次 ≠ 只错一次」才加的。
+ *
+ * 修法：语义定义为「遗忘次数 = 答错次数 − 1」（首次答错是初识不算遗忘），
+ * 由真实累加的 `wrong_count` 推导；仍与库侧旧值取 MAX 保证单调不减。
+ */
+/**
  * ══ cycle-60 管理数据镜像写（双写期：progress.json 仍是读侧权威）══
  *
  * 把 per-ws progress 对象的管理域镜像进 .kaogong.db：
@@ -1145,7 +1160,10 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            kadian=COALESCE(excluded.kadian, wrong_book.kadian),
            dims=COALESCE(excluded.dims, wrong_book.dims),
            first_at=COALESCE(wrong_book.first_at, excluded.first_at),
-           lapses=MAX(COALESCE(wrong_book.lapses,0), COALESCE(excluded.lapses,0)),
+            lapses=MAX(
+              COALESCE(wrong_book.lapses,0),
+              MAX(0, COALESCE(excluded.wrong_count,1) - 1)
+            ),
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
