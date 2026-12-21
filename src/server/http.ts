@@ -500,17 +500,38 @@ function graphQuery(path: any, params: any, wsRaw: any) {
   return graphQueryImpl(path, params, wsRaw, graphSnapshot)
 }
 
-// ══ UI 装配（index.html + app.css 服务端内联，保持单响应零依赖）══
-let uiCache: any = { ts: 0, html: null }
-function renderUI() {
-  const now = Date.now()
-  if (uiCache.html && now - uiCache.ts < 3000) return uiCache.html
-  const html = safeReadFile(join(PKG_ROOT, 'src', 'ui', 'index.html'), 900000)
-  const css = safeReadFile(join(PKG_ROOT, 'src', 'ui', 'app.css'), 900000)
-  if (!html) return null
-  const out = html.replace('/*__APP_CSS__*/', css || '')
-  uiCache = { ts: now, html: out }
-  return out
+/**
+ * ══ 根路径响应（BL-UI-20：旧 SPA 已移除）══
+ *
+ * ── 为什么移除 ──
+ * `src/ui/index.html` + `app.css` 是一套**独立的零依赖 SPA**，作为「Electron / 路由挂载失败」
+ * 时的降级界面。但 v1.4 起本插件的主通道已经是**宿主原生 React 面板**
+ * （左栏 `sidebar.panellist` + `main` keyed slot），SPA 与主面板**功能不对等**：
+ *   · SPA 只有 8 个视图，原生面板 16 个；
+ *   · SPA 与本轮所有修复（emoji 清理、三模式、SGS 间隔透明化…）**双线维护**，
+ *     每次功能变更都要改两处，而 SPA 侧的断言只有语法门（早就落后于原生面板）；
+ *   · 用户明确要求：截图只从真实宿主窗口取，SPA 不要。
+ * 保留它是「维护成本 > 降级价值」的净负担：真正降级场景（Electron）下，
+ * 用户依然能在宿主 GUI 里用左栏面板；纯 HTTP 客户端不需要 HTML 界面。
+ *
+ * ── 现在根路径给什么 ──
+ * 返回**机器可读的 JSON 指引**（starts 200，Content-Type 明确），告诉调用方：
+ * 本服务的界面在宿主 GUI 里；HTTP 侧只有 API。这比 404 更诚实（不是「坏了」，是「没有界面」），
+ * 也让健康探测脚本能一眼看出「服务活着 + 界面在哪」。
+ */
+export function rootInfo() {
+  return {
+    app: APP_NAME,
+    version: CAPABILITIES.plugin.version,
+    message: '本服务只提供 HTTP API；界面在 DeepSeek Harness 宿主 GUI 内（左栏「考公学习」全屏面板 / 右侧边栏标签）。',
+    ui: {
+      channel: 'host-native',
+      entries: ['sidebar.panellist:kaogong', 'sidebar.right.tab:kaogong'],
+      note: '旧独立 SPA（src/ui）已于 v1.45.0 移除：与原生面板功能不对等，双线维护成本高于降级价值。',
+    },
+    api: { endpoints: (CAPABILITIES.endpoints || []).length, docs: 'docs/agents/API-REFERENCE.md' },
+    banner: '/api/status',
+  }
 }
 
 // ══ 核心路由（域链：显式顺序 + 逐域 await）══
@@ -1152,9 +1173,9 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     // BL-HOST-06：走共用纯函数（实时性端点 no-store，其余 GET 可缓存）——两侧同源
     res.setHeader('Cache-Control', cacheControlFor(rel, req.method))
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
+    // BL-UI-20：旧 SPA 已移除 → 根路径给机器可读的 JSON 指引（不是 404：服务是活的，只是没有 HTML 界面）
     if (rel === '/' || rel === '/index.html') {
-      const ui = renderUI()
-      return ui ? finish(200, 'text/html; charset=utf-8', ui) : finish(404, 'text/plain; charset=utf-8', 'UI not found')
+      return finish(200, 'application/json; charset=utf-8', JSON.stringify(rootInfo()))
     }
     if (rel.startsWith('/api/')) {
       // 图片端点走二进制流（T-018），不进 JSON 链路
@@ -1302,9 +1323,9 @@ function buildHttpServer(port: any) {
         recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
       }
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
+      // BL-UI-20：与同源通道同口径（两侧共用 rootInfo，避免「只改一处」）
       if (path === '/' || path === '/index.html') {
-        const ui = renderUI()
-        return ui ? finish(200, 'text/html; charset=utf-8', ui) : finish(404, 'text/plain; charset=utf-8', 'UI not found')
+        return finish(200, 'application/json; charset=utf-8', JSON.stringify(rootInfo()))
       }
       if (path.startsWith('/api/')) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
