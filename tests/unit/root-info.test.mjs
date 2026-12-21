@@ -103,3 +103,23 @@ test('ROOT-07 负向：package.json files 不得再列 src/ui', () => {
   const files = (pkg.files || []).map(f => String(f).replace(/^\.\//, ''))
   expect(files.some(f => f === 'src/ui' || f.startsWith('src/ui/')), 'files 仍列 src/ui').toBe(false)
 })
+
+/* ══ D. 消费方同步（BL-UI-22：删 SPA 必须同时改它的消费者）══ */
+
+test('ROOT-08 端口兜底不得再用 iframe 加载 `/`（SPA 删除后那里是 JSON）', () => {
+  const code = stripComments(readSrc('src/client/client.tsx'))
+  /**
+   * 缺陷形态：`${channel.base}/?ws=…&embed=1` 塞进 `<iframe src>`。
+   * SPA 删除后 `/` 返回 rootInfo() JSON → 降级路径会显示一坨 JSON。
+   * 「删掉一个资源」必须同时清掉它的**所有消费方**，否则降级界面变降级故障。
+   */
+  expect(/embed=1/.test(code), '兜底仍在拼 embed=1（指向已删除的 SPA）').toBe(false)
+  expect(/'iframe'/.test(code), "仍渲染 iframe（SPA 已删除，iframe 无内容可载）").toBe(false)
+  // 兜底分支必须仍然渲染原生组件（不能因为删 iframe 就变成空白）
+  expect(/KaogongTabHome/.test(code), '兜底/同源分支缺原生组件（降级会白屏）').toBe(true)
+})
+
+test('ROOT-09 onOpenBrowser 死参数已清理（唯一消费方随 iframe 一起移除）', () => {
+  const code = stripComments(readSrc('src/client/client.tsx'))
+  expect(/onOpenBrowser/.test(code), 'onOpenBrowser 仍存在（无消费方的死参数）').toBe(false)
+})
