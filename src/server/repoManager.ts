@@ -446,6 +446,32 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       if (post && typeof post.mirror === 'string') {
         const m = post.mirror.trim().slice(0, 200)
         if (m && !/^https?:\/\/[^\s]+$/.test(m)) return { error: '镜像前缀须为 http(s) URL（如 https://gh-proxy.com/），留空=直连' }
+        /**
+         * BL-SEC-06：**拒绝保留域名与明显占位值**（2026-12-21 实测踩坑）。
+         *
+         * 现场：用户配置里残留 `https://example-mirror.test/`（测试污染），
+         * 而 `applyMirror()` 会拼出
+         *   `https://example-mirror.test//https://github.com/...`
+         * ——双重协议头 + 域名不可解析 → **所有 clone/pull 必然失败**，
+         * 而 UI 的镜像输入框还把它显示成「已配置」，用户完全看不出问题。
+         *
+         * 旧校验只判 `http(s)://` 格式，放行 `.test` / `.invalid` / `.example`
+         * 这类 **RFC 2606 保留域名**——它们**永远不可能解析**，写进配置等价于关掉题库管理。
+         *
+         * 为什么在写入侧拦而不是在使用侧兜底：配置是「写下去就要能生效」的东西
+         * （cycle-20 ㊺ 同名纪律）。放进来再兜底会让用户面对「配了但永远失败」的静默状态。
+         */
+        if (m) {
+          let host = ''
+          try { host = new URL(m).hostname.toLowerCase() } catch { host = '' }
+          if (!host) return { error: '镜像前缀无法解析为有效 URL' }
+          const RESERVED = ['.test', '.invalid', '.example', '.localhost', '.local']
+          if (RESERVED.some(s => host === s.slice(1) || host.endsWith(s))) {
+            return { error: '镜像前缀指向保留域名（' + host + '），它永远不会解析——请填写真实镜像（如 https://gh-proxy.com/），留空=直连' }
+          }
+          // 协议头重复出现 = 畸形拼接的征兆（applyMirror 结果被再次传入），单/双斜杠都算
+          if (/\/https?:\/\//i.test(m)) return { error: '镜像前缀含重复协议头（形如 https://x/https://…），请只填前缀' }
+        }
         patch.mirror = m
       }
       if (!Object.keys(patch).length) return { error: '缺少 root/mirror 字段' }

@@ -29,7 +29,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgTrimWrongBook } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 
@@ -198,6 +198,15 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
             srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
         } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1) }
+        /**
+         * BL-DATA-05：补录路径**必须**参与容量环形。
+         *
+         * 收敛前这里裸 `push` 无任何上限检查——「批量补录 500 条」即可绕过 300 上限，
+         * 把 `progress.json` 灌到任意大（每次判分整文件重写 → 写放大）。
+         * 与其他两条写入口（答错入本 / 主动标记）统一走内核 `kgTrimWrongBook`：
+         * 先淘汰已掌握、同档内淘汰最旧的，确定性可复现。
+         */
+        p.wrongBook = kgTrimWrongBook(p.wrongBook, 300)
       }
       accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer: q.correctAnswer || null, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
     }
