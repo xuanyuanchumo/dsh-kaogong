@@ -750,7 +750,8 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   // 债务清理：13 源手写 cancelled effect 迁 useApiMany —— 原三段 Promise.all（6 主源 /
   // 3 hs13 / 2 domains+cache）合并为一次并行取数；两主源 telemetry/capabilities 必达，
   // 其余 11 源弱依赖 fallbackNull（任一失败仅该卡片降级，绝不拖垮面板，与旧 .catch(()=>null) 等价）。
-  const { data: rawData, loading, err: fetchErr } = useApiMany(api, [
+  // BL-UI-24：解构 reload（useApiMany 自 BL-UI-18 起就暴露它，此处此前未接 → 错误态无重试）
+  const { data: rawData, loading, err: fetchErr, reload: reloadObs } = useApiMany(api, [
     { key: 'tel', path: '/telemetry' },
     { key: 'caps', path: '/capabilities' },
     { key: 'eh', path: '/essay/history', fallbackNull: true },
@@ -972,7 +973,8 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   /* ── R9 早退守卫：必须放在全部 hooks（含两个 useMemo）之后 —— 渲染期 hook 数量跨渲染恒定 ── */
   /* cycle-44：三态走 ui-kit 基建组件（样式口径单一事实源；早退位置不变，hook 数不变） */
   if (loading) return h(KgLoad, { flex: true })
-  if (fetchErr || !data) return h(KgErr, { msg: fetchErr || '无数据', label: '白盒面板加载失败' })
+  // 错误态必须给「重试」入口（KgErr 支持 onRetry；此前用 h() 形态调用、且未解构 reload → 漏接）
+  if (fetchErr || !data) return h(KgErr, { msg: fetchErr || '无数据', label: '白盒面板加载失败', onRetry: reloadObs })
 
   return h('div', {},
     /* ── 行 hover 高亮样式（React 内联样式写不了 :hover，注入一次作用域样式） ── */

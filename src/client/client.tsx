@@ -454,11 +454,32 @@ function KaogongMainPanel(props: any) {
         // DOM 守卫：render.test 走 TestRenderer（无 document）——
         // 主题层只在实际浏览器挂载时注入（教训 R4/R9 同族：环境探测先于环境 API 调用）。
         const HAS_DOM = typeof document !== 'undefined' && !!document.head
-        const theme = HAS_DOM ? (() => {
-          const style = document.createElement('style')
+        /**
+         * ── BL-UI-23：主题层必须挂在 `ctx.effect` 上（第三轮审计发现）──
+         *
+         * 收敛前这段是 `apply()` 里的**裸副作用**：
+         *   · `<style id="kg-theme-adapter">` 建了就挂 `document.head`，**从不移除**；
+         *   · `new MutationObserver(...)` 观察 `documentElement`，**从不 disconnect**；
+         *   · `mq.addEventListener('change', …)` **从不 removeEventListener**；
+         *   · 两个 `setTimeout(apply, 300/1200)` **从不 clearTimeout**。
+         *
+         * 热重载时（R7：新代 apply 早于旧代 cleanup）→ 每重载一次就**多一个 style 块 +
+         * 多一个 observer**。10 次重载后有 10 个 observer 同时响应每次主题变化。
+         * 短期无感（apply 幂等、颜色不会错），长期是内存缓慢增长 + 主题切换变卡。
+         *
+         * 正解：包进 `ctx.effect`，cleanup 里逐一释放；`<style>` 先查同 id 复用
+         * （避免同代内重复插入，也让旧代残留能被新代接管）。
+         */
+        const themeEffect = HAS_DOM ? () => {
+          const PREV = typeof document !== 'undefined' ? document.getElementById('kg-theme-adapter') : null
+          const style = PREV || document.createElement('style')
           style.id = 'kg-theme-adapter'
-          document.head.appendChild(style)
+          if (!PREV) document.head.appendChild(style)
           let mq: any = null
+          let onChange: any = null
+          let mo: any = null
+          let t1: any = null
+          let t2: any = null
           // 「当前是否暗色」的判据要**三通道**：宿主在 html.style 上写 color-scheme
           // （JS 强制），系统偏好走 matchMedia——两者可能不一致（宿主初始化时序竞态，
           // cycle-39 亮色回归实证：apply 时 dsw 尚未加载/被取到 #fff 残值）。
@@ -517,20 +538,32 @@ function KaogongMainPanel(props: any) {
           apply()
           try {
             mq = window.matchMedia('(prefers-color-scheme: dark)')
-            const onChange = () => apply()
+            onChange = () => apply()
             if (mq.addEventListener) mq.addEventListener('change', onChange)
             else if (mq.addListener) mq.addListener(onChange)
             // 宿主 JS 强制主题走 html.style（color-scheme: light/dark）——MutationObserver 补通道
             // （cycle-39 实证：宿主初始化晚于插件 apply → 首次 apply 拿到残值，必须重算）
-            const mo = new MutationObserver(() => apply())
+            mo = new MutationObserver(() => apply())
             mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
             // 初始化竞态兜底：宿主样式晚加载时 dsw 残值会在几百 ms 内变化 → 延迟重算两次
-            setTimeout(apply, 300)
-            setTimeout(apply, 1200)
+            t1 = setTimeout(apply, 300)
+            t2 = setTimeout(apply, 1200)
           } catch { /* matchMedia/MutationObserver 缺席 → 首次 apply 已兜底 */ }
-          return { apply }
-        })() : { apply: () => {} }
-        void theme  // cycle-48：副作用层（监听器挂载在 apply 内）——返回值 {apply} 仅供热重载扩展
+          /** cleanup：逐一释放本代持有的全部外部资源（R7 纪律：只清自己那代） */
+          return () => {
+            try { if (mo) mo.disconnect() } catch { /* 已断开 */ }
+            try {
+              if (mq && onChange) {
+                if (mq.removeEventListener) mq.removeEventListener('change', onChange)
+                else if (mq.removeListener) mq.removeListener(onChange)
+              }
+            } catch { /* 已移除 */ }
+            try { if (t1) clearTimeout(t1) } catch { /* 已触发 */ }
+            try { if (t2) clearTimeout(t2) } catch { /* 已触发 */ }
+            try { if (!PREV && style.parentNode) style.parentNode.removeChild(style) } catch { /* 已移除 */ }
+          }
+        } : null
+        if (themeEffect) ctx.effect(themeEffect, 'kaogong theme adapter')
 
 
         // 样式注入双保险（R11 取证：combo 环境 `styles` 内置全局可能不存在，
