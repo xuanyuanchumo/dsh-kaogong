@@ -16,6 +16,8 @@
  */
 
 import { weaknessWeight } from '../shared/kernel.js'
+// cycle-73 BL-API-13：模块清单唯一事实源（此前这里手写一份字面量）
+import { xingceModules } from '../shared/modules.js'
 
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 /**
@@ -51,7 +53,8 @@ export function schedulePlan(plan: any, byModule: any, wrongBook: any[]): any {
     }
     // 综合权重 W = weakness × (1 + backlogShare)；无画像时（全新用户）六模块均匀
     const hasProfile = mods.some(m => m.answered > 0)
-    const allModules = ['判断推理', '言语理解与表达', '数量关系', '资料分析', '常识判断', '政治理论']
+    // cycle-73 BL-API-13：走共享事实源（曾在此手写一份且顺序与客户端不一致）
+    const allModules = xingceModules()
     const basis: any[] = hasProfile
       ? mods.map(m => ({ module: m.module, W: m.weakness * (1 + (openTotal ? (openWrong[m.module] || 0) / openTotal : 0)), rate: m.rate, backlog: openWrong[m.module] || 0 }))
       : allModules.map(m => ({ module: m, W: 1, rate: null, backlog: openWrong[m] || 0 }))

@@ -133,12 +133,44 @@ test('COMPAT-01 兼容范围只设下界（无硬上界）+ peer 与 engines 同
   expect(peerDsh, 'engines.dsh 与 peerDependencies 必须同源').toBe(enginesDsh)
   // ② 无硬上界（`<x.y.z-0` 形式）
   expect(/<\d+\.\d+\.\d+-0/.test(enginesDsh), '不得声明硬上界（未验证≠不兼容）: ' + enginesDsh).toBe(false)
-  // ③ 每个 `||` 分段都必须是 `>=` 且带预发布标签（rc 分支），否则静默排除全部 rc 宿主
+  /**
+   * ③ 每个 `||` 分段都必须是 `>=` 且带预发布后缀，否则静默排除 rc 宿主。
+   *
+   * BL-HOST-05 形态更新：后缀允许 `-0`（semver 的「该 tuple 的任意预发布」写法）。
+   * 为什么必须放宽：原判据只认 `-(rc|alpha|beta).`，于是只能逐 tuple 写死
+   * `>=0.3.0-rc.0` —— 而 `>=0.3.0-rc.0` 在 **npm 默认语义**（无 includePrerelease）下
+   * **静默排除 `0.3.1-rc.1`、`0.4.0-rc.1`**（实测），也就是「下一个 rc tuple 立即复发」。
+   * 改成 `>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0` 后两条通道都通过（见 COMPAT-02b）。
+   */
   const segs = enginesDsh.split('||').map(s => s.trim()).filter(Boolean)
   expect(segs.length > 0).toBe(true)
   for (const seg of segs) {
     expect(/^>=/.test(seg), '每段必须是 >= 下界: ' + seg).toBe(true)
-    expect(/-(rc|alpha|beta)\./.test(seg), '每段必须带预发布分支（否则排除所有 rc 宿主）: ' + seg).toBe(true)
+    expect(/-(rc|alpha|beta)\.|-\d+$/.test(seg), '每段必须带预发布后缀（否则排除 rc 宿主）: ' + seg).toBe(true)
+  }
+})
+
+/**
+ * COMPAT-02b（BL-HOST-05 · npm 默认口径）
+ *
+ * COMPAT-02 只调了 `{ includePrerelease: true }`（宿主闸门口径），
+ * 于是 **npm/pnpm 安装侧**的判定从来没被测过。实测原区间
+ * `>=0.2.3-alpha.1 || >=0.3.0-rc.0` 在 npm 默认语义下：
+ *   · 0.3.0-rc.4 → true
+ *   · 0.3.1-rc.1 → **false**（用户在新 rc 宿主上 `npm i` 会撞 ERESOLVE）
+ *   · 0.4.0-rc.1 → **false**
+ * 这条守卫锁死后两个必须也通过（且仍不得引入上界——1.0.0-rc.1 通过、2.0.0 通过，
+ * 因为不写上界；真正的拒绝发生在低于下界时）。
+ */
+test('COMPAT-02b npm 默认语义（无 includePrerelease）也覆盖后续 rc 宿主', () => {
+  const semver = require('semver')
+  const range = String(pkg.peerDependencies?.['@deepseek-ai/dsh'] || '')
+  for (const v of ['0.3.0-rc.4', '0.3.1-rc.1', '0.4.0-rc.1']) {
+    expect(semver.satisfies(v, range), 'npm 默认语义排除 rc 宿主（安装会 ERESOLVE）: ' + v).toBe(true)
+  }
+  // 下界仍然生效
+  for (const v of ['0.2.0-rc.1', '0.2.1-rc.5', '0.2.2-rc.1']) {
+    expect(semver.satisfies(v, range), '低于下界却判兼容: ' + v).toBe(false)
   }
 })
 
@@ -173,6 +205,34 @@ test('R28 dsh.bundle.patch 已声明且白名单覆盖（npm 安装可用）', (
 test('R28 本地调试 overlay 不得入包（含绝对路径会污染他人环境）', () => {
   const filesList = Array.isArray(pkg.files) ? pkg.files : []
   expect(filesList.some(f => /cordis\.local\.yml$/.test(String(f)))).toBe(false)
+})
+
+/**
+ * R28c（BL-HOST-07 · npm 安装态 404）
+ *
+ * `http.ts` 的 `renderUI()` 从 `<包根>/src/ui/index.html` 读离线 SPA，
+ * 但 `package.json.files` 白名单**只列了 dist** —— 于是 npm 安装态下
+ * 独立端口 `GET /` 恒返回 404 "UI not found"（同源 React 面板不受影响，
+ * 所以本地开发与 CI 都发现不了：开发态文件当然在）。
+ *
+ * 这是 R28 族「声明的文件必须在包里」的**反向形态**：不是「声明了但没打进」，
+ * 而是「**代码读了但没声明**」——同样的断链，只是断在读取侧。
+ * 守卫必须用**真实 pack 结果**断言（读 package.json 只是自我声明）。
+ */
+test('R28c 运行期读取的 src/ui 必须真实打进 npm 包（否则安装态 SPA 404）', () => {
+  const filesList = (Array.isArray(pkg.files) ? pkg.files : []).map(f => String(f).replace(/^\.\//, ''))
+  // ① 声明侧：白名单必须覆盖 src/ui
+  expect(filesList.some(f => f === 'src/ui' || f.startsWith('src/ui/')),
+    'package.json files 未列 src/ui（安装态独立端口 SPA 会 404）').toBe(true)
+  // ② 实体侧：真实 pack 产物里必须有那两个文件（声明 ≠ 实体）
+  if (Array.isArray(packNames) && packNames.length) {
+    expect(packNames.some(p => p === 'src/ui/index.html'), 'pack 产物缺 src/ui/index.html').toBe(true)
+    expect(packNames.some(p => p === 'src/ui/app.css'), 'pack 产物缺 src/ui/app.css').toBe(true)
+  }
+  // ③ 代码侧：确实是从 src/ui 读（防止改了读取路径却没改白名单）
+  const http = readSrc('src/server/http.ts')
+  expect(/join\(PKG_ROOT, 'src', 'ui', 'index\.html'\)/.test(http),
+    'UI 读取路径已变，本守卫需同步').toBe(true)
 })
 
 test('R28 随包模板 data/study-plan.md 在白名单内且实体存在（声明实体双查）', () => {

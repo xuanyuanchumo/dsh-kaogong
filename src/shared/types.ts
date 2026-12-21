@@ -267,6 +267,32 @@ export interface StatusResponse {
   uptimeSec: number
   repos: { ready: number; total: number }
   db?: boolean
+  /** 库种类标记（cycle-35 R29：`db` 判据指向真实运行期数据源，避免陈旧探测假阴性） */
+  dbKind?: string
+  dbPath?: string | null
+  /**
+   * 用户态写队列运行态（cycle-74 BL-PERF-06）。
+   *
+   * 为什么进类型：此前 `writeQueueDepth()` 存在但零消费方，且单条写失败/队列溢出丢弃
+   * 都没有计数——「错题写不进库」对用户与白盒都不可见。字段可选（旧宿主/测试桩
+   * 可能不返回），消费方必须按可选处理，缺失即卡片级降级、绝不臆造 0 值。
+   */
+  writeQueue?: {
+    /** 进程启动以来入队总数 */
+    enqueued: number
+    /** 成功执行数 */
+    done: number
+    /** 执行抛错数 */
+    failed: number
+    /** 队列溢出被丢弃的最旧任务数（>0 表示数据可能未落库） */
+    dropped: number
+    /** 当前积压深度 */
+    depth: number
+    /** 综合判定（false 时 degradedReason 非空） */
+    healthy: boolean
+    /** 降级原因（healthy=true 时为 null） */
+    degradedReason: string | null
+  }
   ws: string
   progress?: Partial<Progress>
 }

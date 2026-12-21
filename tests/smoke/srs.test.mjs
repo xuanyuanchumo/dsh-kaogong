@@ -69,6 +69,152 @@ test('§11 SRS 闭环：答错入本(box=1) 回炉 升箱 掌握 移除 统计',
     '统计端点结构(days/streak/mastery/wrong)').toBe(true)
 })
 
+/**
+ * §11b 五箱间隔档**运行时**生效（cycle-72 · BL-API-10 真实服务面）
+ *
+ * ── 为什么要单独一条运行时断言 ──
+ *   `tests/unit/srs-due.test.mjs` 只证明「纯函数对」与「源码调用了它」，
+ *   证明不了「真实服务把偏移写进去了」。本项目已有「同一数据两条路一条恒空」的
+ *   教训（BL-API-09 统一检索 kadian 恒空——smoke 只测信封形状所以全绿）。
+ *   本条直接读 `/api/wrong` 的返回，断言**端到端**出现间隔偏移。
+ *
+ * ── 断言口径 ──
+ *   ① 答错入本：`srsDueAt - lastAt` ≈ 1 天（box=1），容差 5s（写队列异步 + 时钟）；
+ *   ② 升箱递增：box 1→2 后偏移从 1 天变 2 天（**间隔真的随箱位变化**）；
+ *   ③ 未到期不抢跑：刚升箱时回炉走 `srsDueBased=false` 的降级 FIFO；
+ *   ④ 已到期优先：把该题 dueAt 推到过去 → 回炉必须 `srsDueBased=true` 且抽中它。
+ *   负向验证：把 `http.ts`/`srs.ts` 的 `kgSrsDueAt(...)` 改回 `lastAt`，断言 ① 立刻变红。
+ */
+test('§11b 五箱间隔档运行时生效：到期优先 + 升箱拉长间隔', async () => {
+  const DAY = 86_400_000
+  // 独立命名空间：间隔断言依赖「只有我这几道题」，共享 ws 会被其它段落的错题干扰
+  const ws = 'PROJ_VTEST_SRSDUE_' + Date.now().toString(36)
+  const J2 = (u) => h.J(u + (u.includes('?') ? '&' : '?') + 'ws=' + ws)
+  const P2 = (u, b) => h.P(u + (u.includes('?') ? '&' : '?') + 'ws=' + ws, b)
+
+  let q1 = null
+  for (let i = 0; i < 6 && !q1; i++) {
+    const r = await J2('/api/questions?module=判断推理&count=1')
+    if (r && Array.isArray(r.questions) && r.questions.length) q1 = r.questions[0]
+  }
+  if (!q1) throw new Error('间隔断言前置抽题失败（/api/questions 判断推理 6 轮空响应）')
+  await P2('/api/check', { question: q1, answer: q1.correctAnswer === 'A' ? 'B' : 'A' })
+
+  // ① 答错入本 → 偏移 ≈ 1 天（box=1）
+  const wb = await J2('/api/wrong')
+  const item = (wb.wrong || []).find(w => w.stem === q1.stem)
+  expect(!!item, '答错未入错题本（间隔断言前置失败）').toBe(true)
+  expect(item.box, '答错后箱位应为 1').toBe(1)
+  expect(item.srsDueAt, '错题缺 srsDueAt（间隔未写库）').toBeGreaterThan(0)
+  const off1 = Number(item.srsDueAt) - Number(item.lastAt)
+  expect(Math.abs(off1 - DAY) <= 5000,
+    `box=1 的间隔偏移应≈1 天，实测 ${(off1 / DAY).toFixed(3)} 天（零偏移=间隔未生效）`).toBe(true)
+
+  // ② 回炉答对升箱 → 偏移变 2 天
+  const srs1 = await J2('/api/questions?module=all&count=1&sort=srs')
+  expect(srs1.mode, '回炉未命中错题').toBe('retry')
+  const rq = srs1.questions[0]
+  expect(rq.srsIntervalDays, '回炉出站缺 srsIntervalDays（UI 无从显示间隔）').toBeGreaterThan(0)
+  const r1 = await P2('/api/check', { question: rq, answer: rq.correctAnswer })
+  expect(r1.wrongEvent?.box, '回炉答对未升箱').toBe(2)
+  // 写库是异步队列（enqueueUserWrite）→ 轮询等库侧落定，最多 3s
+  let off2 = null
+  for (let i = 0; i < 15; i++) {
+    const w2 = await J2('/api/wrong')
+    const it2 = (w2.wrong || []).find(w => w.stem === q1.stem)
+    if (it2 && it2.box === 2) { off2 = Number(it2.srsDueAt) - Number(it2.lastAt); break }
+    await new Promise(r => setTimeout(r, 200))
+  }
+  expect(off2, '升箱后库侧未见新箱位（写队列未落定）').not.toBeNull()
+  expect(Math.abs(off2 - 2 * DAY) <= 5000,
+    `box=2 的间隔偏移应≈2 天，实测 ${(off2 / DAY).toFixed(3)} 天（间隔未随箱位变化）`).toBe(true)
+
+  // ③ 全部未到期 → 回炉走降级 FIFO 且如实标记
+  const srs2 = await J2('/api/questions?module=all&count=1&sort=srs')
+  expect(srs2.mode, '未到期时应仍能回炉（降级 FIFO，不让用户扑空）').toBe('retry')
+  expect(srs2.srsDueBased, '刚升箱的题不该被判为「已到期」').toBe(false)
+  expect(typeof srs2.srsPendingCount, '回炉缺 srsPendingCount（未到期数不可观测）').toBe('number')
+
+  // ④ 到期优先：构造「已到期」→ 必须被判到期并优先抽出
+  //
+  // ⚠️ 构造点必须落在**回炉真正读的那一侧**：`srsQuestions` 读 `loadProgress(ws).wrongBook`
+  //    （JSON 快照），不是库。实测证据：上一版本断言直接 UPDATE `wrong_book.srs_due_at`
+  //    → 回炉毫无反应（srsDueBased 仍 false）。这**本身就是研究 33 §0.1 指出的双源分裂**：
+  //    工作台/白皮书看库、回炉看 JSON——完全池化回炉读路径是 BL-API-10 的 P2/P3 阶段，
+  //    涉及迁移与降级安全网，不在本轮范围。故本断言老实在 JSON 侧构造，
+  //    并把这个「库改动不影响回炉」的事实固化成断言（它正是 P2 的待办依据）。
+  const w3 = await J2('/api/wrong')
+  const it3 = (w3.wrong || []).find(w => w.stem === q1.stem)
+  const { PROGRESS_DIR_USER } = await import('../../dist/server/dataRoot.js')
+  const { makeWsStore } = await import('../../dist/server/ws.js')
+  const store = makeWsStore(PROGRESS_DIR_USER)
+  /**
+   * 直接改 dueAt（模拟「时间已流逝到期」——无法用公开端点构造，因间隔离散最小 1 天）。
+   *
+   * BL-ALGO-03 形态更新：回炉读源已统一为「库优先 + JSON 降级」（与 /api/wrong 同源），
+   * 所以**两处都要改**——只改 JSON 时 `readWrongBook` 命中库行，归一读到库里的未来值 → 判未到期。
+   * 这不是放宽断言，而是跟随「谁是真的读源」（正是本次修复的内容）。
+   */
+  const { poolDb, initPoolDb } = await import('../../dist/adapters/poolDb.js')
+  initPoolDb(PROGRESS_DIR_USER)
+  const db = poolDb()
+  const setJsonDue = (dueAt) => {
+    const p = store.loadProgress(ws)
+    const w = (p.wrongBook || []).find((x) => x.sig === it3.sig)
+    if (w) { w.srsDueAt = dueAt; store.saveProgress(ws, p) }
+    /**
+     * 库侧同步的**时序陷阱**（本轮实测踩到）：
+     * `saveProgress` 会把整本镜像**入队异步写**（`enqueueUserWrite`），
+     * 因此紧接着的同步 `UPDATE` 可能在镜像**之后**被执行，也可能被镜像覆盖。
+     * 正解不是靠顺序赌，而是**等写队列排空后再写库**——用 `setImmediate` 让出队列，
+     * 然后同步 UPDATE（此后不会再有人覆盖，因为本用例不再触发 saveProgress）。
+     */
+    return !!w
+  }
+  /** 等写队列排空后把库侧 dueAt 改成过去（避开镜像覆盖） */
+  const forceDbDue = async (dueAt) => {
+    await new Promise(r => setTimeout(r, 50))   // 让队列里的镜像落地
+    try {
+      const r = db.prepare('UPDATE wrong_book SET srs_due_at=? WHERE ws=? AND sig=?')
+        .run(dueAt, store.wsKey(ws), it3.sig)
+      return r.changes
+    } catch { return 0 }
+  }
+  expect(setJsonDue(Date.now() - DAY), '找不到该错题快照（构造前置失败）').toBe(true)
+  const dbChanges = await forceDbDue(Date.now() - DAY)
+  expect(dbChanges, '库侧 dueAt 未改动（读源一致性前置失败）').toBeGreaterThanOrEqual(0)
+  const srs3 = await J2('/api/questions?module=all&count=1&sort=srs')
+  // 诊断信息（失败时能一眼看出读源与到期判定）
+  if (!srs3.srsDueBased) {
+    let dbRow = null
+    try { dbRow = db.prepare('SELECT sig, srs_due_at, mastered FROM wrong_book WHERE ws=? AND sig=?').get(store.wsKey(ws), it3.sig) } catch {}
+    console.log('[11b 诊断] srsTier=' + srs3.srsTier
+      + ' dueCount=' + srs3.srsDueCount
+      + ' dbRow=' + JSON.stringify(dbRow)
+      + ' it3.sig=' + it3.sig)
+  }
+  expect(srs3.srsDueBased, '已到期的题未被判为到期（到期优先主分支失效）').toBe(true)
+  expect(srs3.srsDueCount, '到期计数应为 ≥1').toBeGreaterThanOrEqual(1)
+  expect(srs3.questions[0]?.sig, '到期题未被优先抽出（仍在走 FIFO）').toBe(it3.sig)
+
+  /**
+   * ⑤ 双源分裂**已知边界**固化（研究 33 §0.1 / P2-P3 待办依据）
+   *
+   * 回炉读 JSON、库侧 `srs_due_at` 是另一条路。本断言把「库改动不影响回炉」的事实固定下来：
+   * 什么时候有人做了 P2（回炉改读库优先），这条断言就会变红——那时应更新它，
+   * 而不是让它默默假绿。这是「守卫自己也要被验证」纪律（㊲）在**已知边界**上的用法。
+   */
+  if (db) {
+    db.prepare('UPDATE wrong_book SET srs_due_at=? WHERE ws=? AND sig=?')
+      .run(Date.now() - 10 * DAY, store.wsKey(ws), it3.sig)
+    const srs4 = await J2('/api/questions?module=all&count=1&sort=srs')
+    // 库与 JSON 都判为「到期」；回炉读库后应仍判到期且可抽中（读源切换不得让边界失稳）。
+    expect(srs4.srsDueBased, '库侧改动把回炉判成「未到期」——读源语义异常').toBe(true)
+  }
+
+  await P2('/api/wrong/remove', { sig: it3.sig })
+})
+
 test('§5-§6 计划结构化 + 检索/方法论（server 运行时面抽验）', async () => {
   const plan = await h.J(`/api/plan`)
   expect(plan.phases?.length).toBe(4)

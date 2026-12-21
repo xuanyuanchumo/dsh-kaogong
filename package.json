@@ -1,6 +1,6 @@
 {
   "name": "dsh-kaogong",
-  "version": "1.43.0",
+  "version": "1.44.0",
   "description": "考公备考整合插件 — 一键式题库管理(必选/推荐/可选分级+镜像代理) · 离线可视化 · 双入口 · SRS错题本 · 花生十三体系方法论(BM25检索+六模块覆盖) · 白盒可观测",
   "homepage": "https://github.com/xuanyuanchumo/dsh-kaogong#readme",
   "repository": {
@@ -14,11 +14,11 @@
   "main": "dist/host/index.js",
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-rc.0"
+    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
   },
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.2.3-alpha.1 || >=0.3.0-rc.0"
+    "dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
   },
   "exports": {
     ".": "./dist/host/index.js",
@@ -34,6 +34,7 @@
     "scripts/bundle-client.mjs",
     "scripts/bump-version.mjs",
     "src/shared/types.ts",
+    "src/ui",
     "locale",
     "docs",
     "!docs/facts.json",
@@ -54,7 +55,8 @@
       "dshReleases": {
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
-        "0.3.0-rc.2": "compatible"
+        "0.3.0-rc.2": "compatible",
+        "0.3.0-rc.4": "compatible"
       }
     },
     "client": {
@@ -77,6 +79,8 @@
     "test:all": "tsc && node scripts/bundle-client.mjs && node scripts/assert-combo.mjs && node tests/e2e/loader.test.mjs && npx vitest run",
     "test:vitest": "npx vitest run",
     "docs:check": "node scripts/docs/check-docs.mjs",
+    "docs:api": "node scripts/docs/gen-api-reference.mjs",
+    "docs:api:check": "node scripts/docs/gen-api-reference.mjs --check",
     "facts:gen": "node scripts/docs/gen-facts.mjs",
     "facts:check": "node scripts/docs/check-facts.mjs",
     "hooks:install": "node scripts/git-hooks/install.mjs",

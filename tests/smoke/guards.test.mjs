@@ -170,7 +170,15 @@ test('SEC-CORS-01 独立端口不得用通配 CORS（市场评审指出的真实
   const http = readSrc('./src/server/http.ts')
   expect(/Access-Control-Allow-Origin',\s*'\*'/.test(http), '独立端口仍在用通配 CORS（任何网页都能读本地 API）').toBe(false)
   expect(http.includes('originOk'), '缺 Origin 白名单判定').toBe(true)
-  expect(/127\\\.0\\\.0\\\.1/.test(http), 'Origin 白名单未覆盖回环地址').toBe(true)
+  /**
+   * BL-SEC-04 形态更新：回环白名单已从**内联正则字面量**改为**用 selfPort 动态构造**
+   * （原 `(:\d+)?` 允许任意 localhost 端口 → 本机任何 web 服务都能读写）。
+   * 判据跟随新形态，但意图不变：必须覆盖回环三态，且必须绑定自身端口——
+   * 后者比原来更严（这正是本次安全修复的内容），不能因为放宽而丢。
+   */
+  expect(/127/.test(http) && /localhost/.test(http) && /::1/.test(http), 'Origin 白名单未覆盖回环三态').toBe(true)
+  expect(/const loopbackRe = new RegExp\(/.test(http) && /selfPort/.test(http),
+    'Origin 白名单未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
   // 写请求必须被拦（CORS 管不住写副作用）
   expect(/拒绝跨站写请求|403/.test(http), '变更类请求缺跨站拦截').toBe(true)
 })

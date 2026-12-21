@@ -280,7 +280,20 @@ globalThis.fetch = async (url, opts) => {
     reconciliation: { orphanEndpoints: [], orphanViews: [], unconsumedEndpoints: ['/api/questions'], missingProducers: [] },
     lifecycle: { stages: [{ stage: 'serve', desc: '稳态', state: 'current' }], events: [], current: 'serve' },
   }) }
-  if (u.includes('/api/wrong')) return { json: async () => ({ wrong: [{ sig: 'wb1', module: '判断推理', wrongCount: 2, box: 1, mastered: false, stem: '错题题干文本示例（超过九十字符以验证展开全文交互）——此处继续填充题干内容用于确认截断线与展开按钮的渲染行为是否正常工作，需要足够长的文本内容才能越过九十字符阈值从而触发展开全文提示行的条件渲染，因此继续追加更多文字直到确实超过阈值为止。' }], summary: { open: 1, mastered: 0 } }) }
+  /**
+   * `/api/wrong` 必须**按 method 分流**（cycle-79 BL-API-17）：
+   *   · GET  → 错题清单（既有形状，错题本视图消费）
+   *   · POST → 主动标记为错题（返回 `{ ok, sig, box, srsDueAt, total }`）
+   * 收敛前只有 GET 形状，于是 pool-view 的「加入错题本」（改走 POST 后）
+   * 拿到 `{wrong:[...]}` 而 `out.ok` 为 undefined → 判为失败 → 渲染旅程假红。
+   * 这是「mock 形状必须跟真实契约同步」的又一例（R12 视图 prop 形状错配同族）。
+   */
+  if (u.includes('/api/wrong')) {
+    if (method === 'POST') {
+      return { json: async () => ({ ok: true, sig: 'wb-manual-1', box: 1, srsDueAt: Date.now() + 86400000, total: 2 }) }
+    }
+    return { json: async () => ({ wrong: [{ sig: 'wb1', module: '判断推理', wrongCount: 2, box: 1, mastered: false, stem: '错题题干文本示例（超过九十字符以验证展开全文交互）——此处继续填充题干内容用于确认截断线与展开按钮的渲染行为是否正常工作，需要足够长的文本内容才能越过九十字符阈值从而触发展开全文提示行的条件渲染，因此继续追加更多文字直到确实超过阈值为止。' }], summary: { open: 1, mastered: 0 } }) }
+  }
   // cycle-20 题库管理：批量安装端点必须先于 /api/repos 匹配（否则被通配吞掉）
   if (u.includes('/api/repos/install-batch')) return { json: async () => ({ ok: true, batchId: 'b1-test', batch: { id: 'b1-test', state: 'running', items: [{ key: 'xingcezhenti', state: 'running', error: null }], done: 0, total: 1 } }) }
   if (u.includes('/api/repos/batch')) return { json: async () => ({ batch: { id: 'b1-test', state: 'done', items: [{ key: 'xingcezhenti', state: 'done', error: null }], done: 1, total: 1 } }) }
@@ -298,6 +311,11 @@ globalThis.fetch = async (url, opts) => {
     keyword: '林产品', list: [{ id: 'n-1', module: '资料分析', type: '现期比重', stem: '能够正确描述2017年A市间接经济价值占比的统计图是：', options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correctAnswer: 'B', contentSig: 'abc123def456', matchSource: 'naoku', year: '2019' }],
   }) }
   if (u.includes('/api/history/entries')) return { json: async () => ({ batchId: 'imp-test-01', accepted: 1, acceptedItems: [{ sig: 'abc123def456', result: 'wrong' }], conflicts: [], rejected: [], total: 1 }) }
+  /**
+   * cycle-81 BL-API-18：人工校验答案端点（此前 render harness 完全没有它——
+   * 与它「零消费零守卫」的状态一致，是真缺口而非 mock 遗漏）。
+   */
+  if (u.includes('/api/pool/review')) return { json: async () => ({ ok: true, canonicalId: 'q:test-1', verifiedAnswer: 'B', at: new Date().toISOString() }) }
   if (u.includes('/api/history/undo')) return { json: async () => ({ undone: true, batchId: 'imp-test-01', removedHistory: 1, removedWrong: 1 }) }
   if (u.includes('/api/history/batches')) return { json: async () => ({ batches: [{ batchId: 'imp-test-01', at: Date.now(), count: 1, source: null }], importedTotal: 1, undoWindow: 30 }) }
   // cycle-16 题库管理面板数据源（self 元数据驱动「关于本项目」卡；repos 分级卡片）

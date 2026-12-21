@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.43.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.44.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -382,7 +382,7 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 | **GitHub** | [xuanyuanchumo/dsh-kaogong](https://github.com/xuanyuanchumo/dsh-kaogong)（topic `dsh-plugin`） | 源码安装 / issue 反馈 |
 | **市场卡片** | `icon-180.png`（GitHub 托管位图）+ `screenshots.json`（4 图） | 符合市场图标与截图规范 |
 
-**能力事实（维护者可对代码核对）**：**82** 个 HTTP 端点 · **6** 个宿主工具 · **17** 个视图 ·
+**能力事实（维护者可对代码核对）**：**82** 个 HTTP 端点 · **6** 个宿主工具 · **16** 个视图 ·
 **16** 个上游仓库（按需安装）· 统一题库池 **86,454** 题 / **229,732** 出处行 / **141,121** 解析版本 ·
 测试 **vitest 508 断言 × 62 分域文件**（`npm run test:all` 实测）。端点/工具/视图数来自 `src/shared/manifest.ts`（单一事实源）
 与 `docs/facts.json`（`node scripts/docs/gen-facts.mjs` 自动生成）；**测试数字不进 facts**——唯一质量门是 `npm run test:all` 的退出码（见 `gen-facts.mjs` 头部说明）。

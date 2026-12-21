@@ -25,6 +25,20 @@ const SCOPES = [
   // cycle-37：统一数据层（poolDb / 摄入 / 数据根 / 迁移）是独立业务域，此前无 scope 名
   'data', 'storage', 'a11y', 'security',
   'smoke', 'render', 'docs', 'release', 'market', 'tools', 'sandbox', 'scripts', 'backlog', 'hooks', 'test',
+  /**
+   * cycle-74：`perf` 是 CONTRIBUTING §二 type 列表里的一等 type（`type` 与 `scope` 是两个维度），
+   * 实践中一直被当 scope 用（`feat(perf)` / `perf(pool)`），但此处列表漏登记 →
+   * 每次提交都出「不在建议列表」警告。这正是 CONTRIBUTING §二 自己警告过的
+   * 「建议列表与实际使用长期不一致就是文案漂移」——故补登记而非每次靠警告豁免。
+   * 同时补 `perf`/`cache`/`telemetry` 三个已在代码注释与历史提交里实际使用的域。
+   */
+  'perf', 'cache', 'telemetry', 'compat',
+  /**
+   * cycle-79：`research` 是 `docs/research/` 的独立域（81 篇五段式研究文档），
+   * 历史提交一直用 `docs(research):` 但列表漏登记 → 每次出警告。
+   * 同 `perf` 的教训：**建议列表与实际使用长期不一致就是文案漂移**，补而非豁免。
+   */
+  'research',
 ]
 const SUBJECT_MAX = 72
 const HEADER_MAX = 100

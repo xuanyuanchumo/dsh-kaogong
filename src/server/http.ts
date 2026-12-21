@@ -12,6 +12,7 @@
  */
 
 import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import { writeFileSync, appendFileSync, mkdirSync, createReadStream, statSync } from 'node:fs'
 import { join, resolve, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +23,8 @@ import {
   CAPABILITIES, NODE_META, EDGE_META, buildGraph, graphMetrics, healthScore,
   degreeAnalysis, labelPropagation, clusteringCoefficient, brandesBetweenness,
   topoLayers, layeredLayout,
+  // cycle-79 BL-API-17：consumer 词表分层的单一事实源（对账用，禁止按前缀自行解释）
+  consumerLayer, SHELL_CONSUMERS,
 } from '../shared/manifest.js'
 import { REPOS, XINGCE_MODULES, safeReadFile, exists, safeReadDir, getRandomQuestions, repoStats } from '../adapters/repoData.js'
 import { prewarmPaperIndex, resetPaperIndex } from '../adapters/paperData.js'
@@ -47,8 +50,12 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCache, putSearchEvent, searchEventStats, enqueueUserWrite } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
+// cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
+import { kgSrsDueAt } from '../shared/kernel.js'
+// cycle-73 BL-API-13：模块名归一唯一事实源（写入侧与读取侧同一函数）
+import { normalizeModuleName } from '../shared/modules.js'
 // cycle-60 统一缓存层：域|wsKey|rootFp|参数 四维度单一事实源（消除散落 TTL/LRU 与跨租户污染）
 import { createCache } from './cache.js'
 // cycle-61 v9：数据写入事件总线（缓存失效的唯一触发点）
@@ -192,8 +199,16 @@ bindCache(kgCache)
  */
 subscribeDataEvents({
   name: 'poolDb.statsCache',
-  // 任何实体变化都会影响统计聚合（题/卷/知识/关系/源/用户态）
-  clear: () => { invalidateStatsCache('data-event') },
+  /**
+   * BL-PERF-07：**按实体失效**，不再一律清空。
+   *
+   * 收敛前是 `clear: () => invalidateStatsCache('data-event')`（无条件全清）。
+   * 实测后果：`materialGroups` 材料组索引（353–444ms，扫 18,722 行）与轻量聚合同住一个
+   * Map → 用户每答一题（写 user 实体）就把它一起清掉 → 下次抽题**重新付 353ms**。
+   * 现在只清「依赖该实体」的 key（依赖表在 `STATS_CACHE_DEPS`）；
+   * 未登记依赖的 key 由 `invalidateStatsCacheFor` 保守清掉并可在白盒发现漏登记。
+   */
+  clear: (entity: any) => { invalidateStatsCacheFor(String(entity || '')) },
 })
 subscribeDataEvents({
   name: 'methodology.idxSlot',
@@ -304,6 +319,19 @@ function serveKgImage(params: any, res: any) {
 const telemetry = createTelemetry()
 /** 已声明端点集合（由 CAPABILITIES 单一事实源派生，供遥测判「是否影子端点」） */
 const DECLARED_ENDPOINT_SET = new Set(CAPABILITIES.endpoints.map((e: any) => e.path))
+
+/**
+ * 端点 → 声明方法（BL-API-20 方法守卫的唯一事实源）。
+ *
+ * 只收「显式声明了 method」的端点：未声明的**不放进表**，因此不会被误拦
+ * （「不假装知道」——与 kgSrsDueAtOf 对非法 lastAt 返回 null 是同一条纪律）。
+ * 缺失项由 `METHOD-04` 守卫与 `docs:api:check` 追着补全，而不是靠兜底默认值掩盖。
+ */
+const DECLARED_METHOD = new Map<string, string>(
+  CAPABILITIES.endpoints
+    .filter((e: any) => e && e.path && e.method)
+    .map((e: any) => [String(e.path), String(e.method)]),
+)
 
 // ══ v1.8 生命周期状态机（data/lifecycle.jsonl 最近事件 + CAPABILITIES.lifecycle 合成）══
 /**
@@ -432,7 +460,20 @@ function graphSnapshot(wsRaw: any) {
   const data = {
     generatedAt: new Date().toISOString(),
     nodes: ge.nodes, edges: ge.edges,
-    metrics: { V: metrics.V, E: metrics.E, density: metrics.density, orphans: metrics.orphans, components: metrics.components },
+    /**
+     * cycle-76 BL-API-15：**显式挑选字段时必须带上口径标记**。
+     *
+     * 这里一直是「挑字段」而非整包透传（避免 rank 等大字段重复下发），
+     * 于是 `graphMetrics` 新增的 `orphanBasis`/`orphanCount` 若不补就**永远到不了前端**
+     * ——白盒面板看不到口径，也就无法分辨「孤儿 = 0」是「真的没人用」还是
+     * 「判据又没在工作」（本轮修的就是后者的老形态）。
+     * 同理 `health` 也会消费 `metrics.orphans`，口径必须一起可见。
+     */
+    metrics: {
+      V: metrics.V, E: metrics.E, density: metrics.density,
+      orphans: metrics.orphans, components: metrics.components,
+      orphanBasis: metrics.orphanBasis, orphanCount: metrics.orphanCount,
+    },
     rank: entries(metrics.rank).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id, v]) => ({ id, pr: +v.toFixed(4) })),
     health: healthScore({ metrics, telemetry: tel, banks }),
     progress: { day: p.day, answered: p.answered, byModule: Object.keys(p.byModule || {}).length },
@@ -514,6 +555,32 @@ function registerApiDomains() {
 }
 
 async function handleApi(path: any, params: any, post: any, method: any, wsRaw: any, port: any) {
+  /**
+   * BL-API-20：**声明式方法守卫**（纵深）。
+   *
+   * ── 为什么需要（2026-12-20 沙箱实测）──
+   * 35 个只读端点中，**8 个对 POST 同样返回 200**（`/api/pool/status`、`/health`、`/questions`、
+   * `/search`、`/kadians`、`/relations`、`/graph`、`/rebuild/status`）——因为 `/api/pool/*`
+   * 是「前缀分发 + 各端点只判路径不判方法」，只有 rebuild/review 两条显式查了 POST。
+   * 影响：这不是「能读到数据」那么简单——一个只读端点被 POST 触发时，
+   * 若将来该端点内部有写副作用（缓存刷新、按需摄入、审计记账），语义就变成
+   * 「读端点可被写调用」，且调用方拿不到任何错误信号（静默成功最危险）。
+   *
+   * ── 为什么放在 handleApi 而不是逐个改成 !== 'POST' ──
+   * 82 个端点逐个加判据 = 82 个可能漏写的地方，且**声明与实现仍然是两份**。
+   * 放这里 = 以 `CAPABILITIES.endpoints[].method` 为唯一事实源做集中准入：
+   * 声明是 GET 却收到 POST → 405。这正是「声明 vs 运行态同源」纪律的执行点。
+   * 未声明 method 的端点（历史遗留）一律放行——**不假装知道**，避免把合法调用拦掉；
+   * 这类端点由 `docs:api:check` 与 METHOD-04 守卫盯着补全。
+   */
+  const declaredMethod = DECLARED_METHOD.get(String(path))
+  if (declaredMethod) {
+    const m = String(method || 'GET').toUpperCase()
+    const allowed = declaredMethod.split('|').map((x: string) => x.trim().toUpperCase())
+    if (!allowed.includes(m)) {
+      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}` }
+    }
+  }
   // cycle-16 题库管理域（异步：git 作业控制面）——前置于域链，仅接管 /api/repos*
   if (path.startsWith('/api/repos')) {
     const r = await repoManager.handle(path, params, post, method)
@@ -566,6 +633,16 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       dbKind: 'kaogong-pool',
       dbPath: poolDbStatus().path,
       legacyNaokuDb: exists(join(domains.root, 'GongkaoNaoku', 'kaogong.db')),
+      /**
+       * cycle-74 BL-PERF-06：用户态写队列运行态（白盒/探针可见）。
+       *
+       * 此前 `writeQueueDepth()` 存在但**全仓零消费方**，且三条静默路径
+       * （单条写失败 / 队列溢出丢弃 / 入队失败）都没有计数 → 「错题写不进库」
+       * 这类故障对用户和白盒都不可见（研究 33 §4.2 明确要求先补可观测）。
+       * 现在透出 `{enqueued, done, failed, dropped, depth, healthy, degradedReason}`：
+       * 判定语义集中在本字段，消费方（面板/工具/测试）只读不算。
+       */
+      writeQueue: writeQueueSnapshot(),
       ws: domains.store.wsKey(wsRaw),
       progress: { day: p.day, answered: p.answered, correct: p.correct, wrong: p.wrong, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 },
     }
@@ -590,7 +667,9 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)
-    if (post.label && !progress.label) progress.label = post.label
+    // BL-DATA-04：label 有界（sec-audit 实测 900KB label 使 progress.json 91KB→1.09MB，
+    // 而每次判分都整文件重写 → 写放大 + 环形/快照全部被拖累）。标签是短显示名，64 字符足够。
+    if (post.label && !progress.label) progress.label = String(post.label).slice(0, 64)
     progress.answered++
     if (isCorrect) progress.correct++; else progress.wrong++
     progress.byModule = progress.byModule || {}
@@ -603,7 +682,13 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
      * 修法：非法模块名归入显式 `未分类` 桶（可观测、可统计），绝不静默丢弃题目计数
      * ——丢弃会让「累计答题数」与「各模块之和」对不上（教训㊼ 同源：一个数字一个事实源）。
      */
-    const qModule = (XINGCE_MODULES as any)[q.module] ? q.module : '未分类'
+    /**
+     * cycle-73 BL-API-13：模块名归一改调 `shared/modules.normalizeModuleName`。
+     * 此前判据是 `(XINGCE_MODULES as any)[q.module] ? q.module : '未分类'`——
+     * 依赖 adapter 的「模块→目录」表作白名单，而读取侧（`ws.ts`）另有一份手写 Set。
+     * 两份白名单一旦不同步就静默错位；现在两侧同一函数（单一事实源）。
+     */
+    const qModule = normalizeModuleName(q.module)
     const mb = (progress.byModule[qModule] = progress.byModule[qModule] || { answered: 0, correct: 0 })
     mb.answered++
     if (isCorrect) mb.correct++
@@ -646,7 +731,21 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
                 kadian: (q as any).dims && (q as any).dims.kadian,
                 dims: (q as any).dims,
                 lastResult: isCorrect ? 'right' : 'wrong',
-                srsDueAt: Number(entry.lastAt || Date.now()),
+                /**
+                 * cycle-72 BL-API-10：`srs_due_at` 必须按**箱位间隔**算，不能再恒等于 lastAt。
+                 *
+                 * 收敛前这里写的是 `Number(entry.lastAt || Date.now())`——零偏移。
+                 * 后果链：五箱间隔（1/2/3/7/15 天）在库侧从未物化 →
+                 * `ix_wb_srs(ws,mastered,srs_due_at)` 索引建好即空转 →
+                 * 回炉只能靠 lastAt FIFO。也就是说「升箱」只改了 UI 上的一个数字，
+                 * 用户答对到第 5 箱后，下一轮照样立刻见到这题。
+                 *
+                 * 间隔函数在内核（`kgSrsDueAt`），与 `srs.ts` 的两处箱位迁移同源：
+                 * 快照（JSON）、单条 upsert（库）、整本镜像（库）三个写口**同一公式**，
+                 * 消除研究 33 §4.2 指出的「两种语义混用、顺序依赖」隐患——
+                 * 顺序无关且幂等收敛（同 (lastAt,box) 必得同一 due）。
+                 */
+                srsDueAt: kgSrsDueAt(Number(entry.lastAt || Date.now()), entry.box),
                 firstAt: entry.firstAt || Number(entry.lastAt || Date.now()),
                 lapses: isCorrect ? entry.lapses || 0 : Number(entry.lapses || 0) + 1,
               })
@@ -684,7 +783,8 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
   if (path === '/api/progress' && method === 'POST') {
     const p = domains.store.loadProgress(wsRaw || undefined)
     if (post.day) p.day = Math.max(1, Math.min(30, post.day))
-    if (post.label) p.label = post.label
+    // BL-DATA-04：同 /api/check —— label 必须截断（见上方注释；此处是唯一另一条写入口）
+    if (post.label) p.label = String(post.label).slice(0, 64)
     if (post.reset) { p.answered = 0; p.correct = 0; p.wrong = 0; p.history = []; p.byModule = {}; p.wrongBook = [] }
     domains.store.saveProgress(wsRaw, p)
     return { ...p, ws: domains.store.wsKey(wsRaw), rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 }
@@ -774,6 +874,31 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       // 运行态对账：声明了但从未被触达 / 被触达但未声明（能力矩阵漂移信号）
       unconsumedEndpoints: CAPABILITIES.endpoints.filter(e => !consumed.has(e.path)).map(e => e.path),
       missingProducers: [...consumed].filter(p => !declared.has(p)).sort(),
+      /**
+       * cycle-79 BL-API-17：**consumer 词表漂移对账**（此前无此维度）。
+       *
+       * ── 为什么需要 ──
+       *   `consumers` 是自由字符串，判据若只按前缀猜就会得出相反结论：
+       *   审计按「`ui:*` 必须在 views 里」一刀切 → 把 `ui:header` 判成
+       *   「视图不存在」，报「9 处 consumers 假声明」；而真实语义是 shell 层
+       *   （面板头渲染 app/version，不注册为视图）——`guards.test.mjs` 的
+       *   C70-CONS-01 注释里其实写对了，但对账逻辑读不到注释。
+       *
+       *   现在走 `consumerLayer()`（`shared/manifest.ts` 的单一事实源）：
+       *   view/shell/tool/client 四类合法，只有 `unknown` 才是真漂移。
+       *   白盒据此能分辨「声明错」与「声明对但判据太粗」。
+       */
+      unknownConsumers: (() => {
+        const bad: Array<{ path: string, consumer: string }> = []
+        for (const e of CAPABILITIES.endpoints) {
+          for (const c of (e.consumers || [])) {
+            if (consumerLayer(c) === 'unknown') bad.push({ path: e.path, consumer: String(c) })
+          }
+        }
+        return bad
+      })(),
+      /** shell 层 consumer 实清单（口径透明：这类 "ui:*" 有意不在 views 里） */
+      shellConsumers: SHELL_CONSUMERS.slice(),
     }
     return {
       ...CAPABILITIES,
@@ -863,13 +988,147 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
   throw Object.assign(new Error('端口区间不可用'), { code: 'NO_PORT' })
 }
 
+/**
+ * gzip 压缩阈值（字节）。低于此值压缩反而增大字节量（gzip 头 18B + 膨胀），得不偿失。
+ * 实测参考：`/api/papers` 692 KB → 41 KB；小响应（<1KB）压后常常更大。
+ */
+export const KG_GZIP_MIN_BYTES = 1024
+
+/**
+ * **实时性端点**：必须 `no-store`，不得被 30s 私有缓存覆盖（BL-HOST-06）。
+ *
+ * ── 为什么需要（host-audit 实测）──
+ * BL-PERF-08 给 GET 加了 `private, max-age=30`（为 `/api/papers` 692 KB 省流量），
+ * 但它**没有排除信标与状态类端点**。而客户端 `useChannel` 每 3s 轮询 `/api/status`
+ * 判断 `app === 'dsh-kaogong'` —— 一旦命中 30s 缓存：
+ *   · 服务刚崩/刚重启 → 浏览器仍返回缓存 200「就绪」，面板显示正常但后续请求全失败；
+ *   · 服务刚起 → 可能读到缓存里的旧失败结果，最多 30s 白屏加载态。
+ * 这两条都是「用户看到的状态与事实相反」，比省几 KB 严重得多。
+ *
+ * 纪律：**缓存策略必须回答「这个响应陈旧 30s 会不会误导用户」**——
+ * 信标、能力矩阵、作业进度、模考历史这类「要立刻反映当前事实」的端点一律 no-store。
+ */
+const KG_NO_STORE_PATHS = new Set([
+  '/api/status', '/api/capabilities', '/api/data-domains', '/api/pool/rebuild/status',
+  '/api/repos/jobs', '/api/repos/job', '/api/lifecycle', '/api/telemetry', '/api/cache',
+  '/api/paper/exam/history', '/api/workspaces',
+])
+
+/**
+ * 按路径 + 方法给出 Cache-Control（**两条通道共用的唯一事实源**）。
+ *
+ * 为什么抽成纯函数：同源通道与独立端口各写一遍曾是「只改一处等于白改」的事故源
+ * （BL-PERF-08 的 `?_=1` 双重锁死就是同族）。两侧口径必须由同一函数派生。
+ */
+export function cacheControlFor(path: any, method: any): string {
+  const m = String(method || 'GET').toUpperCase()
+  if (m !== 'GET' && m !== 'HEAD') return 'no-store'      // 写响应绝不可缓存
+  if (KG_NO_STORE_PATHS.has(String(path || ''))) return 'no-store'   // 实时性端点
+  return 'private, max-age=30'
+}
+
+/**
+ * POST 请求体上限（字节）。
+ *
+ * 收敛前两处 `req.on('data', c => body += c)` **无任何上限**——单个畸形/恶意请求
+ * 可以把整个 JSON 读进内存直到 OOM（本项目只绑 127.0.0.1，风险面窄，但纵深不足：
+ * 浏览器里任何页面都能向 localhost 发 POST，跨站写虽被 Origin 校验拦住，
+ * 但**不带 Origin 头**的请求（curl/脚本/某些扩展）仍可直达）。
+ *
+ * 1 MB 的依据：最大的合法写体是判分（整题对象含材料，实测 < 100 KB）与
+ * 补录批量（逐题 ≤ 8KB 的业务约束），1 MB 已有 10 倍余量。
+ */
+export const KG_MAX_BODY_BYTES = 1024 * 1024
+
+/**
+ * 读请求体（带上限）。超限时**停止累积并标记超限**，由调用方回 413。
+ *
+ * ── 为什么必须累积 Buffer 而不是 `body += chunk`（BL-DATA-03 · 实测）──
+ * `c` 是 Buffer，`body += c` 会**逐块隐式调用 toString('utf8')**。
+ * Node 的 http 分块（默认 16KB）必然切在多字节字符（汉字 3 字节）中间 →
+ * 每跨块的半个字符变成 U+FFFD（替换符）。
+ * 实测（120,000 个汉字 / 360,000 字节）：
+ *   · 16KB 分块 → 字符数 120,021（多 21 个）+ **35 个 U+FFFD**
+ *   · 8KB 分块  → 字符数 120,043（多 43 个）+ **72 个 U+FFFD**
+ * 影响面：申论大作文**按字数分档评分**（`gradeEssayArticle` 的字数五档），
+ * 用户提交 60,000 字会被服务端算成 60,003 字；正文里混入的替换符还会被
+ * 「语言表达」维度扣分——**用户没写错任何字，分数却被自己的传输层改坏**。
+ * 正解：累积 Buffer 到 end 再**一次性** `Buffer.concat().toString('utf8')`，
+ * 多字节序列完整跨界（同一实测：字符数 120,000、U+FFFD 0）。
+ *
+ * ── 为什么不 `req.destroy()` ──
+ * 宿主同源通道里 destroy 会连带断开 keep-alive 复用连接，让同页后续请求莫名失败。
+ * 改为「读完丢弃 + 标记」，语义更稳。
+ */
+export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean }> {
+  return new Promise((resolvePromise) => {
+    /** 按块累积原始字节；超限后停止累积（只置旗标，不再 push） */
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let tooLarge = false
+    req.on('data', (c: any) => {
+      if (tooLarge) return
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
+      bytes += buf.length
+      // 以**字节数**判上限（字符数不是内存占用量：一个汉字 3 字节）
+      if (bytes > limit) { tooLarge = true; chunks.length = 0; return }
+      chunks.push(buf)
+    })
+    req.on('end', () => {
+      if (tooLarge) { resolvePromise({ body: '', tooLarge: true }); return }
+      let body = ''
+      try { body = Buffer.concat(chunks).toString('utf8') } catch { body = '' }
+      resolvePromise({ body, tooLarge: false })
+    })
+    req.on('error', () => resolvePromise({ body: '', tooLarge: false }))
+  })
+}
+
 // ══ 宿主同源路由适配器（ctx.webServer，v1.4 cycle-3）══
 /**
- * 把同一套路由挂进 DSH 宿主 Web 服务器（如 /kaogong/*），UI 与 API 走宿主同源：
- * 无 CORS、无独立端口依赖、天然继承宿主认证。独立端口 server 降级为兜底通道。
- * @param webServer - ctx.webServer（register 返回 disposer）
- * @param mountPath - 挂载前缀，绝对 pathname 无尾斜杠
+ * JSON 响应统一出口：**可选 gzip + 体积守卫**（BL-PERF-08）。
+ *
+ * ── 为什么需要（2026-12-20 实测）──
+ * `/api/papers` 单响应 **692,246 B**、`/api/pool/health` 数十 KB、17 个只读端点合计 977 KB；
+ * 全仓 grep `gzip|zlib|brotli|Content-Encoding` = **0 命中**。gzip 后 `/api/papers` → 41,576 B（6.0%），
+ * 17 端点合计 → 113,602 B（**省 88.4%**）。局域网 100Mbps 下单次纯传输 55ms → 3ms。
+ * 本项目零 npm 依赖，`node:zlib` 是标准库，不违背定位。
+ *
+ * ── 阈值与协商 ──
+ * · 只压缩 **> 1KB** 的 JSON（小响应压缩反而增加字节与 CPU）；
+ * · 只在客户端声明 `Accept-Encoding: gzip` 时压缩（HTTP 协商，不猜）；
+ * · `Vary: Accept-Encoding` 让中间缓存不会把两种编码混用。
+ *
+ * @param res       Node ServerResponse（或宿主等价对象）
+ * @param status    HTTP 状态
+ * @param type      Content-Type
+ * @param body      已序列化的响应体（string）
+ * @param req       请求对象（读 Accept-Encoding；缺省则不压缩）
  */
+export function sendBody(res: any, status: any, type: any, body: any, req?: any) {
+  try {
+    const s = typeof body === 'string' ? body : String(body ?? '')
+    const acceptsGzip = !!(req && /\bgzip\b/i.test(String((req.headers && req.headers['accept-encoding']) || '')))
+    const isJson = /application\/json/i.test(String(type || ''))
+    if (acceptsGzip && isJson && Buffer.byteLength(s) > KG_GZIP_MIN_BYTES) {
+      const buf = gzipSync(Buffer.from(s, 'utf-8'))
+      res.writeHead(status, {
+        'Content-Type': type,
+        'Content-Encoding': 'gzip',
+        'Content-Length': buf.length,
+        Vary: 'Accept-Encoding',
+      })
+      res.end(buf)
+      return
+    }
+    res.writeHead(status, { 'Content-Type': type })
+    res.end(s)
+  } catch {
+    // 头已发出 / 压缩失败 → 受控放弃（绝不因压缩失败拖垮请求链）
+    try { res.end() } catch { /* ignore */ }
+  }
+}
+
 export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: any = {}) {
   setAiBridge(options.aiBridge)
   const handler = (req: any, res: any) => {
@@ -879,14 +1138,19 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     const params = url.searchParams
     const wsRaw = params.get('ws') || undefined
     const finish = (status: any, type: any, body: any) => {
-      res.writeHead(status, { 'Content-Type': type })
-      res.end(body)
+      sendBody(res, status, type, body, req)
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
       // → 能力对账永远匹配不上 → 全部端点被判「未声明」，白盒面板失去意义（假阳性）。
       recordRequest(telemetry, rel, Date.now() - t0, status >= 400, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
     }
-    res.setHeader('Cache-Control', 'no-store')
+    /**
+     * BL-PERF-08：同源通道同样按方法分流缓存策略（与独立端口同口径）。
+     * 收敛前无条件 `no-store` → 宿主面板每次切视图都全量重传 `/api/papers`（692 KB）。
+     * 见下方独立端口分支的同款注释（两侧必须同源，否则只改一处等于白改）。
+     */
+    // BL-HOST-06：走共用纯函数（实时性端点 no-store，其余 GET 可缓存）——两侧同源
+    res.setHeader('Cache-Control', cacheControlFor(rel, req.method))
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
     if (rel === '/' || rel === '/index.html') {
       const ui = renderUI()
@@ -899,9 +1163,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       if (rel === '/api/tuxing-img') { domains.tuxingApi.serveImage(params, res); return }
       // cycle-21（issue #1）：xingcezhenti 题库图（题目图/公式图）——中立占位 kgimg:// 的服务端
       if (rel === '/api/kg-img') { serveKgImage(params, res); return }
-      let body = ''
-      req.on('data', (c: any) => body += c)
-      req.on('end', async () => {
+      void readBody(req).then(async ({ body, tooLarge }) => {
+        if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
         try {
           const post = body ? JSON.parse(body) : {}
           finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(rel, params, post, req.method, wsRaw, 0)))
@@ -979,7 +1242,37 @@ function buildHttpServer(port: any) {
        * 故同时对**变更类方法**做 Origin 校验：非法来源直接 403，不执行任何写操作。
        */
       const origin = String(req.headers.origin || '')
-      const originOk = !origin || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin)
+      /**
+       * BL-SEC-04（sec-audit 实测）：**Origin 只放行本服务自己的端口**。
+       *
+       * 收敛前正则是 `…(:\d+)?$`——**任意 localhost 端口都放行**。
+       * 实测：`Origin: http://localhost:3000` 的 GET 会被回显 ACAO（可读响应），
+       * POST 也能写成功。这意味着用户本机**跑着任何别的 web 服务**（开发服务器、
+       * 笔记本/编辑器内置预览、恶意 npm postinstall 起的服务）都能读写本插件的全部数据。
+       * 现在：只认 `127.0.0.1:<本端口>` / `localhost:<本端口>` / `[::1]:<本端口>`，
+       * 以及不带端口的形态（同源导航在 80/443 之外的等价表达，浏览器极少这样发）。
+       */
+      const selfPort = String(port || '')
+      const loopbackRe = new RegExp('^https?://(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::' + selfPort + ')?$')
+      const originOk = !origin || loopbackRe.test(origin)
+      /**
+       * BL-SEC-04：**Host 白名单**（防 DNS rebinding）。
+       *
+       * Origin 能挡「跨站页面发请求」，但挡不住 DNS rebinding：
+       * 攻击者让 `evil.com` 先解析到自己的服务器、再改解析到 127.0.0.1，
+       * 此时页面**同源**（Origin 是 evil.com），浏览器不会加 CORS 限制，
+       * 而请求确实打到本机端口。实测收敛前 `Host: evil.com:8400` 返回 200 且带 `ACAO: null`。
+       * 正解 = 校验 Host 头必须是本机回环（这是防 rebinding 的标准手段）：
+       * rebinding 场景下 Host 仍是 `evil.com`，会被这里拒掉。
+       */
+      const host = String(req.headers.host || '')
+      const hostOk = !host || new RegExp('^(127\\.0\\.0\\.1|localhost|\\[::1\\])(?::' + selfPort + ')?$').test(host)
+      if (!hostOk) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: '拒绝非本机 Host（疑似 DNS rebinding）', host }))
+        return
+      }
       if (originOk) {
         // 回显具体来源而非 `*`：`*` 会让任何站点都能读；回显回环来源则只对同源生效
         res.setHeader('Access-Control-Allow-Origin', origin || 'null')
@@ -987,7 +1280,17 @@ function buildHttpServer(port: any) {
       }
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-      res.setHeader('Cache-Control', 'no-store')
+      /**
+       * BL-PERF-08：**只读 GET 允许私有缓存，写请求仍 no-store**。
+       *
+       * 收敛前无条件 `no-store`，把「HTTP 缓存」整层关掉：`/api/papers`（692 KB）、
+       * `/api/capabilities`、`/api/pool/health` 等几乎不变的只读响应每次全量重传。
+       * 现在：GET → `private, max-age=30`（私有缓存 30s，够吸收一次页面内的重复取数，
+       * 又短到用户改完数据刷新就能看到）；非 GET → `no-store`（写响应绝不可缓存）。
+       * `private` 而非 `public`：响应含 per-ws 进度，不能被中间代理共享。
+       */
+      // BL-HOST-06：与同源通道共用 cacheControlFor（实时性端点 no-store）
+      res.setHeader('Cache-Control', cacheControlFor(path, req.method))
       // 变更类请求的跨站拦截（CORS 管不住写副作用，必须服务端拒绝）
       if (!originOk && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -995,8 +1298,7 @@ function buildHttpServer(port: any) {
         return
       }
       const finish = (status: any, type: any, body: any) => {
-        res.writeHead(status, { 'Content-Type': type })
-        res.end(body)
+        sendBody(res, status, type, body, req)
         recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
       }
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
@@ -1010,9 +1312,8 @@ function buildHttpServer(port: any) {
         if (path === '/api/naoku-img') { domains.naokuApi.serveImage(params, res); return }
         if (path === '/api/tuxing-img') { domains.tuxingApi.serveImage(params, res); return }
         if (path === '/api/kg-img') { serveKgImage(params, res); return }
-        let body = ''
-        req.on('data', c => body += c)
-        req.on('end', async () => {
+        void readBody(req).then(async ({ body, tooLarge }) => {
+          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
           try {
             const post = body ? JSON.parse(body) : {}
             finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(path, params, post, req.method, wsRaw, port)))

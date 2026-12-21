@@ -121,10 +121,18 @@ try {
   ok('无 export default（default export 会让 Loader 丢弃 inject，见事故 0001）',
     !('default' in ns), `'default' in moduleNamespace = ${'default' in ns}`)
   ok('inject 声明了 tools', ns.inject?.includes('tools'), `inject=${JSON.stringify(ns.inject)}`)
-  // C5/R11b 守卫：声明 llm 后 entry 必须仍激活（上面已断言 fiber.uid 存在），
-  // 否则说明 inject 声明了 boot 图不存在的服务 → 插件永不激活，必须回退。
-  ok('inject 声明了 llm 且 entry 仍激活（R11b 不激活回归守卫）',
-    ns.inject?.includes('llm') && !!entry.fiber?.uid,
+  /**
+   * BL-HOST-01：`llm` **不再是必需 inject**。
+   *
+   * 原断言是「inject 声明了 llm 且 entry 仍激活」——它把「把可选能力当必需」
+   * 这件事固化成了守卫。但官方语义是「inject 里的服务缺失 → 插件不加载」，
+   * 而 llm 在这套插件里是可选（`ai-bridge.ts` 用 `ctx.get('llm')` 探测并诚实降级）。
+   * 于是任何未挂 dsh-llm 的精简组合上，**离线面板 + 82 端点 + 6 工具全部不可用**。
+   *
+   * 现在反向断言：inject **不含 llm**，且（下面第 4 段）缺 llm 的独立 run 里 entry 仍激活。
+   */
+  ok('inject 不含 llm（可选能力不得声明为必需）',
+    !(ns.inject || []).includes('llm') && !!entry.fiber?.uid,
     `inject=${JSON.stringify(ns.inject)} state=${entry.fiber?.state}`)
 
   // ── 3. unwrapExports 负向验证：证明测试真的会抓住 default export 事故 ──
@@ -164,6 +172,42 @@ try {
     fs.existsSync(path.join(DATA_DIR, 'runtime.json')) &&
     !fs.existsSync(path.join(os.homedir(), '.dsh', 'kaogong', 'loader-test-canary')),
     `隔离目录=${DATA_DIR}`)
+
+  /**
+   * ── 4b. BL-HOST-01 决定性回归：**不提供 llm 服务时，插件仍须激活** ──
+   *
+   * 上面那个 run 主动 `root.plugin(Llm)`，所以「缺 llm 会怎样」从来没被测过——
+   * 这正是「把可选能力写成必需 inject」能长期潜伏的原因（教训㊲：守卫自己也要被验证）。
+   * 这里起一个**独立 Context**，只装 tools + webServer（**不装 llm**），
+   * 断言 entry 仍激活、工具仍注册、HTTP 路由仍挂载（离线能力与模型解耦的硬证据）。
+   */
+  {
+    const root2 = new Context()
+    root2.plugin(Tools)
+    root2.plugin(WebServer)
+    await root2.plugin(Loader, { baseUrl: pathToFileURL(DSH_CLI_ROOT + path.sep).href })
+    let entry2 = null
+    try {
+      entry2 = await root2.loader.create({ id: 'kaogong-nollm', name: hostEntry, config: {} })
+      await root2.loader.await()
+      const e2 = root2.loader.resolve(entry2)
+      ok('缺 llm 服务时 entry 仍激活（可选能力未被当成必需）',
+        !!e2.fiber?.uid, `state=${e2.fiber?.state}`)
+      // 工具照常注册（离线核心不受模型影响）
+      const tools2 = (root2.tools.calls || []).map(d => d.name)
+      ok('缺 llm 时 6 个工具仍注册', tools2.length === 6, `实际=${tools2.length}: ${tools2.join(',')}`)
+      // ctx.get('llm') 应返回 undefined（而非抛错）—— ai-bridge 因此得到 bridge=null
+      let llmProbe = 'threw'
+      try { llmProbe = root2.get('llm') } catch { llmProbe = 'threw' }
+      ok('ctx.get("llm") 在缺服务时返回空值而非抛错（ai-bridge 降级路径成立）',
+        llmProbe === undefined || llmProbe === null, `llm=${String(llmProbe)}`)
+    } catch (e) {
+      ok('缺 llm 服务时 entry 仍激活（可选能力未被当成必需）', false, '加载抛错: ' + (e && e.message))
+    } finally {
+      try { if (entry2) root2.loader.remove(entry2) } catch {}
+      try { root2.fiber.dispose() } catch {}
+    }
+  }
 
   console.log(`\n═══ Loader 入口: ${results - failed}/${results} 通过 ═══`)
 } finally {

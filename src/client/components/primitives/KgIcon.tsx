@@ -11,6 +11,15 @@ export type KgIconName = 'dashboard' | 'plan' | 'exam' | 'papers' | 'topics' | '
   | 'alert' | 'check-circle' | 'circle-x' | 'info' | 'flame' | 'save' | 'image' | 'hourglass'
   | 'rocket' | 'download' | 'refresh' | 'stop' | 'eye' | 'puzzle' | 'graduation-cap' | 'chart-bar' | 'file-text' | 'compass' | 'radio' | 'dices'
 
+/**
+ * 数据层 icon key 守卫：服务端下发的 icon 是字符串，可能是旧 emoji 或未知值。
+ * 渲染前经此校验，未知 key 降级为 null → 调用方给安全默认（dashboard 或纯文字），
+ * 不让表现层字符（emoji）从数据层进入 DOM（与 KG_ICON_PATHS 降级同纪律，边界更前）。
+ */
+export function isKgIconName(x: unknown): x is KgIconName {
+  return typeof x === 'string' && Object.prototype.hasOwnProperty.call(KG_ICON_PATHS, x)
+}
+
 /** 24×24 viewBox / currentColor / strokeWidth 1.75（icon-style-consistent） */
 export const KG_ICON_PATHS: Record<KgIconName, SvgEl[]> = {
   dashboard: [

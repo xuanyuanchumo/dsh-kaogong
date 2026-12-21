@@ -13,6 +13,10 @@ import type { ViewApi } from '../ui-kit.js'
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 // 图标清理（研究28 P0-1）：统一 SVG 图标系统（no-emoji-icons）
 import { KgIcon } from '../components/primitives/KgIcon.js'
+// cycle-72 BL-API-10：间隔档的**唯一事实源**在共享内核（服务端算 dueAt、客户端只读同一表）
+import { kgSrsIntervalDays, kgSrsIsDue } from '../../shared/kernel.js'
+// cycle-73 BL-API-13：六大模块唯一事实源（客户端与服务端同源，顺序即展示顺序）
+import { xingceModules } from '../../shared/modules.js'
 
 /* ════════════ cycle-15 专项刷题记忆（/api/memory · 按工作区命名空间隔离）════════════
    三端同步契约：manifest 声明 /api/memory → server/srs.js memoryApi 实现 → 本视图族消费。
@@ -32,6 +36,25 @@ function kgMemAgo(ts: any): string {
 
 /** 记忆恢复横幅（无 hook 纯组件）：渐变玻璃条 + 「上次练到 …」+ 相对时间 + 继续跳回/从头开始。
  *  data 为空或调用方判定不展示时返回 null（卡片级降级，绝不 role="alert"）。 */
+/**
+ * cycle-72 BL-API-10：复习到期的两个**渲染辅助**（纯函数，无 hook）。
+ *
+ * 纪律：客户端**不重算**间隔天数（那会变成第二份事实源，改服务端必漏一处）——
+ * `kgSrsIntervalDays` 直接 import 共享内核；这里只做「时间戳 → 本地日期串」的展示转换。
+ * 展示用本地时区（用户看到的日期应是自己的日历天），判定用共享内核的绝对时长口径，
+ * 两者职责分离（研究 33 §4.4「时区纪律」）。
+ */
+function kgSrsDay(ts: any): string {
+  const t = Number(ts)
+  if (!isFinite(t) || t <= 0) return ''
+  const d = new Date(t)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return mm + '-' + dd
+}
+/** 是否已到期（与服务端 kgSrsIsDue 同口径，仅用于配色/文案） */
+function kgSrsDue(ts: any): boolean { return kgSrsIsDue(ts) }
+
 interface KgMemBannerProps { data: any; text?: any; onResume?: any; onDismiss?: any }
 function KgMemBanner(props: KgMemBannerProps) {
   const d = props && props.data
@@ -73,7 +96,7 @@ function KgMemBanner(props: KgMemBannerProps) {
       // 债务清理：5 源手写 cancelled effect 迁 useApiMany（cancelled 防御 + pathsKey 依赖由 hook 统一承担）。
       // 主源 status/stats 失败即 err（弱依赖不阻塞）；3 个弱依赖 fallbackNull=true（失败时不进 err，
       // 派生 extra 用 || 默认值兜底——与旧 .catch(() => 默认对象) 逐字等价）。
-      const { data: dApi, loading, err } = useApiMany(api, [
+      const { data: dApi, loading, err, reload: reloadDash } = useApiMany(api, [
         { key: 'st', path: '/status' },
         { key: 'stats', path: '/stats' },
         { key: 'papers', path: '/papers?_=1', fallbackNull: true },
@@ -81,7 +104,7 @@ function KgMemBanner(props: KgMemBannerProps) {
         { key: 'xh', path: '/paper/exam/history', fallbackNull: true },
       ], [api])
       if (loading) return <KgLoad flex />
-      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" />
+      if (err || !dApi) return <KgErr msg={err || '无数据'} label="仪表盘加载失败" onRetry={reloadDash} />
       const st: any = dApi.st || {}
       const stats: any = dApi.stats || {}
       const papers: any = dApi.papers
@@ -156,6 +179,12 @@ function KgMemBanner(props: KgMemBannerProps) {
      */
     interface NativePracticeViewProps {
       api: ViewApi; onGoWrongbook: any; initialModule?: any
+      /**
+       * 视图跳转（cycle-75 BL-UI-14）：父层 `client.tsx:167` **早已注入** `onGo: go`，
+       * 但组件 props 未声明也未解构 → 空态无法给「去题库管理」去路。
+       * 这里补上声明（父层零改动，纯消费既有能力）。
+       */
+      onGo?: (view: string, params?: any) => void
       /** cycle-49：SRS 回炉深链——错题本「🔁 SRS 回炉」传入，强制进入错题优先模式 */
       initialSrs?: boolean
       /** cycle-63：「练此知识点」深链——统一题库跳转时传入，挂载即按考点抽一题 */
@@ -163,8 +192,17 @@ function KgMemBanner(props: KgMemBannerProps) {
   /** cycle-67：细分题型深链——专题-行测频道点题型时传入，挂载即开一张该题型的卷 */
   initialCategory?: string
     }
-    export function NativePracticeView({ api, onGoWrongbook, initialModule = '', initialSrs, initialKadian = '', initialCategory = '' }: NativePracticeViewProps) {
-      const MODULES = ['判断推理', '言语理解与表达', '数量关系', '资料分析', '常识判断', '政治理论']
+    export function NativePracticeView({ api, onGoWrongbook, onGo, initialModule = '', initialSrs, initialKadian = '', initialCategory = '' }: NativePracticeViewProps) {
+      /**
+       * cycle-73 BL-API-13：模块清单改由共享事实源派生。
+       *
+       * 原来这里手写一份，且顺序是「判断推理优先」——与服务端考纲顺序
+       * （政治理论→常识判断→言语→数量→判断→资料）**不一致**，
+       * 于是练习页模块卡顺序与统计面板/排程的模块顺序长期对不上。
+       * 客户端不能 import `adapters/repoData.ts`（它引 node:fs，会把 fs 拉进浏览器
+       * bundle 且违反 SMOKE-KERNEL-01），所以事实源必须放在零依赖的 shared 层。
+       */
+      const MODULES = xingceModules()
       /**
        * cycle-66（用户要求「改为每次固定几道答题卷」）：一轮练习 = 固定 N 题的一张卷。
        * SRS 回炉与随机抽题**同一口径**（都抽 N 题），差别只在「怎么选这 N 题」。
@@ -189,7 +227,22 @@ function KgMemBanner(props: KgMemBannerProps) {
       const queueRef = React.useRef([])   // 单一数据源：剩余题队列
       const [queueLen, setQueueLen] = React.useState(0)
       /** cycle-66：本卷固定题数（抽题时确定；答完即交卷，不自动续抽） */
-      const [paperTotal, setPaperTotal] = React.useState(0)
+  const [paperTotal, setPaperTotal] = React.useState(0)
+  /**
+   * 空态降级信息（cycle-75 BL-UI-14）：`{hint, ingesting}` 或 null。
+   * 用于把服务端的诚实降级原因透给用户，而不是让他看通用空态猜。
+   */
+  const [emptyInfo, setEmptyInfo] = React.useState(null as any)
+  /**
+   * SRS 调度口径（cycle-80 BL-UI-16）：`{dueBased, dueCount, pendingCount}` 或 null。
+   * 仅回炉卷有值——让用户知道「这次是真到期」还是「提前复习」。
+   */
+  const [srsInfo, setSrsInfo] = React.useState(null as any)
+  /**
+   * 抽题配额透出口径（cycle-80 BL-UI-16）：`{requested, got, capped, available}` 或 null。
+   * 仅当实得 < 请求时才非 null——让用户分辨「库里就这么多」与「被上限截断」。
+   */
+  const [quotaInfo, setQuotaInfo] = React.useState(null as any)
 
       const takeNext = () => {
         const rest = queueRef.current.slice(1)
@@ -226,7 +279,30 @@ function KgMemBanner(props: KgMemBannerProps) {
           : '/pool/questions?module=' + encodeURIComponent(mod || '判断推理') + '&count=' + PAPER_SIZE + catQ
         const data = await api(url)
         const list = data.questions || []
-        if (!list.length) { queueRef.current = []; setPaperTotal(0); setQueueLen(0); setQ(null); return }
+        /**
+         * cycle-75 BL-UI-14：抽不到题时**保留服务端的降级信息**，不再静默清空。
+         *
+         * ── 收敛前的缺陷（诚实降级 ≠ 死路 的铁律被违反）──
+         *   服务端在池未就绪/域未入库时会返回 `{questions:[], hint, ingesting, error}`
+         *   （`http.ts` 的 `/api/questions` 分支专门透出 `hint: g.hint || out.error`），
+         *   但这里只取 `data.questions` 就 `return`，**hint 被丢弃**——
+         *   用户看到的是通用空态「该模块暂无题目，试试其他模块」，
+         *   完全不知道「只是题库没装/正在入库」，也无从修复。
+         *   这与 cycle-32「主观题降级必须给跳过按钮」、BL-UI-12「自动恢复」同族：
+         *   降级可以，**必须回答用户下一步怎么走**。
+         *
+         * 落法：把 hint/ingesting/error 存进 state，空态卡按它分流给去路
+         * （去题库管理 / 稍后重试 / 换模块）。
+         */
+        if (!list.length) {
+          queueRef.current = []; setPaperTotal(0); setQueueLen(0); setQ(null)
+          setEmptyInfo({
+            hint: String((data && (data.hint || data.error)) || ''),
+            ingesting: !!(data && (data.ingesting || (data.ready === false))),
+          })
+          return
+        }
+        setEmptyInfo(null)
         queueRef.current = list
         // 本卷总题数（答题卡分母 + 「已答 x/N」进度口径）
         setPaperTotal(list.length)
@@ -234,6 +310,46 @@ function KgMemBanner(props: KgMemBannerProps) {
         setQ(list[0])
         setSel(null)
         setResult(null)
+        /**
+         * cycle-80 BL-UI-16：**消费 SRS 调度口径字段**（此前服务端生产、客户端零引用）。
+         *
+         * ── 空转缺陷 ──
+         *   BL-API-10 让回炉有了「到期优先 / 降级 FIFO」两层语义，并透出
+         *   `srsDueBased` / `srsDueCount` / `srsPendingCount` 解释「这次为什么是这些题」。
+         *   但**客户端从没读过它们**（全仓 grep client=0）——用户看到的回炉题
+         *   与随机抽题长得一模一样，无从知道「是真到期该复习了」还是
+         *   「一道都没到期，系统提前给你练」。
+         *   这与 BL-PERF-05（stats 缓存建好无消费方）、BL-API-08（三件套生产了但
+         *   UI 不读）是同族：**生产端加了字段，消费端没接线 = 等于没加**。
+         *
+         * ── 落法 ──
+         *   仅当真是回炉（`mode==='retry'`）时记录；非回炉清空（不残留上一卷的口径）。
+         */
+        setSrsInfo(data && data.mode === 'retry' ? {
+          dueBased: !!data.srsDueBased,
+          dueCount: Number(data.srsDueCount || 0),
+          pendingCount: Number(data.srsPendingCount || 0),
+        } : null)
+        /**
+         * cycle-80 BL-UI-16：**消费透明化三件套**（`requested` / `capped` / `available`）。
+         *
+         * ── 空转缺陷 ──
+         *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
+         *   「库里就这么多」不再同形（教训㊼：截断两侧各写一个数字）。服务端生产了，
+         *   **UI 从没读过**（client grep = 0）——用户请求 10 题只拿到 3 题时，
+         *   看不到「因为该模块只有 3 题」还是「被 50 上限截了」。
+         *
+         * ── 落法 ──
+         *   只在**真的不足**时提示（实得 < 请求，且不是回炉卷——回炉的
+         *   `available` 语义是采纳数，与库存无关，混进来会误导）。
+         */
+        const reqN = Number(data && data.requested)
+        const gotN = Number(list.length)
+        setQuotaInfo(
+          Number.isFinite(reqN) && reqN > gotN && (data && data.mode !== 'retry')
+            ? { requested: reqN, got: gotN, capped: !!(data && data.capped), available: Number(data && data.available) || gotN }
+            : null,
+        )
         remember(list[0], mod)   // cycle-15：抽题即记忆
       }, [api])
 
@@ -364,12 +480,40 @@ function KgMemBanner(props: KgMemBannerProps) {
 
       // 题目为空
       if (!q) {
+        /**
+         * cycle-75 BL-UI-14：空态按**服务端降级原因**分流给去路（不再是通用猜谜）。
+         *
+         * 三档（与 `dataGate` 的 ingestMode 语义一一对应）：
+         *   · 正在入库（ingesting）→ 「稍后点重试」+ 说明后台在装（对应 background 域）；
+         *   · 未就绪且无 hint     → 「去题库管理安装/重建」（对应 sync 域或空库）；
+         *   · 有 hint             → 原样显示 hint + 重试（服务端给的因最准）。
+         * 共同保留「换模块」，因为换模块永远是有效去路。
+         */
+        const hint = emptyInfo && emptyInfo.hint
+        const ingesting = !!(emptyInfo && emptyInfo.ingesting)
         return (
           <div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               <button style={KV_BTN} onClick={() => setModule('')}>{'换模块'}</button>
+              {/* 重试：重新走 draw（成功后 emptyInfo 会被清空、题目进来） */}
+              <button style={KV_BTN} onClick={() => { setEmptyInfo(null); draw(module, srs) }}>{'重新抽题'}</button>
+              {/* 去题库管理：题库没装/池未建时的正解入口（onGo 由父层注入） */}
+              {onGo ? <button style={KV_BTN} onClick={() => onGo('repos')}>{'去题库管理'}</button> : null}
             </div>
-            <KgEmpty text="该模块暂无题目，试试其他模块" pad={40} />
+            <KgEmpty
+              text={hint || (ingesting
+                ? '题库正在后台入库，稍等片刻点「重新抽题」'
+                : '该模块暂无题目：可能题库未安装，或统一题库尚未建立')}
+              pad={40}
+            />
+            {/* 结构化说明（不是 role=alert——本面板禁用 alert 角色，见 render 守卫） */}
+            {ingesting
+              ? <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: -18 }} data-kg-empty-state="ingesting">
+                  数据入库在后台进行（真题卷首次约 2-3 分钟），完成后本页会自动恢复
+                </div>
+              : <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: -18 }} data-kg-empty-state="not-ready">
+                  若题库已安装，请到「题库管理」重建统一题库（首次建库需数十秒）
+                </div>}
           </div>
         )
       }
@@ -416,6 +560,35 @@ function KgMemBanner(props: KgMemBannerProps) {
             <span style={KV_TAG}>{q.module || module}</span>
             {q.type ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
             {q.fromWrongBook ? <span style={{ ...KV_TAG, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'错题回炉·箱' + q.box}</span> : null}
+            {/*
+              cycle-80 BL-UI-16：消费 SRS 调度口径（服务端此前生产、客户端零引用）。
+              让用户知道「这次是真到期该复习」还是「一道都没到期，提前给你练」——
+              两者都是合理行为，但用户有权知道区别（否则会以为间隔模型没生效）。
+              字段全可选缺失降级：srsInfo 为 null 时不渲染。
+            */}
+            {srsInfo
+              ? <span
+                  data-kg-srs-due={srsInfo.dueBased ? '1' : '0'}
+                  title={srsInfo.dueBased
+                    ? `有 ${srsInfo.dueCount} 道已到复习期（按五箱间隔 1/2/3/7/15 天判定），优先回炉`
+                    : `暂无到期错题；剩余 ${srsInfo.pendingCount} 道未到复习期，按最久未复习降级提前练习`}
+                  style={{ ...KV_TAG, background: srsInfo.dueBased ? 'rgba(16,185,129,.14)' : 'rgba(148,163,184,.16)', color: srsInfo.dueBased ? '#059669' : 'var(--text-muted)' }}
+                >{srsInfo.dueBased ? '到期回炉 · ' + srsInfo.dueCount + ' 道' : '提前复习 · ' + srsInfo.pendingCount + ' 道待到期'}</span>
+              : null}
+            {/*
+              cycle-80 BL-UI-16：配额透明化提示。
+              「本次卷只凑到 N 题」不该是谜——可能该模块题库就这么少（available 约束），
+              也可能请求量被 50 上限截断（capped）。两者修法不同，用户有权知道。
+            */}
+            {quotaInfo
+              ? <span
+                  data-kg-quota-capped={quotaInfo.capped ? '1' : '0'}
+                  title={quotaInfo.capped
+                    ? `请求 ${quotaInfo.requested} 题，单次上限 50 题已截断；本卷实际凑到 ${quotaInfo.got} 题`
+                    : `请求 ${quotaInfo.requested} 题，该模块题库只有 ${quotaInfo.available} 题可用，本卷凑到 ${quotaInfo.got} 题`}
+                  style={{ ...KV_TAG, background: 'rgba(245,158,11,.14)', color: '#b45309' }}
+                >{'本卷 ' + quotaInfo.got + '/' + quotaInfo.requested + ' 题' + (quotaInfo.capped ? '（上限截断）' : '（库存不足）')}</span>
+              : null}
             <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--text-muted)' }}>{'本次 ' + stat.done + ' 题 · 对 ' + stat.right}</span>
             {/* cycle-66：进度改为「第 x/N 题」——用户必须知道这张卷有多少题、还剩几题 */}
             <span style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>{'第 ' + Math.max(1, paperTotal - queueLen) + '/' + (paperTotal || queueLen + 1) + ' 题'}</span>
@@ -667,14 +840,67 @@ function KgMemBanner(props: KgMemBannerProps) {
       // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
       // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
       // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
-      const { data: wb, loading, err } = useApiData(api, '/wrong', [])
+      /**
+       * cycle-77 BL-UI-15：**移除错题**入口（此前完全没有）。
+       *
+       * ── 缺陷 ──
+       *   `/api/wrong/remove` 服务端健在（`srs.ts`，含库侧同步删除——
+       *   否则「库优先读路径」会立刻把删掉的题读回来），但**原生错题本没有删除按钮**，
+       *   只有 legacy SPA（`ui/index.html`）在调。于是：
+       *     · 误收的错题（错点、补录选错）永久留着，只能靠 300 容量环形自然淘汰；
+       *     · 「错题本 = 复习工作台」名不副实（工作台不能清理）；
+       *     · 容量淘汰规则是「先淘汰已掌握再淘汰最旧」——用户无法主动腾位置。
+       *
+       * ── 设计取舍 ──
+       *   · **二次确认**：删除是不可撤销的（服务端硬删 `wrong_book` 行 + JSON 过滤），
+       *     单击即删会让手滑变成数据丢失。用「点击 → 变成确认态 → 再点才删」的两步，
+       *     不用 `window.confirm`（宿主内嵌环境里原生弹窗体验割裂，且 render 测试难覆盖）。
+       *   · **删后重取**：`wbTick` 参与 `useApiData` 的 deps——教训「永久 spinner」：
+       *     清了数据但 effect 不重跑 = 界面停在旧值/空态。
+       *   · **失败不假装成功**：移除请求失败时显示错误文案并**不**把条目从列表里抹掉。
+       */
+      const [wbTick, setWbTick] = React.useState(0)
+      const [confirmSig, setConfirmSig] = React.useState('')   // 进入二次确认态的条目
+      const [rmBusy, setRmBusy] = React.useState('')
+      const [rmErr, setRmErr] = React.useState('')
+      const { data: wb, loading, err, reload: reloadWb } = useApiData(api, '/wrong', [wbTick])
       const [modFilter, setModFilter] = React.useState('')
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
       if (loading) return <KgLoad flex />
-      if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" />
+      if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" onRetry={reloadWb} />
       const { wrong, summary } = wb as any
+      /**
+       * 移除一条错题（cycle-77 BL-UI-15）。
+       * 服务端 `POST /api/wrong/remove {sig}` 同时删 JSON 与库行（否则库优先读路径会读回）。
+       * 成功后自增 wbTick 触发重取；失败**保留条目**并显示原因（不做乐观删除）。
+       */
+      const removeWrong = async (sig: string) => {
+        if (!sig || rmBusy) return
+        setRmBusy(sig)
+        setRmErr('')
+        try {
+          const r = await api('/wrong/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sig }),
+          })
+          /**
+           * 判定口径：服务端返回 `{removed, remaining, dbSynced}`。
+           * `removed===0` 说明「本来就没有这条」（可能已在别处删除）——
+           * 这不算失败，但也不该显示「已移除」，如实提示即可。
+           */
+          if (r && (r.error)) { setRmErr(String(r.error)); return }
+          if (r && Number(r.removed) === 0) setRmErr('该错题已不存在（可能已在别处移除）')
+          setConfirmSig('')
+          setWbTick((k: number) => k + 1)
+        } catch (e: any) {
+          setRmErr('移除失败：' + String((e && e.message) || e))
+        } finally {
+          setRmBusy('')
+        }
+      }
       const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
@@ -704,6 +930,11 @@ function KgMemBanner(props: KgMemBannerProps) {
               data-kg-wb-import="1"
             >{importOpen ? '收起纸质补录' : '纸质刷题补录'}</button>
             <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{(filtered || []).length + ' / ' + (wrong || []).length + ' 条'}</span>
+            {/*
+              cycle-77 BL-UI-15：移除失败/「本来就没有」的原因必须显示——
+              否则用户点了「确认移除」却什么都没发生，是最难查的一类静默失败。
+            */}
+            {rmErr ? <span data-kg-wb-rm-err="1" style={{ fontSize: 10.5, color: C_DANGER }}>{rmErr}</span> : null}
           </div>
           {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} /></div> : null}
           {/* cycle-33 筛选条：模块 chips + 状态三态（cycle-44：chips 走 ui-kit 基建组件，
@@ -726,7 +957,42 @@ function KgMemBanner(props: KgMemBannerProps) {
               {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
               {w.fromImport ? <span style={{ ...tagStyle, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'纸质补录'}</span> : null}
               <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? C_SUCCESS : C_BRAND) : 'rgba(148,163,184,.3)' }} />)}</span>
+              {/*
+                cycle-72 BL-API-10：**间隔档可见化**。
+                此前界面上只有 5 个圆点，用户无法知道「箱位到底意味着什么」——
+                五箱间隔（1/2/3/7/15 天）在服务端从未生效，UI 也就无从提示。
+                现在服务端按间隔算 srsDueAt（内核 kgSrsDueAt 单一事实源），
+                这里如实显示「箱 N · 每 X 天」与下次复习日期；已掌握/无 dueAt 显示占位。
+                字段全可选缺失降级（旧数据无 srsDueAt → 只显示箱位，不臆造日期）。
+              */}
+              {!w.mastered && w.srsDueAt != null
+                ? <span
+                    style={{ ...tagStyle, background: kgSrsDue(w.srsDueAt) ? 'rgba(239,68,68,.12)' : 'rgba(148,163,184,.14)', color: kgSrsDue(w.srsDueAt) ? C_DANGER : 'var(--text-muted)' }}
+                    title={'五箱间隔：第 ' + w.box + ' 箱 = 每 ' + kgSrsIntervalDays(w.box) + ' 天复习一次'}
+                  >{kgSrsDue(w.srsDueAt) ? '已到期 · ' : '下次 ' + kgSrsDay(w.srsDueAt)}</span>
+                : null}
               {w.mastered ? <span style={{ color: C_SUCCESS, fontSize: 11, fontWeight: 700 }}>{'已掌握'}</span> : null}
+              {/*
+                cycle-77 BL-UI-15：移除入口（二次确认，两步）。
+                放在行尾而非条目底部——与其它元信息同一视觉行，不打断题干阅读。
+              */}
+              <button
+                type="button"
+                data-kg-wb-remove={w.sig}
+                data-kg-wb-confirm={confirmSig === w.sig ? '1' : '0'}
+                disabled={rmBusy === w.sig}
+                onClick={() => {
+                  if (confirmSig === w.sig) removeWrong(w.sig)
+                  else { setRmErr(''); setConfirmSig(w.sig) }
+                }}
+                title={confirmSig === w.sig ? '再点一次确认移除（不可撤销）' : '从错题本移除这道题'}
+                style={{
+                  marginLeft: 'auto', ...KV_TAG, cursor: rmBusy === w.sig ? 'default' : 'pointer', border: 0,
+                  background: confirmSig === w.sig ? 'rgba(239,68,68,.16)' : 'rgba(148,163,184,.14)',
+                  color: confirmSig === w.sig ? C_DANGER : 'var(--text-muted)',
+                  fontWeight: confirmSig === w.sig ? 700 : 600,
+                }}
+              >{rmBusy === w.sig ? '移除中…' : (confirmSig === w.sig ? '确认移除？' : '移除')}</button>
             </div>
             {/* cycle-33 条目展开：点题干全文切换（默认 66px 截断，长题干看不全） */}
             <div
@@ -741,8 +1007,16 @@ function KgMemBanner(props: KgMemBannerProps) {
         </div>
       )
     }
-    interface NativeTuxingViewProps { api: ViewApi }
-    export function NativeTuxingView({ api }: NativeTuxingViewProps) {
+    /**
+     * BL-UI-19：补 `onGo`。
+     *
+     * 收敛前接口只有 api，而数据不可用时的降级卡（下面 `if (!cats.ready)`）
+     * 只渲染两行灰字「回落方案：用「统一题库」按规律检索，或「行测刷题」」——
+     * **一个字都不是按钮**，用户点无可点。文案提到的两个视图在结构上无法跳转。
+     * 这是 C32「降级≠死路」在图形推理专项上的直接违反。
+     */
+    interface NativeTuxingViewProps { api: ViewApi; onGo?: (v: string, params?: any) => void }
+    export function NativeTuxingView({ api, onGo }: NativeTuxingViewProps) {
       const [cats, setCats] = React.useState(null)
       const [cat, setCat] = React.useState('')
       const [list, setList] = React.useState(null)
@@ -783,10 +1057,34 @@ function KgMemBanner(props: KgMemBannerProps) {
       if (!cats) return <KgLoad label="加载图形推理题库…" />
 
       if (!cats.ready) {
+        /**
+         * BL-UI-19：**降级必须给可点的去路**（C32「降级≠死路」）。
+         *
+         * 收敛前这里只有两行灰字，文案里提到的「统一题库」「行测刷题」**都不是按钮**，
+         * 组件 props 也没有 onGo → 结构上无法跳转 = 纯死路。
+         * 顺带修正过期诊断文案：v9 之后图形推理数据走统一池 `source_extras`，
+         * 不再是「assets/data.js 缺失」（`tuxingApi.ts` 早已改造）。
+         */
+        const ingest = !!cats.ingesting
+        const hintText = String(cats.hint || '')
         return (
           <Card title="图形推理专项">
-            <div style={{ fontSize: 13, color: C_WARN }}>{'gk-tuxing 数据不可用（assets/data.js 缺失）'}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>{'回落方案：用「统一题库」按规律检索，或「行测刷题」。'}</div>
+            <div style={{ fontSize: 13, color: C_WARN }}>
+              {ingest ? '图形推理数据正在入库…' : 'gk-tuxing 数据尚未就绪'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.7 }}>
+              {hintText || (ingest
+                ? '后台入库完成后本页会自动恢复，也可以稍后重新打开。'
+                : '未安装 gk-tuxing 题库，或统一池尚未摄入该源。可先去题库管理安装，或用下面的替代入口。')}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="pool"
+                onClick={() => onGo('pool', {})}>去统一题库</button> : null}
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="practice"
+                onClick={() => onGo('practice', { module: '判断推理' })}>去行测刷题</button> : null}
+              {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="repos"
+                onClick={() => onGo('repos', {})}>去题库管理</button> : null}
+            </div>
           </Card>
         )
       }

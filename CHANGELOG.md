@@ -2,6 +2,148 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.44.0] - 2026-12-20
+
+**全方面检查与迭代：12 项缺陷闭环**（六个只读审计并行取证 → 逐项修复 → 沙箱实证）。
+
+本轮起点是「用户要求对插件做全方面检查」。六个域（宿主契约 / 能力闭环 / 算法边界 /
+安全 / 性能 / 文档）并行只读审计后，按「可复现证据 → 修复 → 守卫 → 反向验证」收敛。
+**没有一项是本轮凭空想出来的改进**，每一项都先在生产数据或沙箱上复现过。
+
+### 数据完整性与安全（P0，可致用户数据损坏）
+
+- **同路径迁移会把用户数据删空**（已复现）：`KG_DATA_DIR` 指向包内 `data/` 时
+  `USER_DATA_ROOT === PKG_DATA_DIR`，迁移的「目标已存在」分支用
+  `readFileSync(src).equals(readFileSync(dst))` 判「内容一致就删源」——
+  比的是**同一个文件**，恒等 → `rmSync`。实测 4 个文件只剩 2 个，**返回值却是
+  `{status:'migrated'}`**。修法：入口 `resolve()` 比较，相等即 `skipped-same-path`。
+- **进度非原子写 + 损坏静默归零**：`writeFileSync(目标)` 中途被杀留半截 JSON，
+  读侧 catch 返回空档 → 下一题判分把空档**写回覆盖** → 原数据永久消失。
+  修法：tmp+rename 原子写；损坏文件重命名 `.corrupt-<ts>` 留证，只有 ENOENT 才走正常空档。
+- **UTF-8 分块损坏**：`body += bufferChunk` 逐块隐式 `toString`，汉字跨 16KB 块边界
+  被切成 U+FFFD。实测 120,000 汉字 → **120,021 字 + 35 个替换符**。
+  而申论**按字数分档评分** → 用户没写错字却被自己的传输层扣分。
+  修法：累积 Buffer + `Buffer.concat().toString('utf8')` 一次性解码。沙箱实证：
+  提交 40,000 字，`chars` 从 **40002 → 40000** 精确一致。
+- **DNS rebinding 可读全部数据**：全程不校验 Host，`Host: evil.com:8400` 返回 200
+  且带 `ACAO: null`。修法：Host 白名单（回环三态 + 自身端口），非本机 403。
+- **任意回环端口可读写**：Origin 正则 `…(:\d+)?$` 放行任意 localhost 端口。
+  修法：绑定 `selfPort`。
+- **遥测污染能力对账**：非 `/api/` 路径以全名进端点表（实测 8→38），
+  `missingProducers` 冒出 30 条垃圾。修法：只有 `/api/` 前缀进表，其余落 unmatched 桶。
+
+### 业务逻辑
+
+- **SRS 间隔调度对存量用户完全失效**（生产数据实证）：回炉读 JSON 快照，
+  而 cycle-72 只给「新写入」补了 `srsDueAt`，**存量快照没有该字段** →
+  `kgSrsIsDue(undefined) === false` → 全部归入降级 FIFO，L1「到期优先」恒空。
+  实测：库侧 **10 道已到期**，回炉读到 **0 道**。修法：`kgSrsDueAtOf` **读侧归一**
+  （缺失则由 `(lastAt, box)` 用与三个写口同一公式推导），修复后 0 → **10 道**。
+  取「读时惰性归一」而非批量迁移：信息可再生产，下次 `saveProgress` 自然写回，
+  幂等收敛且不碰用户文件。
+- **判分一次就重置 353ms 材料组索引**：`statsCache` 同一 Map 里住着轻量聚合与
+  材料组索引，而失效钩子是「任何实体都清全部」→ 用户每答一题就重付 353ms。
+  修法：按实体失效（`STATS_CACHE_DEPS`）。实证：连续判分 10 题重建次数 **11 → 1**。
+- **onGo 传导链断裂**（3 处死链 + 1 张恒空卡 + 1 个不可见字段）：
+  `NativeHuasheng13View` 函数体**已在调** `props.onGo` 但 Props 无该字段 →
+  `try/catch` 吞成**静默无反应**；专题枢纽四个分区挂载点全部没传 `onGo`；
+  图形推理降级卡只有灰字、**零按钮**；画像卡读 `profile.focus` 而服务端只有
+  `profile.modules` → **有标题没内容的空卡**；`exam/submit` 的 `collected`
+  客户端零命中 → **模考答错入本用户看不到**。
+- **KgErr 的重试按钮从未渲染过**：`KgErr` 早就实现 `onRetry`，但 7 处调用点
+  传参为 0，且两个取数 hook 不暴露重新取数入口。修法：hook 加 `reload` + 全部接线。
+
+### 性能与传输
+
+- **加 gzip + 修双重锁死的缓存**：`/api/papers` 单响应 692 KB、17 个只读端点
+  合计 977 KB，全仓**零 gzip**；同时服务端无条件 `no-store` **且**客户端写死
+  `?_=1` —— 只改一处等于白改。修法：两侧同波次（gzip 协商 + 按方法分流缓存）。
+  实测 270,822 B → **5,387 B（省 98%）**。
+- **请求体补上限**：两处 `req.on('data', c => body += c)` 无任何上限。
+  修法：`readBody` 按**字节**判 1MB，超限 413 且不 `destroy`（避免断 keep-alive）。
+
+### 文档
+
+- **API 参考整篇过时，三道文档门却全绿**：文档停在「v1.15.0 · 60 端点」
+  （真值 82），还列着 cycle-62 已物理删除的 **6 个 `/api/naoku/*` 端点**。
+  三道门只校验「文档内数字自洽」与「facts.json 新鲜度」，**从不校验
+  「文档是否描述当前代码」**。修法：端点清单改为从 manifest **生成**（受管区），
+  `check-facts` 补 views/repos 两类规则，门禁三处同源。
+- **`method` 字段补全至 100%**：原仅 19/82 声明，生成器兜底 `|| 'GET'`
+  把 **11 条 POST 端点标成 GET**（照文档 `curl GET` 拿到 `Unknown API`）。
+  修法：从服务端分发守卫实测补全（非猜测），并在 `handleApi` 加**声明式方法守卫**。
+
+### 守卫与验证
+
+新增 11 个断言文件 / 54 条断言：`srs-due`(+4)、`stats-cache-scope`(9)、
+`http-transport`(12)、`error-retry`(5)、`ongo-chain`(6)、`data-integrity`(11)、
+`security-guards`(7)、`cross-layer-emoji`(6，上一轮遗留)。
+
+**每条关键守卫都做了变异测试**（改回缺陷形态 → 必须变红）。其中 `DATA-06` 首版
+写成文本级断言，用 `if (false)` 变异后**仍然绿**——文本还在、逻辑已死；
+改为行为级断言（必须真 `return` 且前置于任何 `rmSync`）后变异才变红。
+这条记录进教训：**守卫自己也要被验证**（㊲）。
+
+**沙箱回归 18/18**：UTF-8 字数精确、label 截断、SRS 到期、只读端点 8/8 拒 POST、
+POST 端点仍可用、gzip + `Vary`、GET 可缓存、超大体 413、同源 401、恶意 Origin 403、
+任意回环端口不回显 ACAO、82 端点、method 覆盖率 100%、对账零漂移、写队列健康。
+另有全端点 GET 探针 **66/66 正常响应、0 误拦**（确认方法守卫没有误伤合法读）。
+
+全量：**82 文件 / 708 断言绿**。
+
+### 算法与数据模型（第二轮审计追加）
+
+- **抽题缺口永远补不满**：`quotaPlan(n, [{cap:半},{cap:半},{cap:n},{cap:n}])`
+  前两层上限之和 ≥ n → `plan[2]=plan[3]=0`，而消费侧把 0 当成「这层不许取」。
+  实测 n=10 只发 5~9 题、n=50 只发 25~42、**申论直接报「无可用题」**（无材料组无图）。
+  修法：兜底层改为「剩余全额」。真机实证：申论 10/20/50 三档全部发满。
+- **整本镜像洗掉增强列**：`DELETE` 全删 + 全量 `INSERT`，而 JSON 快照没有
+  `lapses/last_result/dims/first_at` → 重插写 0/空/NULL。生产库实证（185 行）：
+  `lapses>0` = **0 行**、`last_result` 非空 = **0 行**、`first_at=last_at` = **184/185**，
+  而 `box≥3` 有 15 行、`study_event` 有 promoted 5 / mastered 3 → 证明 upsert 写过、被抹平。
+  修法：`ON CONFLICT` UPSERT + `COALESCE` 保库侧值 + 差集删除；`lapses` 用 `MAX` 单调不减。
+- **SRS 双源分裂**：回炉只读 JSON、`/api/wrong` 读库。生产实证：库内 15 个 ws / 185 行，
+  其中 **10 个 ws 无对应 progress.json**（`REAL_EXAMWB_170149` 库 5 行、JSON 无文件）
+  → 错题本看得到、回炉判「无错题」并退化为随机抽题。修法：回炉改 `readWrongBook`（库优先）。
+  真机实证：`srsDueBased: true`、`dueCount: 10`（修复前为 0），两端点 tier 均为 `db`。
+
+### 宿主契约（第二轮审计追加）
+
+- **可选能力被声明为必需注入**：`inject = ['tools','llm']`，而 `ai-bridge.ts` 本就用
+  `ctx.get('llm')` 探测并诚实降级。官方语义：inject 里的服务缺失 → **插件不加载**。
+  于是在任何未挂 `dsh-llm` 的组合上，**离线面板 + 82 端点 + 6 工具全部不可用**。
+  现有 e2e 主动提供 llm 桩，掩盖了这条路径。修法：`inject = ['tools']`；
+  loader e2e 新增「不装 llm 的独立 run」断言仍激活。
+- **工作区键被 root keyed slot 冻结**：宿主 `cachedRootInject` 以注册项对象为键永久缓存
+  inject 结果（机制内无失效路径），而 `main` 正是 root keyed slot。原 inject 返回
+  `wsKey: lastWsKey`（模块级 `let`）→ 面板首帧拿到 `default` 后**永久冻结**。
+  生产磁盘实证：27 个命名空间中唯一活跃用户命名空间是 `default-7505d64a.json`，
+  而 workspace 派生的 `D_Projects_...-9c22330f.json` 存在（证明解析执行过）
+  → **「按工作区隔离」标注了但从未生效**。修法：订阅式 store + `useSyncExternalStore`。
+- **npm 安装态 SPA 404**：`renderUI()` 从 `<包根>/src/ui/index.html` 读，但 `files`
+  白名单只列 `dist` → 安装态独立端口 `GET /` 恒 404。这是 R28 族的**反向形态**：
+  不是「声明了但没打进」，而是「**代码读了但没声明**」。修法：`files` 补 `src/ui`。
+- **peer 版本区间在 npm 侧静默排除未来 rc**：`>=0.3.0-rc.0` 在 npm 默认语义下
+  排除 `0.3.1-rc.1` / `0.4.0-rc.1`（实测）→ 用户在新 rc 宿主上 `npm i` 撞 ERESOLVE。
+  修法：逐 tuple 写 `-0` 后缀（`>=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0`），两条通道都覆盖。
+- **`Cache-Control` 覆盖到信标**：30s 私有缓存套在 `/api/status` 上，
+  而客户端每 3s 轮询它判断服务是否就绪 → 服务刚崩/刚起时**状态与事实相反**（最多 30s）。
+  修法：抽出 `cacheControlFor(path, method)` 纯函数（两通道共用），实时性端点强制 `no-store`。
+
+### 已知边界（诚实登记，未在本轮做）
+
+- `/api/pool/health` 冷启 1.5s：两条 `COUNT(*)` 无索引全表扫（403/453ms）。
+  加部分索引需改 schema → 触发库重建（1.4GB / ~4 分钟），属用户授权事项。
+- `/api/history/search` 的 2 字词（「浙江」）走 `LIKE '%…%'` 全表 108ms：
+FTS5 trigram 最小 3 字符，2 字需另设前缀子索引，收益不抵复杂度。
+- `consumers` 声明有 27 处与真实消费方不符（白盒只校验视图 id 存在，不校验
+真消费）——已登记，修法需机械对账守卫先行。
+- **LRU 淘汰把刚写入的条目自身淘汰**（`cache.ts`：新条目 `hits=0` 排最前被删）→
+  第 25 个工作区起图谱缓存永不命中。修法简单（按最后访问时间排序），本轮未做。
+- **`quotaPlan`/`weightedPickIndex` 全 0 退化**：注释自称「退化为均匀」，实现是
+  「恒取第一个未用」。当前不可达（权重恒 ≥1.5），属潜在缺陷。
+- **环形 300 淘汰判据不是「最旧」**（先找任意 mastered），且补录路径**完全无上限**。
+
 ## [1.43.0] - 2026-12-15
 
 **路由准入显式化 + 宿主下界收紧**（响应 awesome-dsh-plugin PR #23115 的技术复核）。

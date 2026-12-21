@@ -1,0 +1,113 @@
+/**
+ * tests/unit/security-guards.test.mjs —— 网络面纵深守卫（BL-SEC-04 / BL-SEC-05 / BL-API-20）
+ *
+ * ── 为什么需要这个文件 ──
+ * sec-audit（2026-12-20）实测 4 项可达缺陷：
+ *   ① **DNS rebinding**：全程不校验 Host，`Host: evil.com:8400` 返回 200 带 `ACAO: null`
+ *      → 攻击者让域名先解析到自己再改到 127.0.0.1，页面**同源**、浏览器不加 CORS 限制，
+ *      可读 `/api/progress`（进度）、`/api/workspaces`（22 个命名空间）、
+ *      `/api/data-location`（真实绝对路径）。写路径有 Origin 校验挡住了，读路径没有。
+ *   ② **任意 localhost 端口放行**：Origin 正则 `…(:\d+)?$` 允许任意端口，
+ *      实测 `Origin: http://localhost:3000` 可 GET 且被回显 ACAO，POST 也能写。
+ *      → 用户本机任何别的 web 服务（dev server / 编辑器预览 / 恶意 postinstall）都能读写。
+ *   ③ **遥测污染对账**：`isDeclaredEndpoint` 对非 `/api/` 路径返回 true，
+ *      于是 `/probe-N` 之类扫描路径以全名进 endpoints 表（8→38），
+ *      `reconciliation.missingProducers` 冒出 30 条垃圾路径（白盒失去意义）。
+ *   ④ **方法守卫缺失**：35 个只读端点中 8 个对 POST 返回 200（前缀分发不判方法）。
+ *
+ * 运行：npx vitest run tests/unit/security-guards.test.mjs
+ */
+import { test, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isDeclaredEndpoint, recordRequest, createTelemetry, telemetrySnapshot } from '../../dist/server/telemetry.js'
+
+const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
+const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
+const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '').replace(/^[ \t]*\*.*$/gm, '')
+
+/* ══ ① Host 白名单（防 DNS rebinding）══ */
+
+test('SEC-HOST-01 源码含 Host 白名单校验且拒绝非回环 Host', () => {
+  const code = stripComments(readSrc('src/server/http.ts'))
+  expect(/req\.headers\.host/.test(code), '未读取 Host 头').toBe(true)
+  expect(/hostOk/.test(code), '缺 hostOk 判定').toBe(true)
+  // 必须是「本机回环 + 本端口」形态，不能是任意 host
+  // 判据用「源码里确实出现回环字面量 + 绑定 selfPort」，不锁死正则转义形态
+  //（首版用正则转义字面量匹配，被 `\\.` 与 `\.` 的转义层级差异判红——守卫脆而假）。
+  const idx = code.indexOf('const hostOk')
+  const seg = code.slice(idx, idx + 400)
+  expect(/127/.test(seg) && /localhost/.test(seg) && /::1/.test(seg), 'Host 白名单未限定回环三态').toBe(true)
+  expect(/selfPort/.test(seg), 'Host 白名单未绑定自身端口').toBe(true)
+  // 拒绝分支必须有 403
+  expect(/403/.test(code.slice(idx).slice(0, 900)), '非本机 Host 未返回 403').toBe(true)
+})
+
+/* ══ ② Origin 端口收紧 ══ */
+
+test('SEC-ORIGIN-01 Origin 只放行本服务端口（禁任意 localhost 端口）', () => {
+  const code = stripComments(readSrc('src/server/http.ts'))
+  const m = code.match(/const loopbackRe = new RegExp\(([\s\S]{0,300}?)\)\n/)
+  expect(m, '未找到 loopbackRe').toBeTruthy()
+  // 关键：必须把 selfPort 拼进正则，而不是 `(:\d+)?`
+  expect(/selfPort/.test(m[1]), 'Origin 正则未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
+  expect(/\\d\+/.test(m[1]), 'Origin 正则仍用通配端口 `\\d+`').toBe(false)
+})
+
+/* ══ ③ 遥测不污染对账 ══ */
+
+test('SEC-TELEM-01 非 /api/ 路径不得进端点表（只能落 __unmatched__ 桶）', () => {
+  const t = createTelemetry()
+  // 模拟扫描探针
+  for (let i = 0; i < 5; i++) recordRequest(t, '/probe-' + i, 5, false, isDeclaredEndpoint('/probe-' + i, new Set(['/api/status'])))
+  const snap = telemetrySnapshot(t)
+  const keys = Object.keys(snap.endpoints || {})
+  expect(keys.filter(k => /probe/.test(k)), '非 API 路径以全名进了端点表（污染能力对账）').toEqual([])
+  // 桶在 snapshot 里被单独提成 `unmatched`（不是 endpoints 的一个 key）——
+  // 这是既有设计（避免对账表里出现非端点条目），守卫按真实形状断言。
+  expect(snap.unmatched, '缺 unmatched 聚合桶（观测余量丢失）').toBeTruthy()
+  expect(snap.unmatched.count, '探针请求应被计入观测余量').toBe(5)
+})
+
+test('SEC-TELEM-02 已声明的 /api/ 端点仍正常进表', () => {
+  const t = createTelemetry()
+  recordRequest(t, '/api/status', 3, false, isDeclaredEndpoint('/api/status', new Set(['/api/status'])))
+  const snap = telemetrySnapshot(t)
+  expect(Object.keys(snap.endpoints)).toContain('/api/status')
+})
+
+test('SEC-TELEM-03 未声明的 /api/ 路径仍落 __unmatched__（影子端点不驻留）', () => {
+  const t = createTelemetry()
+  recordRequest(t, '/api/ghost', 3, false, isDeclaredEndpoint('/api/ghost', new Set(['/api/status'])))
+  const snap = telemetrySnapshot(t)
+  expect(Object.keys(snap.endpoints)).not.toContain('/api/ghost')
+  expect(snap.unmatched.count).toBe(1)
+})
+
+/* ══ ④ 方法守卫 ══ */
+
+test('SEC-METHOD-01 handleApi 有声明式方法守卫，且以 manifest 为唯一事实源', () => {
+  const code = stripComments(readSrc('src/server/http.ts'))
+  expect(/DECLARED_METHOD/.test(code), '缺 DECLARED_METHOD 表').toBe(true)
+  expect(/方法不允许/.test(code), '缺 405 语义错误文案').toBe(true)
+  // 唯一事实源：必须从 CAPABILITIES.endpoints 派生，不得手写第二份
+  const decl = code.match(/const DECLARED_METHOD = new Map<string, string>\(([\s\S]{0,400}?)\)\n/)
+  expect(decl, '未找到 DECLARED_METHOD 定义').toBeTruthy()
+  expect(/CAPABILITIES\.endpoints/.test(decl[1]), 'DECLARED_METHOD 未从 manifest 派生（会形成第二事实源）').toBe(true)
+  expect(/e\.method/.test(decl[1]), '未按 method 字段过滤').toBe(true)
+})
+
+test('SEC-METHOD-02 方法守卫对「声明 GET 收到 POST」判定拒绝', () => {
+  // 纯逻辑复刻（与实现同形）：allowed 列表不含请求方法 → 拒绝
+  const check = (declared, method) => {
+    const m = String(method || 'GET').toUpperCase()
+    const allowed = declared.split('|').map(x => x.trim().toUpperCase())
+    return allowed.includes(m)
+  }
+  expect(check('GET', 'POST'), 'GET 端点应拒 POST').toBe(false)
+  expect(check('GET', 'GET')).toBe(true)
+  expect(check('GET|POST', 'POST'), '双方法端点应接受 POST').toBe(true)
+  expect(check('GET|POST', 'GET')).toBe(true)
+  expect(check('POST', 'GET'), 'POST 端点应拒 GET').toBe(false)
+})

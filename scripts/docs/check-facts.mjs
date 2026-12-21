@@ -44,6 +44,24 @@ const RULES = [
     pattern: /\*{0,2}(\d{1,2})\*{0,2}\s*个?\s*(?:宿主\s*)?(?:AI\s*)?工具/g,
     fact: 'capabilities.tools',
   },
+  /**
+   * BL-DOC-06：views / repos 两类事实一直存在于 facts.json，却**没有任何规则消费**
+   * （2026-12-20 审计：`README.md` 与 `docs/agents/README.md` 都写「17 个视图」而真值 16，
+   * 而这两个文件恰在 endpoint/tool 规则的受检面内——数字在受检文件里，规则却不查它，所以门恒绿）。
+   * 补齐这两类，并把受检面扩到「描述架构规模」的文档。
+   */
+  {
+    name: '视图计数',
+    files: DOC_FILES.views,
+    pattern: /\*{0,2}(\d{1,2})\*{0,2}\s*个?\s*视图/g,
+    fact: 'capabilities.views',
+  },
+  {
+    name: '仓库计数',
+    files: DOC_FILES.repos,
+    pattern: /\*{0,2}(\d{1,2})\*{0,2}\s*个?\s*(?:上游\s*)?(?:数据\s*)?仓库/g,
+    fact: 'capabilities.repos',
+  },
 ]
 
 function getFact(dotted) {

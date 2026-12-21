@@ -5,6 +5,8 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 // 服务端（本文件）iter=40 与客户端 graph-analytics.ts iter=24 的漂移根治——
 // 两侧统一走同一实现，默认迭代数由 kernel 的 KG_PAGERANK_ITER 单一事实源决定。
 import { pageRank as kernelPageRank } from './kernel.js'
+// cycle-73 BL-API-13：模块清单唯一事实源（CAPABILITIES.modules 从它派生）
+import { xingceModules } from './modules.js'
 export const pageRank: typeof kernelPageRank = kernelPageRank
 
 /**
@@ -23,8 +25,66 @@ export const pageRank: typeof kernelPageRank = kernelPageRank
  */
 
 // ── 能力清单（与 index.js / client.js / ui 实际注册保持同步）──
+/**
+ * consumer 词表分层（cycle-79 · BL-API-17 延伸）——**单一事实源**。
+ *
+ * ── 为什么需要显式登记 ──
+ *   端点声明的 `consumers` 是自由字符串（`ui:practice` / `tool:kaogong_launch` …），
+ *   而能力对账要回答「这个端点有没有人消费」。判据若只按前缀猜，就会出错：
+ *     · 审计方按「`ui:*` 必须在 CAPABILITIES.views 里」一刀切
+ *       → 把 `ui:header` 判成「视图不存在」，得出「9 处 consumers 假声明」；
+ *     · 而真实语义是：`ui:` 前缀里既有**视图**（practice/wrongbook…），
+ *       也有 **shell 层**（header 由面板头渲染、不在 VIEW_META 里注册）。
+ *   两处口径冲突的根因是**没有机器可读的分类**，只能靠代码注释口口相传
+ *   （`guards.test.mjs` C70-CONS-01 的注释里其实写对了，但对账逻辑读不到）。
+ *
+ * ── 纪律 ──
+ *   新增 consumer 字符串时先在此登记它属于哪一层；对账/守卫/白盒一律引用本表，
+ *   禁止再按前缀自行解释（这正是 v1.8 遥测口径、R28 打包卫生同一条
+ *   「声明 vs 运行态必须同源」纪律在词表层的样子）。
+ */
+export const CONSUMER_LAYERS = {
+  /** 视为「视图消费」的 `ui:` id——**必须**在 CAPABILITIES.views 里存在 */
+  view: 'view',
+  /** shell 层 `ui:` id——不注册为视图，但确实渲染数据（面板头/信标条等） */
+  shell: 'shell',
+} as const
+
+/**
+ * shell 层 consumer（`ui:` 前缀但**不是**视图 id）。
+ *
+ * 登记理由（每条都要能说清「谁在渲染」）：
+ *   · `ui:header`——左栏面板头部状态条（`client.tsx` 渲染 app/version/ws，
+ *      数据来自 `/api/status`），它不是独立视图、不占 VIEW_ROUTES 条目；
+ *   · `ui:dashboard` 等其余 `ui:` 全部是真实视图，不在此表。
+ */
+export const SHELL_CONSUMERS: readonly string[] = ['ui:header']
+
+/**
+ * 判定一个 consumer 字符串的归属层。
+ *
+ * @returns 'view' | 'shell' | 'tool' | 'client' | 'unknown'
+ *   · view   —— `ui:` 且是已注册视图
+ *   · shell  —— `ui:` 且在 SHELL_CONSUMERS 登记表里
+ *   · tool   —— `tool:`（AI 工具消费）
+ *   · client —— `client:`（client 半基础设施，如端口发现）
+ *   · unknown—— 以上都不匹配（**对账应视为漂移信号**）
+ */
+export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'unknown' {
+  const s = String(c == null ? '' : c)
+  if (s.startsWith('ui:')) {
+    if (SHELL_CONSUMERS.includes(s)) return 'shell'
+    const id = s.slice(3)
+    const views = viewIds || new Set((CAPABILITIES.views || []).map((v: any) => String(v.id)))
+    return views.has(id) ? 'view' : 'unknown'
+  }
+  if (s.startsWith('tool:')) return 'tool'
+  if (s.startsWith('client:')) return 'client'
+  return 'unknown'
+}
+
 export const CAPABILITIES = {
-  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.43.0', mode: 'offline-first' },
+  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.44.0', mode: 'offline-first' },
 
   // 宿主 UI 双入口（client 半注册；图谱与可观测面板消费此声明）
   entries: [
@@ -51,29 +111,35 @@ export const CAPABILITIES = {
 
   // 服务端点（生产者）
   endpoints: [
-    { path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
-    { path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
-    { path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
-    { path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
-    { path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
-    { path: '/api/wrong', label: '错题清单', consumers: ['ui:wrongbook'] },
-    { path: '/api/wrong/remove', label: '错题移除', consumers: ['ui:wrongbook'] },
-    { path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
+    { method: 'GET', path: '/api/status', label: '信标·状态', consumers: ['ui:header', 'client:discovery', 'tool:kaogong_launch', 'tool:kaogong_ai_*'] },
+    { method: 'GET', path: '/api/banks', label: '题库清单', consumers: ['ui:dashboard'] },
+    { method: 'GET', path: '/api/modules', label: '模块索引', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/questions', label: '抽题(含SRS)', consumers: ['ui:practice', 'ui:wrongbook'] },
+    { method: 'POST', path: '/api/check', label: '判分+错题收集', consumers: ['ui:practice', 'ui:wrongbook'] },
+    /**
+     * cycle-79 BL-API-17：`/api/wrong` 增 POST（主动标记为错题）。
+     * consumers 补 `ui:pool`——统一题库详情的「加入错题本」按钮现在走这里
+     * （此前走 `/api/history/entries` 补录通道，导致被标成历史且在错题本显示
+     * 「纸质补录」，是语义错配）。method 显式声明 GET/POST 两态。
+     */
+    { path: '/api/wrong', label: '错题清单/主动标记', method: 'GET|POST', consumers: ['ui:wrongbook', 'ui:pool'] },
+    { path: '/api/wrong/remove', label: '错题移除', method: 'POST', consumers: ['ui:wrongbook'] },
+    { method: 'GET', path: '/api/stats', label: '学习统计', consumers: ['ui:dashboard', 'ui:wrongbook'] },
     // cycle-13 省份维度：/api/papers 新增 province 查询参数（省考卷=省级目录名、国考卷=「全国」）；
     // 响应透出 provinces facet（[{name,total,minYear,maxYear,subjects}]，码点升序）——端点路径不变，避免口径漂移
-    { path: '/api/papers', label: '真题卷列表', consumers: ['ui:papers'] },
-    { path: '/api/paper', label: '单卷详情(材料+题+答案)', consumers: ['ui:papers', 'ui:essay'] },
-    { path: '/api/topics', label: '专题聚合', consumers: ['ui:topics'] },
-    { path: '/api/essay/list', label: '申论题目聚合', consumers: ['ui:essay'] },
-    { path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
-    { path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
-    { path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
+    { method: 'GET', path: '/api/papers', label: '真题卷列表', consumers: ['ui:papers'] },
+    { method: 'GET', path: '/api/paper', label: '单卷详情(材料+题+答案)', consumers: ['ui:papers', 'ui:essay'] },
+    { method: 'GET', path: '/api/topics', label: '专题聚合', consumers: ['ui:topics'] },
+    { method: 'GET', path: '/api/essay/list', label: '申论题目聚合', consumers: ['ui:essay'] },
+    { method: 'POST', path: '/api/essay/grade', label: '申论离线评分', consumers: ['ui:essay', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/essay/history', label: '申论历史', consumers: ['ui:essay', 'ui:dashboard'] },
+    { method: 'POST', path: '/api/essay/article', label: '大作文分档评估', consumers: ['ui:essay'] },
+    { method: 'GET', path: '/api/paper-img', label: '题目配图服务', consumers: ['ui:papers', 'ui:practice'] },
     // cycle-22：kg-img 占位配图服务补登记（cycle-21 起服务端已实现、RichText 已消费，但漏声明 → 能力对账假漂移）
-    { path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
-    { path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
-    { path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
-    { path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
+    { method: 'GET', path: '/api/kg-img', label: '题库占位配图服务(kgimg://)', consumers: ['ui:practice', 'ui:topics'] },
+    { method: 'GET', path: '/api/paper/exam/start', label: '整卷模考开始', consumers: ['ui:exam'] },
+    { method: 'POST', path: '/api/paper/exam/submit', label: '整卷模考交卷', consumers: ['ui:exam'] },
+    { method: 'GET', path: '/api/paper/exam/history', label: '模考历史', consumers: ['ui:exam', 'ui:dashboard'] },
     // cycle-62 端点收敛：/api/naoku/* 六端点退役（数据层自 v9 起已是统一池，
     // 双端点只是漂移面）。3 个「池没有等价能力」的语义下沉为池端点（见下 /api/pool/* 区）：
     //   /api/naoku/kadian + /api/naoku/categories → /api/pool/kadians
@@ -81,60 +147,60 @@ export const CAPABILITIES = {
     //   /api/naoku/papers                          → /api/pool/papers-by-kadian
     //   /api/naoku/questions + /api/naoku/status   → 已由 /api/pool/questions + /api/pool/status 覆盖
     // 保留 naoku-img：图片是媒体引用（L3 不做 BLOB），不是题目事实直读。
-    { path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['ui:practice'] },
+    { method: 'GET', path: '/api/naoku-img', label: '深度题库配图服务', consumers: ['ui:practice'] },
     // cycle-21 数据外置白盒端点（issue #2）：用户数据根位置 / 迁移状态 / 包内残留透出
-    { path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
-    { path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
-    { path: '/api/tuxing-img', label: '图形推理配图', consumers: ['ui:tuxing'] },
-    { path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
+    { method: 'GET', path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
+    { method: 'GET', path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing-img', label: '图形推理配图', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
     // cycle-30（T-027 清偿）：学习计划智能排程——按「剩余天数 + 模块正确率 + 错题积压」
     // 加权重排 30 天日历的任务侧重；纯函数（输入 progress + plan 结构，输出排序建议）
-    { path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
-    { path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan', 'tool:kaogong_ai_plan'] },
+    { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
-    { path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
-    { path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
+    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
+    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
     // 阶段 4（issue #4 图片搜题）：上传题目图片 → 宿主 LLM 结构化抽取 → 统一检索匹配原题
     // 阶段 4（issue #4 图片搜题）：能力并入「统一题库 → 跨源统一检索」区（用户 2026-11-28 反馈，不设独立视图）
-    { method: 'GET', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
+    { method: 'GET|POST', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
     { method: 'POST', path: '/api/img-search/analyze', label: '图像搜题·结构化抽取', consumers: ['ui:pool'], desc: '{image(base64),mediaType,kind,provider,model} → attachments 持久化 + llm 抽取题干/图表数据/图形特征' },
     { method: 'POST', path: '/api/img-search/match', label: '图像搜题·原题匹配', consumers: ['ui:pool'], desc: '{extraction,limit,provider} → 复用统一检索层跨源匹配 → {hits(含canonicalId),groups}' },
     // cycle-13：专题枢纽方法论分区消费（ui:topics）——声明口径与实际消费方一致
-    { path: '/api/method', label: '方法论', consumers: ['ui:method', 'ui:topics', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/methods', label: '方法论目录', consumers: ['ui:method', 'ui:topics'] },
-    { path: '/api/progress', label: '进度', consumers: ['ui:dashboard', 'ui:plan', 'tool:kaogong_ai_plan'] },
+    { method: 'GET', path: '/api/method', label: '方法论', consumers: ['ui:method', 'ui:topics', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/methods', label: '方法论目录', consumers: ['ui:method', 'ui:topics'] },
+    { method: 'GET|POST', path: '/api/progress', label: '进度', consumers: ['ui:dashboard', 'ui:plan', 'tool:kaogong_ai_plan'] },
     // cycle-15 专项刷题记忆：按工作区命名空间隔离的「上次练到 xx 的 xx 题」；
     // 消费方=三个专项视图（刷题/图形推理/深度题库），进入视图时读、翻题时写
-    { path: '/api/memory', label: '专项刷题记忆', consumers: ['ui:practice', 'ui:tuxing'] },
+    { method: 'GET|POST', path: '/api/memory', label: '专项刷题记忆', consumers: ['ui:practice', 'ui:tuxing'] },
     // cycle-16 题库管理：原始仓库一键安装/更新/删除/浏览/自定义数据根/镜像代理
-    { path: '/api/repos', label: '题库状态总览', consumers: ['ui:repos'] },
-    { path: '/api/repos/install', label: '题库安装/更新', consumers: ['ui:repos'] },
-    { path: '/api/repos/job', label: '题库作业查询', consumers: ['ui:repos'] },
-    { path: '/api/repos/cancel', label: '题库作业取消', consumers: ['ui:repos'] },
-    { path: '/api/repos/remove', label: '题库删除', consumers: ['ui:repos'] },
-    { path: '/api/repos/browse', label: '题库目录浏览', consumers: ['ui:repos'] },
-    { path: '/api/repos/config', label: '数据根与镜像配置', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos', label: '题库状态总览', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/install', label: '题库安装/更新', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/job', label: '题库作业查询', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/cancel', label: '题库作业取消', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/remove', label: '题库删除', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/browse', label: '题库目录浏览', consumers: ['ui:repos'] },
+    { method: 'POST', path: '/api/repos/config', label: '数据根与镜像配置', consumers: ['ui:repos'] },
     // cycle-20 题库管理流程优化：批量安装/批次进度/作业归档（声明→生产→消费闭环）
-    { path: '/api/repos/install-batch', label: '必选仓库一键批量安装', consumers: ['ui:repos'] },
-    { path: '/api/repos/batch', label: '批量安装批次进度', consumers: ['ui:repos'] },
-    { path: '/api/repos/jobs', label: '题库作业历史', consumers: ['ui:repos', 'ui:observability'] },
+    { method: 'POST', path: '/api/repos/install-batch', label: '必选仓库一键批量安装', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/batch', label: '批量安装批次进度', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/jobs', label: '题库作业历史', consumers: ['ui:repos', 'ui:observability'] },
     // ── cycle-18 花生十三体系方法论适配库 ──
     // 语料与其它题库同等对待：**不随包分发**，由「📦 题库管理」统一下载到数据根
     // （数据根/huasheng13，20 references + 5 examples ≈ 336KB，上游 huasheng13-skill）。
     // 未安装时这组端点必须返回 degraded=true + 明确引导，绝不崩、也绝不假装有内容。
-    { path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics', 'tool:kaogong_ai_tutor'] },
-    { path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
-    { path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_tutor'] },
-    { path: '/api/huasheng13/coverage', label: '六模块×体系覆盖矩阵', consumers: ['ui:huasheng13', 'ui:observability'] },
-    { path: '/api/huasheng13/practice', label: '方法论配套练习抽取', consumers: ['ui:huasheng13'] },
-    { path: '/api/huasheng13/trace', label: '方法论消费链路追踪', consumers: ['ui:huasheng13', 'ui:observability'] },
+    { method: 'GET', path: '/api/huasheng13/catalog', label: '方法论目录树', consumers: ['ui:huasheng13', 'ui:topics', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/huasheng13/doc', label: '单篇方法论全文', consumers: ['ui:huasheng13', 'tool:kaogong_ai_tutor', 'tool:kaogong_ai_shenlun'] },
+    { method: 'GET', path: '/api/huasheng13/search', label: '方法论全文检索(BM25)', consumers: ['ui:huasheng13', 'ui:search', 'tool:kaogong_ai_tutor'] },
+    { method: 'GET', path: '/api/huasheng13/coverage', label: '六模块×体系覆盖矩阵', consumers: ['ui:huasheng13', 'ui:observability'] },
+    { method: 'GET', path: '/api/huasheng13/practice', label: '方法论配套练习抽取', consumers: ['ui:huasheng13'] },
+    { method: 'GET', path: '/api/huasheng13/trace', label: '方法论消费链路追踪', consumers: ['ui:huasheng13', 'ui:observability'] },
     // cycle-21 纸质练习历史补录（issue #3 第一阶段）：搜索现有题库 / 补录历史对错 / 批次撤销
-    { path: '/api/history/search', label: '题干关键词搜索(补录候选)', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/entries', label: '纸质补录(逐题/批量)', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/undo', label: '补录批次撤销', consumers: ['ui:wrongbook'] },
-    { path: '/api/history/batches', label: '补录批次台账', consumers: ['ui:wrongbook'] },
+    { method: 'GET', path: '/api/history/search', label: '题干关键词搜索(补录候选)', consumers: ['ui:wrongbook'] },
+    { method: 'POST', path: '/api/history/entries', label: '纸质补录(逐题/批量)', consumers: ['ui:wrongbook'] },
+    { method: 'POST', path: '/api/history/undo', label: '补录批次撤销', consumers: ['ui:wrongbook'] },
+    { method: 'GET', path: '/api/history/batches', label: '补录批次台账', consumers: ['ui:wrongbook'] },
     // cycle-34 阶段 1：统一题目池（`.kaogong.db` 存储层；设计 §9c.4 八端点）
     // 端点四步纪律：manifest → server → UI → smoke（manifest 是唯一事实源，对账只认声明）
     { method: 'GET', path: '/api/pool/status', label: '统一池状态(库/构建/覆盖)', consumers: ['ui:pool', 'tool:kaogong_launch'], desc: '库就绪/构建时间/表结构/统计/健康/逐源诊断' },
@@ -155,17 +221,17 @@ export const CAPABILITIES = {
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
     { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入 official→verified 答案校验（review 表）' },
-    { path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
     // v1.8 交互式图谱三端点 + 生命周期状态机（白盒链路：client 视图消费）
-    { path: '/api/graph/neighborhood', label: '图谱·k跳邻域', consumers: ['ui:graph'] },
-    { path: '/api/graph/path', label: '图谱·最短路', consumers: ['ui:graph'] },
-    { path: '/api/graph/impact', label: '图谱·影响面', consumers: ['ui:graph'] },
-    { path: '/api/lifecycle', label: '生命周期状态机', consumers: ['ui:observability'] },
-    { path: '/api/telemetry', label: '遥测', consumers: ['ui:observability'] },
-    { path: '/api/cache', label: '统一缓存白盒(命中率/快照/失效图)', consumers: ['ui:observability'], desc: '每域命中率 + 快照清单 + 失效级联图 + 策略（TTL/槽位）' },
-    { path: '/api/data-domains', label: '数据域就绪矩阵(单一 .kaogong.db)', consumers: ['ui:observability', 'ui:repos'], desc: '六域就绪谓词实测值 + 缺源 + 归属视图 + 整库质量门；前端据此轮询「入库中」' },
-    { path: '/api/capabilities', label: '能力矩阵', consumers: ['ui:observability'] },
-    { path: '/api/workspaces', label: '命名空间清单', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/graph/neighborhood', label: '图谱·k跳邻域', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph/path', label: '图谱·最短路', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/graph/impact', label: '图谱·影响面', consumers: ['ui:graph'] },
+    { method: 'GET', path: '/api/lifecycle', label: '生命周期状态机', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/telemetry', label: '遥测', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/cache', label: '统一缓存白盒(命中率/快照/失效图)', consumers: ['ui:observability'], desc: '每域命中率 + 快照清单 + 失效级联图 + 策略（TTL/槽位）' },
+    { method: 'GET', path: '/api/data-domains', label: '数据域就绪矩阵(单一 .kaogong.db)', consumers: ['ui:observability', 'ui:repos'], desc: '六域就绪谓词实测值 + 缺源 + 归属视图 + 整库质量门；前端据此轮询「入库中」' },
+    { method: 'GET', path: '/api/capabilities', label: '能力矩阵', consumers: ['ui:observability'] },
+    { method: 'GET', path: '/api/workspaces', label: '命名空间清单', consumers: ['ui:observability'] },
   ],
 
   // 宿主 AI 工具（可选消费者，模型增强）
@@ -209,7 +275,8 @@ export const CAPABILITIES = {
     'NovaForge', 'kaogong-skill', 'sakib', 'developer2gwy', 'gwy-zhenti', 'Exam_Database',
     'qiuzhao-epi-bank', 'xingce-app', 'gk-tuxing', 'civil-exam-agent', 'yunduanqiqu',
   ],
-  modules: ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析'],
+  // cycle-73 BL-API-13：模块清单唯一事实源（此前此处手写，与另五处易漂移）
+  modules: xingceModules(),
   methodTopics: ['行测', '申论', '职测', '综应', '公基', '公文', '面试', '时政', '报考', '复盘'],
 }
 
@@ -233,7 +300,7 @@ export const HUASHENG13_META = {
   // 模块 → 语料（六模块对应行测六大题型；strategy/beikao 为跨模块策略层）
   modules: [
     {
-      id: 'ziliao', label: '资料分析', icon: '📊', color: '#0ea5e9',
+      id: 'ziliao', label: '资料分析', icon: 'chart-bar', color: '#0ea5e9',
       weight: 1.15, targetMinutes: 28, targetQuestions: 20,
       docs: [
         { file: 'ziliao-fenxi',   title: 'ABRX 四要素体系', desc: '现期/基期/增长率/增长量的互推关系与全部子题型公式' },
@@ -243,7 +310,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'ziliao-lianxi', title: '资料分析练习 10 题' }],
     },
     {
-      id: 'shuliang', label: '数量关系', icon: '🔢', color: '#f59e0b',
+      id: 'shuliang', label: '数量关系', icon: 'dices', color: '#f59e0b',
       weight: 1.0, targetMinutes: 10, targetQuestions: 7,
       docs: [
         { file: 'shuliang-guanxi',  title: '全题型解法',   desc: '工程/行程/利润/排列组合/概率/容斥/最值/年龄/几何/溶液/牛吃草' },
@@ -252,7 +319,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'shuliang-lianxi', title: '数量关系练习 18 题' }],
     },
     {
-      id: 'yanyu', label: '言语理解', icon: '💬', color: '#10b981',
+      id: 'yanyu', label: '言语理解', icon: 'file-text', color: '#10b981',
       weight: 0.6, targetMinutes: 35, targetQuestions: 40,
       docs: [
         { file: 'yanyu-lianjie',    title: '逻辑填空与片段阅读', desc: '语境分析 · 中心理解 · 细节判断 · 语句排序 · 篇章阅读' },
@@ -262,7 +329,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'yanyu-lianxi', title: '言语理解练习 15 题' }],
     },
     {
-      id: 'panduan', label: '判断推理', icon: '🧩', color: '#8b5cf6',
+      id: 'panduan', label: '判断推理', icon: 'puzzle', color: '#8b5cf6',
       weight: 0.7, targetMinutes: 35, targetQuestions: 40,
       docs: [
         { file: 'panduan-tuili',  title: '图形·定义·类比·逻辑', desc: '四类题型规律体系与翻译推理公式' },
@@ -272,7 +339,7 @@ export const HUASHENG13_META = {
       examples: [{ file: 'panduan-lianxi', title: '判断推理练习 18 题' }],
     },
     {
-      id: 'changshi', label: '常识判断', icon: '🌍', color: '#14b8a6',
+      id: 'changshi', label: '常识判断', icon: 'compass', color: '#14b8a6',
       weight: 0.5, targetMinutes: 9, targetQuestions: 20,
       // 常识不考公式：考核维度=文档齐备 + 表格（考点清单）+ 时政素材
       dims: { formula: false, table: true, example: false },
@@ -283,7 +350,7 @@ export const HUASHENG13_META = {
       examples: [],
     },
     {
-      id: 'shenlun', label: '申论', icon: '✍️', color: '#ec4899',
+      id: 'shenlun', label: '申论', icon: 'file-text', color: '#ec4899',
       weight: 1.0, targetMinutes: 150, targetQuestions: 5,
       // 申论是写作科目：不考公式；考核文档齐备 + 素材/规范表 + 配套练习
       dims: { formula: false, table: true, example: true },
@@ -460,24 +527,94 @@ export function components(nodes: any, edges: any) {
   return Object.values(groups)
 }
 
+/**
+ * 边的**语义分类**（孤儿判据的唯一事实源，cycle-76 · BL-API-15）。
+ *
+ * ── 收敛前的缺陷（P0：判据恒假 = 假绿）──
+ *   旧判据是「入度为 0」：`degree[x.id].in === 0`。
+ *   而 `buildGraph` 给**每个端点**都加了 `plugin --produces--> endpoint` 边（82 条），
+ *   于是每个端点入度恒 ≥ 1 → **`orphans` 永远是空数组**。
+ *   三重后果：白盒「孤儿端点」面板永远 0；`healthScore` 连通性项恒 100%（虚高）；
+ *   smoke 只断言 `Array.isArray(orphans)` → 测不出恒空。
+ *
+ * ── 修了两处（只修第一处不够）──
+ *   **① 边的语义**：`produces`（插件产出）、`registers`（插件注册）、`contains`（域包含）、
+ *   `hosts`（入口承载）、`serves`（通道服务）、`next`（生命周期链）都是**生产者视角**，
+ *   表达「系统拥有它」，恰恰不能证明「有人在用」。只有 `consumed-by`/`consumes` 是消费证据。
+ *
+ *   **② 边的方向**（更隐蔽）：消费边的写法是
+ *     `addEdge(endpoint, view, 'consumed-by')`  // 端点 --被消费--> 视图
+ *     `addEdge(tool, endpoint, 'consumes')`     // 工具 --消费--> 端点
+ *   即**消费方是 target**。所以端点的消费证据是它的 **`consumed-by` 出边**，
+ *   视图/工具的是**入边**。只修 ① 不清方向时实测得 73 端点 + 6 工具「孤儿」，
+ *   其中 `/api/questions` 这种高频端点在列——方向搞反的直接证据。
+ *
+ *   **一句话：判断「谁没被用」必须按节点角色选择边的方向，不能一套口径套所有类型。**
+ *
+ * 这条判据与 v1.8 遥测口径、R28 打包卫生、cycle-19 UI 壳混入对账同属一条纪律：
+ * **「声明 vs 运行态」的对账，两侧必须用同一个语义定义**。
+ */
+export const KG_EDGE_REL = {
+  /** 生产者视角：系统拥有该节点（**不构成消费证据**） */
+  production: ['produces', 'registers', 'contains', 'hosts', 'serves', 'next'],
+  /** 消费者视角（端点侧：出边 `consumed-by` + 入边 `consumes`） */
+  consumption: ['consumed-by', 'consumes'],
+} as const
+
 // ── 图指标 + 健康度评分 ──
 export function graphMetrics(nodes: any, edges: any) {
   const V = nodes.length, E = edges.length
   const density = V > 1 ? (E / (V * (V - 1))) : 0
   const degree: any = {}
   for (const x of nodes) degree[x.id] = { in: 0, out: 0 }
+  /**
+   * 按方向分开累计消费证据（孤儿判据专用）：
+   *   · consumedOut：作为 source 的 `consumed-by` 出边数（端点被声明消费）
+   *   · consumedIn ：作为 target 的消费边数（工具被点用 / 视图被指向）
+   *   · consumesOut：作为 source 的 `consumes` 出边数（工具吃端点）
+   */
+  const consumedOut: any = {}
+  const consumedIn: any = {}
+  const consumesOut: any = {}
+  for (const x of nodes) { consumedOut[x.id] = 0; consumedIn[x.id] = 0; consumesOut[x.id] = 0 }
   for (const e of edges) {
     if (degree[e.source]) degree[e.source].out++
     if (degree[e.target]) degree[e.target].in++
+    const rel = String(e.rel)
+    if (rel === 'consumed-by') {
+      if (consumedOut[e.source] !== undefined) consumedOut[e.source]++
+      if (consumedIn[e.target] !== undefined) consumedIn[e.target]++
+    } else if (rel === 'consumes') {
+      if (consumedIn[e.target] !== undefined) consumedIn[e.target]++
+      if (consumesOut[e.source] !== undefined) consumesOut[e.source]++
+    }
   }
-  // 孤儿：无任何消费/入边的可消费节点（端点/视图/工具）
+  /**
+   * 孤儿：**无任何消费方**的可消费节点。判据按角色分方向（见上方注释「②」）：
+   *   · endpoint → 没人声明消费它（consumedOut=0）也没工具吃它（consumedIn=0）
+   *   · tool     → 没被调用（consumedIn=0）且自己不消费任何端点（consumesOut=0）
+   *   · view     → 没被任何端点指向（consumedIn=0）
+   */
   const orphans = nodes
     .filter((x: any) => ['endpoint', 'tool', 'view'].includes(x.type))
-    .filter((x: any) => (degree[x.id]?.in || 0) === 0)
+    .filter((x: any) => {
+      if (x.type === 'endpoint') return (consumedOut[x.id] || 0) === 0 && (consumedIn[x.id] || 0) === 0
+      if (x.type === 'tool') return (consumedIn[x.id] || 0) === 0 && (consumesOut[x.id] || 0) === 0
+      return (consumedIn[x.id] || 0) === 0
+    })
     .map((x: any) => x.id)
   const comps = components(nodes, edges)
   const rank = pageRank(nodes, edges)
-  return { V, E, density: +density.toFixed(4), orphans, components: comps.length, rank }
+  return {
+    V, E, density: +density.toFixed(4), orphans, components: comps.length, rank,
+    /**
+     * 判据口径可观测：白盒能看出「孤儿 = 0」是**真的没人用**还是**判据没在工作**。
+     * 与 BL-UI-11（健康度把「未消费」当不健康）同一纪律：
+     * 指标必须能自证口径，否则数字为 0 时无人能分辨真假。
+     */
+    orphanBasis: 'consumption-by-role-direction',
+    orphanCount: orphans.length,
+  }
 }
 
 // ── 插件健康度（可解释加权模型）──
@@ -529,18 +666,20 @@ export function healthScore({ metrics, telemetry, banks, endpointsCount }: any =
  * layer 同时作为 layeredLayout 的兜底分层语义（拓扑分层失败时仍可排布）。
  */
 export const NODE_META = {
-  plugin:    { label: '插件',   color: '#6366f1', icon: '📦', layer: 0 },
-  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '🔁', layer: 1 },
-  entry:     { label: '入口',   color: '#8b5cf6', icon: '🚪', layer: 1 },
-  channel:   { label: '通道',   color: '#14b8a6', icon: '🔌', layer: 1 },
-  view:      { label: '视图',   color: '#f59e0b', icon: '🖥', layer: 2 },
-  endpoint:  { label: '端点',   color: '#3b82f6', icon: '🔗', layer: 2 },
-  tool:      { label: '工具',   color: '#ec4899', icon: '🧰', layer: 2 },
-  domain:    { label: '数据域', color: '#10b981', icon: '🗂', layer: 3 },
-  repo:      { label: '仓库',   color: '#64748b', icon: '📚', layer: 4 },
-  module:    { label: '模块',   color: '#84cc16', icon: '🧩', layer: 5 },
-  method:    { label: '方法论', color: '#a855f7', icon: '📖', layer: 5 },
-  phase:     { label: '阶段',   color: '#f97316', icon: '📅', layer: 5 },
+  // icon 空串 = 图谱用「色点 + 文字」表达节点类型（与 client graph-analytics 降级副本同构）；
+  // 历史曾用 emoji 作文本前缀，跨字体渲染漂移且屏幕阅读器会朗读图标名，故统一去字形。
+  plugin:    { label: '插件',   color: '#6366f1', icon: '', layer: 0 },
+  lifecycle: { label: '生命周期', color: '#0ea5e9', icon: '', layer: 1 },
+  entry:     { label: '入口',   color: '#8b5cf6', icon: '', layer: 1 },
+  channel:   { label: '通道',   color: '#14b8a6', icon: '', layer: 1 },
+  view:      { label: '视图',   color: '#f59e0b', icon: '', layer: 2 },
+  endpoint:  { label: '端点',   color: '#3b82f6', icon: '', layer: 2 },
+  tool:      { label: '工具',   color: '#ec4899', icon: '', layer: 2 },
+  domain:    { label: '数据域', color: '#10b981', icon: '', layer: 3 },
+  repo:      { label: '仓库',   color: '#64748b', icon: '', layer: 4 },
+  module:    { label: '模块',   color: '#84cc16', icon: '', layer: 5 },
+  method:    { label: '方法论', color: '#a855f7', icon: '', layer: 5 },
+  phase:     { label: '阶段',   color: '#f97316', icon: '', layer: 5 },
   day:       { label: '日',     color: '#94a3b8', icon: '·',  layer: 6 },
 }
 
