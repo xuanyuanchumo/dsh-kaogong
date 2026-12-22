@@ -246,6 +246,8 @@ function KgMemBanner(props: KgMemBannerProps) {
       const [sel, setSel] = React.useState(null)
       const [result, setResult] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-04：判分失败态（此前 try/finally 无 catch → 失败静默、用户「点了没反应」）
+      const [submitErr, setSubmitErr] = React.useState(null)
       const [stat, setStat] = React.useState({ done: 0, right: 0 })
       // cycle-15：专项刷题记忆（上次练到 xx 的 xx 题；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'practice')
@@ -459,6 +461,18 @@ function KgMemBanner(props: KgMemBannerProps) {
           })
           setResult(r)
           setStat((st: any) => ({ done: st.done + 1, right: st.right + (r.isCorrect ? 1 : 0) }))
+        } catch (e: any) {
+          /**
+           * ── BL-BIZ-04：判分失败必须让用户看见（UX 审计实测的静默失败）──
+           *
+           * 收敛前是 `try { … } finally { setBusy(false) }` —— **没有 catch**。
+           * 网络异常（服务重启 / 宿主断连）时 Promise 拒绝无人接住：
+           * 按钮文案从「判分中…」回到「提交判分」，页面毫无变化，
+           * 用户唯一感受是「点了没反应」，于是反复点。这正是「静默失败」最典型的形态。
+           *
+           * 修法：置错误态（在题目卡下方渲染，带重试入口），并保留 busy 复位。
+           */
+          setSubmitErr(String((e && e.message) || e || '判分失败'))
         } finally { setBusy(false) }
       }
 
@@ -675,8 +689,18 @@ function KgMemBanner(props: KgMemBannerProps) {
           {!answered ? (sel ? <button
             className="kg-navbtn on" disabled={busy}
             style={{ marginTop: 6, padding: '9px 22px', borderRadius: 10 }}
-            onClick={submit}
+            onClick={() => { setSubmitErr(null); void submit() }}
           >{busy ? '判分中…' : '提交判分'}</button> : <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 6 }}>{'选择一个选项后提交'}</div>) : null}
+          {/* BL-BIZ-04：判分失败必须可见（此前 try/finally 无 catch → 异常被吞，用户「点了没反应」） */}
+          {submitErr ? <div data-kg-submit-err="1" style={{
+            marginTop: 8, padding: '8px 12px', borderRadius: 8, fontSize: 12,
+            background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          }}>
+            <span>{'判分失败：' + submitErr}</span>
+            <button className="kg-navbtn" style={{ marginLeft: 'auto' }}
+              onClick={() => { setSubmitErr(null); void submit() }}>重试</button>
+          </div> : null}
           {/* 判分反馈（v1.7 新增：这是此前缺失的关键环节；解析改由 QwQuestionCard 第 6 段呈现，此处保留对错结论与导航） */}
           {answered ? <Card title={correct ? '回答正确' : '回答错误'}>
             <div style={{ display: 'flex', gap: 10, marginBottom: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
@@ -1053,6 +1077,8 @@ function KgMemBanner(props: KgMemBannerProps) {
       const [revealed, setRevealed] = React.useState(false)
       const [stat, setStat] = React.useState({ done: 0, right: 0 })
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-07：图推题库加载失败态（原 try/finally 无 catch → 数据未装时页面静默）
+      const [listErr, setListErr] = React.useState(null)
       // cycle-15：图形推理记忆（规律类型 + 题号 + idx；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'tuxing')
       const [memOff, setMemOff] = React.useState(false)
@@ -1063,6 +1089,7 @@ function KgMemBanner(props: KgMemBannerProps) {
 
       const load = React.useCallback(async (c: string, resumeIdx?: number) => {
         setBusy(true)
+        setListErr(null)   // BL-BIZ-07：重试/切换类别先清旧错误，否则旧错会一直挂着
         try {
           const d = await api('/tuxing/list?limit=20' + (c ? '&cat=' + encodeURIComponent(c) : ''))
           setList(d)
@@ -1071,6 +1098,16 @@ function KgMemBanner(props: KgMemBannerProps) {
           setIdx(ri < 0 ? 0 : ri)
           setSel('')
           setRevealed(false)
+        } catch (e: any) {
+          /**
+           * ── BL-BIZ-07：图推列表加载失败不得静默（同族缺陷）──
+           *
+           * 收敛前 `try { … } finally { setBusy(false) }` 无 catch：
+           * `/tuxing/list` 失败时（数据未安装 / 服务异常）页面停在 spinner 后回到原样，
+           * 用户既看不到错误也看不到「去题库管理」的指路。
+           * 图推是「必选包未装」时最常撞到的视图，这条静默尤其伤。
+           */
+          setListErr(String((e && e.message) || e || '图形推理题库加载失败'))
         } finally { setBusy(false) }
       }, [api])
 
@@ -1083,6 +1120,28 @@ function KgMemBanner(props: KgMemBannerProps) {
       const q = list && list.questions ? list.questions[idx] : null
 
       if (!cats) return <KgLoad label="加载图形推理题库…" />
+
+      /**
+       * BL-BIZ-07：图推列表加载失败 → 显式错误 + 去题库管理出口。
+       *
+       * 收敛前该失败被 `try/finally` 吞掉（无 catch）：数据域未就绪或服务异常时，
+       * 页面 spinner 转完回到原样，用户既看不到原因也没有去路。
+       * 图推正是「必选包未安装」时最常撞到的视图，这条静默尤其伤。
+       */
+      if (listErr) {
+        return (
+          <div>
+            <div data-kg-tuxing-err="1" style={{
+              padding: '10px 14px', borderRadius: 10, fontSize: 12.5, marginBottom: 12,
+              background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+            }}>{'图形推理题库加载失败：' + listErr}</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="kg-navbtn" onClick={() => { setListErr(null); void load(cat) }}>重试</button>
+              {onGo ? <button className="kg-navbtn" onClick={() => onGo('repos')}>去题库管理</button> : null}
+            </div>
+          </div>
+        )
+      }
 
       if (!cats.ready) {
         /**
