@@ -126,3 +126,19 @@ test('LIFE-06 负向：守卫判据对「漏接」有反应（自证有效）', 
   const missing = REQUIRED.filter(r => !called.has(r))
   expect(missing.length, '判据失效（对漏接无反应）').toBe(4)
 })
+
+test('LIFE-07 订阅者注册必须幂等（真机连续重载不累积的机制保证）', () => {
+  /**
+   * 真机验证（2026-12-22）：连续 2 轮 set_plugin false→true 后，
+   * pid 不变（39832，证明是热重载而非进程重启），而
+   * 端点 82 / drift 0 / orphan 0 **全部不累积**。
+   * 这条运行时结论的**机制保证**就是 subscribeDataEvents 的同名去重——
+   * 若该保护被删，热重载会让 subscribers 数组持续增长，
+   * 每次数据写入都会调越来越多份旧闭包。
+   */
+  const de = readSrc('src/server/dataEvents.ts')
+  const fnIdx = de.indexOf('export function subscribeDataEvents')
+  const body = de.slice(fnIdx, fnIdx + 500)
+  expect(/if \(subscribers\.some\(/.test(body), '缺同名去重（热重载会累积订阅者）').toBe(true)
+  expect(/return\s*\/\/|\{\s*return\s*\}/.test(body) || /\)\s*return\b/.test(body), '去重分支必须提前 return').toBe(true)
+})
