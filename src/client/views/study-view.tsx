@@ -831,7 +831,7 @@ function KgMemBanner(props: KgMemBannerProps) {
                         <span style={KV_TAG}>{it.module || ''}</span>
                         {it.matchSource ? <span style={{ ...KV_TAG, fontSize: 9.5 }}>{it.matchSource === 'naoku' ? '深度题库' : '真题库'}</span> : null}
                         {it.year ? <span style={{ ...KV_TAG, fontSize: 9.5 }}>{String(it.year)}</span> : null}
-                        {picked ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: '#4338ca', fontSize: 9.5 }}>{'已标记: ' + (picked.result === 'right' ? '做对' : picked.result === 'wrong' ? '做错' : '结果未知')}</span> : null}
+                        {picked ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: 'var(--text-brand,#4338ca)', fontSize: 9.5 }}>{'已标记: ' + (picked.result === 'right' ? '做对' : picked.result === 'wrong' ? '做错' : '结果未知')}</span> : null}
                       </div>
                       <div style={{ fontSize: 12, lineHeight: 1.6 }}>{stemPlain + (String(it.stem || '').length > 110 ? '…' : '')}</div>
                       <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
@@ -854,7 +854,7 @@ function KgMemBanner(props: KgMemBannerProps) {
           </div> : null}
           {/* ③ 补录附加信息 + 提交 */}
           {pickList.length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338ca' }}>{'待补录 ' + pickList.length + ' 题'}</span>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-brand,#4338ca)' }}>{'待补录 ' + pickList.length + ' 题'}</span>
             <input value={srcNote} onChange={(e: any) => setHiSrc(e.target.value)} placeholder="纸质来源（书名·页码，可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 保存补录']}</button>
@@ -960,7 +960,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
           setRmBusy('')
         }
       }
-      const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
+      const tagStyle = { background: '#eef2ff', color: 'var(--text-brand,#4338ca)', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
       const filtered = (wrong || []).filter((w: any) => {
@@ -1031,7 +1031,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
               <span style={tagStyle}>{w.module}</span>
               <span style={tagStyle}>{'错' + w.wrongCount + '次'}</span>
-              {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
+              {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: 'var(--text-brand,#4338ca)' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
               {w.fromImport ? <span style={{ ...tagStyle, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'纸质补录'}</span> : null}
               <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? C_SUCCESS : C_BRAND) : 'rgba(148,163,184,.3)' }} />)}</span>
               {/*
@@ -1080,6 +1080,57 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             {!expanded[w.sig] && String(w.stem || '').length > 90
               ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 3, cursor: 'pointer' }} onClick={() => setExpanded((m: any) => ({ ...m, [w.sig]: true }))}>{'… 展开全文'}</div>
               : null}
+            {/**
+              * ── BL-BIZ-15：错题详情必须可复盘（业务审计「只渲染 stem」）──
+              *
+              * `srs.ts` 入本时快照了 `options / correctAnswer / analysis`，
+              * 而这里**只渲染 stem**——用户想复盘「我到底错在哪」，
+              * 选项和解析都在数据里却看不见，只能回刷题页随缘再抽到这道题。
+              *
+              * 展开态补齐三项（只读不交互，不改变错题语义）：选项（标正确/你选的）、
+              * 正确答案、解析（RichText 以支持 kgimg:// 题图）。
+              * 字段全可选：旧快照无 options/analysis 时逐项降级，不臆造。
+              */}
+            {expanded[w.sig] ? (() => {
+              const opts = w.options && typeof w.options === 'object' ? w.options : null
+              const optKeys = opts ? Object.keys(opts) : []
+              const right = w.correctAnswer != null ? String(w.correctAnswer).toUpperCase() : ''
+              const mine = (w.userAnswer != null ? w.userAnswer : w.lastUserAnswer) != null
+                ? String(w.userAnswer != null ? w.userAnswer : w.lastUserAnswer).toUpperCase() : ''
+              return (
+                <div data-kg-wb-detail={w.sig} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.28)' }}>
+                  {optKeys.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                    {optKeys.map((k: string) => {
+                      const isRight = !!right && String(k).toUpperCase() === right
+                      const isMine = !!mine && String(k).toUpperCase() === mine
+                      return (
+                        <div key={k} data-kg-wb-opt={k} style={{
+                          display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.55, padding: '3px 8px', borderRadius: 6,
+                          background: isRight ? 'rgba(16,185,129,.10)' : (isMine ? 'rgba(239,68,68,.09)' : 'transparent'),
+                          border: '1px solid ' + (isRight ? 'rgba(16,185,129,.30)' : (isMine ? 'rgba(239,68,68,.28)' : 'transparent')),
+                        }}>
+                          <span style={{ fontWeight: 700, color: isRight ? C_SUCCESS : (isMine ? C_DANGER : 'var(--text-muted)'), minWidth: 16 }}>{String(k).toUpperCase()}</span>
+                          <span style={{ flex: 1, minWidth: 0 }}><RichText text={String(opts[k] == null ? '' : opts[k])} /></span>
+                          {isRight ? <span style={{ fontSize: 10, color: C_SUCCESS, fontWeight: 700 }}>正确</span> : null}
+                          {isMine && !isRight ? <span style={{ fontSize: 10, color: C_DANGER, fontWeight: 700 }}>你选的</span> : null}
+                        </div>
+                      )
+                    })}
+                  </div> : null}
+                  {right ? <div style={{ fontSize: 12, marginBottom: 6 }}>
+                    <span style={{ color: 'var(--text-muted)' }}>{'正确答案 '}</span>
+                    <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{right}</span>
+                    {mine ? <span style={{ marginLeft: 10, color: 'var(--text-muted)' }}>{'你的答案 '}<span style={{ color: C_DANGER, fontWeight: 700 }}>{mine}</span></span> : null}
+                  </div> : null}
+                  {w.analysis
+                    ? <div style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--text-secondary)' }}>
+                        <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginBottom: 3 }}>{'解析'}</div>
+                        <RichText text={String(w.analysis)} />
+                      </div>
+                    : <div style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'（该题未收录解析——上游数据限制，可到真题卷查看原卷）'}</div>}
+                </div>
+              )
+            })() : null}
           </div>)}
         </div>
       )

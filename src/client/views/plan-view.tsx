@@ -153,7 +153,7 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, padding: '8px 12px',
         borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
         <span style={{ fontSize: 12, fontWeight: 700 }}>当前进度</span>
-        <span style={{ fontSize: 12.5, color: '#4338ca', fontWeight: 800 }} data-kg-cur-day={curDay}>{'第 ' + curDay + ' 天'}</span>
+        <span style={{ fontSize: 12.5, color: 'var(--text-brand,#4338ca)', fontWeight: 800 }} data-kg-cur-day={curDay}>{'第 ' + curDay + ' 天'}</span>
         {!hasProg
           ? <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>（进度未记录，按第 1 天显示）</span>
           : null}
@@ -218,7 +218,7 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
                 <span style={{ ...KV_TAG, background: c + '18', color: c }}>{'D' + d.day}</span>
                 <span style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0 }}>{d.title}</span>
-                {isToday ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.14)', color: '#4338ca' }}>今天</span> : null}
+                {isToday ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.14)', color: 'var(--text-brand,#4338ca)' }}>今天</span> : null}
               </div>
               {(d.tasks || []).slice(0, 3).map((t: string, ti: number) => (
                 <div key={ti} style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 2 }}>{'· ' + t}</div>
@@ -319,7 +319,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="检索语料源">
           {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库']] as Array<[SearchSource, string]>).map(([s, label]) => (
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
-              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : {}) }}
+              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : {}) }}
               onClick={() => { if (source !== s) { setSource(s); setResults(null) } }}>{label}</button>
           ))}
         </span>
@@ -422,7 +422,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {(topics || []).map((t: any) => (
-          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : undefined}
+          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : undefined}
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>

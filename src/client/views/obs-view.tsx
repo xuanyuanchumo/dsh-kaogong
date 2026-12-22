@@ -1074,7 +1074,7 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
                     String(s.stage),
                     s.state === 'done' ? ' ' : s.state === 'current' ? ' ' : '',
                     cum ? h('span', { style: { fontWeight: 500, fontSize: 9.5, opacity: .75, fontFamily: 'monospace' } }, cum) : null),
-                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: '#cbd5e1', margin: '0 3px', fontSize: 11 } }, '') : null)
+                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: 'var(--text-secondary)', margin: '0 3px', fontSize: 11 } }, '') : null)
               })),
             h(ObsLaneHeat, { life }),
             lifeEvents.length

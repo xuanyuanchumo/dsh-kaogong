@@ -91,7 +91,7 @@ export function QwLightbox({ src, alt, onClose }: QwLightboxProps) {
         style={{ position: 'fixed', top: 12, right: 16, display: 'flex', gap: 8, alignItems: 'center' }}
         onClick={(e: any) => e.stopPropagation()}
       >
-        <span style={{ color: '#cbd5e1', fontSize: 12, fontFamily: 'monospace' }}>{Math.round(scale * 100) + '%'}</span>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 12, fontFamily: 'monospace' }}>{Math.round(scale * 100) + '%'}</span>
         <button style={{ background: 'rgba(255,255,255,.12)', color: '#e2e8f0', border: 0, borderRadius: 8, padding: '4px 10px', cursor: 'pointer', fontSize: 13 }}
           onClick={() => setScale((s: any) => Math.max(QW_ZOOM_MIN, s / QW_ZOOM_STEP))}>{'－'}</button>
         <button style={{ background: 'rgba(255,255,255,.12)', color: '#e2e8f0', border: 0, borderRadius: 8, padding: '4px 10px', cursor: 'pointer', fontSize: 13 }}

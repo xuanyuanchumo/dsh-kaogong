@@ -466,7 +466,7 @@ function Hs13Catalog(props: Hs13CatalogProps) {
                                     {d.kind === 'example' ? <span style={{ ...KV_TAG, fontSize: 9, padding: '1px 6px', background: 'rgba(16,185,129,.12)', color: '#059669' }}>练习</span> : null}
                                 </div>
                                 {d.desc ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 3, lineHeight: 1.55 }}>{d.desc}</div> : null}
-                                <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 3 }}>{[hs13FmtChars(d.chars), d.tables != null ? '表 ' + hs13Num(d.tables) : '', d.formulas != null ? '式 ' + hs13Num(d.formulas) : ''].filter(Boolean).join(' · ')}</div>
+                                <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 3 }}>{[hs13FmtChars(d.chars), d.tables != null ? '表 ' + hs13Num(d.tables) : '', d.formulas != null ? '式 ' + hs13Num(d.formulas) : ''].filter(Boolean).join(' · ')}</div>
                             </div>
                         );
                     })
@@ -811,7 +811,7 @@ function Hs13Practice(props: Hs13PracticeProps) {
                         <span style={{ fontSize: 11.5, fontWeight: 800, color: '#4f46e5' }}>解析</span>
                         {/* 答案原文：非字母形态也如实展示（它是解析结论，不是判分依据） */}
                         {String(cur.answer || '')
-                            ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(99,102,241,.10)', color: '#4338ca' }}>{'答案：' + String(cur.answer)}</span>
+                            ? <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(99,102,241,.10)', color: 'var(--text-brand,#4338ca)' }}>{'答案：' + String(cur.answer)}</span>
                             : <span style={{ ...KV_TAG, fontSize: 10 }}>无标准答案</span>}
                     </div>
                     {cur.analysis
@@ -907,7 +907,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                             <span style={{ marginLeft: 'auto', fontWeight: 800, color: r.hits ? '#4f46e5' : '#cbd5e1' }}>{String(r.hits)}</span>
                         </div>
                         <div style={{ marginTop: 4 }}><Bar pct={maxHits ? (r.hits / maxHits) * 100 : 0} color={r.hits ? C_BRAND : 'rgba(148,163,184,.35)'} /></div>
-                        <div style={{ fontSize: 9.5, color: '#cbd5e1', marginTop: 2 }}>{r.path}</div>
+                        <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', marginTop: 2 }}>{r.path}</div>
                     </div>)}
                 </div>
             </Card> : null}
@@ -971,7 +971,7 @@ function Hs13Trace(props: Hs13TraceProps) {
                         </div>)}
                     </div>
                     : <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>暂无调用记录（在上方四个分区各点一次即可产生链路事件）</div>}
-                <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 8 }}>{'环形缓冲：事件 ' + hs13Num(ring.recentLen) + '/' + hs13Num(ring.recentCap)
+                <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 8 }}>{'环形缓冲：事件 ' + hs13Num(ring.recentLen) + '/' + hs13Num(ring.recentCap)
                     + ' · 延迟样本上限 ' + hs13Num(ring.latCap)
                     + ' · 工作区槽位 ' + hs13Num(ring.slots) + '/' + hs13Num(ring.slotsCap)}</div>
             </Card> : null}
