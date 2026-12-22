@@ -7,7 +7,7 @@ declare const h: any
     export const G_BTN_ON = { background: 'rgba(99,102,241,.12)', borderColor: 'rgba(99,102,241,.5)', color: '#4f46e5', fontWeight: 700 }
     export const G_TAG = { background: 'rgba(148,163,184,.15)', color: '#475569', padding: '2px 8px', borderRadius: 20, fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap' }
     export const G_CHIP = { border: '1px solid rgba(148,163,184,.35)', background: 'transparent', color: 'var(--text-faint)', borderRadius: 20, padding: '2px 9px', fontSize: 10.5, cursor: 'pointer', fontFamily: 'inherit', lineHeight: 1.6 }
-    export const KV_TAG = { background: '#eef2ff', color: 'var(--text-brand,#4338ca)', padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }
+    export const KV_TAG = { background: 'var(--tag-bg,#eef2ff)', color: 'var(--text-brand,#4338ca)', padding: '2px 9px', borderRadius: 20, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }
     /**
      * cycle-44（chips 组件化）：KgChips —— 五套手写 chip 行（graph/obs/papers/study/
      * question-kit 各自 Object.assign(G_CHIP, …)）收敛为单一事实源。
