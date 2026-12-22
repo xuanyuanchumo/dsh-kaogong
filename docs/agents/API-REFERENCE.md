@@ -90,7 +90,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 |---|---|---|---|
 | `/api/tuxing/cats` | GET | 图形推理规律分类 | ui:tuxing |
 | `/api/tuxing/list` | GET | 图形推理抽题 | ui:tuxing |
-| `/api/tuxing/q` | GET | 图形推理单题详情 | ui:tuxing |
+| `/api/tuxing/q` | GET | 图形推理单题详情 | client:unused |
 | `/api/tuxing-img` | GET | 图形推理配图 | media:tuxing |
 
 ### 学习计划 / 检索 / 方法论入口（7）
@@ -100,8 +100,8 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/plan` | GET | 学习计划 | ui:plan |
 | `/api/plan/schedule` | GET | 学习计划·智能排程 | ui:plan |
 | `/api/search` | GET | 知识检索 | ui:search · tool:kaogong_ai_tutor |
-| `/api/search/unified` | GET | 统一检索(provider注册表) | ui:search |
-| `/api/search/providers` | GET | 检索provider白盒 | ui:observability |
+| `/api/search/unified` | GET | 统一检索(provider注册表) | client:unused |
+| `/api/search/providers` | GET | 检索provider白盒 | client:unused |
 | `/api/method` | GET | 方法论 | ui:method · ui:topics · tool:kaogong_ai_tutor · tool:kaogong_ai_shenlun |
 | `/api/methods` | GET | 方法论目录 | ui:method · ui:topics |
 
@@ -135,14 +135,14 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 |---|---|---|---|
 | `/api/repos` | GET | 题库状态总览 | ui:repos |
 | `/api/repos/install` | POST | 题库安装/更新 | ui:repos |
-| `/api/repos/job` | GET | 题库作业查询 | ui:repos |
+| `/api/repos/job` | GET | 题库作业查询 | server:embedded |
 | `/api/repos/cancel` | POST | 题库作业取消 | ui:repos |
 | `/api/repos/remove` | POST | 题库删除 | ui:repos |
 | `/api/repos/browse` | GET | 题库目录浏览 | ui:repos |
 | `/api/repos/config` | POST | 数据根与镜像配置 | ui:repos |
 | `/api/repos/install-batch` | POST | 必选仓库一键批量安装 | ui:repos |
 | `/api/repos/batch` | GET | 批量安装批次进度 | ui:repos |
-| `/api/repos/jobs` | GET | 题库作业历史 | ui:repos · ui:observability |
+| `/api/repos/jobs` | GET | 题库作业历史 | server:embedded |
 
 ### 数据位置白盒与纸质补录（5）
 
@@ -159,16 +159,16 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
 | `/api/pool/status` | GET | 统一池状态(库/构建/覆盖) | ui:pool |
-| `/api/pool/health` | GET | 统一池健康快照(白盒) | ui:pool · ui:observability |
+| `/api/pool/health` | GET | 统一池健康快照(白盒) | server:embedded |
 | `/api/pool/questions` | GET | 统一池多源分层抽题 | ui:pool · ui:practice |
 | `/api/pool/search` | GET | 统一池跨源检索(去重聚合) | ui:pool · ui:search |
 | `/api/pool/question` | GET | 统一池单题聚合视图 | ui:pool |
 | `/api/pool/kadians` | GET | 统一池考点清单/检索 | ui:papers · ui:pool |
 | `/api/pool/by-kadian` | GET | 统一池按考点反查题目 | ui:practice · ui:topics |
 | `/api/pool/papers-by-kadian` | GET | 统一池考点→试卷反查 | ui:papers · ui:topics |
-| `/api/pool/analysis-versions` | GET | 解析多版本查询 | ui:pool |
-| `/api/pool/relations` | GET | 统一池关系查询 | ui:pool |
-| `/api/pool/graph` | GET | 统一池关系子图 | ui:pool |
+| `/api/pool/analysis-versions` | GET | 解析多版本查询 | client:unused |
+| `/api/pool/relations` | GET | 统一池关系查询 | server:embedded |
+| `/api/pool/graph` | GET | 统一池关系子图 | client:unused |
 | `/api/pool/rebuild` | POST | 统一池重建(异步作业) | ui:pool |
 | `/api/pool/rebuild/status` | GET | 统一池重建作业轮询 | ui:pool |
 | `/api/pool/review` | POST | 统一池人工校验 | ui:pool |
