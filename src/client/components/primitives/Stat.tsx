@@ -8,7 +8,7 @@ declare const h: any
       return (
         <div style={{ background: 'var(--surface-card,#fff)', borderRadius: 14, padding: '16px 8px', textAlign: 'center', boxShadow: '0 1px 3px rgba(0,0,0,.07)', border: '1px solid rgba(148,163,184,.12)' }}>
           <div style={{ fontSize: 24, fontWeight: 800, color: color || 'var(--text-primary,#0f172a)' }}>{String(v)}</div>
-          <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 3 }}>{l}</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 3 }}>{l}</div>
         </div>
       )
     }

@@ -258,7 +258,7 @@ function KaogongMainPanel(props: any) {
             return vm ? h('span', { className: 'kg-view-desc', 'data-kg-view': vm.id, title: vm.desc },
               h(KgIcon, { name: vm.icon, decorative: true }), vm.label) : null
           })(),
-          h('span', { style: { fontSize: 11, color: '#64748b' } },
+          h('span', { style: { fontSize: 11, color: 'var(--text-faint)' } },
             `${channel.kind === 'same-origin' ? t('native') : t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
           /**
            * cycle-74 BL-API-14：**如实显示隔离口径**。
@@ -348,13 +348,13 @@ function KaogongMainPanel(props: any) {
         // 引导卡
         h('div', { style: { background: 'linear-gradient(135deg,rgba(99,102,241,.10),rgba(139,92,246,.08))', border: '1px solid rgba(99,102,241,.25)', borderRadius: 12, padding: '14px 16px', margin: 12 } },
           h('div', { style: { fontWeight: 800, fontSize: 14.5 } }, t('title')),
-          h('div', { style: { fontSize: 11.5, color: '#64748b', marginTop: 5, lineHeight: 1.7 } }, t('guideDesc')),
+          h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', marginTop: 5, lineHeight: 1.7 } }, t('guideDesc')),
           h('div', { style: { fontSize: 11, color: '#4f46e5', marginTop: 8, fontWeight: 600 } }, '完整功能（刷题 · 深度题库 · 申论评改 · 方法论 · 可观测）请打开左栏「考公学习」面板')),
         // 学习摘要（字段可选降级：无数据时整块隐藏）
         SUMMARY.length ? h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(72px,1fr))', gap: 8, margin: '0 12px 12px' } },
           SUMMARY.map(([v, l, c]: any, i: number) => h('div', { key: i, style: { background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '10px 4px', textAlign: 'center' } },
             h('div', { style: { fontSize: 17, fontWeight: 800, color: c } }, String(v)),
-            h('div', { style: { fontSize: 10, color: '#64748b', marginTop: 2 } }, l))))
+            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2 } }, l))))
           : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
         // 快捷入口
         h('div', { style: { margin: '0 12px 12px' } },
@@ -533,6 +533,16 @@ function KaogongMainPanel(props: any) {
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
                 --text-muted:${dark ? '#94a3b8' : '#596a80'};
                 --text-faint:${dark ? '#7d8fa6' : '#64748b'};
+                /**
+                 * BL-A11Y-01：品牌强调文字色（标签/当前日/模块名等）。
+                 *
+                 * 收敛前这些地方硬编码 "#4338ca"：亮底 7.90:1（达标），
+                 * 但**暗底只有 1.99:1**——深紫字压暗面，肉眼几乎看不见。
+                 * 实测（WCAG 公式）：dark 候选 #818cf8=5.26、#a5b4fc=7.88、#c7d2fe=10.53，
+                 * 取 #a5b4fc（7.88）与亮色侧 7.90 基本对等，视觉延续性也最好。
+                 * 纪律同上方注释：色板改动必须附对比度实测值。
+                 */
+                --text-brand:${dark ? '#a5b4fc' : '#4338ca'};
               }`
           }
           apply()

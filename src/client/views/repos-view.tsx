@@ -380,7 +380,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
             </div>
             {/* 批次进度条（仅批次存在时显示；字段缺失即降级） */}
             {batch ? <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 9, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11.5, fontWeight: 700, color: '#4338ca', marginBottom: 6 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11.5, fontWeight: 700, color: 'var(--text-brand,#4338ca)', marginBottom: 6 }}>
                 {'批次 ' + String(batch.id || '').slice(0, 12) + ' · ' + (batch.state === 'running' ? '进行中' : '已结束') + ' · ' + (batch.done || 0) + '/' + (batch.total || 0)}
               </div>
               <div style={{ height: 6, borderRadius: 3, background: 'rgba(148,163,184,.25)', overflow: 'hidden' }}>

@@ -397,6 +397,16 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const { data: list } = useApiData(api, '/papers' + listQs, [], {
         fallback: { papers: [], total: 0, ready: false, ingesting: false, hint: '' },
       })
+      /**
+       * ── BL-BIZ-14：模考历史必须可见（业务审计「recent[] 零消费」）──
+       *
+       * 服务端 `/api/paper/exam/history` 一直返回 `{total, recent[], avgRate}`，
+       * 而客户端**只有仪表盘读 total/avgRate**（两个聚合数字），`recent[]` 零消费——
+       * 用户想问「这套卷我上周做过、多少分来着」，界面上无答案。
+       *
+       * 这里补一个弱依赖取数（失败返回 null，卡片级降级，绝不拖垮列表页）。
+       */
+      const { data: examHist } = useApiData(api, '/paper/exam/history', [], { fallback: null })
 
       // cycle-深链融合：exam 别名路由（papers + initialMode:'answer'）直达答题模式。
       // 守纪律：仅在卷列表就绪、initialPaperId 命中列表时开考；依赖精确（list/initialMode/initialPaperId），
@@ -762,15 +772,42 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
               {cat && catPapers ? <div style={{ maxHeight: '46vh', overflowY: 'auto' }}>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>{'共 ' + catPapers.length + ' 套卷含该考点（按题量排序）'}</div>
                 {catPapers.map((cp: any, i: number) =>
-                  <div
-                    key={i}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12 }}
-                  >
-                    <span style={{ width: 44, fontWeight: 700, color: C_BRAND }}>{String(cp.year || '—')}</span>
-                    <span style={{ width: 50, color: 'var(--text-muted)' }}>{cp.region || ''}</span>
-                    <span style={{ flex: 1 }}>{String(cp.paper || '').replace(/（网友回忆版）|《行测》题|《申论》题/g, '')}</span>
-                    <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cp.count + ' 题'}</span>
-                  </div>)}
+                  /**
+                   * ── BL-BIZ-13：按考点看卷的试卷行必须可点（业务审计阻断项）──
+                   *
+                   * 收敛前这里是纯 div：用户按考点筛出「共 12 套卷含该考点」，
+                   * 一套都打不开——鼠标点上去毫无反应，连 cursor 都没变。
+                   *
+                   * 服务端已补 `paperId`，但实测该源（naoku）填充率 0%
+                   * （gwy-zhenti 100% 有值，但两源卷名是两套命名体系、按名匹配命中率 0%）。
+                   * 所以按有无 id 分流，两种都给可点的去路（C32「降级≠死路」）：
+                   *   · 有 paperId → 打开该卷；
+                   *   · 无 paperId → 去统一题库按该考点检索（等价能力，同样是「练这些题」）。
+                   */
+                  {
+                    const pid = cp.paperId ? String(cp.paperId) : ''
+                    const label = String(cp.paper || '').replace(/（网友回忆版）|《行测》题|《申论》题/g, '')
+                    const clickable = pid ? true : !!(onGo && cat)
+                    const go = () => { if (pid) setOpenId(pid); else if (onGo) onGo('pool', { q: cat }) }
+                    return (
+                      <div
+                        key={i}
+                        data-kg-kadian-paper={pid || 'no-id'}
+                        role={clickable ? 'button' : undefined}
+                        tabIndex={clickable ? 0 : undefined}
+                        title={pid ? '打开这套卷' : (clickable ? '该卷无原卷 id，去统一题库按此考点检索' : label)}
+                        onClick={clickable ? go : undefined}
+                        onKeyDown={clickable ? (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go() } } : undefined}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12, cursor: clickable ? 'pointer' : 'default' }}
+                      >
+                        <span style={{ width: 44, fontWeight: 700, color: C_BRAND }}>{String(cp.year || '—')}</span>
+                        <span style={{ width: 50, color: 'var(--text-muted)' }}>{cp.region || ''}</span>
+                        <span style={{ flex: 1 }}>{label}</span>
+                        <span style={{ ...KV_TAG, fontSize: 10, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cp.count + ' 题'}</span>
+                        {clickable ? <span style={{ fontSize: 10.5, color: C_BRAND }}>{pid ? '打开 ›' : '去检索 ›'}</span> : null}
+                      </div>
+                    )
+                  })}
               </div> : null}
             </div> : null}
             {list && list.subjects ? <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
@@ -825,6 +862,45 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                 </div>)}
             </div> : null}
           </Card>
+          {/**
+            * ── BL-BIZ-14：最近模考记录（此前 recent[] 零消费）──
+            *
+            * 用户问「这套卷我上周做过、多少分来着」——服务端一直有这个数据，
+            * 客户端只用了两个聚合数字（total/avgRate），逐场记录从没渲染过。
+            * 弱依赖：examHist 为 null 时整卡不渲染（列表页不受影响）。
+            */}
+          {examHist && Array.isArray(examHist.recent) && examHist.recent.length ? (() => {
+            const rows = examHist.recent.slice(0, 8)
+            return (
+              <Card title={'最近模考 · ' + Number(examHist.total || rows.length) + ' 场（均分率 ' + (examHist.avgRate != null ? examHist.avgRate + '%' : '—') + '）'}>
+                <div data-kg-exam-history="1">
+                  {rows.map((h: any, i: number) => {
+                    const rate = Number(h.rate || 0)
+                    const color = rate >= 75 ? C_SUCCESS : rate >= 50 ? C_BRAND : C_WARN
+                    // 完成度：答了多少 / 卷面多少 —— 只答一半却显示高正确率会误导（教训㊼：一个数字一个事实源）
+                    const done = Number(h.answered || 0)
+                    const t0 = h.ts ? new Date(Number(h.ts)) : null
+                    const when = t0 && !isNaN(t0.getTime())
+                      ? (t0.getFullYear() + '-' + String(t0.getMonth() + 1).padStart(2, '0') + '-' + String(t0.getDate()).padStart(2, '0'))
+                      : '—'
+                    return (
+                      <div key={i} data-kg-exam-hist-row={String(h.paperId || i)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, marginBottom: 4, background: 'rgba(148,163,184,.06)', fontSize: 12 }}>
+                        <span style={{ width: 84, color: 'var(--text-muted)', fontSize: 11 }}>{when}</span>
+                        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          title={String(h.paperId || '')}>{String(h.subject || '') + ' ' + String(h.year || '') + (h.paperId ? ' · ' + String(h.paperId).split('/').slice(-1)[0] : '')}</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{'答 ' + done + ' 题'}</span>
+                        <span style={{ fontWeight: 700, color, minWidth: 44, textAlign: 'right' }}>{rate + '%'}</span>
+                        {h.paperId ? <button className="kg-navbtn" data-kg-exam-hist-open={String(h.paperId)}
+                          style={{ fontSize: 10.5, padding: '1px 8px' }}
+                          onClick={() => setOpenId(String(h.paperId))}>重看</button> : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              </Card>
+            )
+          })() : null}
         </div>
       )
     }
