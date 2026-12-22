@@ -82,17 +82,39 @@ export const kgStorage = {
     export const KV_BTN = { border: '1px solid rgba(148,163,184,.35)', background: 'transparent', color: 'var(--text-muted,#64748b)', borderRadius: 8, padding: '3px 10px', fontSize: 11.5, cursor: 'pointer', fontFamily: 'inherit' }
     export const KV_TH = { fontWeight: 700, fontSize: 13.5, marginBottom: 12 }
 
-    /** 渲染错误边界（R9 纵深）：React class 需 React.Component 立即求值，故留在 ui-kit（React 声明同模块） */
+    /**
+     * 渲染错误边界（R9 纵深）。
+     *
+     * ── BL-UI-24：「重试」按钮曾是死按钮（第三轮审计发现）──
+     * 收敛前 `onClick={() => this.setState({ err: null })}` **只清错误态**，
+     * 不重跑失败的渲染、不重置子树 state。若错误是确定性的（同样的 props/state 必再抛），
+     * 重渲染立刻再次抛错 → 又进边界 → 用户看到「点了闪一下又回来」，
+     * 也就是 **C24「清状态 ≠ 重取数」教训在边界层的同族形态**。
+     *
+     * 正解：重试 = **换 key 强制重挂载子树**（React 对 key 变化一定重建），
+     * 让子组件从干净 state 重新 mount；这样「偶发错误（如首帧数据未就绪）」能真正恢复，
+     * 「确定性错误」也会稳定地再失败（而不是假装重试成功）。
+     * 同时把 `retryCount` 透出到错误文案，用户能看出「已经试过 N 次」。
+     */
     export class KaogongErrorBoundary extends React.Component {
-      constructor(props: any) { super(props); this.state = { err: null } }
+      constructor(props: any) { super(props); this.state = { err: null, retryKey: 0 } }
       static getDerivedStateFromError(e: any) { return { err: String((e && e.message) || e) } }
       componentDidCatch(e: any) { try { console.error('[kaogong] 渲染降级:', e) } catch {} }
       render() {
         if (this.state.err) {
           return h('div', { className: 'kg-load', role: 'alert' },
             '面板渲染降级（宿主 GUI 不受影响）: ' + this.state.err,
-            h('button', { className: 'kg-navbtn', onClick: () => this.setState({ err: null }) }, '重试'))
+            this.state.retryKey > 0
+              ? h('span', { style: { fontSize: 11, opacity: .7, marginLeft: 8 } }, '已重试 ' + this.state.retryKey + ' 次')
+              : null,
+            h('button', {
+              className: 'kg-navbtn',
+              style: { marginLeft: 8 },
+              // 清错误 + 递增 key：key 变化强制子树重建（真正重试，而非只擦掉错误）
+              onClick: () => this.setState((s: any) => ({ err: null, retryKey: s.retryKey + 1 })),
+            }, '重试'))
         }
-        return this.props.children
+        // key 参与子树身份：每次重试都让 children 从干净 state 重新 mount
+        return h('div', { key: 'kg-eb-' + this.state.retryKey, style: { display: 'contents' } }, this.props.children)
       }
     }

@@ -258,7 +258,7 @@ function KaogongMainPanel(props: any) {
             return vm ? h('span', { className: 'kg-view-desc', 'data-kg-view': vm.id, title: vm.desc },
               h(KgIcon, { name: vm.icon, decorative: true }), vm.label) : null
           })(),
-          h('span', { style: { fontSize: 11, color: '#64748b' } },
+          h('span', { style: { fontSize: 11, color: 'var(--text-faint)' } },
             `${channel.kind === 'same-origin' ? t('native') : t('fallback')} · ${String(wsKey).split(/[\\/]/).pop() || 'default'}`),
           /**
            * cycle-74 BL-API-14：**如实显示隔离口径**。
@@ -348,13 +348,13 @@ function KaogongMainPanel(props: any) {
         // 引导卡
         h('div', { style: { background: 'linear-gradient(135deg,rgba(99,102,241,.10),rgba(139,92,246,.08))', border: '1px solid rgba(99,102,241,.25)', borderRadius: 12, padding: '14px 16px', margin: 12 } },
           h('div', { style: { fontWeight: 800, fontSize: 14.5 } }, t('title')),
-          h('div', { style: { fontSize: 11.5, color: '#64748b', marginTop: 5, lineHeight: 1.7 } }, t('guideDesc')),
+          h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', marginTop: 5, lineHeight: 1.7 } }, t('guideDesc')),
           h('div', { style: { fontSize: 11, color: '#4f46e5', marginTop: 8, fontWeight: 600 } }, '完整功能（刷题 · 深度题库 · 申论评改 · 方法论 · 可观测）请打开左栏「考公学习」面板')),
         // 学习摘要（字段可选降级：无数据时整块隐藏）
         SUMMARY.length ? h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(72px,1fr))', gap: 8, margin: '0 12px 12px' } },
           SUMMARY.map(([v, l, c]: any, i: number) => h('div', { key: i, style: { background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.15)', borderRadius: 10, padding: '10px 4px', textAlign: 'center' } },
             h('div', { style: { fontSize: 17, fontWeight: 800, color: c } }, String(v)),
-            h('div', { style: { fontSize: 10, color: '#64748b', marginTop: 2 } }, l))))
+            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2 } }, l))))
           : h('div', { style: { fontSize: 11.5, color: 'var(--text-faint)', margin: '0 12px 12px' } }, '学习摘要暂不可用（服务未就绪或暂无数据）'),
         // 快捷入口
         h('div', { style: { margin: '0 12px 12px' } },
@@ -365,8 +365,12 @@ function KaogongMainPanel(props: any) {
             }, label))),
           goHint ? h('div', { style: { fontSize: 11, color: C_SUCCESS, marginTop: 8 } }, goHint) : null))
     }
-    /** 右侧 tab 正文：同源优先原生精简体，端口兜底 iframe */
-    function KaogongTabBody({ wsKey, t, onOpenBrowser }: any) {
+    /**
+     * 右侧 tab 正文。**两条通道共用同一套原生组件**（BL-UI-22）：
+     * 同源优先精简体、端口兜底也用原生（不再 iframe 加载已删除的 SPA）。
+     * `onOpenBrowser` 参数已无消费方（原先只服务 iframe 兜底的「外部打开」按钮），一并移除。
+     */
+    function KaogongTabBody({ wsKey, t }: any) {
       const channel = useChannel()
       const [reloadKey, setReloadKey] = React.useState(0)
 
@@ -386,18 +390,28 @@ function KaogongMainPanel(props: any) {
           h('div', { className: 'kg-frame', style: { overflowY: 'auto' } },
             h(KaogongTabHome, { wsKey, t, channel, reloadKey, key: reloadKey })))
       }
-      const url = `${channel.base}/?ws=${encodeURIComponent(wsKey)}&embed=1&_r=${reloadKey}`
+      /**
+       * ── BL-UI-22：端口兜底**不再用 iframe**（旧 SPA 已随 BL-UI-20 移除）──
+       *
+       * 收敛前这里 iframe 加载 `${channel.base}/?ws=…&embed=1`，依赖 `src/ui/index.html`
+       * 那份独立 SPA。SPA 删除后该路径改为返回 `rootInfo()` JSON →
+       * **降级路径会显示一坨 JSON 文本**（用户点「在浏览器打开」也是同一坨）。
+       * 删除 SPA 与它的消费方必须同波次改，否则「降级界面」变成「降级故障」。
+       *
+       * 正解：兜底分支直接渲染**宿主原生组件**（`KaogongTabHome`，与同源分支同一个），
+       * 它不依赖任何 HTML 文件、不依赖 iframe、数据全部走 `channel.base` 的 API。
+       * 这样两条通道（同源 / 独立端口）共用同一套 UI，只差数据来源地址。
+       */
       return h('div', { className: 'kg-shell', role: 'region', 'aria-label': t('title') },
         h('div', { className: 'kg-bar' },
           h('span', { className: 'kg-dot', 'aria-hidden': 'true' }),
           h('span', null, t('fallback') + ' · ' + channel.base.replace('http://', '')),
           h('button', {
-            'aria-label': t('openExternal'), style: { marginLeft: 'auto' },
-            onClick: () => onOpenBrowser(url),
-          }, t('openExternal')),
-          h('button', { 'aria-label': t('retry'), onClick: () => setReloadKey((k: any) => k + 1) }, t('retry'))),
-        h('div', { className: 'kg-frame' },
-          h('iframe', { src: url, title: t('title'), 'aria-label': t('title'), allow: 'clipboard-write' })))
+            'aria-label': t('retry'), style: { marginLeft: 'auto' },
+            onClick: () => setReloadKey((k: any) => k + 1),
+          }, t('retry'))),
+        h('div', { className: 'kg-frame', style: { overflowY: 'auto' } },
+          h(KaogongTabHome, { wsKey, t, channel, reloadKey, key: reloadKey })))
     }
     /* ══ 插件本体：combo factory 必须返回 {inject, apply}（R11 二次取证：
        缺失 return → 加载器收到 undefined → "invalid plugin"）══ */
@@ -440,11 +454,32 @@ function KaogongMainPanel(props: any) {
         // DOM 守卫：render.test 走 TestRenderer（无 document）——
         // 主题层只在实际浏览器挂载时注入（教训 R4/R9 同族：环境探测先于环境 API 调用）。
         const HAS_DOM = typeof document !== 'undefined' && !!document.head
-        const theme = HAS_DOM ? (() => {
-          const style = document.createElement('style')
+        /**
+         * ── BL-UI-23：主题层必须挂在 `ctx.effect` 上（第三轮审计发现）──
+         *
+         * 收敛前这段是 `apply()` 里的**裸副作用**：
+         *   · `<style id="kg-theme-adapter">` 建了就挂 `document.head`，**从不移除**；
+         *   · `new MutationObserver(...)` 观察 `documentElement`，**从不 disconnect**；
+         *   · `mq.addEventListener('change', …)` **从不 removeEventListener**；
+         *   · 两个 `setTimeout(apply, 300/1200)` **从不 clearTimeout**。
+         *
+         * 热重载时（R7：新代 apply 早于旧代 cleanup）→ 每重载一次就**多一个 style 块 +
+         * 多一个 observer**。10 次重载后有 10 个 observer 同时响应每次主题变化。
+         * 短期无感（apply 幂等、颜色不会错），长期是内存缓慢增长 + 主题切换变卡。
+         *
+         * 正解：包进 `ctx.effect`，cleanup 里逐一释放；`<style>` 先查同 id 复用
+         * （避免同代内重复插入，也让旧代残留能被新代接管）。
+         */
+        const themeEffect = HAS_DOM ? () => {
+          const PREV = typeof document !== 'undefined' ? document.getElementById('kg-theme-adapter') : null
+          const style = PREV || document.createElement('style')
           style.id = 'kg-theme-adapter'
-          document.head.appendChild(style)
+          if (!PREV) document.head.appendChild(style)
           let mq: any = null
+          let onChange: any = null
+          let mo: any = null
+          let t1: any = null
+          let t2: any = null
           // 「当前是否暗色」的判据要**三通道**：宿主在 html.style 上写 color-scheme
           // （JS 强制），系统偏好走 matchMedia——两者可能不一致（宿主初始化时序竞态，
           // cycle-39 亮色回归实证：apply 时 dsw 尚未加载/被取到 #fff 残值）。
@@ -498,36 +533,88 @@ function KaogongMainPanel(props: any) {
                 --text-secondary:${dark ? '#cbd5e1' : '#475569'};
                 --text-muted:${dark ? '#94a3b8' : '#596a80'};
                 --text-faint:${dark ? '#7d8fa6' : '#64748b'};
+                /**
+                 * BL-A11Y-01：品牌强调文字色（标签/当前日/模块名等）。
+                 *
+                 * 收敛前这些地方硬编码 "#4338ca"：亮底 7.90:1（达标），
+                 * 但**暗底只有 1.99:1**——深紫字压暗面，肉眼几乎看不见。
+                 * 实测（WCAG 公式）：dark 候选 #818cf8=5.26、#a5b4fc=7.88、#c7d2fe=10.53，
+                 * 取 #a5b4fc（7.88）与亮色侧 7.90 基本对等，视觉延续性也最好。
+                 * 纪律同上方注释：色板改动必须附对比度实测值。
+                 */
+                --text-brand:${dark ? '#a5b4fc' : '#4338ca'};
+                /**
+                 * BL-A11Y-02：品牌标签底色。
+                 *
+                 * 收敛前 KgChips 的 KV_TAG 与 study-view 的 tagStyle 都用硬编码 "#eef2ff"
+                 * ——那是**不透明浅底**（亮度 0.89），在暗色面板里是一块刺眼亮矩形，
+                 * 而压在它上面的文字是 "--text-brand"（暗色 #a5b4fc，浅紫）→ 浅底浅字。
+                 * 实测暗底候选："#1e1b4b"（亮度 0.016）与 #a5b4fc 对比 8.02:1。
+                 * 亮色仍用 #eef2ff（与 #4338ca 对比 7.90:1），保持既有视觉。
+                 */
+                --tag-bg:${dark ? '#1e1b4b' : '#eef2ff'};
               }`
           }
           apply()
           try {
             mq = window.matchMedia('(prefers-color-scheme: dark)')
-            const onChange = () => apply()
+            onChange = () => apply()
             if (mq.addEventListener) mq.addEventListener('change', onChange)
             else if (mq.addListener) mq.addListener(onChange)
             // 宿主 JS 强制主题走 html.style（color-scheme: light/dark）——MutationObserver 补通道
             // （cycle-39 实证：宿主初始化晚于插件 apply → 首次 apply 拿到残值，必须重算）
-            const mo = new MutationObserver(() => apply())
+            mo = new MutationObserver(() => apply())
             mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
             // 初始化竞态兜底：宿主样式晚加载时 dsw 残值会在几百 ms 内变化 → 延迟重算两次
-            setTimeout(apply, 300)
-            setTimeout(apply, 1200)
+            t1 = setTimeout(apply, 300)
+            t2 = setTimeout(apply, 1200)
           } catch { /* matchMedia/MutationObserver 缺席 → 首次 apply 已兜底 */ }
-          return { apply }
-        })() : { apply: () => {} }
-        void theme  // cycle-48：副作用层（监听器挂载在 apply 内）——返回值 {apply} 仅供热重载扩展
+          /** cleanup：逐一释放本代持有的全部外部资源（R7 纪律：只清自己那代） */
+          return () => {
+            try { if (mo) mo.disconnect() } catch { /* 已断开 */ }
+            try {
+              if (mq && onChange) {
+                if (mq.removeEventListener) mq.removeEventListener('change', onChange)
+                else if (mq.removeListener) mq.removeListener(onChange)
+              }
+            } catch { /* 已移除 */ }
+            try { if (t1) clearTimeout(t1) } catch { /* 已触发 */ }
+            try { if (t2) clearTimeout(t2) } catch { /* 已触发 */ }
+            try { if (!PREV && style.parentNode) style.parentNode.removeChild(style) } catch { /* 已移除 */ }
+          }
+        } : null
+        if (themeEffect) ctx.effect(themeEffect, 'kaogong theme adapter')
 
 
         // 样式注入双保险（R11 取证：combo 环境 `styles` 内置全局可能不存在，
         // 直接 styles.insert 抛 ReferenceError → 条目激活失败）
+        /**
+         * ── BL-UI-25：三条 a11y/交互样式必须**限定作用域**（第三轮规范审计 P0）──
+         *
+         * 收敛前这三条都是**全局选择器**，会穿透到宿主自身的 UI：
+         *
+         * ① 可点反馈：[style*="cursor: pointer"]:hover —— 属性选择器不限作用域，
+         *    命中宿主**每一个**行内 cursor:pointer 的元素（所有按钮/链接/可点卡片）：
+         *    用户把鼠标移到 DSH 任何按钮上亮度都被本插件改掉。
+         *    官方样式规范：全局样式表归 ui-theme，包级样式必须隔离；
+         *    且 :hover 规则必须包进 @media (hover: hover)（触屏无 hover 语义）。
+         *
+         * ② 焦点环：裸 :focus-visible 是**全站**焦点环，把宿主自己的 focus ring
+         *    强制成本插件品牌色。
+         *
+         * ③ 减弱动效：选择器是 .kg-frame * —— 而 .kg-frame **只出现在右侧 tab**，
+         *    左栏主面板的根是 .kg-page，**不在约束范围内**（主面板 transition 不受控）。
+         *
+         * 修法：三条全部收敛到插件两个根容器 .kg-shell / .kg-page 之内，
+         * hover 包进 @media (hover:hover)，reduced-motion 同时覆盖两个根。
+         * （注释放在模板字符串**外面**：CSS 文本里出现反引号会提前终止模板。）
+         */
         const CSS = `
           .kg-shell{width:100%;height:100%;display:flex;flex-direction:column}
           .kg-frame{flex:1;min-height:0;display:flex;position:relative}
           .kg-frame iframe{border:0;width:100%;height:100%;background:#fff}
           .kg-bar{display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:11.5px;color:var(--text-muted,#64748b);background:rgba(148,163,184,.08);border-bottom:1px solid rgba(148,163,184,.18);flex-shrink:0}
           .kg-bar button{border:0;background:none;cursor:pointer;font-size:11.5px;color:#6366f1;padding:2px 6px;border-radius:5px}
-          .kg-bar button:hover{background:rgba(99,102,241,.1)}
           .kg-dot{width:7px;height:7px;border-radius:50%;background:#10b981;flex-shrink:0}
           .kg-load{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#64748b;font-size:13px}
           .kg-spin{width:26px;height:26px;border:3px solid #e2e8f0;border-top-color:#6366f1;border-radius:50%;animation:kgspin .8s linear infinite}
@@ -537,18 +624,20 @@ function KaogongMainPanel(props: any) {
           .kg-page-title{font-size:15px;font-weight:800;background:linear-gradient(135deg,#6366f1,#8b5cf6);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
           .kg-page-body{flex:1;min-height:0}
           .kg-navbtn{border:0;cursor:pointer;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;font-family:inherit;background:transparent;color:var(--text-muted,#64748b)}
-          .kg-navbtn:hover{background:rgba(99,102,241,.08)}
-          /* cycle-48 全局可点反馈：cursor:pointer 元素统一 hover 提示（内联样式体系无法用 :hover 的兜底） */
-          [style*="cursor: pointer"]:hover,[style*="cursor:pointer"]:hover{filter:brightness(1.06)}
-          [style*="cursor: pointer"]:active,[style*="cursor:pointer"]:active{filter:brightness(.94)}
+          @media (hover:hover){
+            .kg-bar button:hover{background:rgba(99,102,241,.1)}
+            .kg-navbtn:hover{background:rgba(99,102,241,.08)}
+            .kg-shell [style*="cursor: pointer"]:hover,.kg-shell [style*="cursor:pointer"]:hover,
+            .kg-page [style*="cursor: pointer"]:hover,.kg-page [style*="cursor:pointer"]:hover{filter:brightness(1.06)}
+          }
+          .kg-shell [style*="cursor: pointer"]:active,.kg-shell [style*="cursor:pointer"]:active,
+          .kg-page [style*="cursor: pointer"]:active,.kg-page [style*="cursor:pointer"]:active{filter:brightness(.94)}
           .kg-navbtn.on{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff}
           .kg-tabhome{flex:1;min-height:0;display:block;width:100%}
           @media (max-width:420px){.kg-bar{font-size:10.5px;gap:5px}}
-          /* P0 a11y：键盘焦点环（:focus-visible 只在键盘导航时出现，鼠标点击不干扰） */
-          :focus-visible{outline:2px solid var(--brand,#6366f1);outline-offset:2px}
-          /* P0 a11y：尊重系统减弱动效偏好（spinner/骨架屏/过渡动画几乎瞬时完成） */
+          .kg-shell :focus-visible,.kg-page :focus-visible{outline:2px solid var(--brand,#6366f1);outline-offset:2px}
           @media (prefers-reduced-motion:reduce){
-            .kg-spin,.kg-frame *,[style*="animation"]{animation-duration:.01ms!important;transition-duration:.01ms!important}
+            .kg-shell *,.kg-page *,.kg-shell [style*="animation"],.kg-page [style*="animation"]{animation-duration:.01ms!important;transition-duration:.01ms!important}
           }
         `
         ctx.effect(() => {
@@ -608,16 +697,12 @@ function KaogongMainPanel(props: any) {
                   const resolved = resolveWorkspaceKey(ctx, sessionId)
                   // BL-HOST-02：写入订阅式 store（主面板通过 useSyncExternalStore 跟随）
                   kgWsStore.set(resolved.key, resolved.basis)
-                  const sidebarRight = ctx.get('sidebarRight') || null
-                  return {
-                    wsKey: resolved.key, wsBasis: resolved.basis, t,
-                    onOpenBrowser: (url: string) => {
-                      try {
-                        if (sidebarRight && sidebarRight.openTab) sidebarRight.openTab('browser', { params: { url } })
-                        else window.open(url, '_blank')
-                      } catch { window.open(url, '_blank') }
-                    },
-                  }
+                  /**
+                   * BL-UI-22：不再注入 `onOpenBrowser`——它唯一的消费方是
+                   * 「端口兜底 iframe → 在浏览器打开」按钮，而兜底分支已改原生组件。
+                   * 保留一个无人调用的注入项 = 死参数（BL-UI-16 同族）。
+                   */
+                  return { wsKey: resolved.key, wsBasis: resolved.basis, t }
                 },
               },
               KaogongTabBounded,

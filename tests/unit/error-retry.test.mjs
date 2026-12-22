@@ -47,8 +47,17 @@ test('RETRY-02 每个 <KgErr> 都必须带 onRetry（错误态必须有出路）
   const offenders = []
   for (const f of viewFiles()) {
     const code = stripComments(readSrc(f))
+    /**
+     * ⚠️ BL-UI-24：**两种调用形态都要覆盖**。
+     * 收敛前只扫 JSX `<KgErr …>`，而 obs-view 用的是 `h(KgErr, { … })` 函数形态 →
+     * **漏检**（审计报告称「9 处无重试」，实际 JSX 7 处全接、函数形态 1 处漏网）。
+     * 教训㊲：守卫的「形态识别白名单」= 它必须认识的所有写法。
+     */
     for (const m of code.matchAll(/<KgErr\b[^>]*>/g)) {
       if (!/onRetry=/.test(m[0])) offenders.push(f + ' → ' + m[0].slice(0, 110))
+    }
+    for (const m of code.matchAll(/h\(\s*KgErr\s*,\s*\{[^}]*\}/g)) {
+      if (!/onRetry:/.test(m[0])) offenders.push(f + ' → ' + m[0].slice(0, 110))
     }
   }
   expect(offenders, 'KgErr 缺 onRetry（用户看到错误却没有重试入口）:\n' + offenders.join('\n')).toEqual([])
@@ -78,7 +87,8 @@ test('RETRY-05 死参数静态守卫：取数 hook 的解构若命名了 reload�
     const code = stripComments(readSrc(f))
     const usesReload = /reload\s*:\s*(\w+)/.test(code)
     if (!usesReload) continue
-    const hasOnRetry = /onRetry=/.test(code)
+    // 两种消费形态都算：JSX `onRetry={…}` 与函数形态 `onRetry: …`（BL-UI-24）
+    const hasOnRetry = /onRetry\s*[=:]/.test(code)
     if (!hasOnRetry) offenders.push(f)
   }
   expect(offenders, '解构了 reload 却没有任何 onRetry 消费（死参数）:\n' + offenders.join('\n')).toEqual([])

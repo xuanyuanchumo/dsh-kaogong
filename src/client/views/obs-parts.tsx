@@ -48,7 +48,15 @@ export function ObsSlowEndpoints({ topSlow, maxP95 }: any) {
  * 数据域就绪矩阵卡（BL-UI-04 长函数拆分 O-A：从 NativeObsView 外提，零 hook 纯展示）。
  * 参数穿线即逐字等价——状态词表/降级文案/质量提示全部原样保留（render O-16/O-17 锚定文本）。
  */
-export function ObsDataDomainsCard({ domains: dd }: any) {
+/**
+ * 数据域就绪矩阵。
+ *
+ * ── BL-BIZ-09：`onGo` 让「纯文本指路」变成真按钮 ──
+ * 收敛前待装/待建那行只能写「到『题库管理』安装后在『统一题库』重建即可」——
+ * 用户读到指路却点不了，得自己记住去哪、再手动切视图。
+ * （业务审计：这是「告诉你怎么办，但没给你手」的典型形态。）
+ */
+export function ObsDataDomainsCard({ domains: dd, onGo }: any) {
   if (!dd || !Array.isArray(dd.domains) || !dd.domains.length) {
     return h(ObsGlassCard, { title: '数据域就绪矩阵', accent: '#0ea5e9' },
       h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '数据域端点未就绪（/api/data-domains）—— 服务可用，仅该卡片降级'))
@@ -81,7 +89,18 @@ export function ObsDataDomainsCard({ domains: dd }: any) {
     dd.pending && dd.pending.length
       ? h('div', { style: { fontSize: 10.5, color: C_AMBER, lineHeight: 1.7 } },
           '待装/待建：' + dd.pending.map((p: any) => `${p.label}（${(p.sources || []).join('/')}）`).join('；') +
-          ' —— 到「题库管理」安装后在「统一题库」重建即可')
+          ' —— 到「题库管理」安装后在「统一题库」重建即可',
+          onGo ? h('span', { style: { marginLeft: 8, display: 'inline-flex', gap: 6 } },
+            h('button', {
+              key: 'go-repos', 'data-kg-obs-go': 'repos',
+              onClick: () => onGo('repos'),
+              style: { border: '1px solid rgba(148,163,184,.4)', background: 'transparent', color: 'inherit', borderRadius: 6, padding: '1px 8px', fontSize: 10.5, cursor: 'pointer', fontFamily: 'inherit' },
+            }, '去题库管理'),
+            h('button', {
+              key: 'go-pool', 'data-kg-obs-go': 'pool',
+              onClick: () => onGo('pool'),
+              style: { border: '1px solid rgba(148,163,184,.4)', background: 'transparent', color: 'inherit', borderRadius: 6, padding: '1px 8px', fontSize: 10.5, cursor: 'pointer', fontFamily: 'inherit' },
+            }, '去统一题库')) : null)
       : null,
     dd.quality && dd.quality.hint
       ? h('div', { style: { fontSize: 10.5, color: 'var(--text-muted)', marginTop: 6 } }, String(dd.quality.hint))
@@ -110,4 +129,3 @@ export function ObsCacheCard({ cache: ck }: any) {
     h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 2, lineHeight: 1.7 } },
       '本地快照订阅者：' + ((ck.subscribers || []).join(' · ') || '无')))
 }
-

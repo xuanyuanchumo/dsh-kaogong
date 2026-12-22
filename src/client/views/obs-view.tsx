@@ -21,7 +21,7 @@ import { useApiMany } from '../hooks/index.js'
 /* ═══════════════ W2c 共享样式：玻璃拟态（与图谱升级风格统一） ═══════════════
    沿用既有 CSS 变量（--surface-card 等）保持深浅色自适应；color-mix 把不透明
    卡面混出 76% 透明度，再叠 backdrop-filter 磨砂——宿主 webview 是 Chromium，
-   color-mix/backdrop-filter 均可用（src/ui/app.css 的 .nav 已在用 color-mix）。 */
+ color-mix/backdrop-filter 均可用（宿主面板与 CSS 变量体系一致，无独立样式表依赖）。 */
 
 /** 渐变大数字（background-clip:text；Chromium 内渲染为渐变字，不支持时退化看下条） */
 const obsGradNum = (from: any, to: any): any => ({
@@ -743,14 +743,23 @@ function supDigits(s: string): string {
  * hook 链恒定：原 7 个 useState + 新增 data/err/loading 3 个 useState，全部顶部声明。
  */
 /** 视图标准 props（cycle-48 Props 类型化补齐——api 宿主注入 + onReload 刷新令牌） */
-interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onReload: () => void }
+/**
+ * ── BL-BIZ-09：补 `onGo`（业务审计实测的死参数）──
+ *
+ * 父层 `client.tsx` 一直在注入 `onGo`，而这里既没声明也没用——
+ * 结果是「数据域矩阵」卡只能写一句「到『题库管理』安装后重建即可」的**纯文本**，
+ * 用户读到指路却点不了，得自己记住去哪、再手动切视图。
+ * 补上后把这句话变成两个真按钮。
+ */
+interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onReload: () => void, onGo?: (view: string, params?: any) => void }
 
-export function NativeObsView({ api, onReload }: ObsViewProps) {
+export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
   /* ── hooks：全部在顶部声明，跨渲染数量恒定（R9） ── */
   // 债务清理：13 源手写 cancelled effect 迁 useApiMany —— 原三段 Promise.all（6 主源 /
   // 3 hs13 / 2 domains+cache）合并为一次并行取数；两主源 telemetry/capabilities 必达，
   // 其余 11 源弱依赖 fallbackNull（任一失败仅该卡片降级，绝不拖垮面板，与旧 .catch(()=>null) 等价）。
-  const { data: rawData, loading, err: fetchErr } = useApiMany(api, [
+  // BL-UI-24：解构 reload（useApiMany 自 BL-UI-18 起就暴露它，此处此前未接 → 错误态无重试）
+  const { data: rawData, loading, err: fetchErr, reload: reloadObs } = useApiMany(api, [
     { key: 'tel', path: '/telemetry' },
     { key: 'caps', path: '/capabilities' },
     { key: 'eh', path: '/essay/history', fallbackNull: true },
@@ -972,7 +981,8 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
   /* ── R9 早退守卫：必须放在全部 hooks（含两个 useMemo）之后 —— 渲染期 hook 数量跨渲染恒定 ── */
   /* cycle-44：三态走 ui-kit 基建组件（样式口径单一事实源；早退位置不变，hook 数不变） */
   if (loading) return h(KgLoad, { flex: true })
-  if (fetchErr || !data) return h(KgErr, { msg: fetchErr || '无数据', label: '白盒面板加载失败' })
+  // 错误态必须给「重试」入口（KgErr 支持 onRetry；此前用 h() 形态调用、且未解构 reload → 漏接）
+  if (fetchErr || !data) return h(KgErr, { msg: fetchErr || '无数据', label: '白盒面板加载失败', onRetry: reloadObs })
 
   return h('div', {},
     /* ── 行 hover 高亮样式（React 内联样式写不了 :hover，注入一次作用域样式） ── */
@@ -1064,7 +1074,7 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
                     String(s.stage),
                     s.state === 'done' ? ' ' : s.state === 'current' ? ' ' : '',
                     cum ? h('span', { style: { fontWeight: 500, fontSize: 9.5, opacity: .75, fontFamily: 'monospace' } }, cum) : null),
-                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: '#cbd5e1', margin: '0 3px', fontSize: 11 } }, '') : null)
+                  i < stages.length - 1 ? h('span', { key: 'ar' + i, style: { color: 'var(--text-secondary)', margin: '0 3px', fontSize: 11 } }, '') : null)
               })),
             h(ObsLaneHeat, { life }),
             lifeEvents.length
@@ -1154,7 +1164,18 @@ export function NativeObsView({ api, onReload }: ObsViewProps) {
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '命名空间端点未就绪（/api/workspaces）—— 服务可用，仅该卡片降级')),
 
     /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面；BL-UI-04 O-A 外提纯展示） ── */
-    h(ObsDataDomainsCard, { domains: (data && data.domains) || null }),
+    h(ObsDataDomainsCard, { domains: (data && data.domains) || null, onGo }),
+    /**
+     * BL-BIZ-09：本体也要有 onGo 出口——「数据域未就绪」时用户最该做的是去装题库，
+     * 而顶部管理条此前只有「刷新 / 导出诊断 / 复制摘要」三个开发向动作。
+     */
+    (data && data.domains && Array.isArray(data.domains.pending) && data.domains.pending.length && onGo)
+      ? h('div', { key: 'obs-go-bar', style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } },
+          h('button', {
+            key: 'go-repos', 'data-kg-obs-bar-go': 'repos', onClick: () => onGo('repos'),
+            style: { border: 0, borderRadius: 8, padding: '5px 14px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff' },
+          }, '数据域未齐，去题库管理'))
+      : null,
 
     /* ── I 缓存白盒（cycle-61 v9：命中率/快照/失效图；BL-UI-04 O-A 外提纯展示） ── */
     h(ObsCacheCard, { cache: (data && data.cache) || null }),

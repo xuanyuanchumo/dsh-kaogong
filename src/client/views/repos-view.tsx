@@ -19,8 +19,20 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
 
 /** tier 元数据（颜色/文案/排序；与 server REPOS_META.tier 词表同源） */
 const RP_TIERS: any = {
-  required:    { label: '必选', color: C_DANGER, tip: '核心视图硬依赖：行测刷题/方法论/图形推理（约 363MB）' },
-  recommended: { label: '推荐', color: C_WARN, tip: '真题卷/整卷模考/申论评改/深度题库依赖（约 746MB）' },
+    /**
+     * BL-UI-21：tip **不写合计体积**。
+     *
+     * 收敛前 tip 写死「约 363MB」/「约 746MB」，而同一个文件的
+     * `一键安装必选包` 卡片注释（见本文件下方「cycle-18：不再写死合计约 363MB」）
+     * 早已按 R22 教训把体积改成**逐条渲染**——两处口径自相矛盾：
+     * 列表卡说「体积见下方分级卡片」，分组标题却仍给死数字。
+     *
+     * 实测（2026-12-21 真机截图）：「必选 3 个（约 363MB）」而首条 huasheng13 只有 336KB，
+     * 逐条相加与 363MB 也对不上——硬编码合计必然随版本漂移成谎报。
+     * 正解与同文件既有纪律一致：tip 只描述**依赖关系**，体积交给逐条卡片。
+     */
+    required:    { label: '必选', color: C_DANGER, tip: '核心视图硬依赖：行测刷题 / 方法论 / 图形推理（体积见下方逐条）' },
+    recommended: { label: '推荐', color: C_WARN, tip: '真题卷 / 整卷模考 / 申论评改 / 深度题库依赖（体积见下方逐条）' },
   optional:    { label: '可选', color: C_BRAND, tip: '增强素材，按需拉取避免一次下载过大' },
 }
 const RP_TIER_ORDER = ['required', 'recommended', 'optional']
@@ -114,9 +126,22 @@ function RpAboutProject({ self }: RpAboutProjectProps) {
   )
 }
 
-/** NativeReposView props（api：学习服务通道注入函数） */
-interface NativeReposViewProps { api: ViewApi }
-export function NativeReposView({ api }: NativeReposViewProps) {
+/**
+ * NativeReposView props（api：学习服务通道注入函数）
+ *
+ * ── BL-BIZ-08：补 `onGo`（业务审计实测的死参数 + 阻断项）──
+ *
+ * 收敛前这里只有 `{ api }`，而父层 `client.tsx` **一直在注入 onGo**——
+ * 注入方与被注入方的契约不对等（教训：死参数）。后果是两个真实断点：
+ *   · 「一键安装必选」成功后**没有任何下一步**（只 await load()），
+ *     而卡片文案却承诺「装完即可用刷题 / 方法论 / 图推」——承诺与实现的落差正是投诉源；
+ *   · 删除仓库后也无法指回去重装。
+ *
+ * 补上 onGo 后，安装完成即给「重建统一题库」「去刷题」两个出口，
+ * 把「装完 → 能用」这条链闭合。
+ */
+interface NativeReposViewProps { api: ViewApi; onGo?: (view: string, params?: any) => void }
+export function NativeReposView({ api, onGo }: NativeReposViewProps) {
   /* ── hooks 顶部恒定：state×5 + effect×2 + callback×4 ── */
   const [dl, setDl] = React.useState(null)   // cycle-21 W1：数据位置白盒（/api/data-location）
   const [data, setData] = React.useState(null)
@@ -234,6 +259,19 @@ export function NativeReposView({ api }: NativeReposViewProps) {
   const grouped: any = {}
   for (const t of RP_TIER_ORDER) grouped[t] = repos.filter(r => r.tier === t)
   const requiredReady = (sum.requiredMissing || []).length === 0
+  /**
+   * BL-BIZ-08：必选包就绪且有仓库 → 给正反馈 + 下一步出口。
+   *
+   * 收敛前：`!requiredReady` 时显示安装卡，**就绪后整卡消失**——
+   * 用户装完看不到「装好了」的确认（进度条随卡一起没了），
+   * 也没有任何「接下来干什么」的指引。首次使用最高频的断点就在这里：
+   * 进度条走完，然后……没有然后了。而卡片文案明明承诺「装完即可用刷题」。
+   *
+   * 不给「去重建统一题库」按钮：`/api/repos.summary` 没有重建状态字段，
+   * 猜一个「未重建」提示会变成假判断（宁可少说，不可说错）。
+   * 重建入口在「统一题库」视图内，用户在刷题页遇到跨源检索需求时会被指路。
+   */
+  const showReady = requiredReady && Number(sum.total || 0) > 0
 
   const btn = (label: any, on: any, fn: any, style?: any) => (
     <button key={String(label)} onClick={fn} style={Object.assign({}, KV_BTN, style || {})}>{label}</button>
@@ -312,6 +350,18 @@ export function NativeReposView({ api }: NativeReposViewProps) {
       </Card>
 
       {/* ③ 一键必选（cycle-20 G2：真·一键——单次请求交给服务端队列，UI 显示批次进度） */}
+      {showReady ? <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'circle-check', decorative: true }), ' 必选包已就绪']}>
+        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+          {'行测刷题 / 方法论 / 图形推理三大核心视图的数据依赖已齐备，可以开始练习了。'}
+        </div>
+        {onGo ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button data-kg-post-install="practice" onClick={() => onGo('practice')}
+            style={{ border: 0, borderRadius: 8, padding: '7px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff' }}>
+            {'去刷题'}</button>
+          <button data-kg-post-install="wrongbook" onClick={() => onGo('wrongbook')}
+            style={{ ...KV_BTN }}>{'去错题本'}</button>
+        </div> : null}
+      </Card> : null}
       {!requiredReady
         ? <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'rocket', decorative: true }), ' 一键安装必选包']}>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
@@ -330,7 +380,7 @@ export function NativeReposView({ api }: NativeReposViewProps) {
             </div>
             {/* 批次进度条（仅批次存在时显示；字段缺失即降级） */}
             {batch ? <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 9, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11.5, fontWeight: 700, color: '#4338ca', marginBottom: 6 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11.5, fontWeight: 700, color: 'var(--text-brand,#4338ca)', marginBottom: 6 }}>
                 {'批次 ' + String(batch.id || '').slice(0, 12) + ' · ' + (batch.state === 'running' ? '进行中' : '已结束') + ' · ' + (batch.done || 0) + '/' + (batch.total || 0)}
               </div>
               <div style={{ height: 6, borderRadius: 3, background: 'rgba(148,163,184,.25)', overflow: 'hidden' }}>

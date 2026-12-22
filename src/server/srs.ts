@@ -12,7 +12,7 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 
@@ -58,10 +58,12 @@ function upsertWrong(progress: any, q: any) {
    * 五箱只在 UI 上跳数字、调度上完全无效。间隔函数在内核（单一事实源）。
    */
   item.srsDueAt = kgSrsDueAt(item.lastAt, item.box)
-  if (progress.wrongBook.length > 300) { // 容量环形：先淘汰已掌握，再淘汰最旧
-    const i = progress.wrongBook.findIndex((w: any) => w.mastered)
-    progress.wrongBook.splice(i >= 0 ? i : 0, 1)
-  }
+  /**
+   * 容量环形（BL-DATA-05）：统一走内核 `kgTrimWrongBook`。
+   * 收敛前是 `findIndex(w => w.mastered)`——淘汰的是**任意**一个已掌握条目，
+   * 不是「已掌握里最旧的」；而且补录路径压根没调它（可被灌到任意大）。
+   */
+  progress.wrongBook = kgTrimWrongBook(progress.wrongBook, 300)
   return sig
 }
 function resolveRetry(progress: any, q: any) {

@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.44.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.49.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -57,8 +57,8 @@
 
 | 项 | 要求 | 说明 |
 |---|---|---|
-| Node.js | **≥ 22.19** | 与 DSH 宿主一致；统一题库池使用内置 `node:sqlite` |
-| DSH 宿主 | `>=0.2.3-alpha.1` \|\| `>=0.3.0-rc.0`（**只设下界，不设上界**） | `package.json` 的 `engines.dsh`（宿主唯一判定源）与 `peerDependencies` 逐字同源。下界抬到 0.2.3-alpha.1 是因为更早版本未声明 `auth` 的路由默认公开（安全原因）；不设上界的原因：宿主 `app-boot` 以 `includePrerelease:true` 求值，`<0.4.0-0` 会排除整个 0.4 系列——**未验证 ≠ 不兼容**，宿主升级不该导致拒装。已实测兼容 0.2.3-alpha.4 / 0.3.0-rc.1 / 0.3.0-rc.2，语义上覆盖 0.4.0-rc.1 |
+| Node.js | **`^24.22.3 \|\| >=26.13.1`** | **与 DSH 宿主自身门槛逐字一致**。插件运行在宿主进程内，宿主能启动就意味着 Node 已满足；独立声明一个更宽松的下限只会制造第二个真相源（旧声明 `>=22.19` 就比宿主宽两代，用户在 Node 22 上 `npm i` 通过、插件在宿主里静默不可用）。统一题库池使用内置 `node:sqlite`（22.5.0 引入但需 `--experimental-sqlite`，23.4.0 起免 flag） |
+| DSH 宿主 | `engines.dsh` = `>=0.2.3-alpha.1`（**只设下界，真正零上界**） | 宿主 `app-boot` 以 `includePrerelease:true` 求值 `engines.dsh`，且**该字段独占决定权**（有它时 peer 被忽略）。单下界写法在宿主口径下对**任意未来版本**恒真（实测含 `0.3.2-rc.1` / `1.0.0-rc.1` / `9.9.9-rc.1`），这是唯一能真正做到「不限制上界」的形态——逐段枚举 `\|\| >=0.4.0-0` 反而必然漏掉未来 minor。<br>⚠️ `peerDependencies['@deepseek-ai/dsh']` 是**另一条独立通道**（只影响 npm 安装期），走 node-semver 默认语义，必须逐 minor 写 `-0` 分支才不误拒 rc 宿主，因此**它与 `engines.dsh` 刻意不同源**（强行同源必让一方次优）。<br>0.4+ 尚无公开升级指南，按前向兼容预期声明 |
 | **`git`** | 任意近期版本 | **题库管理靠 `git` 浅克隆下载数据**（`repoManager.ts` 的 `spawn('git', …, { windowsHide: true })`）；无 git 时安装会受控报错而不会崩宿主 |
 | 磁盘 | 必选约 **360MB**，全量约 **2.2GB** | 按需分层安装，可选包不必一次拉全 |
 | 网络 | 首次装数据需可访问 GitHub | 国内建议配镜像代理 |

@@ -199,13 +199,23 @@ test('C61-VIEW-05 视图元数据字段齐备（label/icon/desc/domain 全有）
 })
 
 // ── P0 守卫（2026-11-29 前端规范硬伤与可访问性，先红后绿）──
-test('P0-G1 sidebarRight service 句柄不进组件：inject 收窄为 onOpenBrowser 回调', () => {
+test('P0-G1 sidebarRight service 句柄不进组件（inject 只返回数据，不返回服务对象）', () => {
   const cl = readSrc('src/client/client.tsx')
-  // 组件签名不含 sidebarRight；按钮改调 onOpenBrowser；inject 返回不含 service 句柄
-  expect(/function KaogongTabBody\(\{[^}]*sidebarRight/.test(cl)).toBe(false)
-  expect(cl.includes('onOpenBrowser')).toBe(true)
-  expect(/onClick:\s*\(\)\s*=>\s*onOpenBrowser\(url\)/.test(cl)).toBe(true)
-  expect(/sidebarRight:\s*ctx\.get\('sidebarRight'\)/.test(cl)).toBe(false)
+  /**
+   * BL-UI-22 形态更新：`onOpenBrowser` 回调已随「端口兜底 iframe」一起移除
+   * （SPA 删除后 iframe 无内容可载，兜底改用原生组件）。
+   * 守卫**意图不变**：sidebarRight 这个**宿主服务句柄**不得流进组件 props——
+   * 组件只应收到数据（wsKey/t），服务句柄应在注入层用完即弃。
+   *
+   * 判据改为：① 组件签名不含 sidebarRight；② inject 返回对象里不含 sidebarRight；
+   * ③ 也不含任何其他服务句柄（sidebarRight / sidebar / ctx 本身）。
+   */
+  expect(/function KaogongTabBody\(\{[^}]*sidebarRight/.test(cl), '组件签名含 sidebarRight 服务句柄').toBe(false)
+  expect(/sidebarRight:\s*ctx\.get\('sidebarRight'\)/.test(cl), 'inject 把服务句柄透传进 props').toBe(false)
+  // inject 返回对象应只含数据字段
+  const ret = cl.match(/return \{ wsKey: resolved\.key[^}]*\}/)
+  expect(ret, '未找到 tab inject 的返回对象（形态已变，守卫需同步）').toBeTruthy()
+  expect(/sidebar|ctx\b/.test(ret[0]), 'inject 返回值含服务句柄').toBe(false)
 })
 
 test('P0-G2 CSS 含 focus-visible 与 prefers-reduced-motion', () => {

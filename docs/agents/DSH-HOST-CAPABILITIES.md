@@ -23,7 +23,7 @@ updated: 2026-11-26
 | **生命周期/热重载** | `ctx.effect(fn, label)` | 路由挂载、样式注入 | 本代资源一律闭包局部变量；模块级可变状态 + cleanup = 热重载竞态源（R7） |
 | **兼容性闸门** | `package.json` 的 `engines.dsh`（**唯一判定源**）+ `peerDependencies` + `dsh.compatibility.dshReleases`（**元数据，宿主不读**） | `engines.dsh` 与 peer 同源：`>=0.2.3-alpha.1 \|\| >=0.3.0-rc.0`——**只设下界、不设上界**（见下方 cycle-35 取证与 cycle-39 安全抬升）。下界抬到 0.2.3-alpha.1 是因为更早版本未声明 `auth` 的路由默认公开；node-semver 对不含预发布标签的比较符会静默排除所有 rc 版，故每段必须带 rc/alpha 分支；awesome-dsh-plugin 贡献规范明文要求 | 缺声明时 guardian 报「兼容性未知」，闸门无法保护 |
 | **Plugin Manager** | `plugin_manager install_bundle / set_plugin` | 安装与热重载 | 重装前先 `remove_bundle`；`link:` 挂载改源码即刻生效 |
-| **Node 内置能力** | `node:sqlite`（22.19+）、`node:crypto`、`node:fs`、`node:child_process` | 深度题库只读查询、签名、索引、**题库一键克隆（spawn git）** | `node:sqlite` 必须**动态 import**（顶层 import 会让旧 Node 整插件加载失败）；spawn 必须 `windowsHide:true`（否则 Windows 每次调用闪控制台窗口，v1.12 修）+ `on('error')` 接住 + `GIT_TERMINAL_PROMPT=0` 防无 TTY 挂起 |
+| **Node 内置能力** | `node:sqlite`（22.5.0 引入但需 `--experimental-sqlite`；**23.4.0 起免 flag**）、`node:crypto`、`node:fs`、`node:child_process` | 深度题库只读查询、签名、索引、**题库一键克隆（spawn git）** | `node:sqlite` 必须**动态 import**（顶层 import 会让旧 Node 整插件加载失败）；spawn 必须 `windowsHide:true`（否则 Windows 每次调用闪控制台窗口，v1.12 修）+ `on('error')` 接住 + `GIT_TERMINAL_PROMPT=0` 防无 TTY 挂起。**版本纪律（BL-COMPAT-02）**：本插件 `engines.node` 与宿主自身门槛对齐为 `^24.22.3 \|\| >=26.13.1`；旧文档写「22.19+」既不准确（该区间需 flag）又会与宿主门槛漂移成错误指引 |
 | **插件市场元数据** | `dsh.bundle.patch` + `dsh.client` + `icon.svg` + `assets/icon-180.png` + `screenshots.json` + GitHub topic `dsh-plugin` | awesome-dsh-plugin / dsh-market 收录形态（v1.12 齐备） | 市场条目 YAML 只放 `data/plugins/<owner>__<repo>.yml` 一个文件提交；npm 包的 `repository` 字段必须回指仓库（自动关联下载量） |
 
 ## 二、尚未使用、但值得接的能力

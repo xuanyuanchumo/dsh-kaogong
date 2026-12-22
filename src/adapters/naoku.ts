@@ -6,7 +6,10 @@
  *
  * 设计：
  *  - 分片合并到 data/.naoku.db（首次使用时生成，之后复用；不写源仓库）
- *  - Node 内置 node:sqlite（Node ≥22.19）只读打开，惰性连接 + 失败优雅降级
+ *  - Node 内置 node:sqlite 只读打开，惰性连接 + 失败优雅降级
+ *    （版本沿革：22.5.0 引入但需 `--experimental-sqlite`；23.4.0 起免 flag。
+ *      宿主自身要求 `^24.22.3 || >=26.13.1`，正常安装必然满足，故此处不再写版本号——
+ *      写死版本号会与宿主门槛漂移成错误指引，见 BL-COMPAT-02。）
  *  - 所有查询只读；不可用时返回 null 让上层回落到 xingcezhenti 目录解析
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, } from 'node:fs'

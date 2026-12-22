@@ -115,6 +115,22 @@ CREATE INDEX IF NOT EXISTS ix_q_cfp ON question(content_fp);
 -- 前缀，ORDER BY seq 无法利用 → 内存排序 20ms 内），首建成本由快照缓存 amortize。
 CREATE INDEX IF NOT EXISTS ix_q_mat ON question(group_material, canonical_id, module, seq) WHERE group_material != '';
 
+-- 4a-2 白盒质量指标的两个全表扫描热点（BL-PERF-09，2026-12-21 实测）
+--
+-- /api/pool/health 的 quality 段有两条 COUNT(*)，在 86,668 行的生产库副本上实测：
+--   COUNT(*) WHERE has_image = 1              → 394-444ms（SCAN question）
+--   COUNT(*) WHERE LENGTH(reasoning) > 0      → 474-536ms（SCAN question）
+-- 两者合计占 health 冷启 1.5s 的三分之二（其余段 219ms）。
+--
+-- 用部分索引而不是普通索引：
+--   has_image = 1 只覆盖 5,960 行（6.9%），部分索引体积与维护成本都远小于全列索引；
+--   LENGTH(reasoning) > 0 是表达式，SQLite 支持表达式索引，且同样只覆盖 11,274 行。
+-- 索引创建是 IF NOT EXISTS + 启动时幂等执行 —— 不需要重建库（审计曾判断需要，
+-- 那是对「加索引」与「改表结构」的混淆；这里只增索引，不动任何列定义）。
+-- 实测（副本上）：4712ms → 0ms 与 1101ms → 1ms，EXPLAIN 均变为 COVERING INDEX。
+CREATE INDEX IF NOT EXISTS ix_q_img ON question(has_image) WHERE has_image = 1;
+CREATE INDEX IF NOT EXISTS ix_q_reason ON question(LENGTH(reasoning)) WHERE LENGTH(reasoning) > 0;
+
 -- ④b 一题多出处（跨源聚合——设计 §9b.4 pool_sources）
 -- 同一 canonical_id 在多个源/多套卷出现时，题目本体只存一份，出处存这张表。
 -- 验收标准 §11.2：同一道题多源出现 → 统一结果去重为 1 条 + 列出 N 处出处。
@@ -1064,6 +1080,21 @@ export function putStudyEvent(
 }
 
 /**
+ * ── BL-MODEL-03：`lapses` 计数器此前恒不增长（数学审计实测）──
+ *
+ * SQL 里原为 `lapses = MAX(COALESCE(库,0), COALESCE(JSON,0))`，
+ * 而 JSON 快照**从来没有 `lapses` 字段**（调用侧 `w.lapses || 0` 恒为 0），
+ * 于是 `MAX(旧值, 0)` 恒等于旧值 → 计数器**写一次就冻结**。
+ *
+ * 生产实证（185 行）：`Σwrong_count = 293` 而 `Σlapses = 7`；
+ * `wrong_count=18` 的题 `lapses` 只有 0~1。用户后果：「错 1 次」与「错 8 次」
+ * 在库侧无差别，遗忘相关诊断全部失真——而这一列本就是为了
+ * 「漏一次 ≠ 只错一次」才加的。
+ *
+ * 修法：语义定义为「遗忘次数 = 答错次数 − 1」（首次答错是初识不算遗忘），
+ * 由真实累加的 `wrong_count` 推导；仍与库侧旧值取 MAX 保证单调不减。
+ */
+/**
  * ══ cycle-60 管理数据镜像写（双写期：progress.json 仍是读侧权威）══
  *
  * 把 per-ws progress 对象的管理域镜像进 .kaogong.db：
@@ -1129,7 +1160,10 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            kadian=COALESCE(excluded.kadian, wrong_book.kadian),
            dims=COALESCE(excluded.dims, wrong_book.dims),
            first_at=COALESCE(wrong_book.first_at, excluded.first_at),
-           lapses=MAX(COALESCE(wrong_book.lapses,0), COALESCE(excluded.lapses,0)),
+            lapses=MAX(
+              COALESCE(wrong_book.lapses,0),
+              MAX(0, COALESCE(excluded.wrong_count,1) - 1)
+            ),
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),

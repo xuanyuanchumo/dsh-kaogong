@@ -63,8 +63,13 @@ test('C30b-01..04 排程纪律：SRS 同源弱度模型 + 纯函数确定性 + �
   expect(!schedSrc30.includes('Math.random') && !schedSrc30.includes('Date.now')).toBe(true)
   const manifestSrc30 = readSrc('src/shared/manifest.ts')
   const httpSrc30 = readSrc('src/server/http.ts')
-  const uiSrc30 = readSrc('src/ui/index.html')
-  expect(manifestSrc30.includes('/api/plan/schedule') && httpSrc30.includes('/api/plan/schedule') && uiSrc30.includes('/api/plan/schedule')).toBe(true)
+  /**
+   * BL-UI-20：旧独立 SPA（`src/ui/index.html`）已移除，三方对账从「manifest + server + UI」
+   * 降为「manifest + server」两方。原断言要求 SPA 也调用该端点——SPA 不存在后
+   * `readSrc` 会 ENOENT 直接抛错（不是断言失败，是文件缺失）。
+   * 真正该锁的是「声明与实现同源」，UI 侧由 `tests/render/*` 的真实组件旅程覆盖。
+   */
+  expect(manifestSrc30.includes('/api/plan/schedule') && httpSrc30.includes('/api/plan/schedule')).toBe(true)
   expect(schedSrc30.includes('catch (e: any)') && schedSrc30.includes('计划为空')).toBe(true)
 })
 

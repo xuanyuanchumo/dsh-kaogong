@@ -6,7 +6,7 @@ declare const h: any
     /** 迷你折线（纯 SVG，无 canvas/无 hook；样本不足 2 个返回占位） */
     export function Sparkline({ series, color, width = 84, height: hh = 20 }: any) {
       const arr = Array.isArray(series) ? series.filter(v => typeof v === 'number' && isFinite(v)) : []
-      if (arr.length < 2) return h('span', { style: { color: '#cbd5e1', fontSize: 10 } }, '—')
+      if (arr.length < 2) return h('span', { style: { color: 'var(--text-secondary)', fontSize: 10 } }, '—')
       const max = Math.max.apply(null, arr) || 1
       const min = Math.min.apply(null, arr)
       const span = Math.max(1, max - min)

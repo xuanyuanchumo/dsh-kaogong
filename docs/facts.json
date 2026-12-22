@@ -1,8 +1,8 @@
 {
   "_comment": "文档事实源（自动生成，勿手改）。生成：node scripts/docs/gen-facts.mjs",
   "_source": "dist/shared/manifest.js（运行时真值）+ package.json",
-  "_generatedAt": "2026-12-20 04:54:30",
-  "version": "1.44.0",
+  "_generatedAt": "2026-12-22 06:03:01",
+  "version": "1.49.0",
   "capabilities": {
     "endpoints": 82,
     "tools": 6,

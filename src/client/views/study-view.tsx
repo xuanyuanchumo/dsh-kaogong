@@ -123,7 +123,35 @@ function KgMemBanner(props: KgMemBannerProps) {
       return (
         <div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12, marginBottom: 14 }}>
-            <Stat v={`${st.repos.ready}/${st.repos.total}`} l="资源仓库" color={C_BRAND} />
+            {/**
+              * BL-BIZ-03：`st.repos` 必须防御式读取（UX 审计实测的崩溃级缺陷）。
+              *
+              * 收敛前是裸解引用 `${st.repos.ready}/${st.repos.total}`：
+              * `/api/status` 的 `repos` 字段一旦缺失（服务端降级、旧版本、字段重命名），
+              * 这里直接抛 `Cannot read properties of undefined (reading 'ready')`
+              * → 被 ErrorBoundary 捕获 → **整个仪表盘降级成错误页**。
+              * 同文件 `:118-119` 的其它派生量都写了 `|| 0`，唯独这处漏了
+              * ——「一处漏防御，整页不可用」正是 R12/教训「UI 工具函数必须 null 防御」的同族。
+              *
+              * 同时接上 B-1 的出口：缺仓库时这是**可点按钮**（去题库管理），
+              * 齐全时保持纯展示。此前它是死数字 —— 用户看到「0/16」却无处可去，
+              * 真正装题库要 3 跳（去练 › 抽不到题 › 去题库管理）。
+              */}
+            {(() => {
+              const rp: any = (st && st.repos) || {}
+              const ready = Number.isFinite(Number(rp.ready)) ? Number(rp.ready) : null
+              const total = Number.isFinite(Number(rp.total)) ? Number(rp.total) : null
+              const label = (ready === null || total === null) ? '—' : (ready + '/' + total)
+              const missing = ready !== null && total !== null && ready < total
+              // 缺仓库 → 可点入口；齐全/未知 → 纯展示（不制造假按钮）
+              return missing
+                ? <button className="kg-navbtn" onClick={() => onGo && onGo('repos')}
+                    title="有题库未安装，点击去题库管理" data-kg-dash-repos="1"
+                    style={{ padding: 0, border: 0, background: 'none' }}>
+                    <Stat v={label} l="资源仓库 " color={C_DANGER} />
+                  </button>
+                : <Stat v={label} l="资源仓库" color={C_BRAND} />
+            })()}
             <Stat v={stats.answered} l="累计答题" color={C_SUCCESS} />
             <Stat v={rate + '%'} l="总体正确率" color={rc} />
             {/* cycle-49：计划进度日可点直达学习计划（原纯文本展示 → 打通计划链路） */}
@@ -218,6 +246,8 @@ function KgMemBanner(props: KgMemBannerProps) {
       const [sel, setSel] = React.useState(null)
       const [result, setResult] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-04：判分失败态（此前 try/finally 无 catch → 失败静默、用户「点了没反应」）
+      const [submitErr, setSubmitErr] = React.useState(null)
       const [stat, setStat] = React.useState({ done: 0, right: 0 })
       // cycle-15：专项刷题记忆（上次练到 xx 的 xx 题；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'practice')
@@ -431,6 +461,18 @@ function KgMemBanner(props: KgMemBannerProps) {
           })
           setResult(r)
           setStat((st: any) => ({ done: st.done + 1, right: st.right + (r.isCorrect ? 1 : 0) }))
+        } catch (e: any) {
+          /**
+           * ── BL-BIZ-04：判分失败必须让用户看见（UX 审计实测的静默失败）──
+           *
+           * 收敛前是 `try { … } finally { setBusy(false) }` —— **没有 catch**。
+           * 网络异常（服务重启 / 宿主断连）时 Promise 拒绝无人接住：
+           * 按钮文案从「判分中…」回到「提交判分」，页面毫无变化，
+           * 用户唯一感受是「点了没反应」，于是反复点。这正是「静默失败」最典型的形态。
+           *
+           * 修法：置错误态（在题目卡下方渲染，带重试入口），并保留 busy 复位。
+           */
+          setSubmitErr(String((e && e.message) || e || '判分失败'))
         } finally { setBusy(false) }
       }
 
@@ -647,8 +689,18 @@ function KgMemBanner(props: KgMemBannerProps) {
           {!answered ? (sel ? <button
             className="kg-navbtn on" disabled={busy}
             style={{ marginTop: 6, padding: '9px 22px', borderRadius: 10 }}
-            onClick={submit}
+            onClick={() => { setSubmitErr(null); void submit() }}
           >{busy ? '判分中…' : '提交判分'}</button> : <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 6 }}>{'选择一个选项后提交'}</div>) : null}
+          {/* BL-BIZ-04：判分失败必须可见（此前 try/finally 无 catch → 异常被吞，用户「点了没反应」） */}
+          {submitErr ? <div data-kg-submit-err="1" style={{
+            marginTop: 8, padding: '8px 12px', borderRadius: 8, fontSize: 12,
+            background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          }}>
+            <span>{'判分失败：' + submitErr}</span>
+            <button className="kg-navbtn" style={{ marginLeft: 'auto' }}
+              onClick={() => { setSubmitErr(null); void submit() }}>重试</button>
+          </div> : null}
           {/* 判分反馈（v1.7 新增：这是此前缺失的关键环节；解析改由 QwQuestionCard 第 6 段呈现，此处保留对错结论与导航） */}
           {answered ? <Card title={correct ? '回答正确' : '回答错误'}>
             <div style={{ display: 'flex', gap: 10, marginBottom: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
@@ -779,7 +831,7 @@ function KgMemBanner(props: KgMemBannerProps) {
                         <span style={KV_TAG}>{it.module || ''}</span>
                         {it.matchSource ? <span style={{ ...KV_TAG, fontSize: 9.5 }}>{it.matchSource === 'naoku' ? '深度题库' : '真题库'}</span> : null}
                         {it.year ? <span style={{ ...KV_TAG, fontSize: 9.5 }}>{String(it.year)}</span> : null}
-                        {picked ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: '#4338ca', fontSize: 9.5 }}>{'已标记: ' + (picked.result === 'right' ? '做对' : picked.result === 'wrong' ? '做错' : '结果未知')}</span> : null}
+                        {picked ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: 'var(--text-brand,#4338ca)', fontSize: 9.5 }}>{'已标记: ' + (picked.result === 'right' ? '做对' : picked.result === 'wrong' ? '做错' : '结果未知')}</span> : null}
                       </div>
                       <div style={{ fontSize: 12, lineHeight: 1.6 }}>{stemPlain + (String(it.stem || '').length > 110 ? '…' : '')}</div>
                       <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
@@ -802,7 +854,7 @@ function KgMemBanner(props: KgMemBannerProps) {
           </div> : null}
           {/* ③ 补录附加信息 + 提交 */}
           {pickList.length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4338ca' }}>{'待补录 ' + pickList.length + ' 题'}</span>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-brand,#4338ca)' }}>{'待补录 ' + pickList.length + ' 题'}</span>
             <input value={srcNote} onChange={(e: any) => setHiSrc(e.target.value)} placeholder="纸质来源（书名·页码，可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 保存补录']}</button>
@@ -828,7 +880,14 @@ function KgMemBanner(props: KgMemBannerProps) {
      * cycle-24 P0-1 取数下沉：错题本视图自治 fetch（原 props.data.wb 由父层拉取下发）。
      * 窄 props = { api }；单端点 /wrong 自取，hook 链恒定：useState×3 + useEffect×1。
      */
-    interface NativeWrongbookViewProps { api: ViewApi; onGoPractice?: any }
+/**
+ * ── BL-BIZ-10：补 `onGo` 声明（父层一直在注入，此处未声明 = 死参数）──
+ *
+ * `onGoPractice` 是「SRS 回炉」的专用快捷通道（带 srs:1 参数）；
+ * `onGo` 是通用跳转，用于空态「去刷题」与模块深链。两者并存不冲突：
+ * 回炉走专用口（语义精确），普通练习走通用口（可带 module 参数）。
+ */
+interface NativeWrongbookViewProps { api: ViewApi; onGoPractice?: any; onGo?: (view: string, params?: any) => void }
     /**
      * NativeWrongbookView — 错题本工作台（cycle-33 issue#3 完善重写）
      * 新增：① 模块/状态筛选条 ② 「SRS 回炉」跳刷题（srs=1 直达回炉抽题）
@@ -836,7 +895,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      *          回错题本能直接再补录，不再要去深度题库页找入口）④ 条目展开全文。
      * 保留：统计双卡 / SRS 箱位 / 出处标签 / mastered 灰化（cycle-21 形态不变）。
      */
-    export function NativeWrongbookView({ api, onGoPractice }: NativeWrongbookViewProps) {
+export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbookViewProps) {
       // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
       // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
       // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
@@ -846,7 +905,7 @@ function KgMemBanner(props: KgMemBannerProps) {
        * ── 缺陷 ──
        *   `/api/wrong/remove` 服务端健在（`srs.ts`，含库侧同步删除——
        *   否则「库优先读路径」会立刻把删掉的题读回来），但**原生错题本没有删除按钮**，
-       *   只有 legacy SPA（`ui/index.html`）在调。于是：
+        *   只有 legacy SPA（`ui/index.html`，已于 v1.45.0 移除）在调。于是：
        *     · 误收的错题（错点、补录选错）永久留着，只能靠 300 容量环形自然淘汰；
        *     · 「错题本 = 复习工作台」名不副实（工作台不能清理）；
        *     · 容量淘汰规则是「先淘汰已掌握再淘汰最旧」——用户无法主动腾位置。
@@ -901,7 +960,7 @@ function KgMemBanner(props: KgMemBannerProps) {
           setRmBusy('')
         }
       }
-      const tagStyle = { background: '#eef2ff', color: '#4338ca', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
+      const tagStyle = { background: 'var(--tag-bg,#eef2ff)', color: 'var(--text-brand,#4338ca)', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
       const filtered = (wrong || []).filter((w: any) => {
@@ -943,18 +1002,36 @@ function KgMemBanner(props: KgMemBannerProps) {
             { key: '', text: '全部模块', active: modFilter === '' },
             ...modulesAll.map((m: string) => ({ key: m, text: m, active: modFilter === m })),
           ]} onPick={k => setModFilter(k)} />
+          {/* BL-BIZ-10：选中模块后可一键去练该模块（onGo 的通用跳转口；回炉另有专用口 onGoPractice） */}
+          {onGo && modFilter ? <div style={{ marginTop: -6, marginBottom: 8 }}>
+            <button className="kg-navbtn" data-kg-wb-go-practice={modFilter}
+              title={'去刷题页专项练「' + modFilter + '」'}
+              onClick={() => onGo('practice', { module: modFilter })}>
+              {'去练「' + modFilter + '」›'}</button>
+          </div> : null}
           <KgChips items={[['all', '全部'], ['open', '待消灭'], ['mastered', '已掌握']]
             .map(([k, label]: any) => ({ key: String(k), text: String(label), active: stateFilter === String(k),
               style: stateFilter === String(k) ? { background: 'linear-gradient(135deg,#f59e0b,#f97316)', color: '#fff', border: 0 } : {} }))}
             onPick={k => setStateFilter(k)} />
           {!(filtered || []).length && <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
-            {!(wrong || []).length ? '错题本空空如也 — 保持！' : '当前筛选无条目 — 试试放宽模块/状态筛选'}
+      {/**
+        * BL-BIZ-10：错题本空态必须给去路（业务审计 C32「降级≠死路」的延伸）。
+        * 原为纯文本「错题本空空如也 — 保持！」——夸了一句就把用户晾在那儿。
+        * 空错题本是好事，但用户此刻的意图是「继续练」，所以给「去刷题」。
+        */}
+      {!(wrong || []).length
+        ? <span>
+            错题本空空如也 — 保持！
+            {onGoPractice ? <button className="kg-navbtn" data-kg-wb-empty-go="1"
+              style={{ marginLeft: 10 }} onClick={() => onGoPractice({})}>去刷题保持手感</button> : null}
+          </span>
+        : '当前筛选无条目 — 试试放宽模块/状态筛选'}
           </div>}
           {(filtered || []).map((w: any) => <div key={w.sig} style={{ border: '1.5px solid rgba(148,163,184,.3)', borderRadius: 12, padding: '13px 15px', marginBottom: 9, background: 'var(--surface-card,#fff)', opacity: w.mastered ? .6 : 1 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
               <span style={tagStyle}>{w.module}</span>
               <span style={tagStyle}>{'错' + w.wrongCount + '次'}</span>
-              {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: '#4338ca' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
+              {(w.source || w.exam) ? <span style={{ ...tagStyle, background: 'rgba(99,102,241,.1)', color: 'var(--text-brand,#4338ca)' }}>{'' + ([w.exam || w.paperFile, w.year].filter(Boolean).join(' · ') || w.module)}</span> : null}
               {w.fromImport ? <span style={{ ...tagStyle, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{'纸质补录'}</span> : null}
               <span title={'SRS 箱位 ' + w.box + '/5'} style={{ display: 'inline-flex', gap: 3 }}>{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: i < w.box ? (w.mastered ? C_SUCCESS : C_BRAND) : 'rgba(148,163,184,.3)' }} />)}</span>
               {/*
@@ -1003,6 +1080,57 @@ function KgMemBanner(props: KgMemBannerProps) {
             {!expanded[w.sig] && String(w.stem || '').length > 90
               ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 3, cursor: 'pointer' }} onClick={() => setExpanded((m: any) => ({ ...m, [w.sig]: true }))}>{'… 展开全文'}</div>
               : null}
+            {/**
+              * ── BL-BIZ-15：错题详情必须可复盘（业务审计「只渲染 stem」）──
+              *
+              * `srs.ts` 入本时快照了 `options / correctAnswer / analysis`，
+              * 而这里**只渲染 stem**——用户想复盘「我到底错在哪」，
+              * 选项和解析都在数据里却看不见，只能回刷题页随缘再抽到这道题。
+              *
+              * 展开态补齐三项（只读不交互，不改变错题语义）：选项（标正确/你选的）、
+              * 正确答案、解析（RichText 以支持 kgimg:// 题图）。
+              * 字段全可选：旧快照无 options/analysis 时逐项降级，不臆造。
+              */}
+            {expanded[w.sig] ? (() => {
+              const opts = w.options && typeof w.options === 'object' ? w.options : null
+              const optKeys = opts ? Object.keys(opts) : []
+              const right = w.correctAnswer != null ? String(w.correctAnswer).toUpperCase() : ''
+              const mine = (w.userAnswer != null ? w.userAnswer : w.lastUserAnswer) != null
+                ? String(w.userAnswer != null ? w.userAnswer : w.lastUserAnswer).toUpperCase() : ''
+              return (
+                <div data-kg-wb-detail={w.sig} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.28)' }}>
+                  {optKeys.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                    {optKeys.map((k: string) => {
+                      const isRight = !!right && String(k).toUpperCase() === right
+                      const isMine = !!mine && String(k).toUpperCase() === mine
+                      return (
+                        <div key={k} data-kg-wb-opt={k} style={{
+                          display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.55, padding: '3px 8px', borderRadius: 6,
+                          background: isRight ? 'rgba(16,185,129,.10)' : (isMine ? 'rgba(239,68,68,.09)' : 'transparent'),
+                          border: '1px solid ' + (isRight ? 'rgba(16,185,129,.30)' : (isMine ? 'rgba(239,68,68,.28)' : 'transparent')),
+                        }}>
+                          <span style={{ fontWeight: 700, color: isRight ? C_SUCCESS : (isMine ? C_DANGER : 'var(--text-muted)'), minWidth: 16 }}>{String(k).toUpperCase()}</span>
+                          <span style={{ flex: 1, minWidth: 0 }}><RichText text={String(opts[k] == null ? '' : opts[k])} /></span>
+                          {isRight ? <span style={{ fontSize: 10, color: C_SUCCESS, fontWeight: 700 }}>正确</span> : null}
+                          {isMine && !isRight ? <span style={{ fontSize: 10, color: C_DANGER, fontWeight: 700 }}>你选的</span> : null}
+                        </div>
+                      )
+                    })}
+                  </div> : null}
+                  {right ? <div style={{ fontSize: 12, marginBottom: 6 }}>
+                    <span style={{ color: 'var(--text-muted)' }}>{'正确答案 '}</span>
+                    <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{right}</span>
+                    {mine ? <span style={{ marginLeft: 10, color: 'var(--text-muted)' }}>{'你的答案 '}<span style={{ color: C_DANGER, fontWeight: 700 }}>{mine}</span></span> : null}
+                  </div> : null}
+                  {w.analysis
+                    ? <div style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--text-secondary)' }}>
+                        <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginBottom: 3 }}>{'解析'}</div>
+                        <RichText text={String(w.analysis)} />
+                      </div>
+                    : <div style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'（该题未收录解析——上游数据限制，可到真题卷查看原卷）'}</div>}
+                </div>
+              )
+            })() : null}
           </div>)}
         </div>
       )
@@ -1025,6 +1153,8 @@ function KgMemBanner(props: KgMemBannerProps) {
       const [revealed, setRevealed] = React.useState(false)
       const [stat, setStat] = React.useState({ done: 0, right: 0 })
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-07：图推题库加载失败态（原 try/finally 无 catch → 数据未装时页面静默）
+      const [listErr, setListErr] = React.useState(null)
       // cycle-15：图形推理记忆（规律类型 + 题号 + idx；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'tuxing')
       const [memOff, setMemOff] = React.useState(false)
@@ -1035,6 +1165,7 @@ function KgMemBanner(props: KgMemBannerProps) {
 
       const load = React.useCallback(async (c: string, resumeIdx?: number) => {
         setBusy(true)
+        setListErr(null)   // BL-BIZ-07：重试/切换类别先清旧错误，否则旧错会一直挂着
         try {
           const d = await api('/tuxing/list?limit=20' + (c ? '&cat=' + encodeURIComponent(c) : ''))
           setList(d)
@@ -1043,6 +1174,16 @@ function KgMemBanner(props: KgMemBannerProps) {
           setIdx(ri < 0 ? 0 : ri)
           setSel('')
           setRevealed(false)
+        } catch (e: any) {
+          /**
+           * ── BL-BIZ-07：图推列表加载失败不得静默（同族缺陷）──
+           *
+           * 收敛前 `try { … } finally { setBusy(false) }` 无 catch：
+           * `/tuxing/list` 失败时（数据未安装 / 服务异常）页面停在 spinner 后回到原样，
+           * 用户既看不到错误也看不到「去题库管理」的指路。
+           * 图推是「必选包未装」时最常撞到的视图，这条静默尤其伤。
+           */
+          setListErr(String((e && e.message) || e || '图形推理题库加载失败'))
         } finally { setBusy(false) }
       }, [api])
 
@@ -1055,6 +1196,28 @@ function KgMemBanner(props: KgMemBannerProps) {
       const q = list && list.questions ? list.questions[idx] : null
 
       if (!cats) return <KgLoad label="加载图形推理题库…" />
+
+      /**
+       * BL-BIZ-07：图推列表加载失败 → 显式错误 + 去题库管理出口。
+       *
+       * 收敛前该失败被 `try/finally` 吞掉（无 catch）：数据域未就绪或服务异常时，
+       * 页面 spinner 转完回到原样，用户既看不到原因也没有去路。
+       * 图推正是「必选包未安装」时最常撞到的视图，这条静默尤其伤。
+       */
+      if (listErr) {
+        return (
+          <div>
+            <div data-kg-tuxing-err="1" style={{
+              padding: '10px 14px', borderRadius: 10, fontSize: 12.5, marginBottom: 12,
+              background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+            }}>{'图形推理题库加载失败：' + listErr}</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="kg-navbtn" onClick={() => { setListErr(null); void load(cat) }}>重试</button>
+              {onGo ? <button className="kg-navbtn" onClick={() => onGo('repos')}>去题库管理</button> : null}
+            </div>
+          </div>
+        )
+      }
 
       if (!cats.ready) {
         /**
@@ -1205,7 +1368,44 @@ function KgMemBanner(props: KgMemBannerProps) {
             <div style={{ display: 'flex', gap: 10, marginBottom: 6 }}>{optRows}</div>
             {!revealed && sel ? <button
               style={{ ...KV_BTN, marginTop: 10, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }}
-              onClick={() => { setRevealed(true); setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) })) }}
+              onClick={() => {
+                setRevealed(true)
+                setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) }))
+                /**
+                 * ── BL-BIZ-02：图推作答必须进统计与错题本（业务闭环审计实测的阻断项）──
+                 *
+                 * 收敛前这里**只**改本地 `setStat`，不调 `/api/check`：
+                 * 用户在图推页答 20 题、对 14 题，回仪表盘看到「累计答题 0、正确率 0%」，
+                 * 错题本也空着——练了个寂寞。而 tuxingApi 三个端点全是 GET，
+                 * **服务端根本没有判分写口**，所以这条链路不是「忘了写库」而是从未接通。
+                 *
+                 * 根因是字段名不兼容：`/api/check` 要求 `question.correctAnswer`，
+                 * 而 gk-tuxing 的题用 `q.ans`（见上方 optRows 的 `L === q.ans`）。
+                 *
+                 * 修法：映射 `correctAnswer: q.ans` 后复用**同一个判分器**——
+                 * 零新端点、零新判分逻辑，模块归入「判断推理」（normalizeModuleName 白名单内），
+                 * 题型用 `q.catName` 保留图推细分（位置规律/六面体…）。
+                 * 失败静默容忍：统计写不进去不该阻断用户看思路。
+                 */
+                void (async () => {
+                  try {
+                    await api('/check', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        answer: sel,
+                        question: {
+                          ...q,
+                          module: '判断推理',
+                          type: q.catName || '',
+                          // 关键映射：让 /api/check 的 `q.correctAnswer` 有值（否则它返回「缺少题目对象」）
+                          correctAnswer: q.ans,
+                        },
+                      }),
+                    })
+                  } catch { /* 统计失败不阻断看思路 */ }
+                })()
+              }}
             >{'提交并看思路'}</button> : actionRow}
           </Card>
           {dims.length ? <div style={{ marginTop: 14 }}>{dims}</div> : null}
