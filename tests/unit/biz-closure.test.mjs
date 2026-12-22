@@ -113,6 +113,16 @@ test('BIZ-07 所有视图的 try/finally 配 setBusy 必须有 catch（否则失
       if (!/\}\s*catch\b/.test(between)) offenders.push(f + ' @ ' + m.index)
     }
   }
-  // 允许少量历史遗留，但不得新增：阈值随修复递减（当前基线 7）
-  expect(offenders.length, '新增了「try/finally 无 catch」的静默失败:\n' + offenders.join('\n')).toBeLessThanOrEqual(7)
+  /**
+   * 基线已清零（BL-BIZ-04..07 一轮修完）：
+   *   · study-view 判分 submit / 图推 load
+   *   · papers-view 模考 start/doSubmit、答题模式 start/submit、申论评分 submit
+   * 这些原本全是 `try { … } finally { setBusy(false) }` —— 异常被 finally 吞掉，
+   * 用户只看到「点了没反应」。现在每处都补了 catch + 可见错误态（带重试）。
+   *
+   * 阈值固定为 0：**不允许再新增**。若将来确有「失败无需提示」的正当场景，
+   * 请在该处写一个带说明的 catch 分支（catch 里注明「有意静默：理由」），
+   * 而不是漏掉 catch——漏掉会让异常变成 unhandled rejection。
+   */
+  expect(offenders.length, '出现「try/finally 无 catch」的静默失败（异常会被吞掉）:\n' + offenders.join('\n')).toBe(0)
 })

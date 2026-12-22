@@ -32,6 +32,8 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const [left, setLeft] = React.useState(0)
       const [report, setReport] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-05：模考开始/交卷失败态（此前 if(error) return 与无 catch → 失败全静默）
+      const [examErr, setExamErr] = React.useState(null)
       // cycle-25：答题卡标记旗 Set<no>——七段卡旗标与答题卡黄点共享（state 全部在组件顶部声明，不受 R9 跨渲染约束）
       const [flags, setFlags] = React.useState(() => new Set())
 
@@ -55,28 +57,45 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
 
       const start = async (id: any) => {
         setBusy(true)
+        setExamErr(null)
         try {
           const d = await api('/paper/exam/start?id=' + encodeURIComponent(id))
-          if (d.error) return
+          /**
+           * ── BL-BIZ-05：开始模考失败必须让用户看见（业务审计实测的阻断项）──
+           *
+           * 收敛前是 `if (d.error) return` —— **完全静默**：点「开始作答」，
+           * spinner 转完回到原样，页面毫无变化。用户唯一感受是「是不是没点上」，
+           * 于是反复点。而 `finally` 又把 busy 复位，连「正在加载」的线索都没了。
+           *
+           * 这是「静默失败」的典型形态：错误被 if + return 吃掉，一个字都没透出。
+           */
+          if (d && d.error) { setExamErr(String(d.error)); return }
           setExam(d)
           setAnswers({})
           setFlags(new Set())   // cycle-25：开新卷清空标记旗（flags 随卷走）
           setIdx(0)
           setLeft(d.durationSec || 7200)
           setReport(null)
+        } catch (e: any) {
+          setExamErr(String((e && e.message) || e || '开始失败'))
         } finally { setBusy(false) }
       }
 
       const doSubmit = async () => {
         if (!exam || busy) return
         setBusy(true)
+        setExamErr(null)
         try {
           const r = await api('/paper/exam/submit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: exam.id, answers, elapsedSec: (exam.durationSec || 0) - left }),
           })
+          // BL-BIZ-05：交卷失败同样不得静默（原实现无条件 setReport，失败时报告页显示空数据）
+          if (r && r.error) { setExamErr(String(r.error)); return }
           setReport(r)
+        } catch (e: any) {
+          setExamErr(String((e && e.message) || e || '交卷失败'))
         } finally { setBusy(false) }
       }
 
@@ -177,6 +196,16 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
         <div>
           <Card title="⏱ 行测整卷模考（真实考场计时）">
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>{'选一套卷 限时作答（行测 120 分钟）交卷得模块得分分布与错题清单'}</div>
+            {/* BL-BIZ-05：模考开始/交卷失败必须可见（此前 `if (d.error) return` 静默、交卷无 catch） */}
+            {examErr ? <div data-kg-exam-err="1" style={{
+              marginBottom: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12,
+              background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+              display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            }}>
+              <span>{'操作失败：' + examErr}</span>
+              <button className="kg-navbtn" style={{ marginLeft: 'auto' }}
+                onClick={() => setExamErr(null)}>知道了</button>
+            </div> : null}
             {!papers ? <KgLoad label="加载卷库…" /> : null}
             {listRows ? <div style={{ maxHeight: '56vh', overflowY: 'auto' }}>{listRows}</div> : null}
           </Card>
@@ -256,6 +285,8 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const [answerLeft, setAnswerLeft] = React.useState(0)
       const [answerReport, setAnswerReport] = React.useState(null)
       const [answerBusy, setAnswerBusy] = React.useState(false)
+      // BL-BIZ-05：答题模式开始/交卷失败态（原 `if (d.error) return` 与 `if (!r.error) set` 全静默）
+      const [answerErr, setAnswerErr] = React.useState(null)
       // 学习模式态：单题选中即揭示（对/错判色 + 解析）；learnIdx 驱动逐题推进
       const [learnIdx, setLearnIdx] = React.useState(0)
       const [learnSel, setLearnSel] = React.useState(null)
@@ -271,24 +302,38 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const startAnswerMode = async () => {
         if (answerBusy || !openId) return
         setAnswerBusy(true)
+        setAnswerErr(null)
         try {
           const d = await api('/paper/exam/start?id=' + encodeURIComponent(openId))
-          if (d && d.error) return
+          /**
+           * ── BL-BIZ-05：开始作答失败不得静默（业务审计实测的阻断项）──
+           *
+           * 收敛前 `if (d && d.error) return`：点「开始作答」，spinner 转完回到原样，
+           * 页面毫无变化。用户唯一感受是「是不是没点上」，于是反复点。
+           */
+          if (d && d.error) { setAnswerErr(String(d.error)); return }
           setAnswerExam(d)
           setAnswerSel({}); setAnswerFlags(new Set()); setAnswerIdx(0)
           setAnswerLeft(d.durationSec || (detail && detail.subject === '申论' ? 9000 : 7200))
           setAnswerReport(null)
+        } catch (e: any) {
+          setAnswerErr(String((e && e.message) || e || '开始失败'))
         } finally { setAnswerBusy(false) }
       }
       const submitAnswerMode = async () => {
         if (answerBusy || !answerExam) return
         setAnswerBusy(true)
+        setAnswerErr(null)
         try {
           const r = await api('/paper/exam/submit', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: answerExam.id, answers: answerSel, elapsedSec: (answerExam.durationSec || 0) - answerLeft }),
           })
-          if (r && !r.error) setAnswerReport(r)
+          // 原写法 `if (r && !r.error) setAnswerReport(r)` —— 失败时连错误都没有，用户面对原页面
+          if (r && r.error) { setAnswerErr(String(r.error)); return }
+          setAnswerReport(r)
+        } catch (e: any) {
+          setAnswerErr(String((e && e.message) || e || '交卷失败'))
         } finally { setAnswerBusy(false) }
       }
       const fmtAnswerClock = (sec: any) => {
@@ -454,6 +499,16 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                   : '答题模式：限时作答 服务端判分 错题解析（answer 剥离防作弊）'}
               </span>
             </div>
+            {/* BL-BIZ-05：开始作答/交卷失败必须可见（此前 `if (d.error) return` 与 `if (!r.error) set` 全静默） */}
+            {answerErr ? <div data-kg-answer-err="1" style={{
+              marginBottom: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12,
+              background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+              display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            }}>
+              <span>{'操作失败：' + answerErr}</span>
+              <button className="kg-navbtn" style={{ marginLeft: 'auto' }}
+                onClick={() => setAnswerErr(null)}>知道了</button>
+            </div> : null}
             {paperMode === 'learn' ? (
               // ── 🎓 学习模式（cycle-32b 用户追加）：单题作答 → 立即判分给答案与解析 → 下一题。
               // 与 practice 同构（选中即揭示）；解析/答案来自 /api/paper 已下发数据（纯客户端判分）。
@@ -1104,6 +1159,8 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
       const [answer, setAnswer] = React.useState('')
       const [result, setResult] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
+      // BL-BIZ-06：评分失败态（原 try/finally 无 catch，失败时用户停在作答页且零提示）
+      const [gradeErr, setGradeErr] = React.useState(null)
       const [paperDetail, setPaperDetail] = React.useState(null)   // v1.7：材料区
       const [showMaterials, setShowMaterials] = React.useState(true)
       // cycle-14 体验：申论草稿本地暂存（localStorage，按 paperId:no 键）——误关/切题不丢作答
@@ -1165,6 +1222,18 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
           setResult({ ...r, isArticle })
           // cycle-14：提交评分成功 → 清掉该题草稿（评分结果页已留存内容，重答从零开始）
           if (!r || !r.error) kgStorage.remove(essayDraftKey(cur))
+        } catch (e: any) {
+          /**
+           * ── BL-BIZ-06：申论评分失败不得静默（业务审计实测的阻断项）──
+           *
+           * 收敛前是 `try { … } finally { setBusy(false) }` —— 没有 catch。
+           * 评分接口异常时用户停在作答页，毫无提示；而结果页判据是
+           * `if (result && !result.error)`，所以 `r.error` 时**既不显示错误也不显示结果**，
+           * 用户看到的就是「点了提交，什么也没发生」。
+           *
+           * 修法：置错误态（作答区上方渲染，带重试）。
+           */
+          setGradeErr(String((e && e.message) || e || '评分失败'))
         } finally { setBusy(false) }
       }
 
@@ -1321,6 +1390,16 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{answer.replace(/\s/g, '').length + ' 字'}</span>
                 <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'草稿已本地暂存，误关不丢'}</span>
               </div>
+              {/* BL-BIZ-06：评分失败必须可见（原 try/finally 无 catch，失败时停在作答页零提示） */}
+              {gradeErr ? <div data-kg-grade-err="1" style={{
+                marginTop: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12,
+                background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
+                display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+              }}>
+                <span>{'评分失败：' + gradeErr}</span>
+                <button className="kg-navbtn" style={{ marginLeft: 'auto' }}
+                  onClick={() => { setGradeErr(null); void submit() }}>重试</button>
+              </div> : null}
             </Card> : null}
           </div>
         )
