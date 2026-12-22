@@ -109,18 +109,30 @@ test('ORPHAN-04 真实 manifest：孤儿数可信且口径可自证', () => {
    *   · 允许的孤儿 = consumers 只有 `client:legacy-spa` 的端点（已无活跃消费方，声明如实）；
    *   · 任何**其他**端点成为孤儿 = 真漂移，仍必须为红。
    */
+  /**
+   * BL-API-24 形态扩展：**允许成为孤儿的端点 = 如实声明为「无活跃消费方」的两类**：
+   *   · `client:legacy-spa` —— 消费者随旧 SPA 一起消失（v1.45.0 移除）；
+   *   · `client:unused`     —— 客户端从不直接调用（当前无消费方，如 tuxing/q、
+   *                            search/unified、pool/analysis-versions、pool/graph）。
+   * 这两类**本就该出现在孤儿集里**——它们如实反映「没人用」。
+   * 任何**其它**端点成为孤儿 = 真漂移，仍必须为红。
+   *
+   * 注意 `server:embedded` **不算孤儿**：它的数据确实随父端点到了用户眼前，
+   * 只是消费方是「另一个端点的响应体」而非某个视图。
+   */
+  const HONEST_NO_CONSUMER = new Set(['client:legacy-spa', 'client:unused'])
   const LEGACY_ONLY = new Set(
     (CAPABILITIES.endpoints || [])
-      .filter(ep => (ep.consumers || []).length > 0 && (ep.consumers || []).every(c => String(c) === 'client:legacy-spa'))
+      .filter(ep => (ep.consumers || []).length > 0 && (ep.consumers || []).every(c => HONEST_NO_CONSUMER.has(String(c))))
       .map(ep => 'endpoint:' + ep.path),
   )
-  expect(LEGACY_ONLY.size, '未找到任何 legacy-spa 端点（本断言将退化为恒真）').toBeGreaterThan(0)
+  expect(LEGACY_ONLY.size, '未找到任何「如实声明无消费方」的端点（本断言将退化为恒真）').toBeGreaterThan(0)
   const epOrphans = met.orphans.filter(o => o.startsWith('endpoint:'))
   const unexpected = epOrphans.filter(o => !LEGACY_ONLY.has(o))
   expect(unexpected, '非 legacy 端点成为孤儿（真漂移，需修 consumers）:\n' + unexpected.join('\n')).toEqual([])
   // 反向：legacy 端点必须**确实**被识别为孤儿（否则说明对账没生效）
   const missingFromOrphans = [...LEGACY_ONLY].filter(o => !epOrphans.includes(o))
-  expect(missingFromOrphans, 'legacy-spa 端点未被识别为孤儿（对账未生效）').toEqual([])
+  expect(missingFromOrphans, '如实声明无消费方的端点未被识别为孤儿（对账未生效）').toEqual([])
 })
 
 test('ORPHAN-05 生产类边词表里不得出现消费类边（口径不可混）', () => {

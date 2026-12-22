@@ -237,7 +237,29 @@ test('C70-CONS-01 能力对账 consumer 不得使用未注册的 ui:obs 词表�
    */
   const mf = readSrc('./src/shared/manifest.ts')
   expect(/['"]ui:obs['"]/.test(mf), "manifest 仍有退役词表 'ui:obs'（应为 ui:observability）").toBe(false)
-  expect(mf.includes("path: '/api/repos/jobs'") && /consumers:\s*\[[^\]]*['"]ui:observability['"]/.test(mf.slice(mf.indexOf("path: '/api/repos/jobs'"), mf.indexOf("path: '/api/repos/jobs'") + 200)), '/api/repos/jobs 未声明真实消费方 ui:observability').toBe(true)
+  /**
+   * ⚠️ BL-API-24 形态更新：原断言要求 `/api/repos/jobs` 的 consumers 里**必须**出现
+   * `ui:observability`。而机械对账（tests/unit/consumer-mechanical.test.mjs）实测证明
+   * 那是**假声明**——客户端从不直接调这个端点，作业历史是从 `/api/repos` 响应的
+   * `r.job` 内嵌字段读的。它现在如实标为 `server:embedded`。
+   *
+   * 守卫的**意图不变**（禁止退役词表 `ui:obs` 复辟），但第二条不该绑定到具体端点：
+   * 改为「凡出现 ui: 前缀，其 id 必须在已注册视图或 shell 清单内」——
+   * 这比原来只盯一个端点更彻底，且不会随端点声明语义演进而假红。
+   */
+  const viewIds = new Set()
+  const vr = readSrc('./src/client/view-registry.ts')
+  for (const m of vr.matchAll(/id:\s*'([a-z0-9\-]+)'/g)) viewIds.add(m[1])
+  const SHELL = new Set(['header'])   // manifest.ts SHELL_CONSUMERS 的 id 部分
+  const offender = []
+  for (const m of mf.matchAll(/consumers:\s*\[([^\]]*)\]/g)) {
+    for (const u of m[1].matchAll(/['"]ui:([a-z0-9\-_*]+)['"]/g)) {
+      const id = u[1]
+      if (id.includes('*')) { offender.push('通配符 ui:' + id + '（无法对账）'); continue }
+      if (!viewIds.has(id) && !SHELL.has(id)) offender.push('ui:' + id)
+    }
+  }
+  expect([...new Set(offender)], 'manifest 出现未注册的 ui: consumer 词表:\n' + [...new Set(offender)].join('\n')).toEqual([])
 })
 
 test('C70-MIME-01 图片 MIME 白名单单一事实源（四端点不得各写一份）', () => {
