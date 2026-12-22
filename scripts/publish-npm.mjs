@@ -73,7 +73,24 @@ if (!/return\s*\{[\s\S]{0,400}?inject\s*:[\s\S]{0,400}?apply\s*[(:]/.test(comboC
 }
 
 // ④ 发布
-const args = ['publish', '--access', 'public']
+/**
+ * ── registry 必须**显式钉死**（2026-12-22 实测事故）──
+ *
+ * 本轮发布出现「看似成功、实际没发到官方源」：
+ *   · 脚本打印 `+ dsh-kaogong@1.49.0`（npm 的成功回执）；
+ *   · 但 `registry.npmjs.org/dsh-kaogong/1.49.0` 返回 **404**；
+ *   · 查 `npm config get registry` → `https://registry.npmmirror.com`（淘宝镜像）。
+ *
+ * 即：npm 把包发到了**镜像站**，而用户装包走的是官方源。
+ * `+ pkg@ver` 只是「注册表接受了这次 PUT」的回执，**不代表发到了哪个注册表**——
+ * 把「命令成功」当成「发布成功」是这类事故的共同根因。
+ *
+ * 修法：默认显式 `--registry https://registry.npmjs.org`（可用 NPM_PUBLISH_REGISTRY 覆盖，
+ * 供内部私服场景）。并新增「发布后复验」段：直接查官方源的版本端点，
+ * 404 即视为失败——**判定以官方源可查为准，不以 npm 的退出码为准**。
+ */
+const REGISTRY = process.env.NPM_PUBLISH_REGISTRY || 'https://registry.npmjs.org'
+const args = ['publish', '--access', 'public', '--registry', REGISTRY]
 if (DRY) args.push('--dry-run')
 console.log(`[publish] ${pkg.name}@${pkg.version} cwd=${ROOT}${DRY ? ' (dry-run)' : ''}`)
 try {
@@ -98,4 +115,43 @@ try {
   const msg = String((e.stdout || '') + (e.stderr || '') || (e && e.message) || '')
   process.stderr.write(msg)
   fail('npm publish 失败（退出码 ' + (e.status ?? '?') + '）')
+}
+
+/**
+ * ⑤ 发布后复验（**判定以官方源可查为准，不以 npm 退出码为准**）。
+ *
+ * 为什么必须有这一步：本轮实测「脚本打印 `+ pkg@ver` 但官方源 404」——
+ * 因为 npm 配置的 registry 是镜像站，包发去了那里。
+ * `+ pkg@ver` 只表示「某个注册表接受了 PUT」，不表示发到了用户装包的源。
+ *
+ * 复验策略：
+ *   · 版本端点返回 200 → 成功；
+ *   · 404 → 明确失败（不是传播延迟：版本端点是强一致的，列表端点才可能缓存）；
+ *   · 其它/网络异常 → 警告但不判失败（可能是本机网络问题，不冤枉一次成功发布）。
+ *
+ * `--dry-run` 不做复验。
+ */
+if (!DRY) {
+  const verUrl = REGISTRY.replace(/\/+$/, '') + '/' + encodeURIComponent(pkg.name) + '/' + encodeURIComponent(pkg.version)
+  process.stdout.write(`[publish] 复验 ${verUrl}\n`)
+  let code = 0
+  try {
+    const res = await fetch(verUrl, { method: 'GET' })
+    code = res.status
+  } catch (e) {
+    console.warn('[publish] ⚠ 复验请求失败（网络问题，不据此判定发布失败）: ' + String((e && e.message) || e))
+    code = -1
+  }
+  if (code === 200) {
+    console.log('[publish] ✅ 复验通过：' + pkg.name + '@' + pkg.version + ' 已在 ' + REGISTRY + ' 可查')
+  } else if (code === 404) {
+    fail(
+      '复验失败：' + REGISTRY + ' 查不到 ' + pkg.version + '。\n' +
+      '  npm 回执「+ ' + pkg.name + '@' + pkg.version + '」只表示某个注册表接受了 PUT——\n' +
+      '  请检查 `npm config get registry` 是否指向镜像站（npmmirror 等），\n' +
+      '  本脚本已默认 --registry ' + REGISTRY + '，若仍失败可能是 token 无该源权限。',
+    )
+  } else if (code > 0) {
+    console.warn('[publish] ⚠ 复验返回 ' + code + '（非 200/404），请手工确认')
+  }
 }
