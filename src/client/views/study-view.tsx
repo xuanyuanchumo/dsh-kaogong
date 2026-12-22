@@ -880,7 +880,14 @@ function KgMemBanner(props: KgMemBannerProps) {
      * cycle-24 P0-1 取数下沉：错题本视图自治 fetch（原 props.data.wb 由父层拉取下发）。
      * 窄 props = { api }；单端点 /wrong 自取，hook 链恒定：useState×3 + useEffect×1。
      */
-    interface NativeWrongbookViewProps { api: ViewApi; onGoPractice?: any }
+/**
+ * ── BL-BIZ-10：补 `onGo` 声明（父层一直在注入，此处未声明 = 死参数）──
+ *
+ * `onGoPractice` 是「SRS 回炉」的专用快捷通道（带 srs:1 参数）；
+ * `onGo` 是通用跳转，用于空态「去刷题」与模块深链。两者并存不冲突：
+ * 回炉走专用口（语义精确），普通练习走通用口（可带 module 参数）。
+ */
+interface NativeWrongbookViewProps { api: ViewApi; onGoPractice?: any; onGo?: (view: string, params?: any) => void }
     /**
      * NativeWrongbookView — 错题本工作台（cycle-33 issue#3 完善重写）
      * 新增：① 模块/状态筛选条 ② 「SRS 回炉」跳刷题（srs=1 直达回炉抽题）
@@ -888,7 +895,7 @@ function KgMemBanner(props: KgMemBannerProps) {
      *          回错题本能直接再补录，不再要去深度题库页找入口）④ 条目展开全文。
      * 保留：统计双卡 / SRS 箱位 / 出处标签 / mastered 灰化（cycle-21 形态不变）。
      */
-    export function NativeWrongbookView({ api, onGoPractice }: NativeWrongbookViewProps) {
+export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbookViewProps) {
       // 债务清理：单端点取数迁 useApiData（与旧手写 effect 逐字等价——cancelled 防御 +
       // err 收敛 + loading 语义；/wrong 不返回 {error}，故 d.error 分支不会误伤，srs.ts:211）。
       // 纪律：hook 全在顶部 + 早退在最后一个 hook 之后（R9/C24-2）。
@@ -995,12 +1002,30 @@ function KgMemBanner(props: KgMemBannerProps) {
             { key: '', text: '全部模块', active: modFilter === '' },
             ...modulesAll.map((m: string) => ({ key: m, text: m, active: modFilter === m })),
           ]} onPick={k => setModFilter(k)} />
+          {/* BL-BIZ-10：选中模块后可一键去练该模块（onGo 的通用跳转口；回炉另有专用口 onGoPractice） */}
+          {onGo && modFilter ? <div style={{ marginTop: -6, marginBottom: 8 }}>
+            <button className="kg-navbtn" data-kg-wb-go-practice={modFilter}
+              title={'去刷题页专项练「' + modFilter + '」'}
+              onClick={() => onGo('practice', { module: modFilter })}>
+              {'去练「' + modFilter + '」›'}</button>
+          </div> : null}
           <KgChips items={[['all', '全部'], ['open', '待消灭'], ['mastered', '已掌握']]
             .map(([k, label]: any) => ({ key: String(k), text: String(label), active: stateFilter === String(k),
               style: stateFilter === String(k) ? { background: 'linear-gradient(135deg,#f59e0b,#f97316)', color: '#fff', border: 0 } : {} }))}
             onPick={k => setStateFilter(k)} />
           {!(filtered || []).length && <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
-            {!(wrong || []).length ? '错题本空空如也 — 保持！' : '当前筛选无条目 — 试试放宽模块/状态筛选'}
+      {/**
+        * BL-BIZ-10：错题本空态必须给去路（业务审计 C32「降级≠死路」的延伸）。
+        * 原为纯文本「错题本空空如也 — 保持！」——夸了一句就把用户晾在那儿。
+        * 空错题本是好事，但用户此刻的意图是「继续练」，所以给「去刷题」。
+        */}
+      {!(wrong || []).length
+        ? <span>
+            错题本空空如也 — 保持！
+            {onGoPractice ? <button className="kg-navbtn" data-kg-wb-empty-go="1"
+              style={{ marginLeft: 10 }} onClick={() => onGoPractice({})}>去刷题保持手感</button> : null}
+          </span>
+        : '当前筛选无条目 — 试试放宽模块/状态筛选'}
           </div>}
           {(filtered || []).map((w: any) => <div key={w.sig} style={{ border: '1.5px solid rgba(148,163,184,.3)', borderRadius: 12, padding: '13px 15px', marginBottom: 9, background: 'var(--surface-card,#fff)', opacity: w.mastered ? .6 : 1 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
