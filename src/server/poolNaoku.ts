@@ -137,11 +137,42 @@ export function makePoolNaokuReader() {
   function papers(category: string, limit = 40): any[] {
     const db = poolDb()
     if (!db || !category) return []
+    /**
+     * ── BL-BIZ-13：补 `paperId`，并把「能否跳转」如实回报（业务审计阻断项）──
+     *
+     * 收敛前该端点只返回 `{paper, region, year, count}`，而前端「按考点看卷」的
+     * 试卷行**没有 onClick**——用户按考点筛出「共 12 套卷含该考点」，一套都打不开。
+     * 前端想跳也没有 id 可跳，这是服务端契约缺失导致的死路。
+     *
+     * ── 为什么不能简单 join 出 id ──
+     * 实测（86,668 行）：
+     *   · `question.paper_id` 列**确实存在**，但填充率按源分裂——
+     *     `gwy-zhenti`（真题卷）**100%** 有值（形态 `国考/2008/行测-统考`），
+     *     而**本端点查的 `naoku` 源填充率 0%**（27,497 行只有 1 行有值）；
+     *   · 两源的 `paper` 命名是两套体系：naoku「2016年重庆市选调…《行测》题」
+     *     对比 gwy「国考/2008/行测-统考」，按卷名匹配实测**命中率 0%**。
+     * 所以「按考点看卷 → 打开原卷」在 naoku 源上**没有可用 id**，不是漏 join。
+     *
+     * ── 正确处理 ──
+     * 仍带出 `paperId`（有则给，无则 null），让前端按有无分流：
+     * 有 id → 直接打开该卷；无 id → 降级「去统一题库按此考点检索」。
+     * 这是 C32「降级≠死路」：**降级必须给可点的去路，而不是留一个点不动的行**。
+     *
+     * 分组键保持 `(paper, region, year)` 不变——加 `paper_id` 到 SELECT 会让
+     * 同组出现多值（实测存在 1 组 2 个 id 的情况），破坏「一卷一行」语义；
+     * 用 MIN() 取代表值即可（无值时自然为 null）。
+     */
     return q(db,
-      `SELECT paper, region, year, COUNT(*) c FROM question
+      `SELECT paper, region, year, COUNT(*) c,
+              MIN(NULLIF(COALESCE(paper_id,''), '')) pid
+       FROM question
        WHERE source_id='naoku' AND category = ? AND LENGTH(paper) > 0
        GROUP BY paper, region, year ORDER BY c DESC LIMIT ?`, category, Math.min(100, Math.max(1, limit)),
-    ).map(r => ({ paper: r.paper, region: r.region, year: r.year, count: Number(r.c) }))
+    ).map(r => ({
+      paper: r.paper, region: r.region, year: r.year, count: Number(r.c),
+      // 显式 null 而非 undefined：前端据此判断「能不能跳」，undefined 会被 JSON 丢掉
+      paperId: r.pid ? String(r.pid) : null,
+    }))
   }
 
   function categories(limit = 40): any[] {

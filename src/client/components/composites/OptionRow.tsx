@@ -36,7 +36,7 @@ import { KgIcon } from '../primitives/KgIcon.js'
     /** 五维标注块：kind ∈ analysis/kadian/reasoning/fastest/pitfalls/mother
      *  icon 为 KgIcon 语义 key（全量 emoji 清理，no-emoji-icons）。 */
     export const DIM_META = {
-      analysis: { icon: 'method', title: '解析', color: '#64748b', border: 'rgba(148,163,184,.4)' },
+      analysis: { icon: 'method', title: '解析', color: 'var(--text-faint)', border: 'rgba(148,163,184,.4)' },
       kadian: { icon: 'topics', title: '考点定位', color: C_BRAND, border: C_BRAND },
       reasoning: { icon: 'graph', title: '解题推理链', color: '#0ea5e9', border: '#0ea5e9' },
       fastest: { icon: 'alert', title: '最快解法（考场用）', color: C_WARN, border: C_WARN },

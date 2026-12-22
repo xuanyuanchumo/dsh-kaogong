@@ -34,8 +34,13 @@ export interface CacheKeyDims {
   params?: Record<string, unknown>
 }
 
-/** 缓存条目 */
-interface CacheEntry<T> { data: T; ts: number; hits: number }
+/**
+ * 缓存条目。
+ *
+ * `last`: **最后一次访问/写入时刻**——LRU 淘汰的唯一依据（BL-CACHE-02）。
+ * `ts` 保留为「写入时刻」，仅供白盒展示快照年龄；`hits` 保留为纯统计量。
+ */
+interface CacheEntry<T> { data: T; ts: number; hits: number; last: number }
 
 /** 域配置：TTL + 槽位上限 */
 export interface CacheDomainOpts {
@@ -117,22 +122,40 @@ export function createCache() {
     const ttl = CACHE_DOMAINS[d.domain]?.ttlMs ?? 0
     if (ttl > 0 && Date.now() - hit.ts >= ttl) { slots.delete(k); m.misses++; return undefined }
     hit.hits++
+    hit.last = Date.now()      // BL-CACHE-02：命中即刷新「最后访问时刻」（LRU 依据）
     m.hits++
     return hit.data
   }
 
-  /** 写：按域 LRU（超出上限淘汰最久未访问槽——比旧「按 ts 清最旧」更准确） */
+  /**
+   * 写：按域 LRU 淘汰。
+   *
+   * ── BL-CACHE-02：修正「把自己淘汰掉」的缺陷（2026-12-21 实测） ──
+   * 收敛前排序键是 `(hits asc, ts asc)`，而新写入的条目 `hits` **恒为 0**、
+   * 且 `ts` 最大 —— 升序排序后它恰好排在**最前面**，于是 `slice(0, len-cap)` 把它删了。
+   * 实测：`graph.maxEntries=24`，填满 24 个 ws 各 `get` 一次（hits=1）后
+   * `set(ws25)` → `get(ws25) === undefined`（刚写进去就没了）。
+   * 用户后果：第 25 个工作区起 `/api/graph` **每次都全量重算**
+   * （PageRank 40 轮 + 4 个分析算法），图谱打开变慢；命中率面板停在 24/25 的假象。
+   *
+   * 正解：淘汰依据用**最后访问时刻 `last`**（标准 LRU 语义），且**保护本次刚写入的键**
+   * （即便它的 last 恰好最小——同一毫秒内的并发写入也不该被自己挤掉）。
+   * `hits` 降级为纯统计量，`ts` 仅表示写入时刻（白盒展示快照年龄用）。
+   */
   function set<T>(d: CacheKeyDims, data: T): T {
     const k = buildCacheKey(d)
-    slots.set(k, { data, ts: Date.now(), hits: 0 })
+    const now = Date.now()
+    slots.set(k, { data, ts: now, hits: 0, last: now })
     const m = statOf(d.domain); m.sets++
     const cap = CACHE_DOMAINS[d.domain]?.maxEntries ?? 24
     const prefix = d.domain + '|'
     const inDomain = [...slots.keys()].filter(key => key.startsWith(prefix))
     if (inDomain.length > cap) {
       const ranked = inDomain.map(key => [key, slots.get(key)!] as [string, CacheEntry<unknown>])
-      ranked.sort((a, b) => (a[1].hits - b[1].hits) || (a[1].ts - b[1].ts))
-      for (const [key] of ranked.slice(0, ranked.length - cap)) slots.delete(key)
+      // 最久未访问者先淘汰；刚写入的键最后考虑（极端同毫秒场景下也不会自我淘汰）
+      ranked.sort((a, b) => (a[1].last - b[1].last) || (a[1].ts - b[1].ts) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      const evictable = ranked.filter(([key]) => key !== k)
+      for (const [key] of evictable.slice(0, ranked.length - cap)) slots.delete(key)
     }
     return data
   }

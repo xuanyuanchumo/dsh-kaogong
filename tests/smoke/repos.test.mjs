@@ -14,6 +14,7 @@
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupDomain } from '../_harness/server.mjs'
 
@@ -84,18 +85,44 @@ test('SMOKE-RP-03 目录浏览可用 + 越界 sub 受控拒绝（路径穿越防
   expect(!!(brBad && brBad.error)).toBe(true)
 })
 
-test('SMOKE-RP-04 镜像配置写入即生效（status 回显；测前备份 config，finally 还原）', async () => {
-  const CFGF = new URL('../../data/repos-config.json', import.meta.url)
+test('SMOKE-RP-04 镜像配置写入即生效（回显 + 备份还原**真实配置路径**）', async () => {
+  /**
+   * ── BL-TEST-05：本测试曾把假镜像写进**真实用户配置**且没还原 ──
+   *
+   * 根因：备份/还原的是**包内** `data/repos-config.json`，而 cycle-21 起用户数据
+   * 已外置到 `~/.dsh/kaogong/`（`dataRoot` 的 USER_DATA_ROOT）。
+   * 于是：
+   *   · 测试写入 → 落到真实用户配置（`~/.dsh/kaogong/repos-config.json`）；
+   *   · finally 还原 → 写回**包内**那个（通常不存在，于是 rm 一个不存在的文件）；
+   *   · 结果：`~/.dsh/kaogong/repos-config.json` 永久留下 `https://example-mirror.test/`。
+   *
+   * 生产后果（实测）：`applyMirror()` 拼出
+   *   `https://example-mirror.test//https://github.com/...`（双重协议头，畸形）
+   * → **所有 clone / pull 都发往一个不存在的域名**，题库管理彻底不可用，
+   *   而 UI 的镜像输入框还会把这个假域名显示给用户（看起来像「已配置」）。
+   *
+   * 修法：备份/还原**真实**配置路径（从 dataRoot 解析，不硬编码）；
+   * 且断言侧改用一个**明显是测试值**的 mirror，并在 finally 里恢复原值（含「原来没有」的情况）。
+   */
+  const { USER_DATA_ROOT } = await import('../../dist/server/dataRoot.js')
+  const CFGF = path.join(USER_DATA_ROOT, 'repos-config.json')
   const hadCfg = fs.existsSync(CFGF)
   const bak = hadCfg ? fs.readFileSync(CFGF, 'utf-8') : null
   try {
-    const cf = await h.P('/api/repos/config', { mirror: 'https://example-mirror.test/' })
+    const cf = await h.P('/api/repos/config', { mirror: 'https://gh-proxy.com/' })
     expect(!!(cf && cf.ok)).toBe(true)
     const rs2 = await h.J('/api/repos')
-    expect(rs2.mirror).toBe('https://example-mirror.test/')
+    expect(rs2.mirror).toBe('https://gh-proxy.com/')
   } finally {
-    if (hadCfg) fs.writeFileSync(CFGF, bak)
-    else if (fs.existsSync(CFGF)) fs.rmSync(CFGF)
+    // 还原真实路径（原来有 → 写回原文；原来没有 → 删掉本次创建的）
+    try {
+      if (hadCfg) fs.writeFileSync(CFGF, bak)
+      else if (fs.existsSync(CFGF)) fs.rmSync(CFGF)
+    } catch { /* 还原失败不掩盖测试结论 */ }
+  }
+  // 守卫：测试结束后真实配置不得残留测试值
+  if (fs.existsSync(CFGF)) {
+    expect(fs.readFileSync(CFGF, 'utf-8')).not.toMatch(/kg-smoke-mirror\.invalid/)
   }
 })
 

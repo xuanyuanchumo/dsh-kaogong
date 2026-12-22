@@ -34,7 +34,7 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
       endpoint: { label: '端点', color: '#3b82f6', icon: '', layer: 2 },
       tool: { label: '工具', color: '#ec4899', icon: '', layer: 2 },
       domain: { label: '数据域', color: C_SUCCESS, icon: '', layer: 3 },
-      repo: { label: '仓库', color: '#64748b', icon: '', layer: 4 },
+      repo: { label: '仓库', color: 'var(--text-faint)', icon: '', layer: 4 },
       module: { label: '模块', color: '#84cc16', icon: '', layer: 5 },
       method: { label: '方法论', color: '#a855f7', icon: '', layer: 5 },
       phase: { label: '阶段', color: '#f97316', icon: '', layer: 5 },

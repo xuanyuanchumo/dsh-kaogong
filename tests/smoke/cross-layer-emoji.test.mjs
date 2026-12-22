@@ -40,12 +40,17 @@ test('CLE-02 manifest 图/方法论元数据 icon 无 emoji（声明层不含表
   expect(bad, 'manifest icon emoji 回退:\n' + bad.slice(0, 5).join('\n')).toEqual([])
 })
 
-test('CLE-03 旧 SPA 兜底通道界面可见文本无 emoji', () => {
-  const src = readSrc('src/ui/index.html')
-  // HTML 注释不进 DOM；剔除后再扫
-  const visible = src.replace(/<!--[\s\S]*?-->/g, '')
-  const bad = visible.split(/\r?\n/).filter(l => EMOJI.test(l))
-  expect(bad, '旧 SPA emoji 回退:\n' + bad.slice(0, 5).join('\n')).toEqual([])
+test('CLE-03 旧 SPA 已移除，不得复活（BL-UI-20）', () => {
+  /**
+   * 原断言扫 `src/ui/index.html` 的 emoji —— 那套独立 SPA 已于 v1.45.0 移除
+   * （与宿主原生面板功能不对等，16 视图 vs 8 视图，双线维护成本 > 降级价值）。
+   * 断言改为**反向守卫**：目录不得复活，且服务端不得再读它。
+   * 教训㊲：守卫的锚点对象被删除时必须同步改判据，否则会变成恒真的假绿。
+   */
+  expect(fs.existsSync(path.join(REPO, 'src', 'ui')), '旧 SPA 目录被重新引入（与原生面板双线维护）').toBe(false)
+  const http = stripComments(readSrc('src/server/http.ts'))
+  expect(/join\(PKG_ROOT, 'src', 'ui'/.test(http), '服务端仍在读旧 SPA 路径').toBe(false)
+  expect(/renderUI\(/.test(http), 'renderUI 残留（旧 SPA 渲染函数）').toBe(false)
 })
 
 test('CLE-04 工具输出卡片/描述无 emoji（面向模型与用户呈现层）', () => {

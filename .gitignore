@@ -57,3 +57,7 @@ wiki/
 # 本地 CLI 运行时状态（如 gh CLI 的 device-id；与 .dsh/ 同属宿主侧安装物，非发布内容）
 # 第七轮：.local/state/gh/device-id 曾以未跟踪文件出现在 git status，防止误跟踪
 .local/
+
+# 误建的 Windows 环境变量字面量目录（外部工具未展开 %SystemDrive% 造成）
+%SystemDrive%/
+

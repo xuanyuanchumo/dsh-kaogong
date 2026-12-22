@@ -1,6 +1,6 @@
 {
   "name": "dsh-kaogong",
-  "version": "1.44.0",
+  "version": "1.49.0",
   "description": "考公备考整合插件 — 一键式题库管理(必选/推荐/可选分级+镜像代理) · 离线可视化 · 双入口 · SRS错题本 · 花生十三体系方法论(BM25检索+六模块覆盖) · 白盒可观测",
   "homepage": "https://github.com/xuanyuanchumo/dsh-kaogong#readme",
   "repository": {
@@ -12,13 +12,13 @@
   },
   "type": "module",
   "main": "dist/host/index.js",
+  "icon": "./icon.svg",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
+    "@deepseek-ai/dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0 || >=0.5.0-0 || >=0.6.0-0 || >=1.0.0-0"
   },
   "engines": {
-    "node": ">=22.19",
-    "dsh": ">=0.2.3-alpha.1 || >=0.3.0-0 || >=0.3.1-0 || >=0.4.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.2.3-alpha.1"
   },
   "exports": {
     ".": "./dist/host/index.js",
@@ -34,7 +34,6 @@
     "scripts/bundle-client.mjs",
     "scripts/bump-version.mjs",
     "src/shared/types.ts",
-    "src/ui",
     "locale",
     "docs",
     "!docs/facts.json",
@@ -52,6 +51,7 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
+      "_note": "dshReleases 是「已实测通过」的版本清单，不是兼容范围——兼容范围只看 engines.dsh。宿主运行时不读本字段（全宿主 js 产物检索 dshReleases 零命中），它只供市场索引与人工核对。为本项纪律：**未实测的版本不得列入**（列入即无依据声明）。",
       "dshReleases": {
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
@@ -110,6 +110,7 @@
     "@types/react": "^18.3.31",
     "react": "^18.3.1",
     "react-test-renderer": "^18.3.1",
+    "semver": "^7.7.2",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
   }

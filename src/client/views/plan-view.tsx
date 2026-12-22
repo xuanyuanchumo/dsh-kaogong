@@ -20,7 +20,15 @@ import type { SearchEnvelope } from '../../shared/types.js'
 
 /* ══════════════ NativePlanView · 学习计划 ══════════════ */
 
-interface PlanViewProps { api: (p: string, opts?: any) => Promise<any> }
+/**
+ * ── BL-BIZ-11：补 `onGo`（业务审计实测的死参数）──
+ *
+ * 父层 `client.tsx` 一直在注入 `onGo`，而这里没声明也没用。后果：
+ * 「今日侧重」卡片把「资料分析 12 题」渲染成**纯文本 span**——
+ * 这行字最该是按钮（点它直接去练这一模块），却是死的。
+ * 补上后每日建议题量变成可点入口，把「计划 → 执行」这条链闭合。
+ */
+interface PlanViewProps { api: (p: string, opts?: any) => Promise<any>; onGo?: (view: string, params?: any) => void }
 
 /** 阶段配色（phase 序号 → 色板；确定性无随机） */
 function planPhaseColor(i: number): string {
@@ -28,7 +36,7 @@ function planPhaseColor(i: number): string {
   return palette[i % palette.length]
 }
 
-export function NativePlanView({ api }: PlanViewProps) {
+export function NativePlanView({ api, onGo }: PlanViewProps) {
   /**
    * 日进度刷新令牌（教训「永久 spinner」同源：清空数据 + 依赖驱动重取必须有一个
    * 显式刷新令牌参与依赖，否则设置同一天时 effect 不重跑 → 界面停在旧值）。
@@ -145,7 +153,7 @@ export function NativePlanView({ api }: PlanViewProps) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, padding: '8px 12px',
         borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
         <span style={{ fontSize: 12, fontWeight: 700 }}>当前进度</span>
-        <span style={{ fontSize: 12.5, color: '#4338ca', fontWeight: 800 }} data-kg-cur-day={curDay}>{'第 ' + curDay + ' 天'}</span>
+        <span style={{ fontSize: 12.5, color: 'var(--text-brand,#4338ca)', fontWeight: 800 }} data-kg-cur-day={curDay}>{'第 ' + curDay + ' 天'}</span>
         {!hasProg
           ? <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>（进度未记录，按第 1 天显示）</span>
           : null}
@@ -210,7 +218,7 @@ export function NativePlanView({ api }: PlanViewProps) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
                 <span style={{ ...KV_TAG, background: c + '18', color: c }}>{'D' + d.day}</span>
                 <span style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0 }}>{d.title}</span>
-                {isToday ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.14)', color: '#4338ca' }}>今天</span> : null}
+                {isToday ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.14)', color: 'var(--text-brand,#4338ca)' }}>今天</span> : null}
               </div>
               {(d.tasks || []).slice(0, 3).map((t: string, ti: number) => (
                 <div key={ti} style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 2 }}>{'· ' + t}</div>
@@ -219,7 +227,14 @@ export function NativePlanView({ api }: PlanViewProps) {
                 <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.25)' }}>
                   {s.focus.slice(0, 3).map((f: any, fi: number) => (
                     <div key={fi} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                      <span style={{ fontSize: 10.5, color: 'var(--text-secondary)', flex: 1, minWidth: 0 }}>{f.module}</span>
+                      {/* BL-BIZ-11：「今日侧重」的模块名改为可点 —— 点它直接去练这一模块（原来最该能点的一行反而是死文本） */}
+                      {onGo && f.module
+                        ? <button className="kg-navbtn" data-kg-plan-go={String(f.module)}
+                            title={'去练「' + String(f.module) + '」'}
+                            style={{ padding: '0 6px', fontSize: 10.5, border: 0, background: 'transparent', color: 'var(--text-secondary)', flex: 1, minWidth: 0, textAlign: 'left', cursor: 'pointer' }}
+                            onClick={() => onGo('practice', { module: f.module })}>
+                            {f.module + ' ›'}</button>
+                        : <span style={{ fontSize: 10.5, color: 'var(--text-secondary)', flex: 1, minWidth: 0 }}>{f.module}</span>}
                       <span style={{ fontSize: 10.5, fontWeight: 700, color: fi === 0 ? '#4338ca' : 'var(--text-muted)' }}>{(f.suggested || 0) + ' 题'}</span>
                     </div>
                   ))}
@@ -238,7 +253,12 @@ export function NativePlanView({ api }: PlanViewProps) {
 
 /* ══════════════ NativeSearchView · 知识检索 ══════════════ */
 
-interface SearchViewProps { api: ViewApi }
+/**
+ * ── BL-BIZ-12：补 `onGo`（死参数）──
+ * 检索无命中时文案写「先到题库管理安装语料」，但那是纯文本、不是按钮。
+ * 用户读完知道该干什么，却没有手去点。
+ */
+interface SearchViewProps { api: ViewApi; onGo?: (view: string, params?: any) => void }
 
 /**
  * 检索语料源（cycle-49 md 三库 / 花生十三 BM25；cycle-58 加统一池 FTS5 跨源检索）。
@@ -246,7 +266,7 @@ interface SearchViewProps { api: ViewApi }
  */
 type SearchSource = 'md' | 'hs13' | 'pool'
 
-export function NativeSearchView({ api }: SearchViewProps) {
+export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const [q, setQ] = React.useState('')
   // React 经 combo 为 any 形态，泛型调用会触发 TS2347——用类型断言代替 useState<T>
   const [source, setSource] = React.useState('md' as SearchSource)
@@ -299,7 +319,7 @@ export function NativeSearchView({ api }: SearchViewProps) {
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="检索语料源">
           {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库']] as Array<[SearchSource, string]>).map(([s, label]) => (
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
-              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : {}) }}
+              style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : {}) }}
               onClick={() => { if (source !== s) { setSource(s); setResults(null) } }}>{label}</button>
           ))}
         </span>
@@ -328,7 +348,14 @@ export function NativeSearchView({ api }: SearchViewProps) {
                 </Card>
               </div>
             ))}</div>
-          : <KgEmpty text={'「' + q + '」无命中 —— 换个关键词试试（' + (source === 'md' ? '仅匹配 md/txt 文件内容' : source === 'hs13' ? '检索方法论语料，未安装时请先到题库管理下载' : '统一池未就绪时先到题库管理重建') + '）'} pad={30} />
+          : <div>
+              <KgEmpty text={'「' + q + '」无命中 —— 换个关键词试试（' + (source === 'md' ? '仅匹配 md/txt 文件内容' : source === 'hs13' ? '检索方法论语料，未安装时请先到题库管理下载' : '统一池未就绪时先到题库管理重建') + '）'} pad={30} />
+              {/* BL-BIZ-12：无命中时给真按钮 —— 原文案只是「告诉你去题库管理」，却没给手 */}
+              {onGo ? <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: -8 }}>
+                <button className="kg-navbtn" data-kg-search-go="repos" onClick={() => onGo('repos')}>去题库管理</button>
+                {source === 'pool' ? <button className="kg-navbtn" data-kg-search-go="pool" onClick={() => onGo('pool')}>去统一题库</button> : null}
+              </div> : null}
+            </div>
       ) : null}
       {!busy && results === null && !err ? <KgEmpty text="输入关键词后回车或点「检索」" pad={30} /> : null}
     </div>
@@ -395,7 +422,7 @@ export function NativeMethodView({ api, initialTopic, onGo }: MethodViewProps) {
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {(topics || []).map((t: any) => (
-          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: '#4338ca', fontWeight: 700 } : undefined}
+          <button key={t.id} className="kg-navbtn" style={cur && cur.topic === t.id ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : undefined}
             onClick={() => open(t)}>{t.label}</button>
         ))}
       </div>

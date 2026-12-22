@@ -281,6 +281,18 @@ import { C_BRAND, C_MUTED, C_WARN } from '../components/primitives/ui-tokens.js'
         try {
           if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           ctx.clearRect(0, 0, W, H)
+          /**
+           * 画布底色**固定为浅色**，不随宿主主题（暗色下也是这块浅底）。
+           *
+           * 这是**有意的取舍**，不是漏做暗色适配：
+           *   · 画布内的节点/边/标签配色是一整套为浅底标定的色板
+           *     （标签文字 #334155、底板 rgba(248,250,252,.88)，见本文件下方）；
+           *   · 若跟随暗色，需要重标定十余类节点色 + 九类边色 + 标签对比度，
+           *     而图谱本身是「数据可视化画布」，浅底是常见且自洽的形态。
+           * 代价：暗色面板里这块是亮矩形（视觉割裂，已记录为已知边界）。
+           * 若将来要做暗色画布，**必须同波次重标定全部色板并复测对比度**，
+           * 不能只改这个 fillStyle——否则标签会在暗底上不可读。
+           */
           ctx.fillStyle = '#f8fafc'
           ctx.fillRect(0, 0, W, H)
           // 背景点阵（随平移/缩放轻微跟随，提供空间参考）
@@ -662,4 +674,4 @@ import { C_BRAND, C_MUTED, C_WARN } from '../components/primitives/ui-tokens.js'
         else if (b.id === id) set.add(a.id)
       }
       return set
-    }
+    }

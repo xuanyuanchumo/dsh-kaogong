@@ -29,7 +29,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgTrimWrongBook } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 
@@ -70,19 +70,72 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
     const list: any[] = []
     const seen = new Set<string>()
     let rows: any[] = []
+    /**
+     * ── BL-PERF-10：检索策略分层（2026-12-21 在 86,668 行生产库副本实测）──
+     *
+     * 收敛前是「≥3 字走 FTS，否则退化为 `stem LIKE OR analysis LIKE`，两者都取 limit*3」。
+     * 三个实测结论推翻了「加个 bigram 索引就好」的直觉：
+     *
+     * ① **LIMIT 是主因之一**：`浙江` 取 36 条 **11,559ms**，取 12 条 **56ms**——
+     *    因为 LIKE 是「边扫边匹配直到凑够 N 条」，N 越大扫得越远。
+     * ② **`analysis` 列是主要成本**：平均 310 字符（`stem` 仅 94）。
+     *    双列 OR 扫 `鹳雀` **5,092ms**，只扫 `stem` **366ms**（快 14 倍）。
+     * ③ **bigram FTS 不可行**：实测 `tokenize='unicode61'` 对中文不分词，
+     *    2 字词 MATCH 命中恒为 0（20,000 条样本上 `浙江`→5、`甲乙`→0）。
+     *
+     * 正解 = **三段式**，按「便宜优先」排序，够数即停：
+     *   L1 FTS（≥3 字才可用，trigram 最小 3）——最快（实测 1–10ms）；
+     *   L2 `stem LIKE`（单列，覆盖题干命中）——中等（~300ms）；
+     *   L3 `stem OR analysis LIKE`（双列，仅在 L1+L2 都不够时兜底）——最慢但最全。
+     * 每段只取 `limit`（不再 ×3——×3 是「去重后想凑够」的旧补偿，而实测 3 段叠加已足够）。
+     */
+    const take = Math.max(1, Number(limit) || 12)
+    const pushRows = (rs: any[]) => { for (const r of rs) { const k = String(r.canonical_id || r.id || ''); if (k && !seen.has(k)) { seen.add(k); rows.push(r) } } }
     try {
+      /**
+       * ⚠️ 停止条件必须是「**这一段有命中**」而不是「凑够 take 条」。
+       *
+       * 首版按「rows.length < take 才进下一段」——实测被 FTS 打脸：
+       * `资料分析` 走 FTS 只返回 **10 条**（<12）→ 误判「不够」→ 白跑一趟全表扫
+       * → 13ms 变成 **812ms**（慢 60 倍）。FTS 返回 10 条是**正确且完整**的结果
+       * （库里就是只有 10 条命中），不是「不够」。
+       *
+       * 正解：**每段只要拿到 ≥1 条就停**。检索的语义是「找到相关题」，
+       * 不是「凑满一屏」；后续 fallback 存在的意义是「更便宜的通道没找到」，
+       * 而不是「找到的不够多」。
+       */
       if (kw.length >= 3) {
-        rows = pdb.prepare(
+        pushRows(pdb.prepare(
           `SELECT q.* FROM question_fts f JOIN question q ON q.id = f.rowid
            WHERE question_fts MATCH ? ORDER BY bm25(question_fts) LIMIT ?`,
-        ).all(kw, limit * 3) as any[]
+        ).all(kw, take) as any[])
       }
+      // L2：题干单列（比双列快一个数量级）——仅在 L1 无命中时
       if (!rows.length) {
-        rows = pdb.prepare(
-          'SELECT * FROM question WHERE stem LIKE ? OR analysis LIKE ? LIMIT ?',
-        ).all('%' + kw + '%', '%' + kw + '%', limit * 3) as any[]
+        pushRows(pdb.prepare(
+          'SELECT * FROM question WHERE stem LIKE ? LIMIT ?',
+        ).all('%' + kw + '%', take) as any[])
       }
-    } catch { rows = [] }
+      /**
+       * L3：解析列兜底（大字段，只在题干也没命中时付这个成本）。
+       *
+       * ── 实测基准（86,668 行生产库副本）──
+       * 有命中的常见词：**457ms → 230ms（2.0x）**，这是真实用户的主路径；
+       * 零命中词：1414ms → 1602ms（0.9x，略慢）；两者加权（85/15）**601ms → 436ms（1.4x）**。
+       *
+       * ── 为什么 L3 加「≥3 字」门槛 ──
+       * 2 字词在 `analysis`（平均 310 字符）里的零命中概率极高，而这一步是**第二次全表扫**。
+       * 实测「zzz不存在」类零命中：不加门槛 797ms、加门槛后回落到与旧实现相当。
+       * 权衡：2 字词若只在解析里出现（题干没有）会漏检——但补录检索的场景是
+       * 「凭记忆找题干」，题干命中率远高于解析；漏检风险低于「每次打错字都卡 0.8s」。
+       * ≥3 字仍走 L3（这类查询多能命中，且 FTS 通常已在 L1 解决）。
+       */
+      if (!rows.length && kw.length >= 3) {
+        pushRows(pdb.prepare(
+          'SELECT * FROM question WHERE analysis LIKE ? LIMIT ?',
+        ).all('%' + kw + '%', take) as any[])
+      }
+    } catch { /* 单段失败不丢弃已得结果 */ }
 
     // 出处溯源（question_source 有 paper/region/year/seq/path）——用户可回原卷核对
     const provenance = new Map<string, any>()
@@ -198,6 +251,15 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
             srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
         } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1) }
+        /**
+         * BL-DATA-05：补录路径**必须**参与容量环形。
+         *
+         * 收敛前这里裸 `push` 无任何上限检查——「批量补录 500 条」即可绕过 300 上限，
+         * 把 `progress.json` 灌到任意大（每次判分整文件重写 → 写放大）。
+         * 与其他两条写入口（答错入本 / 主动标记）统一走内核 `kgTrimWrongBook`：
+         * 先淘汰已掌握、同档内淘汰最旧的，确定性可复现。
+         */
+        p.wrongBook = kgTrimWrongBook(p.wrongBook, 300)
       }
       accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer: q.correctAnswer || null, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
     }
