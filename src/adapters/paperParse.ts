@@ -108,6 +108,102 @@ function parseEssayBody(beforeDetails: any, body: any) {
   return { stem, options: {}, correctAnswer: null, reference, analysis }
 }
 
+/* ══ 行测卷「题型与作答说明」→ 六模块题号区间（cycle-75 · BL-MOD-01）══
+ *
+ * ── 为什么必须新增这一段解析 ──
+ *   真实库实测（2026-12-22，86,668 题）：`module` 字段有 44,692 题（**51.6%**）是
+ *   科目名「行测」，而不是考纲六模块之一。原因是摄入时 `module = paper.subject`，
+ *   而解析器**从未读过卷首的题型分段说明** → 整卷 135 题全部退化成「行测」。
+ *
+ *   后果不是「分类不准」，而是**按模块取不到题**：`/api/questions?module=判断推理`
+ *   只能从 11,112 条 naoku 题里抽，真题卷来源（gwy-zhenti 48,114 题）整体不可达；
+ *   考纲六模块可达集仅 37,834 / 86,668 = 43.7%。
+ *
+ * ── 判据为什么可信（实测，非假设）──
+ *   源卷 `## 题型与作答说明` 段逐行形如：
+ *     `- **政治理论**（20题） 根据题目要求，在四个选项中选出一个最恰当的答案。`
+ *   这一段的题数**累加值就是题号区间**（国考卷题型严格按题号连续分块）。
+ *   实测 735 套行测卷：731 套含该段，其中 **731/731 的声明题数累计 = 实际
+ *   `### 第 N 题` 数量（零不吻合）**；抽检三卷（国考2026副省级 / 江苏2010B /
+ *   国考2015）每个区间首题的题干语义与声明题型**完全一致**。
+ *
+ * ── 失败即诚实缺省，绝不臆造 ──
+ *   题数不吻合（有题被上游删减）→ 整卷放弃区间注入，回落到科目名。
+ *   宁可少分类，不可**错分类**：错误模块会把题喂进错误的弱点画像与排程。
+ */
+
+/** 题型说明段里的模块名 → 考纲六模块（或 null = 不属于行测六模块考纲） */
+const SECTION_MODULE_ALIAS: Record<string, string> = {
+  // 六模块本体
+  政治理论: '政治理论', 常识判断: '常识判断', 言语理解与表达: '言语理解与表达',
+  数量关系: '数量关系', 判断推理: '判断推理', 资料分析: '资料分析',
+  // 言语理解与表达的常见异名（各省卷/早年卷写法不一）
+  言语理解: '言语理解与表达', 言语表达与理解: '言语理解与表达', 言语理解与表达能力: '言语理解与表达',
+  言语能力与表达: '言语理解与表达', 阅读理解: '言语理解与表达', 段落阅读: '言语理解与表达',
+  选词填空: '言语理解与表达', 实词填空: '言语理解与表达', 语句表达: '言语理解与表达',
+  // 数量关系
+  数理能力: '数量关系', 数学运算: '数量关系', 数字推理: '数量关系',
+  数量关系与资料分析: '数量关系', '数量关系（数学运算）': '数量关系', '数量关系（数字推理）': '数量关系',
+  // 判断推理
+  判断推理能力: '判断推理', 逻辑推理: '判断推理', 逻辑判断: '判断推理', 图形推理: '判断推理',
+  类比推理: '判断推理', 定义判断: '判断推理', 演绎推理: '判断推理', 推理判断: '判断推理',
+  科学推理: '判断推理',
+  // 常识判断
+  常识应用能力: '常识判断', 常识应用: '常识判断', 常识部分: '常识判断', 常识: '常识判断',
+  基本常识: '常识判断', 综合知识: '常识判断', 综合基础知识: '常识判断', 公共基础知识: '常识判断',
+  科学素养: '常识判断', '常识判断（单选题）': '常识判断', '常识判断（多选题）': '常识判断',
+  // 资料分析（含上游错字：资科/资料分斩）
+  资科分析: '资料分析', 资料分斩: '资料分析', 综合分析能力: '资料分析',
+}
+
+/**
+ * 解析卷首「题型与作答说明」→ `Map<题号, 模块名>`。
+ *
+ * @param content 整卷 markdown
+ * @returns 题号 → 归一后的模块名（含显式 `未分类` —— 非六模块考纲的卷型如
+ *          「知觉速度与准确性」「公共基础知识」会落到这里，而不是被静默丢弃：
+ *          教训㊼「一个数字只能有一个事实源」，丢弃会让分类总数对不上）
+ *
+ * 返回空 Map 的三种情形（都属**诚实缺省**，调用方回落科目名）：
+ *   ① 无该段（4/735 套）；② 段内无可识别条目；③ 声明总数 ≠ 实际题数。
+ */
+export function parseSectionModules(content: any): Map<number, string> {
+  const out = new Map<number, string>()
+  const src = String(content || '')
+  const secStart = src.indexOf('## 题型与作答说明')
+  if (secStart < 0) return out
+  // 段的终止条件：下一个 H2（与 C28「段边界终止集」同一纪律——只认同级标题即可，
+  // 因为题型说明段后面紧跟的就是 `## 题目`）
+  const tail = src.slice(secStart + 5)
+  const nextH2 = tail.search(/^##\s/m)
+  const sec = secStart >= 0 && nextH2 >= 0 ? tail.slice(0, nextH2) : tail
+
+  const items: Array<{ name: string, n: number }> = []
+  for (const ln of sec.split('\n')) {
+    // `- **政治理论**（20题） 说明…`；题数括号全角/半角都容忍
+    const m = ln.match(/^\s*-\s*\*\*(.+?)\*\*\s*[（(]\s*(\d+)\s*题\s*[）)]/)
+    if (!m) continue
+    const n = Number(m[2])
+    if (!Number.isFinite(n) || n <= 0) continue
+    items.push({ name: m[1].trim(), n })
+  }
+  if (!items.length) return out
+
+  // 校验：声明题数累计必须等于实际题数——不吻合说明题目被上游增删过，
+  // 区间会**整体错位**（这是唯一能把「正确分类」变成「错误分类」的风险点），
+  // 故整卷放弃，回落科目名。
+  const declared = items.reduce((s, x) => s + x.n, 0)
+  const real = (src.match(/^###\s*第\s*\d+\s*题/gm) || []).length
+  if (real !== declared) return out
+
+  let no = 0
+  for (const it of items) {
+    const mod = SECTION_MODULE_ALIAS[it.name] || '未分类'
+    for (let k = 0; k < it.n; k++) { no++; out.set(no, mod) }
+  }
+  return out
+}
+
 /**
  * 行测题型推断：无前置标签的卷靠题干典型问法归类六大模块。
  * 顺序敏感：先匹配强特征（图形/类比/定义/逻辑），再落通用。
@@ -167,6 +263,11 @@ export function parseQuestion(no: any, body: any, subject: any, groupMaterial: a
     // cycle-26 D-1：行测题组共享材料（`## 材料 N` 形态）——归属「其后第一题」起的题组；
     // 无组材料的题此字段为空串（不臆造空段，QwQuestionCard 按有则渲染跳段）
     groupMaterial: String(groupMaterial || ''),
+    // cycle-75 BL-MOD-01：题级模块名（初始为 null = 由 parsePaperText 按卷首
+    // 「题型与作答说明」的题号区间注入；未注入时下游回落科目名）。
+    // 声明为可空是**刻意的**：单题解析（parseQuestion 直接调用）拿不到卷级上下文，
+    // 编造一个默认值会让「未分类」与「已分类」无法区分。
+    module: null as string | null,
   }
 }
 
@@ -179,8 +280,17 @@ export function parsePaperText(content: any, meta: any) {
   const qText = qStart >= 0 ? content.slice(qStart) : content
   const blocks = qText.split(/\n###\s*第\s*(\d+)\s*题\s*\n/)
   const questions: any[] = []
+  // cycle-75 BL-MOD-01：先取题号→模块区间表（空表=该卷无可用分段说明，回落科目名）
+  const sectionModules = parseSectionModules(content)
   for (let i = 1; i < blocks.length; i += 2) {
-    questions.push(parseQuestion(+blocks[i], blocks[i + 1] || '', meta.科目 || '', null))
+    const q = parseQuestion(+blocks[i], blocks[i + 1] || '', meta.科目 || '', null)
+    // 只有行测卷做模块细分：申论整卷就是「申论」，细分无意义且会污染模块统计
+    if (sectionModules.size && meta.科目 === '行测') {
+      const mod = sectionModules.get(Number(q.no))
+      // 只有真拿到区间才写 module（undefined 时保持解析器原值 = 科目名，不臆造）
+      if (mod) q.module = mod
+    }
+    questions.push(q)
   }
   // 组材料归属修正：blocks 切分以 `### 第 N 题` 为界，`## 材料 N` 段文本会残留在
   // 「上一题块的尾部」。改为对全文做一次位置扫描，把每个 `## 材料 N` 的正文及其后

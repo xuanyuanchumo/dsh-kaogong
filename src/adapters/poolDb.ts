@@ -660,6 +660,42 @@ export async function initPoolDb(dataDir: string): Promise<boolean> {
 }
 
 /**
+ * 启动期触发存量 module 回填（cycle-75 BL-MOD-01）。
+ *
+ * 设计要点（为什么单独成一个函数而不是塞进 initPoolDb）：
+ *   · `initPoolDb` 的语义是「打开连接」，**不能**隐式做重活——它有 2 处调用点，
+ *     其中一处是同步 boot 路径；把分钟级迁移塞进去会让启动变慢且难排查。
+ *   · 本函数**尽力而为**：任何失败只返回报告，绝不抛错（宿主编排期崩一次代价极高）。
+ *   · 需要 `loadPaper` 才能读卷首——安装态若题库目录不存在，`failedPapers` 会等于
+ *     卷数、`updated=0` → 状态 `skipped / papers-unreadable`，白盒可据此提示用户
+ *     「装题库后重建即可修正」（不假装成功，教训㊽ 同族）。
+ *   · 有实际写入才广播失效（提交后广播纪律：提交前广播会让读者重算不可见数据）。
+ */
+export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?: (entity: string, reason: string) => void } = {}): Promise<any> {
+  try {
+    const opened = await openPoolDb(dataDir, { rebuild: false })
+    const db = opened && opened.db
+    if (!db) return { status: 'skipped', reason: 'no-db' }
+    // 快路径：库里没有「行测」桶就没必要加载卷解析器（避免无谓 import 与扫盘）
+    let stale = 0
+    try { stale = Number((db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get() || {}).c || 0) } catch { stale = 0 }
+    if (!stale) return { status: 'already-done', staleBefore: 0 }
+    let loadPaper: any = null
+    try { ;({ loadPaper } = await import('./paperData.js')) } catch { loadPaper = null }
+    if (typeof loadPaper !== 'function') return { status: 'skipped', reason: 'no-loader', staleBefore: stale }
+    const report = backfillPaperModules(db, { loadPaper })
+    if (report && report.updated > 0) {
+      // 派生缓存失效：module 变了 → 模块分布/考点树/材料组索引/能力对账全部要重算
+      try { invalidateStatsCache('module-backfill') } catch { /* 失效失败降级为下次重算 */ }
+      try { hooks.onDataChanged && hooks.onDataChanged('question', 'module-backfill') } catch { /* 钩子失败不影响迁移 */ }
+    }
+    return report
+  } catch (e: any) {
+    return { status: 'failed', reason: String((e && e.message) || e).slice(0, 200) }
+  }
+}
+
+/**
  * 写队列（cycle-61 v9-b）：把「用户态小写入」从请求线程的同步栈里挪出去。
  *
  * ── 为什么（重建压测实测）──
@@ -1765,6 +1801,96 @@ export function migrationLog(db: any): any[] {
     return (db.prepare('SELECT id, applied_at, ok, detail FROM migration ORDER BY applied_at').all() as any[])
       .map(r => ({ id: String(r.id), appliedAt: String(r.applied_at || ''), ok: !!r.ok, detail: String(r.detail || '') }))
   } catch { return [] }
+}
+
+/* ══ cycle-75 BL-MOD-01：存量 module 回填迁移 ══ */
+
+/**
+ * 一次性、幂等的「行测桶 → 六模块」回填迁移。
+ *
+ * ── 为什么需要迁移而不是只改摄入 ──
+ *   cycle-75 修了**写侧**（`parsePaperText` 按卷首「题型与作答说明」注入题级 module），
+ *   但生产库里已有 44,692 题 `module='行测'`（占 51.6%）——那些是**旧解析器的产物**。
+ *   只改写侧，老用户必须重建整库（重灌 86,668 题 + 重建 FTS，分钟级）才能受益；
+ *   而重建还会清用户态关联（虽然 POOL_TABLES 不含用户表，仍是不必要的破坏面）。
+ *
+ * ── 迁移形态的取舍 ──
+ *   「读侧惰性推断」不可行：`module` 是抽题 SQL 的 WHERE 条件，惰性推断意味着
+ *   每次抽题都要 join paper + 重解析卷首 → 请求路径回到数百 ms（违反 PERF-04）。
+ *   **摄入期/迁移期一次算清**是唯一能满足「按模块抽题走索引」的形态。
+ *
+ * ── 数据来源 ──
+ *   不重新扫盘（安装态可能没有题库目录）。复用库内已有事实：
+ *   `question.paper_id`（44,692 题 **100% 已填**）+ `paper.rel_path`。
+ *   但 rel_path 指向磁盘文件，安装态同样可能不存在。
+ *   ⇒ 因此迁移**只在题库目录可用时执行**；不可用时留台账 `skipped-no-repo`，
+ *   等用户下次重建/摄入时由写侧自然修正（写侧已修，重建即正确）。
+ *
+ * ── 幂等与可回滚 ──
+ *   幂等：只在 `module` 仍是科目名（`行测`）时改写，且以 `migration` 台账 id 去重；
+ *   跑第二遍命中 0 行。
+ *   可回滚：不改列结构、不动其它列；`migration.detail` 记录改写行数，
+ *   需要回滚时 `UPDATE question SET module='行测' WHERE source_id='gwy-zhenti'` 即还原。
+ */
+export function backfillPaperModules(db: any, opts: { loadPaper: any, listPaperIds?: () => Array<{ paperId: string, subject: string }> }): any {
+  const MIG_ID = 'module-backfill-v1'
+  const report: any = { id: MIG_ID, status: 'skipped', scannedPapers: 0, updated: 0, failedPapers: 0, reason: '' }
+  if (!db) { report.reason = 'no-db'; return report }
+  // 台账幂等：已跑过就只在有新增「行测」题时补跑（重建后新数据可能又落回科目名）
+  try {
+    const done = db.prepare('SELECT id FROM migration WHERE id = ?').get(MIG_ID)
+    const stale = db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get()
+    const staleCount = Number(stale && stale.c || 0)
+    report.staleBefore = staleCount
+    if (done && staleCount === 0) { report.status = 'already-done'; return report }
+    if (!opts || typeof opts.loadPaper !== 'function') { report.reason = 'no-loader'; return report }
+    // 卷清单：只处理行测卷（申论不细分）
+    let papers: Array<{ paperId: string, subject: string }> = []
+    try {
+      papers = db.prepare("SELECT paper_id AS paperId, subject FROM paper WHERE subject = '行测'").all() as any[]
+    } catch { report.reason = 'no-paper-table'; return report }
+    if (!papers.length) { report.reason = 'no-xingce-papers'; return report }
+
+    const upd = db.prepare("UPDATE question SET module = ? WHERE paper_id = ? AND q_no = ? AND module = '行测'")
+    db.exec('BEGIN')
+    try {
+      for (const p of papers) {
+        report.scannedPapers++
+        let paper: any = null
+        try { paper = opts.loadPaper(null, p.paperId) } catch { paper = null }
+        // 卷不可读（安装态无题库目录 / 索引未就绪）→ 跳过该卷，不留半成品
+        if (!paper || paper.error || !Array.isArray(paper.questions)) { report.failedPapers++; continue }
+        for (const q of paper.questions) {
+          const mod = q && q.module
+          if (!mod) continue
+          try {
+            const r = upd.run(String(mod), String(p.paperId), Number(q.no))
+            if (r && r.changes) report.updated += Number(r.changes)
+          } catch { /* 单行失败不阻塞整轮（幂等重跑可补） */ }
+        }
+      }
+      db.exec('COMMIT')
+    } catch (e: any) {
+      try { db.exec('ROLLBACK') } catch { /* 已被 SQLite 自动回滚 */ }
+      report.status = 'failed'
+      report.reason = String((e && e.message) || e).slice(0, 200)
+      return report
+    }
+    // 台账：只在真有写入时记 done（全跳过则记 skipped，便于白盒看出「题库没装」而非「已修好」）
+    report.after = Number((db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get() || {}).c || 0)
+    if (report.updated > 0) {
+      report.status = 'migrated'
+      recordMigration(db, MIG_ID, true, `updated=${report.updated} staleBefore=${report.staleBefore} after=${report.after} failedPapers=${report.failedPapers}`)
+    } else {
+      report.status = 'skipped'
+      report.reason = report.failedPapers ? 'papers-unreadable' : 'nothing-to-update'
+    }
+    return report
+  } catch (e: any) {
+    report.status = 'failed'
+    report.reason = String((e && e.message) || e).slice(0, 200)
+    return report
+  }
 }
 
 /* ══ FTS 同步 ══ */

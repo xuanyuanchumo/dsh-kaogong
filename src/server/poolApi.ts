@@ -19,7 +19,7 @@
  *   既有端点字段零删改；新能力全部走 `/api/pool/*`。
  *   任何异常收敛为 `{ error }`（HTTP 200），绝不向路由层冒泡（崩溃安全纪律）。
  */
-import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding } from '../adapters/poolDb.js'
+import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding, migrationLog } from '../adapters/poolDb.js'
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
 // weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
 import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight } from '../shared/kernel.js'
@@ -946,6 +946,43 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       return {
         running: running ? { jobId: running.jobId, state: running.state, mode: running.mode, startedAt: running.startedAt, elapsedMs: Date.now() - running.startedAt } : null,
         history: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt, elapsedMs: j.finishedAt - j.startedAt, error: j.error })),
+      }
+    }
+
+    /* ── GET /api/pool/migration（迁移台账 + 模块分类覆盖率，cycle-75 BL-MOD-01）──
+     *
+     * 为什么需要这个端点：`runModuleBackfill` 是**尽力而为**的后台迁移，失败或被跳过
+     * （安装态没装题库目录）时用户看不到任何信号。白盒必须能回答两个问题：
+     *   ① 迁移跑过吗？结果如何？（migration 台账）
+     *   ② 现在还有多少题没有归入考纲六模块？（stale 计数 — 这是可执行的诊断）
+     * 两者都取运行期真实值，不缓存（诊断端点读陈旧数据等于撒谎）。
+     */
+    if (path === '/api/pool/migration') {
+      const db = requireDb()
+      if (!db) return { error: '统一池未就绪' }
+      const q1 = (sql: string): any => { try { return db.prepare(sql).get() } catch { return null } }
+      const all = (sql: string): any[] => { try { return db.prepare(sql).all() as any[] } catch { return [] } }
+      const SIX = ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析']
+      const inSix = q1(`SELECT COUNT(*) c FROM question WHERE module IN (${SIX.map(m => "'" + m + "'").join(',')})`)
+      const total = q1('SELECT COUNT(*) c FROM question')
+      const stale = q1("SELECT COUNT(*) c FROM question WHERE module = '行测'")
+      const byModule = all("SELECT module m, COUNT(*) c FROM question WHERE LENGTH(COALESCE(module,''))>0 GROUP BY module ORDER BY c DESC")
+      const totalN = Number(total && total.c || 0)
+      const sixN = Number(inSix && inSix.c || 0)
+      return {
+        ok: true,
+        migration: migrationLog(db),
+        moduleCoverage: {
+          total: totalN,
+          inSixModules: sixN,
+          // 覆盖率 = 已归入考纲六模块的比例。分母是**全库**（含申论/其它科目），
+          // 因为用户问的是「我的题库有多少可用」而不是「行测里有多少可用」。
+          ratio: totalN ? Number((sixN / totalN).toFixed(4)) : 0,
+          // stale = 仍是科目名「行测」的题数。>0 表示回填未完成（题库目录缺失或迁移未跑），
+          // 这是**可执行**信号：装上题库后重启即自动修正。
+          staleSubjectName: Number(stale && stale.c || 0),
+          byModule: byModule.map((r: any) => ({ module: String(r.m), count: Number(r.c) })),
+        },
       }
     }
 

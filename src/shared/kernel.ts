@@ -261,6 +261,53 @@ export function moduleWeakness(modules: string[], byModule: Record<string, any>,
 /** 一天的毫秒数（固定 24h；命名独一份，禁止调用侧再写 86400000） */
 export const KG_DAY_MS = 86_400_000
 
+/* ══ BL-DATA-06：题目有效性判据（抽题质量门）══
+ *
+ * ── 实测背景（2026-12-22 真实库 86,668 题）──
+ *   有 250 道题是**上游占位行**：题干就是「粉笔暂未收录本题（来源缺题，题位保留）」，
+ *   `options={}`、`answer=''`。它们在统一池里被正常存储，而抽题 SQL
+ *   **完全没有过滤题干有效性** → 用户抽到这种题，看到一行「暂未收录」，
+ *   无法作答、无法判分、也没有任何解释。
+ *
+ *   同时另有约 900 道申论**主观题**同样无选项（`options={}`）——
+ *   那是**正常的**（主观题本无选项，走文本评分）。所以不能简单地
+ *   「无选项即剔除」，否则会把申论全砍掉。
+ *
+ * ── 判据（两条都要满足才算占位）──
+ *   ① 题干命中占位标记词（暂未收录 / 缺题 / 题位保留）
+ *   ② 且无选项、无答案（真占位行的三个特征同时成立）
+ *
+ * 只满足 ① 的仍可能是有内容的题（比如解析里提到「本题暂未收录解析」），
+ * 所以用「与」而非「或」——宁可少剔除，不可误杀。
+ *
+ * ── 落地位置 ──
+ *   抽题侧 SQL 用 `KG_PLACEHOLDER_SQL`（NOT LIKE 组合），
+ *   JS 侧用 `kgIsPlaceholderQuestion()`。两侧共用同一组标记词，防漂移。
+ */
+export const KG_PLACEHOLDER_MARKERS: readonly string[] = ['暂未收录', '缺题', '题位保留']
+
+/**
+ * SQL 片段：**排除**占位题（可直接拼进 WHERE）。
+ *
+ * 语义 = NOT (stem 含任一标记 AND 无选项 AND 无答案)。
+ * 调用方需自己加前置 `AND`，本片段以 `(` 开头保证优先级。
+ */
+export const KG_PLACEHOLDER_SQL =
+  "(NOT ((" +
+  KG_PLACEHOLDER_MARKERS.map(m => "stem LIKE '%" + m + "%'").join(' OR ') +
+  ") AND LENGTH(COALESCE(options,'')) <= 2 AND LENGTH(COALESCE(answer,'')) = 0))"
+
+/** JS 侧同一判据（白盒/抽样统计用，与 SQL 片段保持同义） */
+export function kgIsPlaceholderQuestion(q: any): boolean {
+  if (!q) return false
+  const stem = String(q.stem || '')
+  const hitMarker = KG_PLACEHOLDER_MARKERS.some(m => stem.includes(m))
+  if (!hitMarker) return false
+  const optLen = typeof q.options === 'string' ? q.options.length : (q.options ? JSON.stringify(q.options).length : 0)
+  const ansLen = String(q.answer == null ? '' : q.answer).length
+  return optLen <= 2 && ansLen === 0
+}
+
 /** 五箱间隔档（天）。索引 = box-1；这是间隔语义的**唯一事实源** */
 export const KG_SRS_INTERVALS: readonly number[] = [1, 2, 3, 7, 15]
 

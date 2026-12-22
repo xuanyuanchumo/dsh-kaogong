@@ -19,13 +19,56 @@ import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 
+/**
+ * 错题去重签名。
+ *
+ * ── cycle-75 BL-MOD-02：签名**不得包含 module** ──
+ *   原签名 = `sha1(module|stem前120字)`。module 参与身份是错的，因为 module 是
+ *   **可被修正的派生属性**而不是题目身份：
+ *     · cycle-75 的「行测桶 → 六模块」回填把 module 从 `行测` 改成 `判断推理`
+ *       → 同一道题算出**不同 sig** → 回炉时认不出既往条目 → **重复入库**，
+ *       用户的复习进度（箱位/连对/掌握态）在旧条目上，新条目从第 1 箱重新开始；
+ *     · 更早的同族隐患：同一题在题库/真题卷两条链路里 module 取值不同时已会分裂。
+ *
+ *   新签名只看**题干内容**（前 120 字），module 变化不再影响身份。
+ *
+ * ── 存量兼容 ──
+ *   老条目的 sig 是旧算法算出来的，直接换算法会让**全部历史错题失联**
+ *   （回炉重复、移除按钮删不掉）。因此：
+ *     · `questionSig()`    = 新算法（写侧唯一入口）；
+ *     · `legacyQuestionSig()` = 旧算法（**只读兼容**，绝不用于写入）；
+ *     · `findWrongItem()`  = 先新后旧两段匹配，命中旧条目时**就地升级** sig
+ *       （读时惰性归一，与 BL-API-19 `kgSrsDueAtOf` 同一纪律：
+ *        信息本可再生 → 不写迁移脚本、不批量改用户文件、幂等收敛）。
+ */
 function questionSig(q: any) {
+  return createHash('sha1').update('v2|' + (q.stem || '').slice(0, 120)).digest('hex').slice(0, 12)
+}
+/** 旧算法签名（cycle-75 前的 `module|stem`）——**只读兼容**，禁止用于写入 */
+function legacyQuestionSig(q: any) {
   return createHash('sha1').update((q.module || '') + '|' + (q.stem || '').slice(0, 120)).digest('hex').slice(0, 12)
+}
+/**
+ * 在错题本里定位某题：先按新 sig，再按旧 sig 兜底；命中旧条目时就地升级 sig。
+ * 返回条目（或 undefined）。
+ */
+function findWrongItem(list: any[], q: any): any {
+  const next = questionSig(q)
+  let item = list.find((w: any) => w.sig === next)
+  if (item) return item
+  const legacy = legacyQuestionSig(q)
+  item = list.find((w: any) => w.sig === legacy)
+  if (item) {
+    // 就地升级：签名收敛到新算法，下次直接命中新 sig（幂等）
+    item.sig = next
+    return item
+  }
+  return undefined
 }
 function upsertWrong(progress: any, q: any) {
   progress.wrongBook = progress.wrongBook || []
   const sig = questionSig(q)
-  let item = progress.wrongBook.find((w: any) => w.sig === sig)
+  let item = findWrongItem(progress.wrongBook, q)
   if (!item) {
     // cycle-21 出处标注：错题入库时快照题库出处（回炉时随题透出，UI 显示来源）
     // cycle-43（材料保真）：快照补 groupMaterial/groupMaterialNo——资料分析题没有材料
@@ -67,8 +110,7 @@ function upsertWrong(progress: any, q: any) {
   return sig
 }
 function resolveRetry(progress: any, q: any) {
-  const sig = questionSig(q)
-  const item = (progress.wrongBook || []).find((w: any) => w.sig === sig)
+  const item = findWrongItem(progress.wrongBook || [], q)
   if (!item) return null
   item.consecutive++
   item.box = Math.min(5, item.box + 1)   // 答对升箱：间隔拉长
@@ -313,10 +355,28 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     if (path === '/api/wrong/remove' && method === 'POST') {
       const p = loadProgress(wsRaw)
       const before = (p.wrongBook || []).length
-      p.wrongBook = (p.wrongBook || []).filter((w: any) => w.sig !== post.sig)
+      const target = String(post && post.sig || '')
+      /**
+       * cycle-75 BL-MOD-02：签名算法升级后，客户端可能仍持有**旧 sig**
+       * （错题本页面在升级前加载、或读侧归一还没写回）。
+       * 旧 sig 直接 filter 掉 → `removed:0`，用户点「移除」毫无反应。
+       * 正解 = 同时尝试两种算法：先精确匹配，未命中则按「旧 sig 重算」匹配一次。
+       * 判据：对每个条目用 legacyQuestionSig 重算——只有题干+旧 module 一致才会命中，
+       * 不会误删同题干的另一道题（同题干同 module 本就被 sig 去重合并了）。
+       */
+      let removedSigs = new Set<string>()
+      if (target) {
+        for (const w of (p.wrongBook || [])) {
+          if (String(w.sig) === target) { removedSigs.add(String(w.sig)); continue }
+          if (legacyQuestionSig(w) === target) removedSigs.add(String(w.sig))
+        }
+      }
+      p.wrongBook = (p.wrongBook || []).filter((w: any) => !removedSigs.has(String(w.sig)))
       saveProgress(wsRaw, p)
       // v9：库侧同步删除（否则读路径库优先会「删了又回来」——经典双写不一致）
-      const removedDb = removeWrongEntry(wsKeyOf(wsRaw), String(post && post.sig || ''))
+      // cycle-75：库侧也要按实际命中的 sig 删（可能是升级后的新 sig，与入参不同）
+      let removedDb = removeWrongEntry(wsKeyOf(wsRaw), target)
+      for (const s of removedSigs) { if (s !== target) { try { removedDb = removeWrongEntry(wsKeyOf(wsRaw), s) || removedDb } catch { /* 单条失败不阻塞 */ } } }
       return { removed: before - p.wrongBook.length, remaining: p.wrongBook.length, dbSynced: removedDb }
     }
     /**

@@ -50,7 +50,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot, runModuleBackfill } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
@@ -147,8 +147,15 @@ function buildDomains(root: string) {
   ;(d as any).searchRegistry = searchRegistry
   // cycle-61 v9：**不再预先打开 .naoku.db**（运行期零外源直读）。
   // 它只在 ingestNaokuSource（适配层）内部按需以只读方式打开。
-  // 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）
-  initPoolDb(DATA_DIR).catch(() => {})
+  /**
+   * 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）。
+   * cycle-75 BL-MOD-01：打开成功后顺带跑**存量「行测」桶 → 六模块**的一次性幂等回填
+   * （`runModuleBackfill` 内部先查快路径：库里没有「行测」桶即秒回，不加载卷解析器）。
+   * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
+   */
+  initPoolDb(DATA_DIR)
+    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r) }) : null))
+    .catch(() => {})
   return d
 }
 export function getRepoRoot(): string {
