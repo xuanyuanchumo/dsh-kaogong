@@ -89,10 +89,24 @@ export const MEDIA_CONSUMER_PREFIX = 'media:'
  *   · client —— `client:`（client 半基础设施，如端口发现）
  *   · unknown—— 以上都不匹配（**对账应视为漂移信号**）
  */
-export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'media' | 'unknown' {
+export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | 'shell' | 'tool' | 'client' | 'media' | 'server' | 'unknown' {
   const s = String(c == null ? '' : c)
   // 媒体层：服务端拼 URL、浏览器 <img> 取流（不是 api() 调用，见 MEDIA_CONSUMER_PREFIX 注释）
   if (s.startsWith(MEDIA_CONSUMER_PREFIX)) return 'media'
+  /**
+   * 服务端内嵌层（`server:embedded`）——**端点无直接调用方，但数据随父端点返回**。
+   *
+   * 机械对账实测（BL-API-24）：9 处 consumers 声称「某视图直接调用」，
+   * 而客户端从不调它们，数据是从另一个端点响应里读的内嵌字段：
+   *   · `/api/pool/relations`、`/api/pool/health` ← 来自 `/pool/question`、`/pool/status`
+   *   · `/api/repos/job`、`/api/repos/jobs`       ← 来自 `/repos` 的 `r.job`
+   * 这类端点**是活的**（服务端实现完整、数据确实到用户眼前），
+   * 只是「谁在用」的答案不是某个视图，而是「另一个端点的响应体」。
+   * 标成 `ui:*` 会让能力面板显示「有人直接调用」的假绿；
+   * 标成 `client:unused` 又低估了它（其实有用户价值）。
+   * 用独立层表达，对账时单列一档。
+   */
+  if (s.startsWith('server:')) return 'server'
   if (s.startsWith('ui:')) {
     if (SHELL_CONSUMERS.includes(s)) return 'shell'
     const id = s.slice(3)
@@ -193,7 +207,7 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/data-location', label: '数据位置白盒', consumers: ['ui:repos', 'ui:observability'] },
     { method: 'GET', path: '/api/tuxing/cats', label: '图形推理规律分类', consumers: ['ui:tuxing'] },
     { method: 'GET', path: '/api/tuxing/list', label: '图形推理抽题', consumers: ['ui:tuxing'] },
-    { method: 'GET', path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['ui:tuxing'] },
+    { method: 'GET', path: '/api/tuxing/q', label: '图形推理单题详情', consumers: ['client:unused'], desc: '⚠️ 客户端只用 /tuxing/cats 与 /tuxing/list；单题详情端点当前无消费方' },
     { method: 'GET', path: '/api/tuxing-img', label: '图形推理配图', consumers: ['media:tuxing'] },
     { method: 'GET', path: '/api/plan', label: '学习计划', consumers: ['ui:plan'] },
     // cycle-30（T-027 清偿）：学习计划智能排程——按「剩余天数 + 模块正确率 + 错题积压」
@@ -202,8 +216,8 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan'] },
     { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
-    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
-    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:observability'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
+    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['client:unused'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
+    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['client:unused'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
     // 阶段 4（issue #4 图片搜题）：上传题目图片 → 宿主 LLM 结构化抽取 → 统一检索匹配原题
     // 阶段 4（issue #4 图片搜题）：能力并入「统一题库 → 跨源统一检索」区（用户 2026-11-28 反馈，不设独立视图）
     { method: 'GET|POST', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
@@ -219,7 +233,7 @@ export const CAPABILITIES = {
     // cycle-16 题库管理：原始仓库一键安装/更新/删除/浏览/自定义数据根/镜像代理
     { method: 'GET', path: '/api/repos', label: '题库状态总览', consumers: ['ui:repos'] },
     { method: 'POST', path: '/api/repos/install', label: '题库安装/更新', consumers: ['ui:repos'] },
-    { method: 'GET', path: '/api/repos/job', label: '题库作业查询', consumers: ['ui:repos'] },
+    { method: 'GET', path: '/api/repos/job', label: '题库作业查询', consumers: ['server:embedded'], desc: '⚠️ 客户端不直接调用：repos-view 读 /api/repos 响应里的 `job` 内嵌字段' },
     { method: 'POST', path: '/api/repos/cancel', label: '题库作业取消', consumers: ['ui:repos'] },
     { method: 'POST', path: '/api/repos/remove', label: '题库删除', consumers: ['ui:repos'] },
     { method: 'GET', path: '/api/repos/browse', label: '题库目录浏览', consumers: ['ui:repos'] },
@@ -227,7 +241,7 @@ export const CAPABILITIES = {
     // cycle-20 题库管理流程优化：批量安装/批次进度/作业归档（声明→生产→消费闭环）
     { method: 'POST', path: '/api/repos/install-batch', label: '必选仓库一键批量安装', consumers: ['ui:repos'] },
     { method: 'GET', path: '/api/repos/batch', label: '批量安装批次进度', consumers: ['ui:repos'] },
-    { method: 'GET', path: '/api/repos/jobs', label: '题库作业历史', consumers: ['ui:repos', 'ui:observability'] },
+    { method: 'GET', path: '/api/repos/jobs', label: '题库作业历史', consumers: ['server:embedded'], desc: '⚠️ 客户端不直接调用：作业历史随 /api/repos 的 job 内嵌返回' },
     // ── cycle-18 花生十三体系方法论适配库 ──
     // 语料与其它题库同等对待：**不随包分发**，由「📦 题库管理」统一下载到数据根
     // （数据根/huasheng13，20 references + 5 examples ≈ 336KB，上游 huasheng13-skill）。
@@ -247,7 +261,7 @@ export const CAPABILITIES = {
     // cycle-34 阶段 1：统一题目池（`.kaogong.db` 存储层；设计 §9c.4 八端点）
     // 端点四步纪律：manifest → server → UI → smoke（manifest 是唯一事实源，对账只认声明）
     { method: 'GET', path: '/api/pool/status', label: '统一池状态(库/构建/覆盖)', consumers: ['ui:pool'], desc: '库就绪/构建时间/表结构/统计/健康/逐源诊断' },
-    { method: 'GET', path: '/api/pool/health', label: '统一池健康快照(白盒)', consumers: ['ui:pool', 'ui:observability'], desc: '关系类型分布/自环/孤儿/考点质量等白盒指标' },
+    { method: 'GET', path: '/api/pool/health', label: '统一池健康快照(白盒)', consumers: ['server:embedded'], desc: '关系类型分布/自环/孤儿/考点质量等白盒指标' },
     // cycle-49 消费声明对齐运行态：practice 抽题已切纯池端点（study-view.tsx:205-207），
     // consumers 补 ui:practice——「声明 vs 运行态」对账只认 manifest，漏登记会误判孤儿端点。
     { method: 'GET', path: '/api/pool/questions', label: '统一池多源分层抽题', consumers: ['ui:pool', 'ui:practice'], desc: '?module&kadian&source&count → 弱点加权×多出处加成 + 带图确定性配额；返回单题聚合(sources[])' },
@@ -258,9 +272,9 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/pool/kadians', label: '统一池考点清单/检索', consumers: ['ui:papers', 'ui:pool'], desc: '?q=<关键词>&limit → 有 q=按词检索（{kadian,category,module,count}）；无 q=分类清单（k 与 kadian 双写兼容旧形状）' },
     { method: 'GET', path: '/api/pool/by-kadian', label: '统一池按考点反查题目', consumers: ['ui:practice', 'ui:topics'], desc: '?kadian=<考点>&count → 按考点抽题（支持模糊匹配；原 /api/naoku/practice 语义）' },
     { method: 'GET', path: '/api/pool/papers-by-kadian', label: '统一池考点→试卷反查', consumers: ['ui:papers', 'ui:topics'], desc: '?category=<考点分类>&limit → {papers[{paper,region,year,count}]}（原 /api/naoku/papers 语义）' },
-  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['ui:pool'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
-    { method: 'GET', path: '/api/pool/relations', label: '统一池关系查询', consumers: ['ui:pool'], desc: '?rel_type&limit → 按关系类型分页' },
-    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['ui:pool'], desc: '?node&depth&rel_type → BFS 邻域子图(节点+边)' },
+  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['client:unused'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
+    { method: 'GET', path: '/api/pool/relations', label: '统一池关系查询', consumers: ['server:embedded'], desc: '?rel_type&limit → 按关系类型分页。⚠️ 客户端不直接调用：pool-view 读的是 /api/pool/question 响应里的 `relations` 内嵌字段（原声明 ui:pool 是失真）' },
+    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['client:unused'], desc: '?node&depth&rel_type → BFS 邻域子图(节点+边)' },
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
     { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入 official→verified 答案校验（review 表）' },
@@ -547,6 +561,18 @@ export function buildGraph({ banks, modules, telemetry, plan }: any = {}) {
         // 媒体层：服务端拼 URL + 渲染层 <img> 取流，是**真实消费** → 建边
         const cid = addNode('channel', String(c), String(c), { layer })
         addEdge(epIds[ep.path], cid, 'consumed-by')
+      } else if (layer === 'server') {
+        /**
+         * 服务端内嵌层（`server:embedded`）**要建消费边**（BL-API-24）。
+         *
+         * 与 `client:legacy-spa` 的区别：那一类是「消费者消失了」（不建边，如实显孤儿）；
+         * 这一类是「消费者是另一个端点的响应体」——**数据确实到了用户眼前**
+         * （`/api/pool/health` 的快照嵌在 `/pool/status` 里，repos 的作业嵌在 `/repos` 里）。
+         * 不建边会让它们被误判成孤儿，而它们其实有真实用户价值。
+         * 建一个 `channel:server:*` 节点表达「由服务端内嵌供给」。
+         */
+        const cid = addNode('channel', String(c), String(c), { layer })
+        addEdge(epIds[ep.path], cid, 'consumed-by')
       }
       /**
        * `client:legacy-spa` **刻意不建消费边**（BL-API-23）。
@@ -556,7 +582,16 @@ export function buildGraph({ banks, modules, telemetry, plan }: any = {}) {
        * 不建边 → 端点如实显示为孤儿，白盒面板能看见「这两个端点已无活跃消费方」。
        * `client:` 的其它值（如 `client:discovery`）是活的，仍应建边。
        */
-      else if (layer === 'client' && String(c) !== 'client:legacy-spa') {
+      /**
+       * `client:` 层的建边规则（BL-API-24 扩展）：
+       *   · `client:legacy-spa` —— 消费者随旧 SPA 消失 → **不建边**（如实显孤儿）
+       *   · `client:unused`     —— 客户端从不直接调用 → **不建边**（同上，也是如实显孤儿）
+       *   · 其它（如 `client:discovery`）—— 是活的客户端基础设施 → 建边
+       *
+       * 「不建边」不等于「这个端点没价值」：孤儿集是**对账信号**，
+       * 让白盒面板能看见「这些端点当前没有活跃消费方」，而不是假装有人用。
+       */
+      else if (layer === 'client' && String(c) !== 'client:legacy-spa' && String(c) !== 'client:unused') {
         const cid = addNode('channel', String(c), String(c), { layer })
         addEdge(epIds[ep.path], cid, 'consumed-by')
       }
