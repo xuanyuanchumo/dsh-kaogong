@@ -960,7 +960,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
           setRmBusy('')
         }
       }
-      const tagStyle = { background: '#eef2ff', color: 'var(--text-brand,#4338ca)', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
+      const tagStyle = { background: 'var(--tag-bg,#eef2ff)', color: 'var(--text-brand,#4338ca)', padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600 }
       // cycle-33 筛选：模块 chips（来源=条目里出现过的模块，确定性）+ 状态三态
       const modulesAll = Array.from(new Set<string>((wrong || []).map((w: any) => String(w.module || '未知')))).sort()
       const filtered = (wrong || []).filter((w: any) => {

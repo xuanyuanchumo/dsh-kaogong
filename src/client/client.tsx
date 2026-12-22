@@ -543,6 +543,16 @@ function KaogongMainPanel(props: any) {
                  * 纪律同上方注释：色板改动必须附对比度实测值。
                  */
                 --text-brand:${dark ? '#a5b4fc' : '#4338ca'};
+                /**
+                 * BL-A11Y-02：品牌标签底色。
+                 *
+                 * 收敛前 KgChips 的 KV_TAG 与 study-view 的 tagStyle 都用硬编码 "#eef2ff"
+                 * ——那是**不透明浅底**（亮度 0.89），在暗色面板里是一块刺眼亮矩形，
+                 * 而压在它上面的文字是 "--text-brand"（暗色 #a5b4fc，浅紫）→ 浅底浅字。
+                 * 实测暗底候选："#1e1b4b"（亮度 0.016）与 #a5b4fc 对比 8.02:1。
+                 * 亮色仍用 #eef2ff（与 #4338ca 对比 7.90:1），保持既有视觉。
+                 */
+                --tag-bg:${dark ? '#1e1b4b' : '#eef2ff'};
               }`
           }
           apply()

@@ -123,3 +123,56 @@ test('A11Y-05 图谱画布等不随主题的固定浅底必须在注释里声明
     expect(/暗色|dark|主题/.test(gp), '画布固定浅底未声明暗色取舍（易被误判为漏适配）').toBe(true)
   }
 })
+
+test('A11Y-06 不得有不透明浅色 background（暗色面板里会成刺眼亮块）', () => {
+  /**
+   * ── 为什么单列一条 ──
+   * 文本对比度只管「字看不看得清」，但暗色模式还有另一类问题：
+   * **不透明浅色底**（亮度 > 0.75）落在深色面板上就是一块亮矩形。
+   *
+   * 实测全仓只有 3 处这种底色，其中 2 处是标签底 #eef2ff（亮度 0.89），
+   * 而压在它上面的文字是暗色下的 --text-brand（浅紫 #a5b4fc）——浅底浅字。
+   * 已改为 --tag-bg 变量（暗 #1e1b4b 亮度 0.016 / 亮 #eef2ff），
+   * 暗色下 #a5b4fc on #1e1b4b = 8.02:1。
+   *
+   * 第 3 处是图谱画布的 #f8fafc——那是**已声明取舍**（画布内色板整体为浅底标定），
+   * 由 A11Y-05 单独看管，这里排除。
+   */
+  const files = []
+  const walk = (d) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name)
+      if (f.isDirectory()) walk(p)
+      else if (/\.(tsx|ts)$/.test(f.name)) files.push(p)
+    }
+  }
+  walk(path.join(REPO, 'src', 'client'))
+
+  // 这三个文件是同一处取舍：图谱画布的浅底（容器 + canvas 填充 + 装配原语）
+  const WHITELIST = ['graph/graph-physics.ts', 'graph/graph-canvas.ts', 'views/graph-view.tsx']
+  const offenders = []
+  for (const f of files) {
+    const rel = path.relative(REPO, f).replace(/\\/g, '/')
+    if (WHITELIST.some(w => rel.endsWith(w))) continue
+    const src = fs.readFileSync(f, 'utf8')
+    for (const m of src.matchAll(/(?:background|backgroundColor|bg):\s*'(#[0-9a-fA-F]{6})'/g)) {
+      const hex = m[1].toLowerCase()
+      if (relLum(hex) > 0.75) {
+        const line = src.slice(0, m.index).split('\n').length
+        offenders.push(rel + ':' + line + ' -> ' + hex + ' (亮度 ' + relLum(hex).toFixed(2) + ')')
+      }
+    }
+  }
+  expect(offenders, '不透明浅色背景（暗色下成亮块，应用 CSS 变量按明暗分支）:\n' + offenders.join('\n')).toEqual([])
+})
+
+test('A11Y-07 --tag-bg 变量必须明暗双分支且暗色侧不是亮块', () => {
+  const cl = readSrc('src/client/client.tsx')
+  const m = cl.match(/--tag-bg:\$\{dark \? '(#[0-9a-f]{6})' : '(#[0-9a-f]{6})'\}/i)
+  expect(m, '--tag-bg 未按明暗双分支定义').toBeTruthy()
+  const darkC = m[1]
+  const lightC = m[2]
+  expect(relLum(darkC), '暗色侧标签底是亮块（亮度 ' + relLum(darkC).toFixed(2) + '）').toBeLessThan(0.2)
+  expect(contrast('#a5b4fc', darkC), '暗色标签 文字/底色 对比不足').toBeGreaterThanOrEqual(AA)
+  expect(relLum(lightC), '亮色侧标签底应保持浅色').toBeGreaterThan(0.5)
+})
