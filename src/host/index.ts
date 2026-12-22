@@ -13,6 +13,10 @@
 import { startServer, attachWebRoute } from '../server/http.js'
 import { resetPoolDb } from '../adapters/poolDb.js'
 import { resetNaoku } from '../adapters/naoku.js'
+import { resetPaperIndex } from '../adapters/paperData.js'
+import { resetDataEvents } from '../server/dataEvents.js'
+import { resetGateState } from '../server/dataGate.js'
+import { resetMethodologyIndex } from '../server/methodologyApi.js'
 import { CAPABILITIES } from '../shared/manifest.js'
 // 阶段 4（issue #4 图片搜题）：宿主 AI 能力桥，经 options 注入 server 层（依赖反转，server 零宿主包依赖）
 import { createAiBridge } from './ai-bridge.js'
@@ -462,6 +466,39 @@ export function apply(ctx: any) {
       // naoku.db 同理（resetNaoku 是幂等的，重复调用无害）。
       try { resetPoolDb() } catch {}
       try { resetNaoku() } catch {}
+      /**
+       * ── BL-LIFE-01：补齐其余模块级状态的重置（热重载生命周期审计）──
+       *
+       * 判据（DSH 官方热更新语义）：热重载会**重新求值模块并重新挂载**，
+       * 模块级可变状态不可作为可靠缓存；重载期间必须保证幂等。
+       * 审计实测：全仓 9 个 `reset*` 函数，cleanup 只接了 2 个（poolDb / naoku）。
+       * 逐个判断性质后补齐三个「有实际持有物」的：
+       *
+       * ① `resetPaperIndex` —— 1683 套卷的索引缓存（大对象）。
+       *    更要紧的是它内部 `prewarmRun++`：**在途的分块预热批次会据此立即退出**。
+       *    不重置的话，旧代预热可能在卸载后继续扫盘、把结果写进已被丢弃的快照。
+       *
+       * ② `resetDataEvents` —— 订阅者列表（三个闭包，分别捕获 statsCache /
+       *    方法论索引 / kgCache）。虽然 `subscribeDataEvents` 有同名幂等保护、
+       *    正常 HMR 下旧数组随旧模块被 GC，但**若宿主保留模块实例**，
+       *    旧订阅者会继续被调用（指向旧代闭包）。防御性清理成本为零。
+       *
+       * ③ `resetGateState` —— `inflight` / `lastAttempt` 两张 Map，
+       *    持有在途 Promise 引用。清掉让旧代在途任务自然收敛。
+       *
+       * 不接的（纯缓存，模块重新求值即失效，接了也无害但没必要）：
+       *    `resetHuasheng13Cache` / `resetTuxing`（都是 `cache = null` 一行）、
+       *    `resetWriteQueueStats`（纯计数器）。
+       */
+      try { resetPaperIndex() } catch {}
+      try { resetDataEvents() } catch {}
+      try { resetGateState() } catch {}
+      /**
+       * `resetMethodologyIndex` —— 方法论索引（336KB 语料的 BM25 快照）。
+       * 实现是调 `latestReset()`（实例级回调），清不掉也不致命（降级为 TTL 重算），
+       * 但接上是零成本的：热重载后旧代的索引对象没有继续驻留的理由。
+       */
+      try { resetMethodologyIndex() } catch {}
     }, 'kaogong server cleanup')
   }
 
