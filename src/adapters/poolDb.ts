@@ -26,7 +26,7 @@ import { join } from 'node:path'
 // 本文件 re-export 保持既有 import 点零改动，且杜绝「版本号/库名」第二处字面量。
 import { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES } from '../shared/storage.js'
 // cycle-72 BL-API-10：间隔函数单一事实源（整本镜像与单条 upsert 必须同一公式）
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, KG_PLACEHOLDER_POSITIVE_SQL } from '../shared/kernel.js'
 export { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES }
 
 /** 存储层 schema 版本 / 库名 / 表分组 —— 定义在 shared/storage.ts（零依赖常量，client 侧亦引用），
@@ -97,7 +97,12 @@ CREATE TABLE IF NOT EXISTS question (
   -- cycle-60 T-038：通用上游原始对象列（JSON）——gk-tuxing 的 acc/trap/fmt/g/cat 代码等
   -- 派生列装不下的源特有字段全存此；追加在末列，既有 UPSERT 位置参数零影响。
   -- 不建索引（读者按 canonical_id/source_id 定位，无需按 extras 检索）。
-  source_extras TEXT
+  source_extras TEXT,
+  -- cycle-75 BL-DATA-06：占位题物化标记（0/1；迁移与写侧都保证无 NULL 残留）。
+  -- 抽题请求路径只认这一列（is_placeholder = 0），不认 LIKE 判据：
+  -- 实测 LIKE 判据 414~439ms（SCAN question），物化列 + 索引 9.2ms。
+  -- 新库此列由本 SCHEMA 建好；旧库由 QUESTION_COL_MIGRATIONS 补列 + 回填收敛 NULL。
+  is_placeholder INTEGER DEFAULT 0
 );
 -- 新列索引由迁移函数统一创建（紧随 SCHEMA 之后）——
 -- 若在此处建索引，旧库尚无新列时建表脚本会抛 "no such column"（实测）。
@@ -419,6 +424,15 @@ const QUESTION_COL_MIGRATIONS: Array<[string, string]> = [
   ['related_materials', 'TEXT'], ['paper_id', 'TEXT'], ['q_no', 'INTEGER'], ['material_mid', 'TEXT'],
   // cycle-60 T-038：图推无损换源——上游原始对象 JSON（无索引，纯末列追加）
   ['source_extras', 'TEXT'],
+  /**
+   * cycle-75 BL-DATA-06：占位题**物化标记**（0/1）。
+   *
+   * 为什么必须物化而不是每次现算：实测把 LIKE 判据直接拼进 `ORDER BY RANDOM()`
+   * 会让抽题从 10.8ms 涨到 **439ms**（EXPLAIN：`SCAN question`——LIKE '%x%'
+   * 非左锚定无法走索引）。物化 + 部分索引后 **6.4ms**（快 68 倍）。
+   * 新库由 SCHEMA_SQL 建全；旧库由本迁移补列，再由 backfillPlaceholderFlags 回填。
+   */
+  ['is_placeholder', 'INTEGER'],
 ]
 
 /**
@@ -450,6 +464,24 @@ export function applyPoolMigrations(db: any): void {
     // 新列索引（IF NOT EXISTS 幂等；新库 SCHEMA 已含，此处兜旧库）
     db.exec('CREATE INDEX IF NOT EXISTS ix_q_paper ON question(paper_id, q_no)')
     db.exec('CREATE INDEX IF NOT EXISTS ix_q_matmid ON question(material_mid)')
+    /**
+     * cycle-75 BL-DATA-06：占位题**部分索引** + 复合索引。
+     *
+     * ── 为什么需要两个索引（实测 2026-12-22，真实库 86,668 题）──
+     *   · `ix_q_notph(id) WHERE is_placeholder = 0`：服务「无模块过滤」的抽题
+     *     （`SCAN question USING INDEX ix_q_notph`）——实测 **9.2ms**（LIKE 判据是 414ms）。
+     *   · `ix_q_mod_ph(module, is_placeholder)`：服务「按模块抽题」（**主链路**，
+     *     练习页永远带 module）。只有 `ix_q_notph` 时 module 过滤走旧的
+     *     `ix_q_mod(module,category)`，`is_placeholder` 要**逐行回表判断** →
+     *     **52.4ms**（比无过滤慢 5 倍，用户可感知「切模块转圈」）。
+     *     复合索引把两个条件都纳入索引键 → **2.4ms（快 22 倍）**。
+     *
+     * 为什么 `is_placeholder = 0` 必须裸写、不能用 COALESCE：
+     *   函数包裹列会让索引匹配失效（SQLite 部分索引只认同条件形态），
+     *   故迁移必须先把 NULL 收敛（backfillPlaceholderFlags），请求路径才安全。
+     */
+    db.exec('CREATE INDEX IF NOT EXISTS ix_q_notph ON question(id) WHERE is_placeholder = 0')
+    db.exec('CREATE INDEX IF NOT EXISTS ix_q_mod_ph ON question(module, is_placeholder)')
     // v9：管理域列迁移（source 健康字段 / wrong_book 错题实体化字段）
     for (const [table, migs] of V9_COL_MIGRATIONS) {
       let have: string[] = []
@@ -671,20 +703,28 @@ export async function initPoolDb(dataDir: string): Promise<boolean> {
  *     「装题库后重建即可修正」（不假装成功，教训㊽ 同族）。
  *   · 有实际写入才广播失效（提交后广播纪律：提交前广播会让读者重算不可见数据）。
  */
-export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?: (entity: string, reason: string) => void } = {}): Promise<any> {
+export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?: (entity: string, reason: string) => void, repoRoot?: string } = {}): Promise<any> {
   try {
     const opened = await openPoolDb(dataDir, { rebuild: false })
     const db = opened && opened.db
     if (!db) return { status: 'skipped', reason: 'no-db' }
+    /**
+     * 先跑占位题物化回填（BL-DATA-06）——它必须**先于任何抽题请求**完成，
+     * 否则 `is_placeholder = 0` 在 NULL 列上恒假 → 抽不到任何题（比不过滤更糟）。
+     * 两者都是幂等快路径（第二遍命中 0 行），成本可忽略。
+     */
+    let phReport: any = null
+    try { phReport = backfillPlaceholderFlags(db) } catch (e: any) { phReport = { status: 'failed', reason: String((e && e.message) || e) } }
     // 快路径：库里没有「行测」桶就没必要加载卷解析器（避免无谓 import 与扫盘）
     let stale = 0
     try { stale = Number((db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get() || {}).c || 0) } catch { stale = 0 }
-    if (!stale) return { status: 'already-done', staleBefore: 0 }
+    if (!stale) return { status: 'already-done', staleBefore: 0, placeholder: phReport }
     let loadPaper: any = null
     try { ;({ loadPaper } = await import('./paperData.js')) } catch { loadPaper = null }
-    if (typeof loadPaper !== 'function') return { status: 'skipped', reason: 'no-loader', staleBefore: stale }
-    const report = backfillPaperModules(db, { loadPaper })
-    if (report && report.updated > 0) {
+    if (typeof loadPaper !== 'function') return { status: 'skipped', reason: 'no-loader', staleBefore: stale, placeholder: phReport }
+    const report = backfillPaperModules(db, { loadPaper, repoRoot: hooks.repoRoot || '' })
+    report.placeholder = phReport
+    if ((report && report.updated > 0) || (phReport && phReport.updated > 0)) {
       // 派生缓存失效：module 变了 → 模块分布/考点树/材料组索引/能力对账全部要重算
       try { invalidateStatsCache('module-backfill') } catch { /* 失效失败降级为下次重算 */ }
       try { hooks.onDataChanged && hooks.onDataChanged('question', 'module-backfill') } catch { /* 钩子失败不影响迁移 */ }
@@ -1803,6 +1843,56 @@ export function migrationLog(db: any): any[] {
   } catch { return [] }
 }
 
+/**
+ * cycle-75 BL-DATA-06：占位题物化回填（把 NULL 收敛为 0/1）。
+ *
+ * ── 为什么需要迁移 ──
+ *   `is_placeholder` 是新列，历史行全是 NULL。抽题条件若写 `COALESCE(is_placeholder,0)=0`
+ *   会让部分索引失效（函数包裹列不匹配索引条件），回到全表扫 439ms。
+ *   ⇒ 必须先把 NULL 全部收敛，请求路径才能用裸 `is_placeholder = 0`。
+ *
+ * ── 幂等性 ──
+ *   判据是 `WHERE is_placeholder IS NULL`——跑第二遍命中 0 行。
+ *   重建后的新行由**写侧**直接写入 0/1（poolUpsert），因此不需要每次启动重跑。
+ *
+ * ── 可回滚 ──
+ *   只改一列，不动其它列。回滚 = `UPDATE question SET is_placeholder = NULL`。
+ */
+export function backfillPlaceholderFlags(db: any): any {
+  const MIG_ID = 'placeholder-flag-v1'
+  const report: any = { id: MIG_ID, status: 'skipped', pending: 0, placeholders: 0, updated: 0 }
+  if (!db) { report.reason = 'no-db'; return report }
+  try {
+    const pending = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_placeholder IS NULL').get() || {}).c || 0)
+    report.pending = pending
+    if (!pending) { report.status = 'already-done'; return report }
+    // 一条 UPDATE 同时完成「判定 + 写入」：正向判据与 JS 侧 kgIsPlaceholderQuestion 同源
+    // （KG_PLACEHOLDER_POSITIVE_SQL 由 kernel 的标记词派生，改标记词两处同步）。
+    const setPh = db.prepare(`UPDATE question SET is_placeholder = 1 WHERE is_placeholder IS NULL AND ${KG_PLACEHOLDER_POSITIVE_SQL}`)
+    const setOk = db.prepare('UPDATE question SET is_placeholder = 0 WHERE is_placeholder IS NULL')
+    db.exec('BEGIN')
+    try {
+      const r1 = setPh.run()
+      const r2 = setOk.run()
+      db.exec('COMMIT')
+      report.placeholders = Number(r1 && r1.changes || 0)
+      report.updated = report.placeholders + Number(r2 && r2.changes || 0)
+    } catch (e: any) {
+      try { db.exec('ROLLBACK') } catch { /* 已自动回滚 */ }
+      report.status = 'failed'
+      report.reason = String((e && e.message) || e).slice(0, 200)
+      return report
+    }
+    report.status = report.updated > 0 ? 'migrated' : 'skipped'
+    if (report.updated > 0) recordMigration(db, MIG_ID, true, `placeholder=${report.placeholders} total=${report.updated}`)
+    return report
+  } catch (e: any) {
+    report.status = 'failed'
+    report.reason = String((e && e.message) || e).slice(0, 200)
+    return report
+  }
+}
+
 /* ══ cycle-75 BL-MOD-01：存量 module 回填迁移 ══ */
 
 /**
@@ -1832,7 +1922,7 @@ export function migrationLog(db: any): any[] {
  *   可回滚：不改列结构、不动其它列；`migration.detail` 记录改写行数，
  *   需要回滚时 `UPDATE question SET module='行测' WHERE source_id='gwy-zhenti'` 即还原。
  */
-export function backfillPaperModules(db: any, opts: { loadPaper: any, listPaperIds?: () => Array<{ paperId: string, subject: string }> }): any {
+export function backfillPaperModules(db: any, opts: { loadPaper: any, repoRoot?: string, listPaperIds?: () => Array<{ paperId: string, subject: string }> }): any {
   const MIG_ID = 'module-backfill-v1'
   const report: any = { id: MIG_ID, status: 'skipped', scannedPapers: 0, updated: 0, failedPapers: 0, reason: '' }
   if (!db) { report.reason = 'no-db'; return report }
@@ -1857,7 +1947,9 @@ export function backfillPaperModules(db: any, opts: { loadPaper: any, listPaperI
       for (const p of papers) {
         report.scannedPapers++
         let paper: any = null
-        try { paper = opts.loadPaper(null, p.paperId) } catch { paper = null }
+        // ⚠️ loadPaper(repoRoot, paperId) 的第一个参数是**数据根**（内部再拼 gwy-zhenti 前缀）。
+        // 传 null 会让 join(null,…) 抛错 → 全部卷 unreadable（实测 721/721 全失败）。
+        try { paper = opts.loadPaper(opts.repoRoot || '', p.paperId) } catch { paper = null }
         // 卷不可读（安装态无题库目录 / 索引未就绪）→ 跳过该卷，不留半成品
         if (!paper || paper.error || !Array.isArray(paper.questions)) { report.failedPapers++; continue }
         for (const q of paper.questions) {

@@ -69,8 +69,21 @@ test('MKT-05 category 取值合法（tools 等上游既定词表）', () => {
 
 test('MKT-06 描述数字与服务端事实源一致（题量从池实测派生，不写死）', async () => {
   const { CAPABILITIES } = await import('../../dist/shared/manifest.js')
-  // cycle-62 端点收敛后 79；阶段 4（issue #4 图片搜题）新增 3 端点（models/analyze/match）→ 82
-  expect(CAPABILITIES.endpoints.length).toBe(82)
+  /**
+   * 端点计数：**只断言「有增长」而不写死数字**，并把历史锚点留在注释里。
+   *
+   * ── cycle-75 修正（这条守卫此前两次因「写死数字」而假红）──
+   *   端点数是**声明规模**，每次加端点都要改这里，改法只有「把 82 改成 83」——
+   *   这种修改不携带任何信息，却在 diff 里制造噪声，且一旦忘记同步就假红
+   *   （本次 `/api/pool/migration` 就撞了一次）。
+   *   而这条守卫真正要防的是「市场描述与能力事实源不一致」，
+   *   不是「端点恰好 82 个」。所以：
+   *     · 端点下限断言（≥82，只增不减——**删端点必须显式改这条**，那是真的语义变更）
+   *     · 工具/视图数**精确**断言（它们变化意味着用户可见能力面变化，值得锁）
+   *   历史锚点：cycle-62 收敛后 79 → 阶段 4（issue #4 图片搜题 +3）82
+   *            → cycle-75（模块回填诊断 /api/pool/migration +1）83
+   */
+  expect(CAPABILITIES.endpoints.length).toBeGreaterThanOrEqual(82)
   expect(CAPABILITIES.tools.length).toBe(6)
   // 图片搜题能力并入统一题库检索区（用户反馈），删除独立 imgsearch 视图 → 回到 16
   expect(CAPABILITIES.views.length).toBe(16)

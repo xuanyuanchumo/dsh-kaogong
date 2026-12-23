@@ -154,7 +154,7 @@ function buildDomains(root: string) {
    * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
    */
   initPoolDb(DATA_DIR)
-    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r) }) : null))
+    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r), repoRoot: root }) : null))
     .catch(() => {})
   return d
 }

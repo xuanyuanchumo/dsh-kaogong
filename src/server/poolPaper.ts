@@ -123,9 +123,22 @@ export function poolLoadPaper(paperId: string): any {
   } catch { materials = [] }
   let rows: any[] = []
   try {
+    /**
+     * cycle-75 BL-MOD-03：**必须取 module 与 canonical_id**。
+     *
+     * 缺陷（kernel-math 审计实测 2026-12-22）：本 SELECT 漏了这两列，而下游
+     * `paperApi.ts` 的模考入本写 `module: q.module || q.type` —— q.module 恒 undefined
+     * → **回落到题型值**（`综合` / `新思想` / `数学运算` / `片段阅读`…）。
+     * 实测后果：真实用户错题本 188 行里只有 47 行 module 是合法模块名（六模块∪未分类∪申论），
+     * 141 行（75%）是题型值 → 「错题本按模块筛选」命中率仅 25%，回炉按模块取不到题。
+     *
+     * 这是「两条链路口径分裂」的典型：抽题链（poolApi.sampleQuestions）带 module，
+     * 模考链（本函数）不带 → 同一道题两条路写进错题本的 module 不同。
+     * 修法 = 补齐列，让两条链路走**同一字段**（下一行的 fallback 链见 paperApi）。
+     */
     rows = db.prepare(`SELECT q_no no, stem, options, answer correct_answer, analysis, score,
       requirement, reference, related_materials relatedMaterials, group_material groupMaterial,
-      material_mid, qtype
+      material_mid, qtype, module, canonical_id
       FROM question WHERE paper_id=? ORDER BY q_no`).all(paperId) as any[]
   } catch { rows = [] }
   const questions = rows.map(r => {
@@ -139,6 +152,12 @@ export function poolLoadPaper(paperId: string): any {
       reference: String(r.reference || ''), analysis: String(r.analysis || ''),
       groupMaterial: String(r.groupMaterial || ''),
       groupMaterialNo: r.material_mid ? Number(String(r.material_mid).split(':').pop()) || 0 : 0,
+      /**
+       * cycle-75 BL-MOD-03：透出真实模块名与 canonical_id（见上方 SELECT 注释）。
+       * `module` 可为空（旧库未回填完）——留空由下游归一，**绝不**在此填题型值冒充模块。
+       */
+      module: String(r.module || ''),
+      canonicalId: String(r.canonical_id || ''),
     }
   })
   return {

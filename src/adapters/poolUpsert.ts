@@ -12,6 +12,7 @@
  *   数值字段（has_image/freq/n_paper/seq）按「现有更大/非零优先」。
  */
 import { putRelation, putQuestionSource } from './poolDb.js'
+import { kgIsPlaceholderQuestion } from '../shared/kernel.js'
 
 /** question 表列清单（33 个绑定参数，与 prepare 顺序严格一致） */
 export const QUESTION_COLS = `qid,fp,canonical_id,source_id,local_key,module,category,kadian,rule_type,qtype,ask_model,
@@ -189,6 +190,24 @@ export function upsertQuestionBundle(
   }
   const canon = String(q.canonicalId)
   const ev = extras.evidence || ''
+  /**
+   * cycle-75 BL-DATA-06：写侧物化 `is_placeholder`。
+   *
+   * 为什么不在 QUESTION_COLS 里加一列参与 UPSERT：那会让 33 个绑定参数变成 34，
+   * 全部源实现的 `questionRow()` 都要同步改（6 个源 + 2 个测试 fixture），
+   * 一处漏改就是错位插入。改为**插入后单列 UPDATE**（走 canonical_id 主键，O(1)），
+   * 语义更直接：占位判定是**派生事实**，不是源提供的原始字段。
+   *
+   * 为什么必须在写侧写：否则每次 pool rebuild 后新插入的行 `is_placeholder` 为 NULL，
+   * 而请求路径用裸 `is_placeholder = 0` → NULL 不匹配 → **重建后抽不到任何题**。
+   * 这是「物化列」方案的必然后果，必须同波次落地（教训：声明与实现同源）。
+   */
+  if (putQs && putQs.db) {
+    try {
+      putQs.db.prepare('UPDATE question SET is_placeholder = ? WHERE canonical_id = ?')
+        .run(kgIsPlaceholderQuestion({ stem: q.stem, options: q.options, answer: q.answer }) ? 1 : 0, canon)
+    } catch { /* 单列写失败不阻塞摄入：迁移回填会兜底收敛 NULL */ }
+  }
   for (const r of extras.relations || []) {
     putRelation(putQs?.db, r.type, 'question', canon, r.dstKind, r.dstId, r.weight ?? 1.0, ev)
   }

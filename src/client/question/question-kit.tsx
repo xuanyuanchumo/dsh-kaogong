@@ -20,6 +20,7 @@
 
 import { React, entries, RichText, OptionRow, DimBlock, SourceBadge, KV_TAG, KV_BTN } from '../ui-kit.js'
 import { C_BRAND, C_MUTED, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
+import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwLightbox } from './question-lightbox.js'
 
 /* ══════════════ Lightbox 宿主（context 驱动，全组件域共享单实例） ══════════════ */
@@ -113,8 +114,36 @@ export function QwNumberBadge({ no, score, flagged, onToggleFlag }: QwNumberBadg
         ? <span
             title={flagged ? '取消标记本题' : '标记本题（答题卡黄点）'}
             onClick={onToggleFlag}
-            style={{ cursor: 'pointer', fontSize: 14, lineHeight: 1, userSelect: 'none' }}
-          >{flagged ? '' : ''}</span>
+            /**
+             * cycle-75 BL-UI-23（P0）：**这个按钮曾经不可见**。
+             *
+             * 原写法 `{flagged ? '⚑' : '⚐'}` 在 emoji 清理时被改成了
+             * `{flagged ? '' : ''}`——两个分支都空 → span 无内容、无尺寸 = 0×0，
+             * 用户既看不到也点不到（title 悬停才知其存在），
+             * 连带 flags 全链路失效：三种模式的「标记本题」、答题卡黄点计数、标记筛选。
+             *
+             * 修法：图标走 KgIcon（ISC 授权 SVG，符合「禁 emoji 图标」规范），
+             * 标记态用实色填充 + 强调色区分（**不是**只靠 title 提示状态）。
+             * 同时给最小点击热区（24×24）与 role/tabIndex，键盘可达。
+             */
+            role="button"
+            tabIndex={0}
+            aria-pressed={!!flagged}
+            aria-label={flagged ? '取消标记本题' : '标记本题'}
+            data-kg-flag={flagged ? '1' : '0'}
+            onKeyDown={(e: any) => {
+              if (e && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault && e.preventDefault(); onToggleFlag() }
+            }}
+            style={{
+              cursor: 'pointer', lineHeight: 1, userSelect: 'none',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 24, height: 24, borderRadius: 6, flexShrink: 0,
+              // 标记态：实心强调色底；未标记：透明底 + 弱边框（一眼可辨状态）
+              background: flagged ? 'var(--accent,#6366f1)' : 'transparent',
+              color: flagged ? '#fff' : 'var(--text-muted,#64748b)',
+              border: '1px solid ' + (flagged ? 'var(--accent,#6366f1)' : 'var(--border,#cbd5e1)'),
+            }}
+          ><KgIcon name="flag" size={13} /></span>
         : null}
     </span>
   )
@@ -171,7 +200,7 @@ export function QwMaterial({ text, matRef: materialRef, collapsed, onToggle }: Q
         onClick={toggle}
         title={isCollapsed ? '展开材料' : '折叠材料'}
       >
-        <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
+        <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 12, height: 12, transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}><KgIcon name="chevron" size={12} /></span>
         <span>{'材料'}</span>
         {materialRef ? <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{String(materialRef).slice(0, 40)}</span> : null}
         <span style={{ fontWeight: 400, fontSize: 10.5, color: C_MUTED }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 点击展开' : '')}</span>

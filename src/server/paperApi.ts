@@ -364,7 +364,17 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
           // 只有「有正确答案 + 用户真的作答了 + 答错」三条同时成立才入本
           if (!right || !mine || mine === right) continue
           srsHooks.upsertWrong(progress, {
-            module: q.module || q.type || '未分类',
+            /**
+             * cycle-75 BL-MOD-03：模块名**只认 module 字段**，不再回落 `q.type`。
+             *
+             * 原写法 `q.module || q.type || '未分类'` 在 poolPaper 漏取 module 时
+             * 静默写入题型值（`综合`/`新思想`/`数学运算`…）→ 实测真实错题本 141/188 行
+             * 的 module 是题型而非模块 → 按模块筛选命中率仅 25%。
+             *
+             * 现在的口径：module 为空 → 归 `未分类`（诚实缺省），不拿题型冒充模块。
+             * 题型仍写进独立的 `type` 字段（它本来就有自己的位置，不该占用模块语义）。
+             */
+            module: String(q.module || '').trim() || '未分类',
             type: q.type || '',
             stem: q.stem,
             options: q.options,

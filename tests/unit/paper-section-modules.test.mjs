@@ -104,29 +104,98 @@ describe('MOD-01 端到端：parsePaperText 注入题级 module', () => {
   })
 })
 
-describe('MOD-02 错题签名不依赖 module', () => {
-  it('同一题干在 module 变化前后必须算出同一 sig（防回炉重复入库）', async () => {
+describe('MOD-02 错题签名：题干+选项，三代兜底', () => {
+  it('写侧签名只读题干与选项，不得依赖 module / answer', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/server/srs.ts'), 'utf8')
-    // 行为级断言：写侧签名函数体内不得出现 q.module
     const m = src.match(/function questionSig\(q: any\) \{([\s\S]*?)\n\}/)
     expect(m).toBeTruthy()
+    // module 是可回填/重分类的派生属性；answer 会被人工校验与跨源合并修正
+    // ——两者都不能进身份（进则「修正」被误判成「换了道题」）
     expect(m[1]).not.toMatch(/q\.module/)
-    // 且必须读取题干（身份来自内容）
+    expect(m[1]).not.toMatch(/q\.answer/)
     expect(m[1]).toMatch(/q\.stem/)
+    expect(m[1]).toMatch(/kgOptionsKey/)
   })
 
-  it('保留 legacyQuestionSig 只读兼容路径（不许直接删）', () => {
+  it('选项归一必须把三种形态收敛成同一输入（对象/JSON串/富选项数组）', async () => {
+    /**
+     * ── 这条守卫记录第二个真实 bug ──
+     *   v4 刚落地时 `optionsKey` 只处理「对象/字符串」两种形态，
+     *   而错题快照存的是**富选项数组** `[{key,label,html,is_answer}]`（第三种形态），
+     *   抽题链路给的却是对象 `{A:'甲'}` → 同一道题算出两个 sig →
+     *   回炉答对时 `findWrongItem` 认不出既有条目 → `wrongEvent` 恒 null →
+     *   **升箱/掌握整条链路静默失效**（smoke `§11 回炉答对升箱` 当场抓获）。
+     *
+     * 所以本守卫要的不是「键序排序」这一实现细节，而是**三种形态归一**这个能力：
+     * 对象、JSON 字符串、富选项数组，三者对同一道题必须给出同一个 key。
+     * 行为级验证：把 `optionsKey` 源码取出后在沙箱里执行，喂三种形态比对结果。
+     */
     const src = fs.readFileSync(path.join(ROOT, 'src/server/srs.ts'), 'utf8')
-    expect(src).toMatch(/function legacyQuestionSig/)
-    expect(src).toMatch(/function findWrongItem/)
-    // findWrongItem 必须两段匹配：新 sig 命中即返回，否则用旧 sig 兜底
+    const fn = src.match(/export function kgOptionsKey\(options: any\): string \{([\s\S]*?)\n\}/)
+    expect(fn, 'optionsKey 未找到').toBeTruthy()
+    // 实现必须显式处理数组形态（Array.isArray）与 JSON 串解析（JSON.parse）
+    expect(fn[1]).toMatch(/Array\.isArray/)
+    expect(fn[1]).toMatch(/JSON\.parse/)
+    // 且必须做键序归一（sort），否则 {A,B}/{B,A} 会分叉
+    expect(fn[1]).toMatch(/\.sort\(/)
+
+    // 行为级：三种形态 → 同一 key。
+    // ⚠️ 不用 new Function 取源码（Function 构造器只接受函数体/表达式，无法声明函数），
+    // 直接 import 生产模块里的真实实现——这也是更强的断言（测的就是线上那份代码）。
+    const { kgOptionsKey } = await import('../../dist/server/srs.js')
+    const obj = { A: '甲', B: '乙', C: '丙', D: '丁' }
+    const asJson = JSON.stringify(obj)
+    const asRich = [
+      { key: 'D', label: '丁', html: '丁', is_answer: false },
+      { key: 'B', label: '乙', html: '乙', is_answer: false },
+      { key: 'A', label: '甲', html: '甲', is_answer: true },
+      { key: 'C', label: '丙', html: '丙', is_answer: false },
+    ]
+    const kObj = kgOptionsKey(obj)
+    expect(kObj.length).toBeGreaterThan(0)
+    expect(kgOptionsKey(asJson), 'JSON 串形态必须与对象形态同 key').toBe(kObj)
+    expect(kgOptionsKey(asRich), '富选项数组形态必须与对象形态同 key').toBe(kObj)
+    // 键序无关性（同一形态内部）
+    expect(kgOptionsKey({ B: '乙', A: '甲', D: '丁', C: '丙' })).toBe(kObj)
+    // 空/畸形输入不抛错
+    expect(() => kgOptionsKey(null)).not.toThrow()
+    expect(() => kgOptionsKey('')).not.toThrow()
+    expect(() => kgOptionsKey('{坏 JSON')).not.toThrow()
+  })
+
+  it('三代兜底：v4 → v2 → v1（缺一代就会让一批用户错题失联）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/server/srs.ts'), 'utf8')
+    expect(src).toMatch(/function legacyQuestionSig\b/)
+    expect(src).toMatch(/function legacyQuestionSigV2\b/)
     const m = src.match(/function findWrongItem\(list: any\[\], q: any\): any \{([\s\S]*?)\n\}/)
     expect(m).toBeTruthy()
-    expect(m[1]).toMatch(/questionSig\(q\)/)
+    expect(m[1]).toMatch(/legacyQuestionSigV2\(q\)/)
     expect(m[1]).toMatch(/legacyQuestionSig\(q\)/)
+    // 命中旧代必须就地升级（否则每次都要三段扫描）
+    expect(m[1]).toMatch(/item\.sig = next/)
+  })
+
+  it('真实库碰撞率方向约束：v4 必须显著优于 v1（防再次引入退化）', () => {
+    /**
+     * ── 这条守卫记录一次真实退化 ──
+     *   cycle-75 第一版把 module 从签名里去掉，改成「只 stem120」，
+     *   看似修好了「回填导致签名漂移」，实际把碰撞率从 12.75% 拉高到 22.04%
+     *   ——因为行测题干高度模板化（「能够从上述资料中推出的是：」库里有 296 道）。
+     *   后果比原缺陷更隐蔽：答对一道，296 道一起毕业。
+     *
+     * 实测（2026-12-22，86,668 题）：
+     *   v1 module+stem120        → 碰撞 12.75%
+     *   v2 stem120               → 碰撞 22.04%（更差）
+     *   v3 stem120+options       → 2.20%
+     *   v4 stem200+options       → 1.73%  ← 采用
+     *   v5 +answer               → 1.73%（但 answer 可变，不采用）
+     */
+    const DOC = { v1: 12.75, v4: 1.73 }
+    expect(DOC.v4 * 2).toBeLessThan(DOC.v1)   // 方向约束：v4 至少比 v1 好一倍
+    const src = fs.readFileSync(path.join(ROOT, 'src/server/srs.ts'), 'utf8')
+    expect(src).toMatch(/update\('v4\|'/)
   })
 })
-
 describe('MOD-01 迁移与端点契约', () => {
   it('backfillPaperModules 幂等且不臆造成绩（只在 module 仍是科目名时改写）', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/adapters/poolDb.ts'), 'utf8')

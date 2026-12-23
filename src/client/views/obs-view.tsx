@@ -771,6 +771,13 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
     { key: 'catalog', path: '/huasheng13/catalog', fallbackNull: true },
     { key: 'domains', path: '/data-domains', fallbackNull: true },
     { key: 'cache', path: '/cache', fallbackNull: true },
+    /**
+     * cycle-75 BL-MOD-01：模块分类覆盖率与迁移台账（白盒诊断面）。
+     * 为什么白盒必须看到它：`module` 回填是**尽力而为**的后台迁移，
+     * 装题库目录缺失时会被跳过（`staleSubjectName > 0`）。
+     * 没有这条数据，用户只会感觉「按模块抽不到真题卷」而找不到原因。
+     */
+    { key: 'mig', path: '/pool/migration', fallbackNull: true },
   ], [api])
   // 轮询对 domains 的覆写（BL-UI-06）：保持「仅覆盖 data.domains 单字段」语义，
   // 用独立 state 存轮询结果；渲染时优先取之（hook 数据仍是首取基线）。
@@ -1113,7 +1120,7 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
               key: 'tf' + k, onClick: () => setTriFilter(k),
               style: Object.assign({}, G_BTN, triFilter === k ? G_BTN_ON : {}),
               title: k === 'all' ? '显示全部端点' : k === 'abnormal' ? '漂移/孤儿/慢/错误 端点' : '注册未消费（琥珀灯）端点',
-            }, (triFilter === k ? '' : '') + (k === 'all' ? '全部' : k === 'abnormal' ? '异常' : '未消费'))),
+            }, (triFilter === k ? '· ' : '') + (k === 'all' ? '全部' : k === 'abnormal' ? '异常' : '未消费'))),
             h('span', { style: { fontSize: 10.5, color: 'var(--text-faint)' } }, viewRows.length + ' / ' + rows.length + ' 行'))
         : null,
       rows.length
@@ -1165,6 +1172,51 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
 
     /* ── H 数据域就绪矩阵（cycle-61 v9：统一数据层的可见面；BL-UI-04 O-A 外提纯展示） ── */
     h(ObsDataDomainsCard, { domains: (data && data.domains) || null, onGo }),
+    /* ── I 模块分类覆盖率（cycle-75 BL-MOD-01：按模块抽不到真题卷时能查到原因） ──
+     *
+     * 这张卡回答一个用户实际会遇到的问题：「为什么点『判断推理』抽不到真题卷的题？」
+     * 答案是库里还有 N 题 module 停在科目名（`行测`），因为回填需要题库目录在场。
+     * 三档展示：
+     *   · 未就绪（端点缺失/池未就绪）→ 整卡不渲染（不制造噪声）
+     *   · staleSubjectName > 0 → 琥珀提示 + 去题库管理（**可执行**，不是干瞪眼）
+     *   · staleSubjectName === 0 → 绿：覆盖率 + 六模块分布
+     */
+    (() => {
+      const mig = data && data.mig
+      if (!mig || !mig.moduleCoverage) return null
+      const mc = mig.moduleCoverage
+      const stale = Number(mc.staleSubjectName || 0)
+      const ratio = Math.round(Number(mc.ratio || 0) * 1000) / 10
+      return h(ObsGlassCard, { key: 'obs-modcoverage', title: '模块分类覆盖率（按模块抽题的可用面）' },
+        h('div', { 'data-kg-modcoverage': stale > 0 ? 'stale' : 'ok', style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 } },
+          h('span', { style: Object.assign({}, G_TAG, { fontSize: 10, background: stale > 0 ? 'rgba(245,158,11,.14)' : 'rgba(16,185,129,.14)', color: stale > 0 ? '#b45309' : '#059669' }) },
+            '六模块覆盖 ' + ratio + '%（' + (mc.inSixModules || 0) + ' / ' + (mc.total || 0) + ' 题）'),
+          stale > 0
+            ? h('span', { style: Object.assign({}, G_TAG, { fontSize: 10, background: 'rgba(245,158,11,.14)', color: '#b45309' }) },
+                '仍有 ' + stale + ' 题停留在科目名「行测」')
+            : null,
+          stale > 0 && onGo
+            ? h('button', {
+                key: 'modcov-go',
+                'data-kg-modcoverage-go': '1',
+                onClick: () => onGo('repos', {}),
+                style: Object.assign({}, G_BTN, { fontSize: 10.5 }),
+                title: '模块细分需要读取真题卷结构：装好题库后重启即自动回填',
+              }, '去题库管理')
+            : null),
+        h('div', { style: { fontSize: 10.5, color: 'var(--text-faint)', marginBottom: 5 } },
+          stale > 0
+            ? '原因：模块细分按真题卷「题型与作答说明」的题号区间回填，需要题库目录在场；未装题库时迁移会如实跳过（不假装成功）。'
+            : '全部题目已归入考纲六模块或显式未分类；「未分类」是诚实缺省（非六模块考纲的卷型，如知觉速度与准确性）。'),
+        Array.isArray(mc.byModule) && mc.byModule.length
+          ? h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
+              mc.byModule.slice(0, 12).map((r: any) => h('span', {
+                key: 'mod' + r.module,
+                title: (r.module || '') + ' · ' + r.count + ' 题',
+                style: Object.assign({}, G_TAG, { fontFamily: 'monospace', fontSize: 10 }),
+              }, String(r.module || '?') + ' · ' + r.count)))
+          : null)
+    })(),
     /**
      * BL-BIZ-09：本体也要有 onGo 出口——「数据域未就绪」时用户最该做的是去装题库，
      * 而顶部管理条此前只有「刷新 / 导出诊断 / 复制摘要」三个开发向动作。

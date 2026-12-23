@@ -47,13 +47,36 @@ export function kgRound4(v: any): number {
 }
 
 /**
- * 有序样本百分位（p∈[0,100]，最近秩法）。
+ * 有序样本百分位（p∈[0,100]，**最近秩法** nearest-rank）。
+ *
  * 唯一事实源：原 telemetry.ts:67 与 methodologyApi.ts:84 两份逐字重复实现收敛于此。
  * 输入须已排序；空样本返回 0（不臆造、不抛错）。
+ *
+ * ── cycle-75 BL-KERNEL-01：修正两个 off-by-one / 非 total 缺陷 ──
+ *   旧实现 `sorted[min(n-1, floor(p/100 * n))]`：
+ *     ① **秩定义错了一档**。最近秩法应为 `ceil(p/100 * n) - 1`（第 ⌈p·n/100⌉ 个样本）。
+ *        旧式在 p=95、n=100 时取到 `sorted[95]` = 第 96 个（真值第 95 个）；
+ *        p=95、n=20 时取 `sorted[19]` = 最大值（真值 `sorted[18]`）。
+ *        p95 是性能告警阈值（PERF-04 <300ms）的判据，系统性偏高会让告警**更难触发**。
+ *     ② **不是 total 函数**。`p<0` 时 `floor` 为负、`Math.min` 不兜下界 →
+ *        返回 `sorted[-1]` = `undefined` → JSON 序列化时字段整个消失或变 null
+ *        （实测 `{"p95":null}`）；`p=NaN` 同理（`Math.min(x, NaN)` = NaN）。
+ *        `undefined` 混进响应 = 前端 `toFixed` 直接抛错。
+ *
+ *   修法：先把 p 夹到 [0,100] 并处理 NaN，再按最近秩取下标，并夹下标兜底。
+ *   边界锁定：p95(1..100)=95、p95(1..20)=19、p50(1..10)=5、p100=最大值、p0=最小值。
  */
 export function percentile(sorted: number[], p: number): number {
-  if (!sorted.length) return 0
-  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]
+  if (!Array.isArray(sorted) || !sorted.length) return 0
+  const n = sorted.length
+  const raw = Number(p)
+  // NaN / 非数值 → 按 0 处理（返回最小值，语义「不高于任何样本」），绝不返回 undefined
+  const pp = Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : 0
+  // 最近秩：第 ⌈p·n/100⌉ 个（1-based）→ 下标 -1；p=0 时特判为第 1 个
+  const rank = pp <= 0 ? 1 : Math.ceil((pp / 100) * n)
+  const idx = Math.min(n - 1, Math.max(0, rank - 1))
+  const v = sorted[idx]
+  return Number.isFinite(v) ? v : 0
 }
 
 /**
@@ -283,11 +306,23 @@ export const KG_DAY_MS = 86_400_000
  * ── 落地位置 ──
  *   抽题侧 SQL 用 `KG_PLACEHOLDER_SQL`（NOT LIKE 组合），
  *   JS 侧用 `kgIsPlaceholderQuestion()`。两侧共用同一组标记词，防漂移。
+ *
+ * ── 性能陷阱（实测，必须物化而非每次现算）──
+ *   把 `KG_PLACEHOLDER_SQL` 直接拼进 `ORDER BY RANDOM()` 抽题会付出 **439ms**
+ *   （EXPLAIN 实测 `SCAN question` + `USE TEMP B-TREE`）——LIKE '%x%' 非左锚定
+ *   无法走索引，等于每次抽题都全表扫 86,668 行。基线（不过滤）只要 10.8ms。
+ *   ⇒ 生产路径**不得**用 `KG_PLACEHOLDER_SQL`。正解是在摄入/迁移期物化
+ *   `question.is_placeholder` 列 + 部分索引，实测 **6.4ms（快 68 倍）**。
+ *   `KG_PLACEHOLDER_SQL` 因此降级为「**物化列的生成依据**」（迁移 UPDATE 的 WHERE），
+ *   不再出现在请求路径上。
  */
 export const KG_PLACEHOLDER_MARKERS: readonly string[] = ['暂未收录', '缺题', '题位保留']
 
 /**
- * SQL 片段：**排除**占位题（可直接拼进 WHERE）。
+ * SQL 片段：判定一棵**未经物化**的题行是否占位（`IS NOT` 形态的布尔表达式）。
+ *
+ * ⚠️ **只用于迁移期的 `UPDATE ... WHERE`**（把判定结果写进 `is_placeholder` 列）。
+ * 请求路径请用 `is_placeholder = 0`（走部分索引，实测 6.4ms vs 439ms）。
  *
  * 语义 = NOT (stem 含任一标记 AND 无选项 AND 无答案)。
  * 调用方需自己加前置 `AND`，本片段以 `(` 开头保证优先级。
@@ -297,7 +332,16 @@ export const KG_PLACEHOLDER_SQL =
   KG_PLACEHOLDER_MARKERS.map(m => "stem LIKE '%" + m + "%'").join(' OR ') +
   ") AND LENGTH(COALESCE(options,'')) <= 2 AND LENGTH(COALESCE(answer,'')) = 0))"
 
-/** JS 侧同一判据（白盒/抽样统计用，与 SQL 片段保持同义） */
+/**
+ * 物化列的**正向**判据（`is_placeholder = 1` 的条件）——与 `KG_PLACEHOLDER_SQL`
+ * 是同一谓词的取反，两边必须同源；迁移用它 `SET is_placeholder = 1`。
+ */
+export const KG_PLACEHOLDER_POSITIVE_SQL =
+  "((" +
+  KG_PLACEHOLDER_MARKERS.map(m => "stem LIKE '%" + m + "%'").join(' OR ') +
+  ") AND LENGTH(COALESCE(options,'')) <= 2 AND LENGTH(COALESCE(answer,'')) = 0)"
+
+/** JS 侧同一判据（白盒/抽样统计/摄入期写列用，与 SQL 片段保持同义） */
 export function kgIsPlaceholderQuestion(q: any): boolean {
   if (!q) return false
   const stem = String(q.stem || '')
@@ -419,7 +463,26 @@ export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null
  */
 export function kgTrimWrongBook(list: any, max: number = 300): any[] {
   const arr = Array.isArray(list) ? list : []
-  const cap = Math.max(1, Math.floor(kgNum(max)))
+  /**
+   * ── cycle-75 BL-KERNEL-02：`max<=0` 语义与 `ringTrim` 对齐；非法值不得清空用户数据 ──
+   *
+   * 三档口径（每档都有明确理由）：
+   *   ① **非法/未提供**（NaN/undefined/null/非数）→ 回退默认上限 300。
+   *      ⚠️ 这条最要紧：`kgNum(NaN)` 返回 0，若照直用就会**清空整个错题本**。
+   *      一次脏配置（比如 JSON 里 300 被写成 `"abc"`）不该让用户丢数据——
+   *      「非法输入退化为安全默认」是用户数据的最后一道防线。
+   *   ② **显式 0 或负数** → 清空（上限为零 = 不允许保留任何条目）。
+   *      与同项目另一个环形工具 `ringTrim(arr, 0)` 一致；两处口径必须相同，
+   *      否则「同一语义两个边界答案」无法排查（收敛前就是 1 vs 0 的分歧）。
+   *   ③ **正数** → 向下取整作为上限。
+   */
+  const raw = Number(max)
+  const cap = !Number.isFinite(raw)
+    ? 300                                  // ① 非法 → 安全默认（绝不因脏入参清空）
+    : raw <= 0
+      ? 0                                  // ② 显式非正 → 清空（与 ringTrim 对齐）
+      : Math.floor(raw)                    // ③ 正数 → 取整
+  if (cap === 0) return []
   if (arr.length <= cap) return arr
   /**
    * ⚠️ 排序方向（BL-DATA-05b：**首版判据写反了**，2026-12-21 审计实测发现）

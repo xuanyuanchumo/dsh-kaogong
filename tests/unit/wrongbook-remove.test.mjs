@@ -74,7 +74,16 @@ test('WBREMOVE-05 服务端库侧同步删除仍在（否则库优先读路径�
   const srs = stripComments(readSrc('src/server/srs.ts'))
   const i = srs.indexOf("path === '/api/wrong/remove'")
   expect(i, '找不到移除端点').toBeGreaterThan(-1)
-  const block = srs.slice(i, i + 900)
+  /**
+   * ⚠️ 切片方式（cycle-75 修正）：原来用固定 900 字符窗口，
+   * 该端点体一旦变长（cycle-75 补了三代签名兼容，多出 20 行注释与循环），
+   * `dbSynced` 就被切到窗口外 → 守卫假红。教训：**守卫的窗口必须按结构边界切，
+   * 不能按字面长度猜**（与「断言语义要对准事实」同一纪律）。
+   * 这里切到「下一个 path === 判断」或函数结束为止。
+   */
+  const rest = srs.slice(i)
+  const nextEp = rest.search(/\n\s*if \(path === '/)
+  const block = nextEp > 0 ? rest.slice(0, nextEp) : rest.slice(0, 4000)
   // JSON 过滤
   expect(/p\.wrongBook = \(p\.wrongBook \|\| \[\]\)\.filter/.test(block), '未过滤 JSON 错题本').toBe(true)
   // 库侧删除（关键：库优先读路径下不删库 = 删了又回来）

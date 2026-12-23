@@ -20,48 +20,122 @@ import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from 
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 
 /**
- * 错题去重签名。
+ * 错题去重签名（v4 —— 题干 + 选项）。
  *
- * ── cycle-75 BL-MOD-02：签名**不得包含 module** ──
+ * ── cycle-75 BL-MOD-02 第一版错了，这里记录教训 ──
  *   原签名 = `sha1(module|stem前120字)`。module 参与身份是错的，因为 module 是
- *   **可被修正的派生属性**而不是题目身份：
- *     · cycle-75 的「行测桶 → 六模块」回填把 module 从 `行测` 改成 `判断推理`
- *       → 同一道题算出**不同 sig** → 回炉时认不出既往条目 → **重复入库**，
- *       用户的复习进度（箱位/连对/掌握态）在旧条目上，新条目从第 1 箱重新开始；
- *     · 更早的同族隐患：同一题在题库/真题卷两条链路里 module 取值不同时已会分裂。
+ *   **可被修正的派生属性**：cycle-75 的「行测桶 → 六模块」回填把 module 从 `行测`
+ *   改成 `判断推理` → 同一题算出**不同 sig** → 回炉认不出既往条目 → 重复入库，
+ *   用户的复习进度（箱位/连对/掌握态）留在旧条目上，新条目从第 1 箱重来。
  *
- *   新签名只看**题干内容**（前 120 字），module 变化不再影响身份。
+ *   于是我把 module 去掉，改成 `sha1('v2|' + stem前120字)`。
+ *   **这一步引入了一个更严重的缺陷**（只读实测 86,668 题）：
+ *     · v1（含 module）：distinct 75,614，碰撞丢失 11,054（12.75%）
+ *     · v2（只 stem120）：distinct 67,568，碰撞丢失 **19,100（22.04%）——更差**
+ *   原因很直接：行测题干高度模板化。「能够从上述资料中推出的是：」在库里有 **296 道**、
+ *   「下列说法正确的是：」115 道、「下列说法错误的是：」63 道——去掉 module 后
+ *   它们全部塌成一个 sig。后果比原缺陷更难发现：用户答对一道，**296 道一起「毕业」**。
  *
- * ── 存量兼容 ──
- *   老条目的 sig 是旧算法算出来的，直接换算法会让**全部历史错题失联**
- *   （回炉重复、移除按钮删不掉）。因此：
- *     · `questionSig()`    = 新算法（写侧唯一入口）；
- *     · `legacyQuestionSig()` = 旧算法（**只读兼容**，绝不用于写入）；
- *     · `findWrongItem()`  = 先新后旧两段匹配，命中旧条目时**就地升级** sig
- *       （读时惰性归一，与 BL-API-19 `kgSrsDueAtOf` 同一纪律：
- *        信息本可再生 → 不写迁移脚本、不批量改用户文件、幂等收敛）。
+ * ── 正解：题干 + 选项 ──
+ *   实测各方案碰撞率：stem120+options **2.20%** / stem200+options **1.73%** /
+ *   +answer 1.73%。选 `stem200 + options`：
+ *     · 比 v1 好 7.4 倍（1.73% vs 12.75%），比我的 v2 好 12.7 倍；
+ *     · **不含 answer**：answer 会被人工校验（`/api/pool/review` official→verified）
+ *       与跨源合并修正，把它放进身份会让「答案被校验」变成「换了道题」；
+ *     · **不含 module**：module 仍可被回填/重分类，不能进身份。
+ *   模板题干靠 options（每个题组的四个选项各不相同）自然区分——实测 296 题组
+ *   的「选项唯一数 = 296」，拆得干干净净。
  */
 function questionSig(q: any) {
-  return createHash('sha1').update('v2|' + (q.stem || '').slice(0, 120)).digest('hex').slice(0, 12)
+  return createHash('sha1')
+    .update('v4|' + (q.stem || '').slice(0, 200) + '|' + kgOptionsKey(q.options))
+    .digest('hex').slice(0, 12)
 }
-/** 旧算法签名（cycle-75 前的 `module|stem`）——**只读兼容**，禁止用于写入 */
+
+/**
+ * 选项归一为**稳定**字符串。
+ *
+ * ── cycle-75 BL-MOD-02b：这里的形态归一缺失曾导致真实 bug ──
+ *   同一道题的 `options` 在不同链路上形态**不止两种，是三种**：
+ *     · 池抽题（`poolRowToQuestion`）→ **对象** `{A:'甲',B:'乙'}`
+ *     · 错题快照 / 库行（`wrong_book.options` 存 JSON）→ **数组**
+ *       `[{key:'A',label:'…',html:'…',is_answer:false}, …]`（富选项结构）
+ *     · 真题卷解析（`parsePaperText`）→ **对象**
+ *   若按原形态直接进哈希，同一道题会算出不同 sig →
+ *   回炉答对时 `findWrongItem` 认不出既有条目 → `wrongEvent` 为 null →
+ *   **升箱/掌握整条链路静默失效**（smoke `§11 回炉答对升箱` 实测抓获：
+ *   错题条目 sig=abcefc61cded、回炉题同 sig，但 resolveRetry 后 wrongEvent=null）。
+ *
+ *   正解 = 先把**任意形态**收敛成 `{键: 文本}` 规范对象，再统一定序序列化：
+ *     · 对象 → 直接用
+ *     · JSON 字符串 → 解析后按上条处理
+ *     · 数组（富选项）→ 取每项的 `key`（或下标）与 `label`/`html`/`text`/`value` 文本
+ *   这样「同一道题的三种表示」收敛到同一输入，身份才稳定。
+ */
+export function kgOptionsKey(options: any): string {
+  if (options == null) return ''
+  let obj: any = options
+  if (typeof options === 'string') {
+    const s = options.trim()
+    if (!s) return ''
+    // 只有形如 {…} / […] 的 JSON 才尝试解析；解析失败按原文字符串处理（不抛错）
+    if (s.startsWith('{') || s.startsWith('[')) {
+      try { obj = JSON.parse(s) } catch { return s }
+    } else return s
+  }
+  // 数组形态（富选项 [{key,label,html,is_answer}]）→ 归一成 {A:'文本'}
+  if (Array.isArray(obj)) {
+    const pairs: Array<[string, string]> = []
+    obj.forEach((it: any, i: number) => {
+      if (it == null) return
+      if (typeof it !== 'object') { pairs.push([String.fromCharCode(65 + i), String(it)]); return }
+      const k = String(it.key ?? it.k ?? it.letter ?? String.fromCharCode(65 + i))
+      const v = it.label ?? it.html ?? it.text ?? it.value ?? it.content ?? ''
+      pairs.push([k, String(v == null ? '' : v)])
+    })
+    // 键序归一（富选项数组本身有序，但仍统一走排序，与对象形态对齐）
+    pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    return pairs.map(([k, v]) => k + ':' + v).join('\u0001')
+  }
+  if (typeof obj === 'object') {
+    // 键序归一（避免 {A,B} / {B,A} 算出不同签名）；值也归一为字符串
+    const keys = Object.keys(obj).sort()
+    return keys.map(k => k + ':' + String(obj[k] == null ? '' : obj[k])).join('\u0001')
+  }
+  return String(obj)
+}
+
+/**
+ * 旧签名（cycle-75 前的 v1：`module|stem120`）——**只读兼容**，禁止用于写入。
+ */
 function legacyQuestionSig(q: any) {
   return createHash('sha1').update((q.module || '') + '|' + (q.stem || '').slice(0, 120)).digest('hex').slice(0, 12)
 }
+
 /**
- * 在错题本里定位某题：先按新 sig，再按旧 sig 兜底；命中旧条目时就地升级 sig。
- * 返回条目（或 undefined）。
+ * 中间代签名（cycle-75 第一版的 v2：`v2|stem120`）——**只读兼容**。
+ *
+ * 为什么必须保留：v1 打补丁的那次提交（cce0f82）短暂上线过，
+ * 期间新入本的条目用的是 v2。若不兼容，这批用户的错题会失联一次。
+ * 三代入本匹配顺序：v4（当前）→ v2（中间代）→ v1（原始代）。
+ */
+function legacyQuestionSigV2(q: any) {
+  return createHash('sha1').update('v2|' + (q.stem || '').slice(0, 120)).digest('hex').slice(0, 12)
+}
+
+/**
+ * 在错题本里定位某题：v4 → v2 → v1 三代兜底；命中旧代时就地升级 sig。
+ *
+ * 读时惰性归一（与 BL-API-19 `kgSrsDueAtOf` 同一纪律）：信息本就可再生，
+ * 不写迁移脚本、不批量改用户文件、幂等收敛。
  */
 function findWrongItem(list: any[], q: any): any {
   const next = questionSig(q)
   let item = list.find((w: any) => w.sig === next)
   if (item) return item
-  const legacy = legacyQuestionSig(q)
-  item = list.find((w: any) => w.sig === legacy)
-  if (item) {
-    // 就地升级：签名收敛到新算法，下次直接命中新 sig（幂等）
-    item.sig = next
-    return item
+  for (const legacy of [legacyQuestionSigV2(q), legacyQuestionSig(q)]) {
+    item = list.find((w: any) => w.sig === legacy)
+    if (item) { item.sig = next; return item }   // 就地升级（幂等）
   }
   return undefined
 }
@@ -368,7 +442,7 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
       if (target) {
         for (const w of (p.wrongBook || [])) {
           if (String(w.sig) === target) { removedSigs.add(String(w.sig)); continue }
-          if (legacyQuestionSig(w) === target) removedSigs.add(String(w.sig))
+          if (legacyQuestionSig(w) === target || legacyQuestionSigV2(w) === target) removedSigs.add(String(w.sig))
         }
       }
       p.wrongBook = (p.wrongBook || []).filter((w: any) => !removedSigs.has(String(w.sig)))
