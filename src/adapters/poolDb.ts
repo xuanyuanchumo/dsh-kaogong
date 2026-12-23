@@ -26,7 +26,7 @@ import { join } from 'node:path'
 // 本文件 re-export 保持既有 import 点零改动，且杜绝「版本号/库名」第二处字面量。
 import { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES } from '../shared/storage.js'
 // cycle-72 BL-API-10：间隔函数单一事实源（整本镜像与单条 upsert 必须同一公式）
-import { kgSrsDueAt, KG_PLACEHOLDER_POSITIVE_SQL } from '../shared/kernel.js'
+import { kgSrsDueAt, KG_PLACEHOLDER_POSITIVE_SQL, KG_SINGLE_CHOICE_POSITIVE_SQL } from '../shared/kernel.js'
 export { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES }
 
 /** 存储层 schema 版本 / 库名 / 表分组 —— 定义在 shared/storage.ts（零依赖常量，client 侧亦引用），
@@ -102,7 +102,11 @@ CREATE TABLE IF NOT EXISTS question (
   -- 抽题请求路径只认这一列（is_placeholder = 0），不认 LIKE 判据：
   -- 实测 LIKE 判据 414~439ms（SCAN question），物化列 + 索引 9.2ms。
   -- 新库此列由本 SCHEMA 建好；旧库由 QUESTION_COL_MIGRATIONS 补列 + 回填收敛 NULL。
-  is_placeholder INTEGER DEFAULT 0
+  is_placeholder INTEGER DEFAULT 0,
+  -- cycle-75 BL-DATA-07：单选题可作答标记（1=可进单选题池）。
+  -- 过滤 405 道多选题（answer='ABCD'）+ 995 道行测空答案题：
+  -- 前者用户只能点一个选项（恒判错、污染 SRS），后者 /api/check 直接返 error（死路）。
+  is_single_choice INTEGER DEFAULT 0
 );
 -- 新列索引由迁移函数统一创建（紧随 SCHEMA 之后）——
 -- 若在此处建索引，旧库尚无新列时建表脚本会抛 "no such column"（实测）。
@@ -433,6 +437,12 @@ const QUESTION_COL_MIGRATIONS: Array<[string, string]> = [
    * 新库由 SCHEMA_SQL 建全；旧库由本迁移补列，再由 backfillPlaceholderFlags 回填。
    */
   ['is_placeholder', 'INTEGER'],
+  /**
+   * cycle-75 BL-DATA-07：单选题可作答标记（多选/空答案题不进单选题池）。
+   * 实测 405 道多选题（answer='ABCD'）+ 995 道行测空答案题被抽出来，
+   * 前者用户只能点一个选项（恒判错、污染 SRS），后者 /api/check 直接返 error（死路）。
+   */
+  ['is_single_choice', 'INTEGER'],
 ]
 
 /**
@@ -482,6 +492,23 @@ export function applyPoolMigrations(db: any): void {
      */
     db.exec('CREATE INDEX IF NOT EXISTS ix_q_notph ON question(id) WHERE is_placeholder = 0')
     db.exec('CREATE INDEX IF NOT EXISTS ix_q_mod_ph ON question(module, is_placeholder)')
+    /**
+     * cycle-75 BL-DATA-07：单选池两个索引（对应抽题的**两条分支**，缺一不可）。
+     *
+     * 实测（真实库 86,668 题，p50）：
+     *   · 按模块抽题（主链路，练习页永远带 module）
+     *       → ix_q_pool_mod(module, is_placeholder, is_single_choice)：**2.0ms**
+     *         （EXPLAIN: SEARCH USING INDEX … (module=? AND is_placeholder=? AND is_single_choice=?)）
+     *   · 不带模块抽题（module=all / 回炉加权 / 检索）
+     *       → ix_q_pool_all(is_placeholder, is_single_choice, id)：**9.6ms**
+     *       若只有部分索引 ix_q_notph(id) WHERE is_placeholder = 0，
+     *       则要对 81,826 行**逐行回表**判断 is_single_choice → **281.7ms（慢 29 倍）**。
+     *
+     * 为什么要「列在索引里」而不是靠 WHERE 过滤：SQLite 只有在索引键**包含**该列时
+     * 才能免回表；两列都进键才能把「双列过滤」压成一次索引范围扫。
+     */
+    db.exec('CREATE INDEX IF NOT EXISTS ix_q_pool_mod ON question(module, is_placeholder, is_single_choice)')
+    db.exec('CREATE INDEX IF NOT EXISTS ix_q_pool_all ON question(is_placeholder, is_single_choice, id)')
     // v9：管理域列迁移（source 健康字段 / wrong_book 错题实体化字段）
     for (const [table, migs] of V9_COL_MIGRATIONS) {
       let have: string[] = []
@@ -1863,20 +1890,39 @@ export function backfillPlaceholderFlags(db: any): any {
   const report: any = { id: MIG_ID, status: 'skipped', pending: 0, placeholders: 0, updated: 0 }
   if (!db) { report.reason = 'no-db'; return report }
   try {
-    const pending = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_placeholder IS NULL').get() || {}).c || 0)
-    report.pending = pending
-    if (!pending) { report.status = 'already-done'; return report }
-    // 一条 UPDATE 同时完成「判定 + 写入」：正向判据与 JS 侧 kgIsPlaceholderQuestion 同源
-    // （KG_PLACEHOLDER_POSITIVE_SQL 由 kernel 的标记词派生，改标记词两处同步）。
+    /**
+     * cycle-75 BL-DATA-07：本迁移**同时回填两列**（`is_placeholder` 与 `is_single_choice`）。
+     *
+     * 为什么合并到一个迁移：两列都是「抽题池有效性」的物化标记，都由**同一批行**首次计算，
+     * 且都必须在任何抽题请求之前收敛 NULL（请求路径用裸 `= 0/1`，NULL 不匹配 → 抽不到题）。
+     * 分成两个迁移意味着两轮全表扫（实测各 ~7s / 86,668 行），没有收益。
+     *
+     * `is_single_choice` 的判据（`KG_SINGLE_CHOICE_POSITIVE_SQL`）：
+     *   答案恰好是单个 A-D 字母 **且** 非占位题。这样排除：
+     *     · 多选题 405 道（`ABCD`/`ABD`/`AC`）——用户在单选题界面只能点一个，恒判错、污染 SRS；
+     *     · 行测空答案 ~995 道——`/api/check` 对无 correctAnswer 直接返 error，抽到即死路；
+     *   但**保留**申论主观题判据之外的路径（申论走文本评分，不进单选题池是正确行为）。
+     */
+    const pendingPh = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_placeholder IS NULL').get() || {}).c || 0)
+    const pendingSc = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_single_choice IS NULL').get() || {}).c || 0)
+    report.pending = Math.max(pendingPh, pendingSc)
+    if (!pendingPh && !pendingSc) { report.status = 'already-done'; return report }
+    // 一条 UPDATE 完成「判定 + 写入」：正向判据与 JS 侧同源
+    // （KG_PLACEHOLDER_POSITIVE_SQL / KG_SINGLE_CHOICE_POSITIVE_SQL 都由 kernel 派生，改一处两处同步）
     const setPh = db.prepare(`UPDATE question SET is_placeholder = 1 WHERE is_placeholder IS NULL AND ${KG_PLACEHOLDER_POSITIVE_SQL}`)
     const setOk = db.prepare('UPDATE question SET is_placeholder = 0 WHERE is_placeholder IS NULL')
+    const setSc = db.prepare(`UPDATE question SET is_single_choice = 1 WHERE is_single_choice IS NULL AND ${KG_SINGLE_CHOICE_POSITIVE_SQL}`)
+    const setScNo = db.prepare('UPDATE question SET is_single_choice = 0 WHERE is_single_choice IS NULL')
     db.exec('BEGIN')
     try {
-      const r1 = setPh.run()
-      const r2 = setOk.run()
+      const r1 = pendingPh ? setPh.run() : { changes: 0 }
+      const r2 = pendingPh ? setOk.run() : { changes: 0 }
+      const r3 = pendingSc ? setSc.run() : { changes: 0 }
+      const r4 = pendingSc ? setScNo.run() : { changes: 0 }
       db.exec('COMMIT')
       report.placeholders = Number(r1 && r1.changes || 0)
-      report.updated = report.placeholders + Number(r2 && r2.changes || 0)
+      report.singleChoice = Number(r3 && r3.changes || 0)
+      report.updated = report.placeholders + Number(r2 && r2.changes || 0) + report.singleChoice + Number(r4 && r4.changes || 0)
     } catch (e: any) {
       try { db.exec('ROLLBACK') } catch { /* 已自动回滚 */ }
       report.status = 'failed'
@@ -1884,7 +1930,7 @@ export function backfillPlaceholderFlags(db: any): any {
       return report
     }
     report.status = report.updated > 0 ? 'migrated' : 'skipped'
-    if (report.updated > 0) recordMigration(db, MIG_ID, true, `placeholder=${report.placeholders} total=${report.updated}`)
+    if (report.updated > 0) recordMigration(db, MIG_ID, true, `placeholder=${report.placeholders} singleChoice=${report.singleChoice} total=${report.updated}`)
     return report
   } catch (e: any) {
     report.status = 'failed'

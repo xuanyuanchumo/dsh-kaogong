@@ -72,7 +72,7 @@ describe('BL-DATA-06 占位题判据', () => {
 describe('BL-DATA-06 性能：请求路径必须用物化列，不得用 LIKE 判据', () => {
   it('请求路径用 is_placeholder = 0（走部分索引，实测 6.4ms）', () => {
     const src = fs.readFileSync(POOL_API, 'utf8')
-    expect(src).toMatch(/PH_WHERE = 'is_placeholder = 0'/)
+    expect(src).toMatch(/PH_WHERE = 'is_placeholder = 0 AND is_single_choice = 1'/)
     // 反向：请求路径不得直接拼 LIKE 判据（实测 439ms，慢 68 倍）
     expect(src).not.toMatch(/joinWhere\(KG_PLACEHOLDER_SQL\)/)
     expect(src).not.toMatch(/WHERE has_image = 1 AND \$\{KG_PLACEHOLDER_SQL\}/)
@@ -96,7 +96,7 @@ describe('BL-DATA-06 性能：请求路径必须用物化列，不得用 LIKE �
 
   it('写侧也写 is_placeholder（否则重建后新行 NULL → 抽不到题）', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/adapters/poolUpsert.ts'), 'utf8')
-    const fn = src.match(/UPDATE question SET is_placeholder = \? WHERE canonical_id = \?/)
+    const fn = src.match(/UPDATE question SET is_placeholder = \?, is_single_choice = \? WHERE canonical_id = \?/)
     expect(fn).toBeTruthy()
     const bundle = src.match(/export function upsertQuestionBundle[\s\S]*?\n\}/)
     expect(bundle).toBeTruthy()
@@ -134,5 +134,67 @@ describe('BL-DATA-06 两个抽题入口均接入过滤', () => {
     const img = src.match(/getCachedStats\('imgPool'[\s\S]*?\}\)\.data/)
     expect(img).toBeTruthy()
     expect(img[0]).toMatch(/is_placeholder = 0/)
+  })
+})
+
+describe('BL-DATA-07 单选题可作答过滤（多选/空答案题不进单选题池）', () => {
+  it('多选答案（ABCD/ABD/AC）必须判为不可作答', async () => {
+    const { kgIsSingleChoiceAnswerable } = await import('../../dist/shared/kernel.js')
+    for (const ans of ['ABCD', 'ABD', 'AC', 'BD', 'BCD']) {
+      expect(kgIsSingleChoiceAnswerable({ stem: '下列说法正确的有：', options: { A: '1', B: '2' }, answer: ans }),
+        `多选 ${ans} 不应进单选题池（用户只能点一个 → 恒判错、污染 SRS）`).toBe(false)
+    }
+  })
+
+  it('空答案（无正确答案可判）必须判为不可作答', async () => {
+    const { kgIsSingleChoiceAnswerable } = await import('../../dist/shared/kernel.js')
+    expect(kgIsSingleChoiceAnswerable({ stem: '行测客观题但上游缺答案', options: { A: '1' }, answer: '' })).toBe(false)
+    expect(kgIsSingleChoiceAnswerable({ stem: 'x', options: { A: '1' }, answer: null })).toBe(false)
+    expect(kgIsSingleChoiceAnswerable({ stem: 'x', options: { A: '1' }, answer: undefined })).toBe(false)
+  })
+
+  it('正常单选 A-D 必须保留（含小写与空格）', async () => {
+    const { kgIsSingleChoiceAnswerable } = await import('../../dist/shared/kernel.js')
+    for (const ans of ['A', 'B', 'C', 'D', 'a', 'b', ' d ']) {
+      expect(kgIsSingleChoiceAnswerable({ stem: '单选题', options: { A: '1', B: '2' }, answer: ans }),
+        `单选 ${JSON.stringify(ans)} 应可作答`).toBe(true)
+    }
+  })
+
+  it('占位题即使答案形态合法也不进池（两维度都要过）', async () => {
+    const { kgIsSingleChoiceAnswerable } = await import('../../dist/shared/kernel.js')
+    expect(kgIsSingleChoiceAnswerable({ stem: '粉笔暂未收录本题（来源缺题，题位保留）', options: {}, answer: '' })).toBe(false)
+  })
+
+  it('SQL 正片段与 JS 判据同义（单字母 A-D + 非占位）', async () => {
+    const { KG_SINGLE_CHOICE_POSITIVE_SQL, KG_PLACEHOLDER_SQL } = await import('../../dist/shared/kernel.js')
+    expect(KG_SINGLE_CHOICE_POSITIVE_SQL).toMatch(/LENGTH\(TRIM\(COALESCE\(answer,''\)\)\)\s*=\s*1/)
+    expect(KG_SINGLE_CHOICE_POSITIVE_SQL).toContain("'A','B','C','D'")
+    // 必须内嵌占位判据（两维度是「与」不是「或」）
+    expect(KG_SINGLE_CHOICE_POSITIVE_SQL).toContain(KG_PLACEHOLDER_SQL)
+  })
+
+  it('请求路径双列过滤 + 两个索引（两条分支各一个，缺一则慢 29 倍）', () => {
+    const poolApi = fs.readFileSync(POOL_API, 'utf8')
+    expect(poolApi).toMatch(/is_placeholder = 0 AND is_single_choice = 1/)
+    const poolDb = fs.readFileSync(path.join(ROOT, 'src/adapters/poolDb.ts'), 'utf8')
+    // 按模块分支（主链路）
+    expect(poolDb).toMatch(/ix_q_pool_mod ON question\(module, is_placeholder, is_single_choice\)/)
+    // 无模块分支（实测缺它时 281ms vs 9.9ms）
+    expect(poolDb).toMatch(/ix_q_pool_all ON question\(is_placeholder, is_single_choice, id\)/)
+  })
+
+  it('写侧同步写 is_single_choice（否则重建后新行 NULL → 抽不到题）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/adapters/poolUpsert.ts'), 'utf8')
+    expect(src).toMatch(/is_placeholder = \?, is_single_choice = \?/)
+    expect(src).toMatch(/kgIsSingleChoiceAnswerable/)
+  })
+
+  it('迁移同时回填两列（一次全表扫，两个标记都收敛）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/adapters/poolDb.ts'), 'utf8')
+    const fn = src.match(/export function backfillPlaceholderFlags[\s\S]*?\n\}/)
+    expect(fn).toBeTruthy()
+    expect(fn[0]).toMatch(/SET is_single_choice = 1 WHERE is_single_choice IS NULL/)
+    expect(fn[0]).toMatch(/KG_SINGLE_CHOICE_POSITIVE_SQL/)
   })
 })

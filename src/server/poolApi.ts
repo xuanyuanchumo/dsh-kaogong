@@ -294,7 +294,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
        * 判据必须与 sampleQuestions 完全一致（命中标记词 ∧ 无选项 ∧ 无答案），
        * 否则两个入口对「什么叫占位题」口径不同 = 同一个缺陷只修一半。
        */
-      const wSafe = w ? w + ' AND is_placeholder = 0' : 'WHERE is_placeholder = 0'
+      const wSafe = w ? w + ' AND is_placeholder = 0 AND is_single_choice = 1' : 'WHERE is_placeholder = 0 AND is_single_choice = 1'
       // 候选集上限：分层抽题不需要全表扫（性能守卫——研究 13 §4.4「检索响应 < 50ms」）。
       //
       // cycle-36 O3c（研究 17）：无过滤条件时 `ORDER BY RANDOM()` 需为全表 51211 行
@@ -313,7 +313,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           // 返回的 10 题里有一半是别题型（补足插队进来的）。
           // cycle-75 BL-DATA-06：同时排除占位题——补足通道绕过候选集过滤，
           // 若不清就会把占位题从「后门」塞回结果（同一缺陷修一半的典型形态）。
-          return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0`).all() as any[]
+          return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0 AND is_single_choice = 1`).all() as any[]
         } catch { return [] as any[] }
       }).data
       /**
@@ -1133,7 +1133,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
      *   故请求路径**只允许**用物化列；LIKE 判据（`KG_PLACEHOLDER_SQL`）仅用于迁移回填。
      *   `COALESCE` 会破坏索引匹配，所以迁移必须先把 NULL 收敛（backfillPlaceholderFlags）。
      */
-    const PH_WHERE = 'is_placeholder = 0'
+    const PH_WHERE = 'is_placeholder = 0 AND is_single_choice = 1'
     const joinWhereSafe = (extra: string): string => {
       const cond = extra ? '(' + extra + ')' : ''
       if (!cond) return joinWhere(PH_WHERE)

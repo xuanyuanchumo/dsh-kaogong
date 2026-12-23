@@ -352,6 +352,55 @@ export function kgIsPlaceholderQuestion(q: any): boolean {
   return optLen <= 2 && ansLen === 0
 }
 
+/**
+ * 单选题可作答判据（cycle-75 BL-DATA-07）：该题能否进入「单选题练习」抽题池。
+ *
+ * ── 实测背景（2026-12-22 真实库 86,668 题）──
+ *   抽题链路假设「每题都是 A/B/C/D 单选」，但库里有两类题**违反这个假设**，
+ *   它们被正常抽出来 → 用户无法作答 / 系统无法判分：
+ *     · **多选题 405 道**（0.5%）：`answer='ABCD'` / `'ABD'` / `'AC'` 等，
+ *       集中在**常识判断 327** 与**政治理论 75**（上海/江苏卷确有多选题，是真实题型）。
+ *       用户在单选题界面只能点一个 → 永远判错（`isCorrect = 'A' === 'ABCD'` 恒假），
+ *       而错题本会把这道题记成「答错」，**污染弱点画像与 SRS**。
+ *       实测抽题 40 次中 42.5% 命中多选/空答案题（常识判断模块）。
+ *     · **空答案 4,417 道**：`answer=''`。其中 3,422 是申论主观题（正常，走文本评分），
+ *       其余约 995 道是行测客观题但上游缺答案 → 无正确答案可判，抽到只能算「无效题」。
+ *       注意：`/api/check` 对 `!q.correctAnswer` 直接返回 `{error}`，
+ *       所以这些题**根本判不了分**——抽到就是死路。
+ *
+ * ── 判据（进入单选题池必须**同时**满足）──
+ *   ① 有非空答案；
+ *   ② 答案是**单个 A-D 字母**（多选/多值一律排除）；
+ *   ③ 非占位题（复用 `kgIsPlaceholderQuestion`）。
+ *
+ * ⚠️ 为什么不在 SQL 里做（学习本项目的既有纪律）：
+ *   本条判据的过滤实现在**物化列**（`is_single_choice`，与 `is_placeholder` 同族），
+ *   请求路径只读列、不现算——原因同 `KG_PLACEHOLDER_SQL` 的性能陷阱（见上）。
+ *   本函数是**JS 侧同源判据**，供摄入期写列、白盒统计与抽样校验使用。
+ */
+export function kgIsSingleChoiceAnswerable(q: any): boolean {
+  if (!q) return false
+  if (kgIsPlaceholderQuestion(q)) return false
+  const ans = String(q.answer == null ? '' : q.answer).trim().toUpperCase()
+  return /^[A-D]$/.test(ans)
+}
+
+/**
+ * SQL 正片段：判定「可进单选题池」的行（物化列 `is_single_choice = 1` 的生成依据）。
+ * 与 `kgIsSingleChoiceAnswerable` 同义（单字母 A-D 且非占位）。
+ */
+export const KG_SINGLE_CHOICE_POSITIVE_SQL =
+  "(LENGTH(TRIM(COALESCE(answer,''))) = 1 AND UPPER(TRIM(answer)) IN ('A','B','C','D') AND " +
+  KG_PLACEHOLDER_SQL + ")"
+
+/**
+ * 单选题可作答判据（cycle-75 BL-DATA-06D）：抽题池有效性的**第二道门**。
+ *
+ * 与占位题过滤的关系：两者是**不同维度**，都要过。
+ *   · `is_placeholder` = 「这题是不是上游的题位占位行」（内容不存在）
+ *   · 本判据         = 「这题能不能在单选题界面作答并判分」（形态不匹配）
+ */
+
 /** 五箱间隔档（天）。索引 = box-1；这是间隔语义的**唯一事实源** */
 export const KG_SRS_INTERVALS: readonly number[] = [1, 2, 3, 7, 15]
 

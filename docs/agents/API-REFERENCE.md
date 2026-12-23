@@ -37,7 +37,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 > 本节由 `npm run docs:api` 从 `dist/shared/manifest.js` **自动生成**，请勿手改。
 > 真值来源与 `docs/facts.json` 同源；`npm run docs:api:check` 会断言本区与 manifest 完全一致。
 
-**端点总数：82** · 工具：6 · 视图：16
+**端点总数：83** · 工具：6 · 视图：16
 
 ### 核心信标与统计（7）
 
@@ -154,7 +154,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/history/undo` | POST | 补录批次撤销 | ui:wrongbook |
 | `/api/history/batches` | GET | 补录批次台账 | ui:wrongbook |
 
-### 统一题目池（`.kaogong.db` 存储层）（14）
+### 统一题目池（`.kaogong.db` 存储层）（15）
 
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
@@ -171,6 +171,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/pool/graph` | GET | 统一池关系子图 | client:unused |
 | `/api/pool/rebuild` | POST | 统一池重建(异步作业) | ui:pool |
 | `/api/pool/rebuild/status` | GET | 统一池重建作业轮询 | ui:pool |
+| `/api/pool/migration` | GET | 迁移台账 + 模块分类覆盖率 | ui:observability |
 | `/api/pool/review` | POST | 统一池人工校验 | ui:pool |
 
 ### 图片搜题（3）
