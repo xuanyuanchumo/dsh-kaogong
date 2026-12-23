@@ -90,3 +90,27 @@ describe('BL-TEST-06 残留清理判据', () => {
     expect(pruneTestNamespaces(null).total).toBe(0)
   })
 })
+describe('BL-HOST-03 adopt 必须校验数据根（跨 profile 串库防线）', () => {
+  it('probePort 必须校验 dbPath 的数据根与本进程 DATA_DIR 一致', () => {
+    /**
+     * 真实事故（cycle-75 沙箱验证时抓到）：
+     *   沙箱 profile（KG_DATA_DIR=~/.dsh/kaogong-sandbox）启动时探测到
+     *   主力 profile 的实例（~/.dsh/kaogong），原判据只有 `app === 'dsh-kaogong'`
+     *   → 判定「已有实例」直接复用 → **沙箱的请求全部读写用户真实库**。
+     *   日志显示 server-adopt 一切正常，但 /api/status.dbPath 指向主力数据根；
+     *   在沙箱里做任何写操作都落在用户数据上。这是「隔离被静默击穿」的形态：
+     *   所有隔离配置都对，唯独 adopt 那一行判据不足。
+     */
+    const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
+    const fn = src.match(/function probePort\(port: any\) \{[\s\S]*?\n\}/)
+    expect(fn, 'probePort 未找到').toBeTruthy()
+    // ① 必须比较数据根（resolve(dirname(dbPath)) === resolve(DATA_DIR)）
+    expect(fn[0]).toMatch(/dirname\(dbp\)/)
+    expect(fn[0]).toMatch(/DATA_DIR/)
+    expect(fn[0]).toMatch(/resolve\(/)
+    // ② 必须比版本（跨版本 adopt = 装了新版却跑旧代码）
+    expect(fn[0]).toMatch(/CAPABILITIES\.plugin\.version/)
+    // ③ 反向：不得只判 app 名就返回（那正是缺陷形态）
+    expect(fn[0]).not.toMatch(/j\.app === APP_NAME \? j : null/)
+  })
+})

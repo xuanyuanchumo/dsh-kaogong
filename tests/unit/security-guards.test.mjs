@@ -111,3 +111,29 @@ test('SEC-METHOD-02 方法守卫对「声明 GET 收到 POST」判定拒绝', ()
   expect(check('GET|POST', 'GET')).toBe(true)
   expect(check('POST', 'GET'), 'POST 端点应拒 GET').toBe(false)
 })
+
+test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404），业务错误仍 200', () => {
+  /**
+   * 真实缺陷（cycle-75 沙箱真机实测）：
+   *   `/api/pool/migration` 声明 GET，收到 POST 时 `handleApi` 的方法守卫
+   *   确实返回了 `{error:'方法不允许：…'}`，但响应构造处**无条件 `finish(200, …)`**
+   *   → HTTP 状态码仍是 200。后果：
+   *     · `fetch().ok` / `curl -f` / 探活脚本 / CI 全把「方法误用」当成功；
+   *     · 遥测按 `status >= 400` 计错误 → 方法误用永久不可观测；
+   *     · 「业务层拒绝、传输层说成功」= 两层口径分裂（本项目第 N 次同族）。
+   *
+   * 同时必须**不破坏**既有语义：业务错误（未就绪/缺少参数）仍是 200，
+   * 因为那是「请求成功处理、结果为错误」，改成 5xx 会让全部前端断言失效。
+   */
+  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
+  // 必须有映射函数且覆盖两类路由错误
+  expect(src, '缺 statusFor 映射').toMatch(/const statusFor = \(p: any\): number/)
+  const fn = src.match(/const statusFor = \(p: any\): number => \{[\s\S]*?\n            \}/)
+  expect(fn).toBeTruthy()
+  expect(fn[0], '方法不允许必须 405').toMatch(/方法不允许.*405|405[\s\S]*方法不允许/)
+  expect(fn[0], '未知 API 必须 404').toMatch(/Unknown API.*404|404[\s\S]*Unknown API/)
+  // 业务错误默认 200（不得一刀切 5xx）
+  expect(fn[0], '默认分支必须是 200（业务错误不能被改成 5xx）').toMatch(/return 200/)
+  // 响应构造必须用映射结果，不得硬编码 200
+  expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
+})
