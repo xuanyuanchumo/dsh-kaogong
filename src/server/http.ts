@@ -18,7 +18,12 @@ import { join, resolve, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
 // 图片 MIME 白名单统一走 shared/media（四个出图端点同口径，杜绝 415 判据漂移）
-import { imageMime } from '../shared/media.js'
+import { imageMime, pipeFileToResponse } from '../shared/media.js'
+// cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；rror 文案保持不变）
+// BL-ERR-02：`readErrorCode` 的解析点已收敛进 telemetry.recordFinished（本文件不再直接解析）
+import { errFields } from '../shared/errors.js'
+// cycle-76：HTTP 纯支撑函数外提（复杂度预算纪律：不调预算，只拆代码）
+import { statusForPayload } from './httpSupport.js'
 import {
   CAPABILITIES, NODE_META, EDGE_META, buildGraph, graphMetrics, healthScore,
   degreeAnalysis, labelPropagation, clusteringCoefficient, brandesBetweenness,
@@ -49,8 +54,16 @@ import { resolveReposRoot, USER_DATA_ROOT, PROGRESS_DIR_USER, migratePkgData, da
 import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
-import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
+/**
+ * BL-ERR-02：`recordFinished` 是「发响应 + 记遥测」的唯一收敛点。
+ *
+ * 为什么不再直接用 `recordRequest`：两条通道（宿主同源 / 独立端口）此前各写一遍
+ * 记账语句，同源侧漏了错误码 → 生产主通道的 `errorCodes` 恒空。
+ * 现在两侧都调 `recordFinished`，**结构上没有第二处可漂移**。
+ * `recordRequest` 仍是底层原语（供 recordFinished 与测试直接调用）。
+ */
+import { createTelemetry, isDeclaredEndpoint, recordFinished, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot, runModuleBackfill } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
@@ -147,8 +160,15 @@ function buildDomains(root: string) {
   ;(d as any).searchRegistry = searchRegistry
   // cycle-61 v9：**不再预先打开 .naoku.db**（运行期零外源直读）。
   // 它只在 ingestNaokuSource（适配层）内部按需以只读方式打开。
-  // 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）
-  initPoolDb(DATA_DIR).catch(() => {})
+  /**
+   * 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）。
+   * cycle-75 BL-MOD-01：打开成功后顺带跑**存量「行测」桶 → 六模块**的一次性幂等回填
+   * （`runModuleBackfill` 内部先查快路径：库里没有「行测」桶即秒回，不加载卷解析器）。
+   * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
+   */
+  initPoolDb(DATA_DIR)
+    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r), repoRoot: root }) : null))
+    .catch(() => {})
   return d
 }
 export function getRepoRoot(): string {
@@ -280,6 +300,19 @@ function logLifecycle(event: any, data = {}) {
 // 练习链路（/api/questions）的题干图片在 parseQuestions 时被剥成中立占位 `kgimg://相对路径`，
 // 前端 RichText 把占位改写为 `${MOUNT_PATH}/api/kg-img?p=` 请求本端点。
 // 安全模型与 naokuImage.safeImagePath 同族：resolve 归一后必须仍在 xingcezhenti 内 + 扩展名白名单。
+
+
+/**
+ * 把磁盘文件流式写给 HTTP 响应。
+ *
+ * cycle-76 BL-RES-01：实现已收敛到 `shared/media.ts` 的 `pipeFileToResponse`
+ * （四个图片端点共用，见该函数注释里的实测取证：断连不停止读盘 = close 后仍读 299MB）。
+ * 此处保留薄壳只为让本文件的调用点读起来自然，**不得**再写第二份 pipe 逻辑。
+ */
+function streamFile(target: string, mime: string, size: number, res: any) {
+  return pipeFileToResponse(() => createReadStream(target), mime, size, res)
+}
+
 function serveKgImage(params: any, res: any) {
   const dec = (v: any) => { try { return decodeURIComponent(v || '') } catch { return v || '' } }
   const rel = dec(params.get('p'))
@@ -298,11 +331,7 @@ function serveKgImage(params: any, res: any) {
   if (!mime) { try { res.writeHead(415); res.end('unsupported') } catch {} ; return }
   let size = 0
   try { size = statSync(target).size } catch { try { res.writeHead(500); res.end('stat error') } catch {} ; return }
-  try { res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Cache-Control': 'public, max-age=86400' }) }
-  catch { try { res.destroy() } catch {} ; return }
-  const st = createReadStream(target)
-  st.on('error', () => { try { res.destroy() } catch {} })
-  st.pipe(res)
+  streamFile(target, mime, size, res)
 }
 
 /**
@@ -599,7 +628,8 @@ async function handleApi(path: any, params: any, post: any, method: any, wsRaw: 
     const m = String(method || 'GET').toUpperCase()
     const allowed = declaredMethod.split('|').map((x: string) => x.trim().toUpperCase())
     if (!allowed.includes(m)) {
-      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}` }
+      // cycle-76 BL-ERR-01：追加可编程错误码（`error` 文案保持不变 —— 零破坏）
+      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}`, ...errFields('METHOD_NOT_ALLOWED', '该端点是只读的，请改用 ' + allowed.join('/')) }
     }
   }
   // cycle-16 题库管理域（异步：git 作业控制面）——前置于域链，仅接管 /api/repos*
@@ -684,7 +714,7 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
   }
   if (path === '/api/check' && method === 'POST') {
     const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）' }
+    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)
@@ -954,14 +984,47 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       total: list.length,
     }
   }
-  return { error: `Unknown API: ${path}` }
+  // cycle-76 BL-ERR-01：追加错误码（可编程判定「路径不存在」）；error 文案保持不变
+  return { error: `Unknown API: ${path}`, ...errFields('UNKNOWN_API', '检查端点路径是否在 manifest 中声明') }
 }
 
 // ══ 崩溃安全启动（信标发现 + adopt + 降级）══
+/**
+ * 探测端口上是否已有**本应用且同一数据根**的实例。
+ *
+ * ── cycle-75 BL-HOST-03：adopt 必须校验数据根（真实事故）──
+ *   原判据只有 `j.app === APP_NAME`。于是**不同数据根的两个实例会互相 adopt**：
+ *   沙箱 profile（`KG_DATA_DIR=~/.dsh/kaogong-sandbox`）启动时探测到
+ *   主力 profile 的实例（`~/.dsh/kaogong`）→ 判定「已有实例」→ 直接复用，
+ *   结果沙箱请求全部读写**用户的真实库**。
+ *
+ *   症状极隐蔽：沙箱日志显示「server-adopt」一切正常，但 `/api/status.dbPath`
+ *   指向的是主力数据根；在沙箱里做任何写操作都落在用户数据上。
+ *   与 CLAUDE.md 记录的历史事故「手动起测试 server 后忘记清理 → 插件装回时
+ *   adopt 到旧代码实例」是同族：**adopt 的判据必须足以证明「就是我要的那个实例」**，
+ *   「同一个应用名」远不够——应用名相同但数据根/版本/代码代次都可以不同。
+ *
+ * 判据补两维：
+ *   ① `dbPath` 的父目录必须等于本进程的 `DATA_DIR`（resolve 归一后比较，防斜杠/大小写差异）；
+ *   ② 版本一致（跨版本 adopt 会让「装回新版却跑旧代码」的重演）。
+ *   任一不符 → 视为「不是我的实例」，继续逐端口受控绑定（不 adopt、不抢占）。
+ */
 function probePort(port: any) {
   return fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) })
     .then(r => r.json())
-    .then(j => (j && j.app === APP_NAME ? j : null))
+    .then((j: any) => {
+      if (!j || j.app !== APP_NAME) return null
+      // ① 数据根一致：dbPath 位于本进程的数据根下（dbPath 可能为 null = 未打开库 → 用 repoRoot 兜底不判）
+      const dbp = j.dbPath ? String(j.dbPath) : ''
+      if (dbp) {
+        let same = false
+        try { same = resolve(dirname(dbp)) === resolve(DATA_DIR) } catch { same = false }
+        if (!same) return null
+      }
+      // ② 版本一致：跨版本 adopt = 「装了新版却跑旧代码」（历史事故形态）
+      if (j.version && String(j.version) !== String(CAPABILITIES.plugin.version)) return null
+      return j
+    })
     .catch(() => null)
 }
 function tryListen(server: any, port: any) {
@@ -1163,7 +1226,19 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
       // → 能力对账永远匹配不上 → 全部端点被判「未声明」，白盒面板失去意义（假阳性）。
-      recordRequest(telemetry, rel, Date.now() - t0, status >= 400, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
+      //
+      // ── BL-ERR-02：同源通道也必须记错误码（cycle-76 BL-ERR-01 的半修复态）──
+      // 收敛前本行只传 5 个参数、**漏了 errorCode**；而独立端口（本文件 :1400 附近）
+      // 是传的。后果不是「少一个数字」：宿主同源路由是**生产默认主通道**
+      // （ctx.webServer 挂 /kaogong），独立端口只在 webServer 懒到达/挂载失败时兜底
+      // → `telemetry.errorCodes` 在真实使用中**永远为空** →
+      //   · /api/telemetry.errorCodes 恒 {total:0,top:[],all:{}}；
+      //   · snapshot 里「可重试码 >20 次 → warn」那条告警**在主通道从未有机会触发**；
+      //   · BL-ERR-01 声称补上的「业务错误对监控不可见」，实际只补在一条几乎不用的通道上。
+      // 与 v1.8 遥测口径 / cycle-18 影子端点 / cycle-19 UI 壳混入对账是同一族：
+      // 语义两处实现 → 改了一处 → 那条通道静默失效，而静态守卫（只 grep 一处）全绿。
+      // 现在两侧统一走 `recordFinished`（唯一实现，含错误码解析）。
+      recordFinished(telemetry, rel, status, body, t0, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
     }
     /**
      * BL-PERF-08：同源通道同样按方法分流缓存策略（与独立端口同口径）。
@@ -1320,9 +1395,16 @@ function buildHttpServer(port: any) {
       }
       const finish = (status: any, type: any, body: any) => {
         sendBody(res, status, type, body, req)
-        recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
+        /**
+         * BL-ERR-02：记账收敛到 `recordFinished`（与同源通道同一个实现）。
+         *
+         * 这里原本是本文件**唯一**正确记账的地方（带错误码），而生产主通道
+         * （`attachWebRoute`）漏了同一件事——两处实现必然漂移，故合并为共用函数。
+         * 语义不变：错误判定 = `status >= 400` ∨ 有业务错误码（后者由 recordFinished 解析）。
+         */
+        recordFinished(telemetry, path, status, body, t0, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
       }
-      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordFinished(telemetry, path, 204, '', t0, true); return }
       // BL-UI-20：与同源通道同口径（两侧共用 rootInfo，避免「只改一处」）
       if (path === '/' || path === '/index.html') {
         return finish(200, 'application/json; charset=utf-8', JSON.stringify(rootInfo()))
@@ -1337,7 +1419,11 @@ function buildHttpServer(port: any) {
           if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
           try {
             const post = body ? JSON.parse(body) : {}
-            finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(path, params, post, req.method, wsRaw, port)))
+            const payload = await handleApi(path, params, post, req.method, wsRaw, port)
+            // cycle-76 BL-ERR-01：状态码映射已外提为纯函数 `statusForPayload`
+            //（读机器码优先、文案兜底；见该函数注释）
+            const status = statusForPayload(payload)
+            finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
           } catch (e) {
             finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
           }

@@ -111,3 +111,34 @@ test('SEC-METHOD-02 方法守卫对「声明 GET 收到 POST」判定拒绝', ()
   expect(check('GET|POST', 'GET')).toBe(true)
   expect(check('POST', 'GET'), 'POST 端点应拒 GET').toBe(false)
 })
+
+test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404），业务错误仍 200', () => {
+  /**
+   * 真实缺陷（cycle-75 沙箱真机实测）：
+   *   `/api/pool/migration` 声明 GET，收到 POST 时 `handleApi` 的方法守卫
+   *   确实返回了 `{error:'方法不允许：…'}`，但响应构造处**无条件 `finish(200, …)`**
+   *   → HTTP 状态码仍是 200。后果：
+   *     · `fetch().ok` / `curl -f` / 探活脚本 / CI 全把「方法误用」当成功；
+   *     · 遥测按 `status >= 400` 计错误 → 方法误用永久不可观测；
+   *     · 「业务层拒绝、传输层说成功」= 两层口径分裂（本项目第 N 次同族）。
+   *
+   * 同时必须**不破坏**既有语义：业务错误（未就绪/缺少参数）仍是 200，
+   * 因为那是「请求成功处理、结果为错误」，改成 5xx 会让全部前端断言失效。
+   */
+  /**
+   * cycle-76：映射函数已外提为 `server/httpSupport.ts` 的 `statusForPayload`
+   * （复杂度预算纪律：不调预算、只拆纯函数）。守卫锚点随之更新——
+   * 这是「改架构必须同波次改守卫锚点」（教训④）的又一次应用。
+   */
+  const support = fs.readFileSync(new URL('../../src/server/httpSupport.ts', import.meta.url), 'utf8')
+  const fn = support.match(/export function statusForPayload\(p: any\): number \{[\s\S]*?\n\}/)
+  expect(fn, '缺 statusForPayload 映射').toBeTruthy()
+  expect(fn[0], '方法不允许必须 405').toMatch(/METHOD_NOT_ALLOWED'\) return 405/)
+  expect(fn[0], '未知 API 必须 404').toMatch(/UNKNOWN_API'\) return 404/)
+  // 业务错误默认 200（不得一刀切 5xx）
+  expect(fn[0], '默认分支必须是 200（业务错误不能被改成 5xx）').toMatch(/return 200/)
+  // http.ts 必须调用它，且响应构造不得硬编码 200
+  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
+  expect(src, 'http.ts 未调用 statusForPayload').toMatch(/statusForPayload\(payload\)/)
+  expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
+})

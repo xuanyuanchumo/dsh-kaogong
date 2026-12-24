@@ -25,6 +25,20 @@ export const DOC_FILES = {
   tools: ['README.md', 'docs/agents/README.md'],
   views: ['README.md', 'docs/agents/README.md'],
   repos: ['README.md', 'docs/agents/README.md'],
+  /**
+   * ── BL-DOC-09：语料规模（题量 / 卷数 / 关系边）──
+   *
+   * 只收 **README.md**——它是唯一对外声明「当前规模」的面向用户文档。
+   *
+   * ⚠️ 刻意不含 `docs/agents/README.md`：那份是**开发者索引**，
+   * 里面若提到题量通常是历史叙述（「v1.34 时 86,454 题」）。
+   * 也不含 `docs/research/**`：研究文档记录的是**写作时刻**的实测值，
+   * 那是史料而非当前声明，纳入必然制造假阳性。
+   *
+   * 数值本身由 `sync-readme-facts.mjs` 从 facts.json 渲染进受管区，
+   * 本清单的作用是让 `check-facts` 也能**独立复核**手写处（受管区之外）没写错。
+   */
+  corpus: ['README.md'],
 }
 
 /** 所有受检文档的扁平集合（pre-commit 用） */

@@ -98,13 +98,24 @@ test('HS13-02 六端点逐条真实可达（HTTP 200 且非 Unknown API）', asy
   expect(routeBad, '不可达端点').toBe('')
 })
 
-test('HS13-02 未知子路径受控回落（HTTP 200 + {error}，不 5xx 不崩）', async () => {
-  // 旧文件探针打 ${base}/api/huasheng13/__no_such_sub__（域内未知子路径）——
-  // 域链的「Unknown API」回落是对 /api/huasheng13 前缀下未声明子路径的行为；
-  // 根路径裸探针（/api/__no_such_sub__）走的是独立端口 404「Not found」文本，非 JSON。
+test('HS13-02 未知子路径受控回落（HTTP 404 + {error}，不 5xx 不崩）', async () => {
+  /**
+   * ── cycle-75 BL-SEC-07 修正断言 ──
+   *   原断言期望「HTTP 200 + {error:'Unknown API'}」。
+   *   但**未知路径返回 200 是错的**：任何按状态码判定的客户端（`fetch().ok`、
+   *   `curl -f`、探活脚本、监控）都会把「不存在的端点」当成成功；
+   *   遥测也把它记为非错误（`status >= 400` 才计），未知路径调用**永久不可观测**。
+   *
+   *   本轮把「方法不允许 → 405」「未知 API → 404」映射进传输层状态码
+   *   （响应体形状不变，仍是 `{error}` JSON，故解析侧零破坏）。
+   *
+   *   口径收敛：**业务错误仍是 200**（如「统一池未就绪」「缺少 question」——
+   *   那是「请求成功处理、结果是错误」），只有**路由级**错误才是 4xx。
+   *   根路径裸探针仍走独立端口 404「Not found」文本，非 JSON。
+   */
   const rj = await fetch(h.base + HU('/__no_such_sub__'))
   const bj = await rj.json()
-  expect(rj.status).toBe(200)
+  expect(rj.status, '未知路径必须 404（200 会让所有状态码判定失效）').toBe(404)
   expect(!!(bj && bj.error) && /Unknown API/.test(String(bj.error))).toBe(true)
 })
 

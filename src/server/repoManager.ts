@@ -17,6 +17,9 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, statSync, rmSync, mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 import { join, resolve, dirname, isAbsolute } from 'node:path'
 import { REPOS_META, SELF_META } from '../shared/manifest.js'
+// BL-ERR-03：统一错误码（题库管理的失败面最广——clone/pull/镜像/路径权限都会失败，
+// 用户需要知道「能不能重试」而不是只看一句中文）
+import { errFields } from '../shared/errors.js'
 import { readReposConfig, writeReposConfig, isInside, } from './dataRoot.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
@@ -270,7 +273,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     if (!meta) return { error: `未知仓库 key: ${key || '(空)'}` }
     const root = getRoot()
     const target = join(root, key)
-    if (!isInside(root, target)) return { error: '安装路径越界' }
+    if (!isInside(root, target)) return { error: '安装路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，请到「题库管理」重置数据根') }
     if (!probeWritable(root)) return { error: `数据根不可写：${root}（请检查目录权限或在上方更换数据根）` }
     if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(String(meta.upstream || ''))) {
       return { error: `${key} 上游地址形状异常：${meta.upstream}` }
@@ -354,13 +357,13 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       const valid = list.filter((k: string) => (REPOS_META as any)[k])
       const invalid = list.filter((k: string) => !(REPOS_META as any)[k])
       if (!valid.length) return { error: '没有可安装的仓库' + (invalid.length ? '（未知 key: ' + invalid.join(',') + '）' : '') }
-      if (!await probeGit()) return { error: 'git 不可用，无法批量安装（请先确认宿主机可执行 git --version）' }
+      if (!await probeGit()) return { error: 'git 不可用，无法批量安装（请先确认宿主机可执行 git --version）', ...errFields('SOURCE_MISSING', '安装 git 后重启宿主即可；已安装的题库不受影响') }
       return startBatch(valid)
     }
     if (path === '/api/repos/batch' && method === 'GET') {
       const id = String(params.get('id') || '')
       const b = batches.get(id)
-      if (!b) return { error: '批次不存在或已清理' }
+      if (!b) return { error: '批次不存在或已清理', ...errFields('REPO_JOB_FAILED', '重新点「一键安装必选」即可') }
       if (b.state === 'running') pumpBatch(b)   // 读时补位（无定时器兜底）
       return { batch: batchView(b) }
     }
@@ -372,13 +375,13 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     }
     if (path === '/api/repos/job' && method === 'GET') {
       const key = String(params.get('key') || '')
-      if (!(REPOS_META as any)[key]) return { error: '未知仓库 key' }
+      if (!(REPOS_META as any)[key]) return { error: '未知仓库 key', ...errFields('BAD_REQUEST', '请从题库管理的列表中选择') }
       return { key, job: jobView(key) }
     }
     if (path === '/api/repos/cancel' && method === 'POST') {
       const key = String((post && post.key) || '')
       const j = jobs.get(key)
-      if (!j || j.state !== 'running') return { error: '无进行中的作业' }
+      if (!j || j.state !== 'running') return { error: '无进行中的作业', ...errFields('REPO_JOB_FAILED', '作业可能已完成，刷新即可看到最新状态') }
       j.state = 'canceled'
       try { if (j.proc && j.proc.kill) j.proc.kill('SIGTERM') } catch { /* 已退出 */ }
       return { ok: true, key }
@@ -386,31 +389,31 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     if (path === '/api/repos/remove' && method === 'POST') {
       const key = String((post && post.key) || '')
       const meta: any = (REPOS_META as any)[key]
-      if (!meta) return { error: '未知仓库 key' }
+      if (!meta) return { error: '未知仓库 key', ...errFields('BAD_REQUEST', '请从题库管理的列表中选择') }
       const j = jobs.get(key)
-      if (j && j.state === 'running') return { error: '作业进行中，请先取消' }
+      if (j && j.state === 'running') return { error: '作业进行中，请先取消', ...errFields('REPO_JOB_RUNNING', '先点「取消」等作业停下，再执行删除') }
       const target = join(getRoot(), key)
-      if (!isInside(getRoot(), target)) return { error: '删除路径越界' }
+      if (!isInside(getRoot(), target)) return { error: '删除路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，已阻止删除以保护数据') }
       if (!existsSync(target)) return { error: `${key} 不存在，无需删除` }
       try {
         rmSync(target, { recursive: true, force: true })
         jobs.delete(key)
         try { if (onRootChanged) onRootChanged() } catch {}
         return { ok: true, key, removed: true }
-      } catch (e: any) { return { error: '删除失败: ' + (e && e.message) } }
+      } catch (e: any) { return { error: '删除失败: ' + (e && e.message), ...errFields('REPO_JOB_FAILED', '确认目录未被其它程序占用后重试') } }
     }
     if (path === '/api/repos/browse' && method === 'GET') {
       const key = String(params.get('key') || '')
       const sub = String(params.get('sub') || '')
       const meta: any = (REPOS_META as any)[key]
-      if (!meta) return { error: '未知仓库 key' }
+      if (!meta) return { error: '未知仓库 key', ...errFields('BAD_REQUEST', '请从题库管理的列表中选择') }
       const root = getRoot()
       const base = join(root, key)
       const dir = sub ? resolve(base, sub) : base
-      if (!isInside(base, dir)) return { error: '浏览路径越界' }
-      if (!existsSync(dir)) return { error: '目录不存在（可能未安装）' }
+      if (!isInside(base, dir)) return { error: '浏览路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，请到「题库管理」重置数据根') }
+      if (!existsSync(dir)) return { error: '目录不存在（可能未安装）', ...errFields('REPO_NOT_INSTALLED', '先到题库管理安装该题库') }
       let names: string[] = []
-      try { names = readdirSync(dir) } catch (e: any) { return { error: '读取失败: ' + (e && e.message) } }
+      try { names = readdirSync(dir) } catch (e: any) { return { error: '读取失败: ' + (e && e.message), ...errFields('POOL_QUERY_FAILED', '确认目录权限后重试') } }
       // cycle-20 G7：limit 可由 UI 指定（1..BROWSE_LIMIT），total 恒为真实总数，
       // truncated 由「真实总数 > 实际返回数」派生——服务端与 UI 文案口径一致，杜绝「共 X/前 120」自相矛盾。
       const limit = Math.min(BROWSE_LIMIT, Math.max(1, Number(params.get('limit')) || BROWSE_LIMIT))
@@ -435,7 +438,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
         // `isAbsolute` 在 POSIX 上认 `/` 开头、在 Windows 上认 `C:\` 与 `\\` 共享前缀，
         // 与用户实际输入形态一致。
         if (!isAbsolute(raw)) {
-          return { error: '数据根须为绝对路径（如 D:/repos 或 /home/me/repos）' }
+          return { error: '数据根须为绝对路径（如 D:/repos 或 /home/me/repos）', ...errFields('DATA_ROOT_INVALID', '填写完整的绝对路径，不要用相对路径') }
         }
         const nr = resolve(raw)
         if (!probeWritable(nr)) return { error: `数据根不可写：${nr}（请检查目录权限）` }
@@ -464,17 +467,17 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
         if (m) {
           let host = ''
           try { host = new URL(m).hostname.toLowerCase() } catch { host = '' }
-          if (!host) return { error: '镜像前缀无法解析为有效 URL' }
+          if (!host) return { error: '镜像前缀无法解析为有效 URL', ...errFields('MIRROR_INVALID', '填写完整 URL（含域名），或留空使用直连') }
           const RESERVED = ['.test', '.invalid', '.example', '.localhost', '.local']
           if (RESERVED.some(s => host === s.slice(1) || host.endsWith(s))) {
-            return { error: '镜像前缀指向保留域名（' + host + '），它永远不会解析——请填写真实镜像（如 https://gh-proxy.com/），留空=直连' }
+            return { error: '镜像前缀指向保留域名（' + host + '），它永远不会解析——请填写真实镜像（如 https://gh-proxy.com/），留空=直连', ...errFields('MIRROR_INVALID', '该域名是 RFC 2606 保留域名，永远不可解析；留空即直连') }
           }
           // 协议头重复出现 = 畸形拼接的征兆（applyMirror 结果被再次传入），单/双斜杠都算
-          if (/\/https?:\/\//i.test(m)) return { error: '镜像前缀含重复协议头（形如 https://x/https://…），请只填前缀' }
+          if (/\/https?:\/\//i.test(m)) return { error: '镜像前缀含重复协议头（形如 https://x/https://…），请只填前缀', ...errFields('MIRROR_INVALID', '只填前缀（如 https://gh-proxy.com/），不要带原始 URL') }
         }
         patch.mirror = m
       }
-      if (!Object.keys(patch).length) return { error: '缺少 root/mirror 字段' }
+      if (!Object.keys(patch).length) return { error: '缺少 root/mirror 字段', ...errFields('BAD_REQUEST', '至少提供 root 或 mirror 之一') }
       // cycle-20 G4：切根前记录旧根快照（供 status 提示「旧根仍有 N 个仓库」）
       if (patch.root !== undefined) previousRoot = getRoot()
       const saved = writeReposConfig(patch)

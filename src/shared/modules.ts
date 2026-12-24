@@ -64,10 +64,34 @@ export const XINGCE_MODULE_SET: ReadonlySet<string> = new Set([...XINGCE_MODULE_
  *
  * 唯一调用点纪律：写入侧（`/api/check`）与读取侧（`ws.ts` 历史脏键归一）
  * 必须调**同一个**函数——两侧各写一份白名单就是本次要消灭的缺陷形态。
+ *
+ * ── cycle-75 BL-MOD-04：「行测」这个值要特别处理 ──
+ *   `行测` 是**科目名**，不是模块名。历史数据里 44,692 题（51.6%）的 module
+ *   就是这个值（真题卷解析器曾整卷取 `paper.subject`）。
+ *   它有两种出现语境，语义完全不同：
+ *     · **写入侧**（用户作答时客户端传来的 module）：`行测` 说明客户端没给模块，
+ *       归「未分类」是对的（我们无法凭空推断，不臆造）。
+ *     · **读取侧**（归一历史 byModule 脏键）：同样是「未分类」，语义也成立。
+ *   所以本函数保持「归一为未分类」不变——**这不是 bug**（曾一度被审计判为 bug）。
+ *   真正的修法不在这里，而在**数据侧**：cycle-75 的回填把 44,692 题的 module
+ *   从 `行测` 修正为考纲六模块之一（`backfillPaperModules`），
+ *   修完后再走本函数就是合法名直通。
  */
 export function normalizeModuleName(name: any): string {
   const n = String(name == null ? '' : name).trim()
   return XINGCE_MODULE_SET.has(n) ? n : UNCLASSIFIED_MODULE
+}
+
+/** 科目名（非模块名）——出现这些值说明数据未经模块细分 */
+export const SUBJECT_LEVEL_NAMES: ReadonlySet<string> = new Set(['行测', '申论', '公共科目'])
+
+/**
+ * 该 module 值是否属「科目级」而非「模块级」（用于白盒诊断：还剩多少题未细分）。
+ * 与 `isXingceModule` 的区别：本函数回答「这是不是细分前的粗粒度值」，
+ * 后者回答「这是不是合法模块名」。
+ */
+export function isSubjectLevelModule(name: any): boolean {
+  return SUBJECT_LEVEL_NAMES.has(String(name == null ? '' : name).trim())
 }
 
 /** 是否合法模块名（含「未分类」；不含则视为脏名） */

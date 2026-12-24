@@ -533,7 +533,11 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
           // gwy 卷面无 qid 上游键——但与 xingcezhenti/naoku 的同题可能内容一致：
           // SAME_AS 不在此建（无强证据键），留给 fp 命中或人工校验（合并靠认亲）。
           const relations: Array<{ type: any, dstKind: string, dstId: string, weight?: number }> = []
-          relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: String(paper.subject || '行测') })
+          // cycle-75 BL-MOD-01：模块优先取题级细分（parsePaperText 由卷首「题型与作答说明」
+          // 的题号区间注入六模块），无细分时才回落科目名——此前一律写 subject，
+          // 导致 44,692 题（51.6%）module='行测' 而不是六模块之一，按模块抽题整体取不到真题卷。
+          const qModule = String(q.module || paper.subject || '行测')
+          relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: qModule })
           if (paper.exam) relations.push({ type: 'APPEARS_IN', dstKind: 'paper', dstId: meta.id })
           if (paper.region) relations.push({ type: 'SAME_REGION', dstKind: 'region', dstId: String(paper.region) })
           if (String(q.type || '').trim()) relations.push({ type: 'IN_MODULE', dstKind: 'category', dstId: String(q.type) })
@@ -541,7 +545,7 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
           const imgs = extractImages(q.stem)
           const r = upsertQuestionBundle(insQ, {
             qid, canonicalId: canon, sourceId: 'gwy-zhenti', localKey: meta.id + '#' + no,
-            module: String(paper.subject || '行测'), qtype: String(q.type || ''),
+            module: qModule, qtype: String(q.type || ''),
             stem: stripHtmlKeepImg(q.stem), options: optsMap,
             answer: String(q.correctAnswer || '').toUpperCase(),
             analysis: stripHtmlKeepImg(q.analysis), contentFp: cfp,
