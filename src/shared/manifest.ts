@@ -283,9 +283,17 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/pool/kadians', label: '统一池考点清单/检索', consumers: ['ui:papers', 'ui:pool'], desc: '?q=<关键词>&limit → 有 q=按词检索（{kadian,category,module,count}）；无 q=分类清单（k 与 kadian 双写兼容旧形状）' },
     { method: 'GET', path: '/api/pool/by-kadian', label: '统一池按考点反查题目', consumers: ['ui:practice', 'ui:topics'], desc: '?kadian=<考点>&count → 按考点抽题（支持模糊匹配；原 /api/naoku/practice 语义）' },
     { method: 'GET', path: '/api/pool/papers-by-kadian', label: '统一池考点→试卷反查', consumers: ['ui:papers', 'ui:topics'], desc: '?category=<考点分类>&limit → {papers[{paper,region,year,count}]}（原 /api/naoku/papers 语义）' },
-  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['client:unused'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
+    /**
+     * BL-API-26：`analysis-versions` 与 `pool/graph` 曾是 `client:unused`（建成无消费方）。
+     * 现在两者都由**统一题库详情页**消费（`PoolAnalysisVersionsBtn` / `PoolGraphBtn`）：
+     *   · 解析多版本 → 回答「这份解析可信吗」（多源一致=交叉验证通过；有差异=需人工裁决）
+     *   · 关系子图   → 回答「这道题和哪些知识单元相连」（题库内部关系，**不是**插件能力图）
+     * consumers 必须写真实视图 id `ui:pool`——继续写 `client:unused` 会让对账把它们
+     * 归入「已无消费方」，等于把刚做的接线又声明回去了（BL-API-25 的同族教训）。
+     */
+    { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['ui:pool'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
     { method: 'GET', path: '/api/pool/relations', label: '统一池关系查询', consumers: ['server:embedded'], desc: '?rel_type&limit → 按关系类型分页。⚠️ 客户端不直接调用：pool-view 读的是 /api/pool/question 响应里的 `relations` 内嵌字段（原声明 ui:pool 是失真）' },
-    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['client:unused'], desc: '?node&depth&rel_type → BFS 邻域子图(节点+边)' },
+    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['ui:pool'], desc: '?node&depth&rel_type&limit → BFS 邻域子图 {nodes,edges,nodeCount,edgeCount,focus,depth}。题库**内部**关系图（题↔考点/材料/模块），与 /api/graph/neighborhood（插件能力图）语义不同，勿混用' },
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
     { method: 'GET', path: '/api/pool/migration', label: '迁移台账 + 模块分类覆盖率', consumers: ['ui:observability'], desc: 'cycle-75：{migration[], moduleCoverage{total,inSixModules,ratio,staleSubjectName,byModule}}——staleSubjectName>0 表示存量「行测」桶回填未完成（装题库后重启自动修正）' },

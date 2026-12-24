@@ -173,6 +173,41 @@ globalThis.fetch = async (url, opts) => {
     sources: [{ source_id: 'naoku', paper: '2024年甘肃卷', region: '甘肃', year: '2024' }, { source_id: 'xingcezhenti', paper: '甘肃卷', region: '甘肃', year: '2024' }],
     relations: [{ rel_type: 'BELONGS_TO', src_id: 'q:10204454', dst_id: '图形推理' }, { rel_type: 'APPEARS_IN', dst_id: '2024年甘肃卷' }],
   }) }
+  /**
+   * ── BL-API-26：统一题库详情的两个深化端点（此前零消费，本轮接线）──
+   *
+   * 顺序纪律：`/api/pool/question` 的 `includes` 会吞掉 `/api/pool/graph`？不会
+   * （不同字符串），但 `/api/pool/analysis-versions` 与 `/api/pool/questions` 前缀相近，
+   * 故本组必须排在 `/api/pool/questions` **之后**——这里紧随 question 分支，
+   * 而 questions 分支（:142）在前，检查顺序仍正确。
+   *
+   * 数据设计（覆盖三态，不是只给 happy path）：
+   *   · graph      → 2 个节点 kind + 2 种关系类型，**边数 199** 以触发「触及上限」提示
+   *   · analysis   → 2 源**解析不一致 + 答案冲突**，触发 diff 与冲突两条分支
+   *   （一致态与空态由 render 用例内的局部 mock 覆盖，此处给最复杂的一种默认值）
+   */
+  if (u.includes('/api/pool/graph')) return { json: async () => ({
+    nodes: [
+      { id: 'q:10204454', kind: 'question', label: 'q:10204454' },
+      { id: '图形推理', kind: 'kadian', label: '图形推理' },
+      { id: '判断推理', kind: 'module', label: '判断推理' },
+    ],
+    edges: Array.from({ length: 199 }, (_, i) => ({
+      type: i % 2 === 0 ? 'BELONGS_TO' : 'APPEARS_IN',
+      source: 'q:10204454', target: i % 2 === 0 ? '图形推理' : '判断推理', weight: 1,
+    })),
+    nodeCount: 3, edgeCount: 199, focus: 'q:10204454', depth: 1,
+  }) }
+  if (u.includes('/api/pool/analysis-versions')) return { json: async () => ({
+    id: 'q:10204454',
+    versions: [
+      { sourceId: 'xingcezhenti', localKey: '2024年甘肃卷.md#44', localKeys: ['2024年甘肃卷.md#44'],
+        analysis: '元素组成相同，考虑数量规律。图形中面的个数依次为 1、2、3，故问号处应选 4 个面的。', answer: 'C', at: '2026-12-19T10:30:25.657Z' },
+      { sourceId: 'naoku', localKey: '10204454', localKeys: ['10204454', '10204454b'],
+        analysis: '元素组成不同，优先考虑属性规律。图形均为轴对称，故选择轴对称选项。', answer: 'B', at: '2026-12-19T10:29:40.362Z' },
+    ],
+    count: 2, rawCount: 2,
+  }) }
   // 阶段 4 图片搜题（并入统一检索区）：provider/model 清单 + 结构化抽取 + 命中（canonicalId 供 PoolDetail 复用）
   if (u.includes('/api/img-search/models')) return { json: async () => (
     method === 'POST'

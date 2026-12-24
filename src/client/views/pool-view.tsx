@@ -512,6 +512,134 @@ function PoolAddWrongBtn({ d, api }: any) {
 }
 
 /**
+ * 关系子图（BL-API-26 · `/api/pool/graph` 的首个消费方）。
+ *
+ * ── 为什么需要它（能力空转第 N 例）──
+ *   `/api/pool/graph` 自统一池落地起就实现完整（BFS 邻域、深度受限、rel_type 过滤），
+ *   但 `src/client/**` 对它 **grep 零命中**。实测 `?node=判断推理&depth=1` 能返回
+ *   201 节点 / 200 边——**能力是真的、只是没人用**。
+ *
+ * ── 与 `/api/graph/neighborhood` 的区别（不要混用）──
+ *   两者都叫「图」，但语义完全不同，混用会得到错误的认知：
+ *     · `/api/graph/neighborhood` = **插件能力图**（端点/视图/工具之间的 produces/consumes 边）
+ *       —— 答「这个端点被谁消费」。
+ *     · `/api/pool/graph`        = **题库内部关系图**（题 ↔ 考点/材料/模块/相似题）
+ *       —— 答「这道题和哪些知识单元相连」。
+ *   本组件消费后者，故**不渲染知识图谱的 canvas 引擎**（那是能力图专用的物理布局），
+ *   只用列表/芯片形态：关系图的用户价值在「看清连接」，不在「看动画」。
+ *
+ * ── 设计约束 ──
+ *   · 懒加载：点击才请求（详情页已 7 段渲染，再加一次首屏请求是净负担）；
+ *   · 深度固定 1：`depth=2` 在稠密考点上会爆炸（实测 1 跳已 201 节点）；
+ *   · 截断透明：服务端 `nodeCount/edgeCount` 是**截断后**的计数（BFS 每条边 LIMIT 200），
+ *     故必须显式说明「已展开 N 个节点」，不能让用户以为是全图（教训㊼）；
+ *   · 降级：`fallback`/`error` 时保留详情原有内嵌 relations，只显示原因，不空转。
+ */
+function PoolGraphBtn({ d, api }: any) {
+  const [open, setOpen] = React.useState(false)
+  const [state, setState] = React.useState('idle')   // idle | busy | done | err
+  const [msg, setMsg] = React.useState('')
+  const [g, setG] = React.useState(null)
+  const nodeId = String((d && (d.canonicalId || d.id)) || '')
+  const open_ = React.useCallback(async () => {
+    if (!nodeId) { setState('err'); setMsg('缺少题目标识，无法展开子图'); return }
+    setState('busy'); setMsg('')
+    try {
+      /**
+       * `depth=1` 是刻意的：`/api/pool/graph` 的 BFS 每跳对每个节点取 `LIMIT 200` 条边，
+       * depth=2 在「判断推理」这类稠密模块上会把上千节点拉回客户端。1 跳已足够回答
+       * 「这题直接连着什么」，而用户真正的下一步（练此知识点/看相似题）都在一跳内。
+       */
+      const out = await api('/pool/graph?node=' + encodeURIComponent(nodeId) + '&depth=1&limit=120')
+      if (out && out.error) { setState('err'); setMsg(String(out.error)); return }
+      if (out && out.fallback) {
+        /**
+         * 池未就绪：不标成「错误」——这是**已知的降级态**（不是失败）。
+         * 与详情内嵌 relations 的区别说清楚，避免用户以为数据坏了。
+         */
+        setState('err'); setMsg('统一池未就绪，关系子图不可用（可先重建题库）'); return
+      }
+      setG(out || { nodes: [], edges: [] })
+      setState('done')
+    } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e || '子图加载失败')) }
+  }, [api, nodeId])
+  const toggle = () => {
+    if (open) { setOpen(false); return }
+    setOpen(true)
+    if (state === 'idle') void open_()
+  }
+  if (!open) {
+    return <button style={KV_BTN} data-kg-poolgraph-open="1" onClick={toggle}>{'关系子图 ›'}</button>
+  }
+  const nodes = (g && Array.isArray(g.nodes)) ? g.nodes : []
+  const edges = (g && Array.isArray(g.edges)) ? g.edges : []
+  /**
+   * 边类型聚合：用户要看的是「有哪些关系」，不是 200 条边的原始清单。
+   * 排序按 count 降序 + 类型名字典序（同 count 时稳定，避免抖动）。
+   */
+  const byType = new Map<string, number>()
+  for (const e of edges) {
+    const t = String((e && e.type) || '?')
+    byType.set(t, (byType.get(t) || 0) + 1)
+  }
+  const typeRows = [...byType.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  /**
+   * 节点按 kind 聚合（question / kadian / material / module …）。
+   * kind 来自服务端 `relation.src_kind/dst_kind`，是题库 schema 的真实维度。
+   */
+  const byKind = new Map<string, number>()
+  for (const x of nodes) {
+    const k = String((x && x.kind) || '?')
+    byKind.set(k, (byKind.get(k) || 0) + 1)
+  }
+  const kindRows = [...byKind.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+  return (
+    <div data-kg-poolgraph="1" style={{ marginTop: 8, padding: 9, borderRadius: 10, background: 'rgba(99,102,241,.06)', border: '1px solid rgba(99,102,241,.18)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#4f46e5' }}>关系子图（1 跳邻域）</span>
+        {state === 'done' ? <span style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>{nodes.length} 节点 · {edges.length} 边</span> : null}
+        <button style={{ ...KV_BTN, marginLeft: 'auto', fontSize: 10, padding: '1px 8px' }} onClick={toggle}>{'收起'}</button>
+      </div>
+      {state === 'busy' ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'加载中…'}</div> : null}
+      {state === 'err' ? <div data-kg-poolgraph-err="1" style={{ fontSize: 10.5, color: C_AMBER }}>{msg}</div> : null}
+      {state === 'done' && !nodes.length ? (
+        <div data-kg-poolgraph-empty="1" style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'该题在库里没有关系边（孤立题）——通常意味着它是单源且未标注考点'}</div>
+      ) : null}
+      {state === 'done' && nodes.length ? (
+        <div>
+          <div style={{ fontSize: 9.5, color: 'var(--text-muted,#64748b)', marginBottom: 3 }}>节点构成</div>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 7 }}>
+            {kindRows.map(([k, n]) => (
+              <span key={k} data-kg-poolgraph-kind={k} style={Object.assign({}, KV_TAG, { fontSize: 9.5 })}>{k + ' · ' + n}</span>
+            ))}
+          </div>
+          <div style={{ fontSize: 9.5, color: 'var(--text-muted,#64748b)', marginBottom: 3 }}>关系类型</div>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            {typeRows.map(([t, n]) => (
+              <span key={t} data-kg-poolgraph-rel={t} style={Object.assign({}, KV_TAG, { fontSize: 9.5, background: 'rgba(148,163,184,.14)', color: 'var(--text-secondary,#475569)' })}>
+                {(POOL_REL_FALLBACK[t] || t) + ' · ' + n}
+              </span>
+            ))}
+          </div>
+          {/**
+           * 截断透明（教训㊼ 同族）：服务端 BFS 每条边 `LIMIT 200`、整体 `limit` 参数上限 800，
+           * 而 `nodeCount/edgeCount` 是**截断后**的计数。用户看到「201 节点」时必须知道
+           * 这是「展开了 201 个」而不是「总共 201 个」——否则会误以为关系图很小。
+           * 判据：命中服务端 limit 上限（≥120 即我们请求的量）时提示可能被截断。
+           */}
+          {edges.length >= 120 ? (
+            <div data-kg-poolgraph-trunc="1" style={{ fontSize: 9.5, color: C_AMBER, marginTop: 6 }}>
+              {'已展开 ' + edges.length + ' 条边（触及单次上限）——关系可能更多；可到「知识图谱」按考点查看全局'}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * 人工校验答案按钮（cycle-81 · BL-API-18）。
  *
  * ── 为什么需要它 ──
@@ -563,6 +691,155 @@ function PoolReviewBtn({ d, api }: any) {
       <button style={KV_BTN} onClick={() => { setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
       {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
     </span>
+  )
+}
+
+/**
+ * 跨源解析差异（BL-API-26 · `/api/pool/analysis-versions` 的首个消费方）。
+ *
+ * ── 为什么需要它 ──
+ *   统一池把同一道题在**多个题库里的不同解析**各存一行（研究 21 纪律③），
+ *   端点 `/api/pool/analysis-versions` 实现完整，但客户端 grep 零命中。
+ *   实测 `?id=q:19283956` 返回 2 个版本（xingcezhenti / naoku），解析文本**内容相同**
+ *   ——那本身就是有价值的信号（「两源一致 = 可信度高」）。
+ *
+ * ── 用户价值（不是「再显示一遍解析」）──
+ *   详情页已显示单份解析。本组件的价值是回答**「这份解析可信吗」**：
+ *     · 多源文本一致 → 高可信（不同来源独立给出同样结论）；
+ *     · 多源文本不同 → 需要人工裁决（配合同页的「校验答案」按钮形成闭环）；
+ *     · 只有一源 → 无对照，如实说明（不谎称「已交叉验证」）。
+ *
+ * ── 差异呈现的取舍（不做完整 diff 算法）──
+ *   完整行级 diff（LCS）在本场景收益不抵成本：解析文本通常 100–500 字，
+ *   用户要的是「有没有差别、差在哪一句」，不是「第 7 个字符不同」。
+ *   故用轻量判据：
+ *     · 归一化（折叠空白）后**完全相等** → 标「一致」；
+ *     · 否则按句号/换行切句，取「只出现在部分版本里的句子」作为差异点。
+ *   这样既避免引入 diff 依赖（本项目零 npm 运行时依赖），又给出可操作信息。
+ *
+ * ── 降级 ──
+ *   `count <= 1` 时**不渲染入口**（单一解析无对照价值，渲染只会增加噪声）；
+ *   失败保留原有解析显示，只给一行原因。
+ */
+function PoolAnalysisVersionsBtn({ d, api }: any) {
+  const [open, setOpen] = React.useState(false)
+  const [state, setState] = React.useState('idle')   // idle | busy | done | err
+  const [msg, setMsg] = React.useState('')
+  const [data, setData] = React.useState(null)
+  const cid = String((d && (d.canonicalId || d.id)) || '')
+  const load = React.useCallback(async () => {
+    if (!cid) { setState('err'); setMsg('缺少题目标识'); return }
+    setState('busy'); setMsg('')
+    try {
+      const out = await api('/pool/analysis-versions?id=' + encodeURIComponent(cid))
+      if (out && out.error) { setState('err'); setMsg(String(out.error)); return }
+      setData(out || { versions: [], count: 0 })
+      setState('done')
+    } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e || '解析版本加载失败')) }
+  }, [api, cid])
+  const toggle = () => {
+    if (open) { setOpen(false); return }
+    setOpen(true)
+    if (state === 'idle') void load()
+  }
+  const versions: any[] = (data && Array.isArray(data.versions)) ? data.versions : []
+  /**
+   * 入口只在「可能有多版」时出现。
+   *
+   * 判据用 `d.sourceCount > 1`（题目层面的多出处数），而不是等接口返回 count——
+   * 否则要先发一次请求才能决定是否显示按钮（首屏净负担 + 闪烁）。
+   * `sourceCount` 是 `/api/pool/question` 已下发的字段，零成本。
+   */
+  const maybeMulti = Number((d && d.sourceCount) || 0) > 1
+  if (!maybeMulti && state === 'idle') return null
+  if (!open) {
+    return <button style={KV_BTN} data-kg-analysis-versions-open="1" onClick={toggle}>{'跨源解析对照 ›'}</button>
+  }
+  // 归一化：折叠所有空白（含换行）——上游各仓的换行风格不同，不归一会产生假差异
+  const norm = (s: any) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  const texts = versions.map((v: any) => norm(v && v.analysis))
+  const uniq = new Set(texts.filter(Boolean))
+  /**
+   * 一致性判定：只看**有解析文本**的版本。
+   * 全空（各源都没解析）与「有解析且一致」是两件事，不能合并——
+   * 前者是「无对照信息」，后者是「交叉验证通过」。
+   */
+  const withText = texts.filter(Boolean)
+  const allSame = withText.length > 1 && uniq.size === 1
+  const noText = withText.length === 0
+  /** 只出现在部分版本里的句子（轻量差异点，非完整 diff） */
+  const sentences = (s: string): string[] => s.split(/(?<=[。！？；\n])/).map(x => x.trim()).filter(x => x.length >= 6)
+  const diffSents: string[] = []
+  if (!allSame && withText.length > 1) {
+    const counts = new Map<string, number>()
+    for (const t of withText) for (const se of sentences(t)) counts.set(se, (counts.get(se) || 0) + 1)
+    for (const [se, n] of counts) if (n < withText.length) diffSents.push(se)
+  }
+  const answers = new Set(versions.map((v: any) => String((v && v.answer) || '').trim().toUpperCase()).filter(Boolean))
+  return (
+    <div data-kg-analysis-versions="1" style={{ marginTop: 8, padding: 9, borderRadius: 10, background: 'rgba(14,165,233,.06)', border: '1px solid rgba(14,165,233,.18)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#0369a1' }}>跨源解析对照</span>
+        {state === 'done' ? <span style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>{versions.length + ' 个来源'}</span> : null}
+        <button style={{ ...KV_BTN, marginLeft: 'auto', fontSize: 10, padding: '1px 8px' }} onClick={toggle}>{'收起'}</button>
+      </div>
+      {state === 'busy' ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{'加载中…'}</div> : null}
+      {state === 'err' ? <div data-kg-analysis-versions-err="1" style={{ fontSize: 10.5, color: C_AMBER }}>{msg}</div> : null}
+      {state === 'done' ? (
+        <div>
+          {/**
+           * 三态徽章（口径必须可区分，不能都写成「已对照」）：
+           *   · 一致     → 绿：交叉验证通过
+           *   · 有差异   → 琥珀：需人工裁决（指向同页「校验答案」）
+           *   · 无解析   → 灰：没有对照信息（不是「一致」）
+           */}
+          {/**
+           * ⚠️ 界面文案禁用 emoji/符号字形（ICON-08 守卫：src/client 可见文本零 emoji）。
+           * 三态区分只能靠**文字 + 颜色**表达（绿/琥珀/灰），不能靠 ✓/⚠/⛔ 这类字形——
+           * 它们在不同字体下渲染不一致，且违反 no-emoji-icons 规范。
+           * 语义强度靠措辞承担：「一致」/「存在差异」/「无对照信息」本身已经足够明确。
+           */}
+          {noText
+            ? <div data-kg-analysis-versions-state="notext" style={{ fontSize: 10.5, color: 'var(--text-faint)', marginBottom: 6 }}>{'各来源均未提供解析文本 —— 无对照信息（这不等于「解析一致」）'}</div>
+            : allSame
+              ? <div data-kg-analysis-versions-state="same" style={{ fontSize: 10.5, color: '#047857', marginBottom: 6, fontWeight: 700 }}>{withText.length + ' 个来源的解析文本一致（交叉验证通过）'}</div>
+              : <div data-kg-analysis-versions-state="diff" style={{ fontSize: 10.5, color: C_AMBER, marginBottom: 6, fontWeight: 700 }}>{withText.length + ' 个来源的解析存在差异，建议人工核对'}</div>}
+          {/**
+           * 答案分歧是比解析差异更硬的信号（解析措辞不同很常见，答案不同则是数据冲突）。
+           * 单独一行、更高优先级，并直接指向可执行的「校验答案」。
+           */}
+          {answers.size > 1 ? (
+            <div data-kg-analysis-versions-answer-conflict="1" style={{ fontSize: 10.5, color: '#dc2626', marginBottom: 6, fontWeight: 700 }}>
+              {'答案冲突：' + [...answers].join(' / ') + ' —— 请用上方「校验答案」裁决'}
+            </div>
+          ) : null}
+          {versions.map((v: any, i: number) => (
+            <details key={i} style={{ marginBottom: 3 }} data-kg-analysis-version={String((v && v.sourceId) || i)}>
+              <summary style={{ fontSize: 10.5, color: '#0369a1', cursor: 'pointer' }}>
+                {String((v && v.sourceId) || '?')}
+                {v && v.answer ? ' · 答案 ' + String(v.answer) : ''}
+                {v && v.localKeys && v.localKeys.length > 1 ? ' · ' + v.localKeys.length + ' 处' : ''}
+              </summary>
+              <div style={{ fontSize: 10.5, lineHeight: 1.7, marginTop: 3, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#475569)' }}>
+                {String((v && v.analysis) || '（该来源无解析）').slice(0, 1500)}
+              </div>
+              {v && v.localKey ? (
+                <div style={{ fontSize: 9.5, color: 'var(--text-faint)', marginTop: 2 }}>{'出处：' + String(v.localKey)}</div>
+              ) : null}
+            </details>
+          ))}
+          {diffSents.length ? (
+            <details style={{ marginTop: 5 }} data-kg-analysis-versions-diff="1">
+              <summary style={{ fontSize: 10.5, color: C_AMBER, cursor: 'pointer' }}>{'差异句（' + diffSents.length + '）'}</summary>
+              <div style={{ fontSize: 10, lineHeight: 1.7, marginTop: 3, color: 'var(--text-secondary,#475569)' }}>
+                {diffSents.slice(0, 12).map((s, i) => <div key={i}>{'· ' + s.slice(0, 200)}</div>)}
+                {diffSents.length > 12 ? <div style={{ color: 'var(--text-faint)' }}>{'…另有 ' + (diffSents.length - 12) + ' 句（仅显示前 12 句）'}</div> : null}
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -654,6 +931,20 @@ function PoolDetail({ d, onClose, onGo, api }: any) {
               </span>
             ))}
           </div>
+        </div>
+      ) : null}
+      {/**
+       * BL-API-26：两个此前零消费端点的接线。
+       *
+       * 放在最底部是刻意的——它们都是**可选深化**（展开子图 / 对照多源解析），
+       * 不是阅读一道题必需的信息。放在详情开头会把七段主体挤下去。
+       *
+       * 两者都自带入口按钮 + 懒加载，未点击时只占一个按钮位。
+       */}
+      {api ? (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+          <PoolGraphBtn d={d} api={api} />
+          <PoolAnalysisVersionsBtn d={d} api={api} />
         </div>
       ) : null}
     </Card>
