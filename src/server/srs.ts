@@ -15,6 +15,8 @@ import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -219,12 +221,12 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     }
     // POST：kind 校验 + data 形状/体积校验，任何违规都返回 {error} 且 HTTP 200（与图查询端点同口径）
     const kind = String((post && post.kind) || '')
-    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind)) return { error: 'kind 需匹配 ^[a-z][a-z0-9-]{0,31}$' }
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind)) return { error: 'kind 需匹配 ^[a-z][a-z0-9-]{0,31}$', ...errFields('BAD_REQUEST', 'kind 是小写字母开头的短横线标识（如 practice / tuxing）') }
     const data = (post && post.data && typeof post.data === 'object' && !Array.isArray(post.data)) ? post.data : null
     if (!data) return { error: '缺少 data 对象' }
     let size = 0
     try { size = JSON.stringify(data).length } catch { return { error: 'data 不可序列化' } }
-    if (size > 8192) return { error: 'data 超过 8KB 上限（当前 ' + size + 'B）' }
+    if (size > 8192) return { error: 'data 超过 8KB 上限（当前 ' + size + 'B）', ...errFields('BAD_REQUEST', '记忆条目不应超过 8KB；题目过长时只存标识') }
     const p = loadProgress(wsRaw)
     p.memory = (p.memory && typeof p.memory === 'object') ? p.memory : {}
     p.memory[kind] = { ...data, at: Date.now() }

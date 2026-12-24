@@ -16,6 +16,8 @@
  */
 import { serveTuxingImage } from '../adapters/tuxing.js'
 import { ensureDomain } from './dataGate.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 export function makeTuxingApi({ repoRoot, poolTuxing, dataCtx }: { repoRoot: string, poolTuxing?: any, dataCtx?: { repoRoot: string, dataDir: string } }) {
   /** 就绪提示（可操作；不制造死路） */
@@ -85,7 +87,7 @@ export function makeTuxingApi({ repoRoot, poolTuxing, dataCtx }: { repoRoot: str
 
     if (path === '/api/tuxing/q') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺少 id' }
+      if (!id) return { error: '缺少 id', ...errFields('BAD_REQUEST', '从图形推理列表点开一题即可') }
       let q = poolTuxing.question(id)
       if (!q || q.error) {
         const g = await ensure()

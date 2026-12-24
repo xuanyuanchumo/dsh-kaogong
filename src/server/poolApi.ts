@@ -627,7 +627,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     // cycle-40：解析多版本查询（研究 21 纪律③「解析差异必须保留」的可查化）
     if (path === '/api/pool/analysis-versions') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺 id 参数（canonical_id）' }
+      if (!id) return { error: '缺 id 参数（canonical_id）', ...errFields('BAD_REQUEST', '请从检索结果点开题目，或补 ?id=<canonical_id>') }
       const db = requireDb()
       if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       try {
@@ -649,7 +649,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         const versions = [...byContent.values()]
         return { id, versions, count: versions.length, rawCount: rows.length }
       } catch (e: any) {
-        return { error: '查询失败: ' + (e && e.message) }
+        return { error: '查询失败: ' + (e && e.message), ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') }
       }
     }
 
@@ -708,7 +708,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { kadian: '', questions: [], count: 0, sourceTier: 'pool', fallback: true }
       const kadian = String(params.get('kadian') || '').trim()
-      if (!kadian) return { error: '缺少考点（?kadian=考点名）' }
+      if (!kadian) return { error: '缺少考点（?kadian=考点名）', ...errFields('BAD_REQUEST', '先到「统一题库」检索并选定考点') }
       const count = Math.min(50, Math.max(1, parseInt(params.get('count') || '5')))
       const questions = poolNaokuReader.questions({ kadian, count })
       return { kadian, questions, count: questions.length, sourceTier: 'pool' }
@@ -721,7 +721,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { category: '', papers: [], count: 0, sourceTier: 'pool', fallback: true }
       const category = String(params.get('category') || '').trim()
-      if (!category) return { error: '缺少考点分类（?category=分类名）' }
+      if (!category) return { error: '缺少考点分类（?category=分类名）', ...errFields('BAD_REQUEST', '先选择一个考点分类') }
       const limit = Math.min(100, Math.max(1, parseInt(params.get('limit') || '40')))
       const papers = poolNaokuReader.papers(category, limit)
       return { category, papers, count: papers.length, sourceTier: 'pool' }
@@ -737,9 +737,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const id = String(params.get('id') || '').trim()
-      if (!id) return { error: '缺少题目 id（?id=canonical_id）' }
+      if (!id) return { error: '缺少题目 id（?id=canonical_id）', ...errFields('BAD_REQUEST', '从检索结果点开题目即可') }
       const d = poolQuestionDetail(db, id)
-      if (!d) return { error: '题目不存在: ' + id }
+      if (!d) return { error: '题目不存在: ' + id, ...errFields('QUESTION_MISSING', '该题可能已随题库更新移除，请重新检索') }
       return d
     }
 
@@ -833,7 +833,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (asyncMode) {
         const jobId = 'pool-rb-' + Date.now().toString(36)
         if (rebuildJobs.has('running') && rebuildJobs.get('running').state === 'running') {
-          return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试' }
+          return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试', ...errFields('REPO_JOB_RUNNING', '等当前重建完成，或在「统一题库」查看进度') }
         }
         const job: any = {
           jobId, state: 'running', mode, maxFiles: maxFiles ?? null, maxPapers: maxPapers ?? null,
@@ -957,7 +957,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
             summary: done.result ? { ok: done.result.ok, elapsedMs: done.result.elapsedMs, stats: done.result.stats, diagnostics: ingestDiagnostics(done.result) } : null,
           }
         }
-        return { error: '作业不存在或已过归档窗口: ' + jobId, jobs: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt })) }
+        return { error: '作业不存在或已过归档窗口: ' + jobId, ...errFields('REPO_JOB_FAILED', '重新发起一次重建即可'), jobs: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt })) }
       }
       // 无参数：返回当前作业 + 归档清单（运维视角：「上次重建是什么结果」）
       return {
@@ -1009,8 +1009,8 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const canonicalId = String((post && post.canonicalId) || '').trim()
       const verifiedAnswer = String((post && post.verifiedAnswer) || '').trim()
-      if (!canonicalId) return { error: '缺少 canonicalId' }
-      if (!verifiedAnswer) return { error: '缺少 verifiedAnswer' }
+      if (!canonicalId) return { error: '缺少 canonicalId', ...errFields('BAD_REQUEST', '从检索结果点开题目后再校验') }
+      if (!verifiedAnswer) return { error: '缺少 verifiedAnswer', ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
       const at = new Date().toISOString()
       try {
         db.prepare(
@@ -1023,7 +1023,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         broadcast('question', 'review-write')
         return { ok: true, canonicalId, verifiedAnswer, at }
       } catch (e: any) {
-        return { error: '写入失败: ' + (e && e.message ? e.message : String(e)) }
+        return { error: '写入失败: ' + (e && e.message ? e.message : String(e)), ...errFields('POOL_QUERY_FAILED', '稍后重试；校验记录不会丢失已有数据') }
       }
     }
 
@@ -1192,8 +1192,8 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
            images, has_image, paper, region, year, freq
          FROM question ${w} ORDER BY RANDOM() LIMIT ?`,
       ).all(...args, n * 3)
-    } catch { return { error: '统一池查询失败' } }
-    if (!rows.length) return { error: '统一池内无匹配题（module=' + (module || 'all') + '）' }
+    } catch { return { error: '统一池查询失败', ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') } }
+    if (!rows.length) return { error: '统一池内无匹配题（module=' + (module || 'all') + '）', ...errFields('QUESTION_MISSING', '换一个模块或先到「题库管理」确认题库已安装') }
 
     // ── cycle-42 根治（研究 22 §1）：两级**确定性**配额，替代概率性候选窗口 ──
     // 旧设计两层随机漏空：① 候选池 ORDER BY RANDOM() n*3 行——带图 15% 时 18 行候选
@@ -1361,7 +1361,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const q = poolRowToQuestion(r)
       if (q && cid && !seen.has(cid) && picked.length < n) { picked.push(q); seen.add(cid) }
     }
-    if (!picked.length) return { error: '统一池内无可用题' }
+    if (!picked.length) return { error: '统一池内无可用题', ...errFields('QUESTION_MISSING', '到「题库管理」安装题库后在「统一题库」重建') }
     const file = picked[0] && picked[0].paperFile ? String(picked[0].paperFile) : 'pool'
     /**
      * cycle-38（参数一致性·教训㊼ 同族）：**请求量 / 采纳量 / 实际上限 / 是否被截断**四者分开透出。

@@ -66,7 +66,20 @@ test('RETRY-02 每个 <KgErr> 都必须带 onRetry（错误态必须有出路）
 test('RETRY-03 KgErr 的 onRetry 确实是可选且会渲染按钮（契约未被改成摆设）', () => {
   const st = stripComments(readSrc('src/client/components/primitives/KgState.tsx'))
   expect(/onRetry\?:/.test(st), 'onRetry 应为可选 prop').toBe(true)
-  expect(/onRetry \?/.test(st) && /重试/.test(st), 'onRetry 未渲染成按钮（就是摆设）').toBe(true)
+  /**
+   * ⚠️ BL-ERR-03 形态同步（教训④ / ㊲：改架构必须同波次改守卫锚点）。
+   *
+   * 原断言锚的是 `onRetry ?` 这一行文本——本轮把「是否给重试」的判断
+   * 从 `onRetry ?` 收拢成 `canRetry`（因为不可重试的错**不该给**重试，
+   * 这正是本轮修的缺陷），于是旧锚点假红。
+   *
+   * 但**守卫的意图没变**：`onRetry` 必须真的能渲染出一个按钮，不能是死参数。
+   * 故改为判「canRetry 参与渲染 + 按钮文案是重试 + canRetry 由 onRetry 派生」，
+   * 三条合一才说明「传了 onRetry 最终会出现重试按钮」。
+   */
+  expect(/canRetry/.test(st), '缺少 canRetry 分流变量').toBe(true)
+  expect(/canRetry \?/.test(st) && /重试/.test(st), 'onRetry 未渲染成按钮（就是摆设）').toBe(true)
+  expect(/!!onRetry/.test(st), 'canRetry 未由 onRetry 派生（按钮永不出现）').toBe(true)
 })
 
 test('RETRY-04 客户端未新增手写 retry 状态（必须复用 hook 的 reload，不另造一套）', () => {

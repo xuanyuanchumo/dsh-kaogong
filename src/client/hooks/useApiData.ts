@@ -32,6 +32,20 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
   const [loading, setLoading] = React.useState(!!path)
   const [err, setErr] = React.useState('')
   /**
+   * ── BL-ERR-03：把错误码一并透出，让界面能按「可重试 / 不可重试」分流 ──
+   *
+   * 收敛前 hook 只回 `err`（字符串），视图层拿到的是纯文本——
+   * 于是所有错误只能渲染成同一个样子（一条红字 +（可选）重试）。
+   * 但服务端从 cycle-76 起就已透出 `code` / `retryable` / `hint` 三个可编程字段，
+   * 只是**取数层把它们丢掉了**（`setErr(String(d.error))` 后其余字段消失）。
+   *
+   * 这是「生产端加了字段、中间层静默丢弃」的又一例（BL-UI-16 同族）：
+   * 服务端做对了，视图层愿意消费，但中间的 hook 把信息吃了。
+   * 正解 = hook 原样透出 `{code, retryable, hint}`，视图按需取用；
+   * **不传就不变**（旧调用点读 `err` 的行为逐字不变）。
+   */
+  const [errMeta, setErrMeta] = React.useState(null)
+  /**
    * BL-UI-18：**重试令牌**。
    *
    * 收敛前本 hook 只暴露 {data, loading, err}，没有「重新取数」的入口——
@@ -50,6 +64,15 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
     let cancelled = false
     setLoading(true)
     setErr('')
+    /**
+     * 每次取数开始都要清空上一次的错误元数据。
+     *
+     * 为什么不能只在「失败时覆写」：成功路径也必须清——否则用户看到的是
+     * 「数据已经加载出来了，旁边还挂着上一轮的错误码」，自相矛盾。
+     * 这与「消息 → 状态」类代码的通用纪律一致：状态的设置点必须覆盖**所有**分支，
+     * 而不是只覆盖「会让它非空」的那一支。
+     */
+    setErrMeta(null)
     ;(async () => {
       /**
        * 债务清理：新增两个**向后兼容**的可选项，让「成功路径有派生 / 失败路径有降级值」
@@ -66,13 +89,35 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
         if (d && d.error) {
           // 未指定 fallback 时保持旧语义（err 收敛、data=null）；指定 fallback 时走降级值（旧手写 .catch 形态）
           if (hasFallback) useFallback()
-          else { setErr(String(d.error)); setData(null) }
-        } else { setData(opt?.transform ? opt.transform(d) : d); setErr('') }
+          else {
+            setErr(String(d.error))
+            setData(null)
+            /**
+             * 只在服务端**真的给了**这些字段时才记录——缺省即 null，
+             * 让视图能区分「可重试」与「这个端点还没迁移（不知道）」。
+             * 不臆造 `retryable: true`（那是「假装知道」，与 kgSrsDueAtOf 对非法 lastAt
+             * 返回 null 是同一条纪律）。
+             */
+            setErrMeta(
+              (d.code || d.retryable !== undefined || d.hint)
+                ? { code: d.code || '', retryable: d.retryable, hint: d.hint || '' }
+                : null,
+            )
+          }
+        } else { setData(opt?.transform ? opt.transform(d) : d); setErr(''); setErrMeta(null) }
       } catch (e: any) {
         if (!cancelled) {
           if (hasFallback) useFallback()
           else if (opt?.fallbackNull) setData(null)
-          else setErr(String((e && e.message) || e))
+          else {
+            setErr(String((e && e.message) || e))
+            /**
+             * 网络/解析异常**没有**服务端错误码——此时 `errMeta` 必须置 null，
+             * 而不是残留上一次的错误码（否则界面会显示一个与当前失败无关的码，
+             * 比不显示更误导）。这是「清空数据 + 依赖驱动重取」家族的状态一致性要求。
+             */
+            setErrMeta(null)
+          }
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -80,7 +125,7 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
     })()
     return () => { cancelled = true }
   }, [path, ...deps, reloadTick])
-  return { data, loading, err, setErr, reload }
+  return { data, loading, err, errMeta, setErr, reload }
 }
 
 /**

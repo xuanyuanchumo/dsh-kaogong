@@ -27,6 +27,15 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
   const [loading, setLoading] = React.useState(paths.some(p => p.path))
   const [err, setErr] = React.useState('')
   /**
+   * BL-ERR-03：与 `useApiData` 同款语义——透出第一条错误的可编程元数据。
+   *
+   * 多源并行时可能有多个端点同时失败，这里只保留**第一条**（首个非空 error）
+   * 的元数据：本 hook 的既有语义就是「firstErr 决定页面错误态」，
+   * 呈现多条错误会让调用方无从判断该显示哪个。要看全部错误应改用 `useApiData`
+   * 逐源取数（这正是「一个 hook 一个语义」的边界）。
+   */
+  const [errMeta, setErrMeta] = React.useState(null)
+  /**
    * BL-UI-18：重试令牌（与 useApiData 同款语义，两处必须一致）。
    * 理由见 useApiData 内注释：KgErr 的 onRetry 按钮存在但 9 个调用点零传参 → 从未渲染。
    */
@@ -43,6 +52,7 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
   React.useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setErrMeta(null)
     ;(async () => {
       try {
         const results = await Promise.all(paths.map(p =>
@@ -50,21 +60,32 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
         if (cancelled) return
         const next: Record<string, any> = {}
         let firstErr = ''
+        let firstMeta: any = null
         paths.forEach((p, i) => {
           const d = results[i]
-          if (d && d.error) { if (!firstErr) firstErr = String(d.error); return }
+          if (d && d.error) {
+            if (!firstErr) {
+              firstErr = String(d.error)
+              // 与 useApiData 同判据：只有服务端真的给了字段才记录，不臆造 retryable
+              firstMeta = (d.code || d.retryable !== undefined || d.hint)
+                ? { code: d.code || '', retryable: d.retryable, hint: d.hint || '' }
+                : null
+            }
+            return
+          }
           if (!d && !p.fallbackNull) { if (!firstErr) firstErr = p.key + ' 请求失败'; return }
           next[p.key] = d
         })
         setData(next)
         setErr(firstErr)
+        setErrMeta(firstMeta)
       } catch (e: any) {
-        if (!cancelled) setErr(String((e && e.message) || e))
+        if (!cancelled) { setErr(String((e && e.message) || e)); setErrMeta(null) }
       } finally {
         if (!cancelled) setLoading(false)
       }
     })()
     return () => { cancelled = true }
   }, [...deps, pathsKey, reloadTick])
-  return { data, loading, err, reload }
+  return { data, loading, err, errMeta, reload }
 }

@@ -14,6 +14,7 @@
  *   · 申论答案在 reference（correctAnswer 恒 null），消费方双源兜底（CLAUDE C30）。
  */
 import { poolDb } from '../adapters/poolDb.js'
+import { errFields } from '../shared/errors.js'
 
 /**
  * cycle-60 R9：方法论参考从 knowledge 表读（替代 getMethodRef 的 md 直读）。
@@ -108,7 +109,7 @@ export function poolListPapers(filters: any = {}): any {
 /** 单卷详情（与 loadPaper 同 shape：{id,exam,region,year,subject,...,materials,questions}） */
 export function poolLoadPaper(paperId: string): any {
   const db = poolDb()
-  if (!db) return { error: '统一池未就绪' }
+  if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
   let meta: any
   try {
     meta = db.prepare(`SELECT paper_id id, exam, region, province, year, subject, paper_type paperType,

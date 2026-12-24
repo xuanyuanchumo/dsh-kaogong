@@ -17,6 +17,7 @@
 import { poolDb } from '../adapters/poolDb.js'
 // BL-API-26b：TUXING_PAGE_MAX 与 CAT_NAMES 同源导入——分页上限只允许有一个事实源
 import { CAT_NAMES, TUXING_PAGE_MAX } from '../adapters/tuxing.js'
+import { errFields } from '../shared/errors.js'
 
 /** 中文分类名 → cat 代码（rule_type 的反向索引；extras 优先，此表仅旧库兜底） */
 const CAT_CODES: Record<string, string> = (() => {
@@ -150,7 +151,7 @@ export function makePoolTuxingReader(dbOverride?: any) {
   }
   function question(id: string): any {
     const q = all(database()).find(x => x.id === id)
-    if (!q) return { error: '题目不存在: ' + id }
+    if (!q) return { error: '题目不存在: ' + id, ...errFields('QUESTION_MISSING', '重新从列表抽题') }
     return decorate(q)
   }
   return { ready, cats, questions, question }

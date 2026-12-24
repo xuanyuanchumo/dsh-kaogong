@@ -695,11 +695,25 @@ test('HOOK-08 useApiData 新选项契约锁（transform/fallback/path=null/{erro
   expect(src.includes("Object.prototype.hasOwnProperty.call(opt, 'fallback')"), 'fallback 判据缺失（falsy 值会误判）').toBe(true)
   expect(src.includes('setData(hasFallback ? opt!.fallback : null)'), 'fallback 写入分支缺失').toBe(true)
   // {error} 响应未指定 fallback 时保持旧语义（err 收敛 + data=null）
-  expect(src.includes("setErr(String(d.error)); setData(null)"), '{error} 旧语义回归风险').toBe(true)
+  /**
+   * ⚠️ BL-ERR-03 形态同步：本轮在 `setErr(...); setData(null)` 之后追加了
+   * `setErrMeta(...)`（把服务端 code/retryable/hint 透出给视图）。
+   * 旧断言锚的是**紧凑同行**形态，插入新语句后假红。
+   * 守卫意图不变：`{error}` 响应在未指定 fallback 时必须走「err 收敛 + data=null」，
+   * 故改为分别断言两条语句存在、且 fallback 分支优先（不被新逻辑打乱）。
+   */
+  expect(src.includes('setErr(String(d.error))'), '{error} 旧语义回归风险：未收敛到 err').toBe(true)
+  expect(src.includes('setData(null)'), '{error} 旧语义回归风险：data 未置 null').toBe(true)
+  // 新逻辑必须**只在**非 fallback 分支追加，不影响 fallback 优先语义
+  expect(/else \{[\s\S]{0,200}setErrMeta\(/.test(src), 'errMeta 未落在非 fallback 分支').toBe(true)
   // cancelled 防御 + cleanup（R7 跨代竞态）
   expect(/let cancelled = false/.test(src) && /return \(\) => \{ cancelled = true \}/.test(src), 'cancelled cleanup 缺失').toBe(true)
   // 向后兼容：不传新选项时 setErr 收敛语义仍在
-  expect(src.includes('else setErr(String((e && e.message) || e))'), '异常 err 收敛语义缺失').toBe(true)
+  /**
+   * ⚠️ 同上：本轮把 `else setErr(...)` 展开成块（为了在异常分支同时置 errMeta=null），
+   * 旧锚点 `else setErr(` 假红。改为断言语义：异常且无 fallback 时仍收敛到 err。
+   */
+  expect(/setErr\(String\(\(e && e\.message\) \|\| e\)\)/.test(src), '异常 err 收敛语义缺失').toBe(true)
 })
 
 test('HOOK-07 NativeMethodView 主取数已迁 useApiData（dual-cancelled 收敛）', () => {
