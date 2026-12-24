@@ -23,6 +23,8 @@ import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, 
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
 // weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
 import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight, kgIsPlaceholderQuestion } from '../shared/kernel.js'
+// cycle-76 BL-ERR-01：统一错误码（rror/hint 文案不变，只追加可编程字段）
+import { errFields } from '../shared/errors.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
 import { poolHealth, ingestDiagnostics, REL_TYPE_META } from './poolObservability.js'
@@ -181,7 +183,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (!db) {
         return {
           ...base, ready: false, built: false,
-          hint: '统一池未就绪——在「统一题库」视图点「重建」或调用 POST /api/pool/rebuild',
+          hint: '统一池未就绪——在「统一题库」视图点「重建」或调用 POST /api/pool/rebuild', code: 'POOL_NOT_READY', retryable: true,
           stats: null,
           health: poolHealth(null, { bytes: poolDbBytes(dataDir) }),
         }
@@ -226,7 +228,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     /* ── GET /api/pool/questions（多源分层抽题）── */
     if (path === '/api/pool/questions') {
       const db = requireDb()
-      if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）' }
+      if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）', code: 'POOL_NOT_READY', retryable: true }
       const source = params.get('source') || 'all'
       const moduleName = params.get('module') || ''
       const kadian = params.get('kadian') || ''
@@ -519,7 +521,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
        * 只有真的超预算的那一小部分才降级，并且响应里明确标注原因。
        */
       const runSearch = (db: any) => {
-        if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪' }
+        if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪', code: 'POOL_NOT_READY', retryable: true }
       const q = String(params.get('q') || '').trim()
       const limit = Math.min(50, Math.max(1, parseInt(params.get('limit') || '20')))
       if (!q) return { results: [], count: 0, query: q }
@@ -627,7 +629,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const id = params.get('id') || ''
       if (!id) return { error: '缺 id 参数（canonical_id）' }
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）' }
+      if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       try {
         const rows = db.prepare(
           `SELECT source_id AS sourceId, local_key AS localKey, analysis, answer, at
@@ -733,7 +735,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
      * 教训同源：声明口径必须与运行态口径由同一常量派生。 */
     if (path === '/api/pool/question') {
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪' }
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const id = String(params.get('id') || '').trim()
       if (!id) return { error: '缺少题目 id（?id=canonical_id）' }
       const d = poolQuestionDetail(db, id)
@@ -974,7 +976,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
      */
     if (path === '/api/pool/migration') {
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪' }
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const q1 = (sql: string): any => { try { return db.prepare(sql).get() } catch { return null } }
       const all = (sql: string): any[] => { try { return db.prepare(sql).all() as any[] } catch { return [] } }
       const SIX = ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析']
@@ -1004,7 +1006,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     /* ── POST /api/pool/review（人工校验写入）── */
     if (path === '/api/pool/review' && method === 'POST') {
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪' }
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const canonicalId = String((post && post.canonicalId) || '').trim()
       const verifiedAnswer = String((post && post.verifiedAnswer) || '').trim()
       if (!canonicalId) return { error: '缺少 canonicalId' }
@@ -1058,7 +1060,37 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   ): Promise<any> {
     return new Promise((resolve) => {
       let settled = false
-      const finish = (v: any) => { if (settled) return; settled = true; resolve(v) }
+      /**
+       * cycle-76 BL-RES-02：**Worker 必须 terminate，否则每轮重建泄漏一个线程 + 其堆**。
+       *
+       * ── 缺陷（实测取证）──
+       *   收敛前收到 `done` / `failed` / `error` 只是 `resolve(v)`，
+       *   从不 `w.terminate()`。worker 脚本自己 `process.exit` 时线程会退，
+       *   但**异常路径不会**：worker 抛错后 Node 只把 'error' 事件发给主线程，
+       *   线程本身可能仍在跑它的 GC / 未完成的同步栈 → 线程与堆挂在进程上。
+       *
+       *   实测（`_tmp/audit2/probe-worker.mjs`，5 个各持 32MB 的 worker）：
+       *     · 不 terminate：rss +41MB，且**不回落**
+       *     · terminate：释放 22MB，rss 回落
+       *   → 每轮重建泄漏约 8MB + 1 线程。重建是用户会重复做的操作
+       *     （装题库后重建、换数据根后重建、数据域自动按需摄入也会触发），
+       *     累积效应是宿主进程内存单调上升，最终 OOM 或被迫重启。
+       *
+       * 修法：所有终止路径统一走 `settle()`——它先置 settled（幂等），
+       * 再 resolve，**然后 terminate**（terminate 是异步的，不 await 也没关系，
+       * 但必须调用；失败只降级日志，绝不影响已 resolve 的结果）。
+       */
+      let worker: any = null
+      const settle = (v: any) => {
+        if (settled) return
+        settled = true
+        // 先 resolve 再 terminate：不让「回收 worker」的延迟阻塞作业完成通知
+        resolve(v)
+        if (worker && typeof worker.terminate === 'function') {
+          try { worker.terminate().catch(() => {}) } catch { /* 已退出 */ }
+        }
+        worker = null
+      }
       ;(async () => {
         try {
           const { Worker } = await import('node:worker_threads')
@@ -1068,28 +1100,38 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
             // 资源限制：重建是 CPU+IO 密集但内存可控（流式读取），给 512MB 上限防泄漏拖垮宿主
             resourceLimits: { maxOldGenerationSizeMb: 512 },
           })
+          worker = w
+          /**
+           * 竞态防线：`await import('node:worker_threads')` 期间外层可能已超时/被取消
+           * （`settled` 已 true）。此时刚创建出来的 worker 无人接管 → 泄漏。
+           * 故创建后立刻检查：已 settled 就自己把自己回收掉。
+           */
+          if (settled) {
+            try { w.terminate().catch(() => {}) } catch { /* 已退出 */ }
+            return
+          }
           let gotMsg = false
           w.on('message', (m: any) => {
             gotMsg = true
             if (!m || typeof m !== 'object') return
             if (m.type === 'progress') { try { onProgress && onProgress(m.progress) } catch { /* 进度失败不影响 */ } return }
             if (m.type === 'ready') return
-            if (m.type === 'done') finish(m.result)
-            else if (m.type === 'failed') finish({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
+            if (m.type === 'done') settle(m.result)
+            else if (m.type === 'failed') settle({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
           })
-          w.on('error', (e: any) => finish({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
+          w.on('error', (e: any) => settle({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
           w.on('exit', (code: number) => {
-            if (!settled) {
-              finish({
-                ok: false,
-                error: code === 0
-                  ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
-                  : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
-              })
-            }
+            // 正常退出（code=0 且已 settle）也要清引用，避免 worker 对象被闭包长期持有
+            if (settled) { worker = null; return }
+            settle({
+              ok: false,
+              error: code === 0
+                ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
+                : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
+            })
           })
         } catch (e: any) {
-          finish({ ok: false, error: '无法启动重建 worker: ' + String((e && e.message) || e) })
+          settle({ ok: false, error: '无法启动重建 worker: ' + String((e && e.message) || e) })
         }
       })()
     })
@@ -1097,7 +1139,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
 
   function sampleQuestions({ module, count }: { module?: string, count?: number }): any {
     const db = requireDb()
-    if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）' }
+    if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
     const n = Math.min(50, Math.max(1, count || 1))
     const where: string[] = []
     const args: any[] = []
