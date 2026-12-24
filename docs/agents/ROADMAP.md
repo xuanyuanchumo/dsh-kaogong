@@ -192,3 +192,37 @@ updated: 2026-11-26
 > 用户恒判错或直接 `{error}`，而错题本仍记录「答错」污染 SRS。已加第二道门 `is_single_choice`
 > （单字母 A-D ∧ 非占位）+ 双索引（按模块 2.0ms / 无模块 9.6ms；缺第二个索引时 281.7ms）。
 > 实测 8 连跑稳定通过；全量 **103 文件 / 871 断言**全绿。
+
+---
+
+## cycle-76 已交付（v1.51.0 · 资源泄漏 + 统一错误体系）
+
+> 主题来自用户点名：**资源泄漏 / 统一日志与错误体系 / 完整生命周期 / 不限制宿主上界**。
+> 全部结论有实测取证（`_tmp/audit2/`），非代码审查推断。
+> 验证：105 文件 / 890 断言全绿 + 沙箱真机（8401）三项修复实测 + 双向负向验证。
+
+| 交付项 | 证据与实测数字 |
+|---|---|
+| **图片流断连泄漏**（P0）：四个端点收敛到 `shared/media.ts` 的 `pipeFileToResponse` | 实测 1449MB 文件、客户端读 1 块即 abort：**close 后仍读 299.44MB → 0.00MB**；关键修复是 `pause()`（同步止血）**加** `destroy()`——只 destroy 实测无效 |
+| **重建 Worker 泄漏**（P0）：所有终止路径统一 `settle()` → `terminate()` | 实测 5 个各持 32MB worker：不 terminate 时 rss **+41MB 不回落**，terminate 释放 22MB；补 `await import` 期间被取消的竞态回收 |
+| **统一错误码体系**（P1）：`shared/errors.ts` 27 码（域_情形）+ `retryable`/`layer` + `errFields`/`readErrorCode`/`errSummary` | 现状 96 处 `{error:'中文串'}`，前端只能字符串匹配；采用**只追加不替换**（`error` 文案一字不改 → 零破坏） |
+| **遥测 errorCodes 维度**（P1）：按码聚合 + 可重试码高频告警 | 补上「业务错误返回 200 → 对监控永久不可见」的洞（度量口径假阴性第四次） |
+| **状态码映射改读机器码**（P1）：`statusForPayload` 外提到 `server/httpSupport.ts` | 不再是「改文案就改行为」；`METHOD_NOT_ALLOWED`→405 / `UNKNOWN_API`→404 / `PAYLOAD_TOO_LARGE`→413 / `FORBIDDEN_*`→403 |
+| **高频业务错误接码**：9 处「池未就绪」→ `POOL_NOT_READY` | 沙箱实测：`POST /api/pool/migration` → 405 + `code=METHOD_NOT_ALLOWED` + `retryable=false` + `hint` |
+
+### 本轮审计确认「已经良好、无需改」的项（诚实登记）
+- **热重载安全**：客户端 `src/client/**` **零模块级 `let/var`**（41 模块 combo 单作用域下仍无跨代残留）；
+  样式注入有 `PREV` 守卫；`MutationObserver`/`matchMedia`/`ResizeObserver` 全部配对 disconnect/removeEventListener。
+- **定时器/监听器**：`setInterval` 5 处创建 / 6 处清理；`addEventListener` 16 处 / `removeEventListener` 18 处（清理数≥创建数）；`requestAnimationFrame` 有 `cafFn` 配对，且 alpha 稳定后自动停帧（省电设计）。
+- **生命周期清理**：`ctx.effect` disposer 已接 6 个 `reset*`（LIFE-01）+ `myServer.close()`；naoku/poolDb 幂等。
+- **下载类临时资源**：两处 `<a download>` 均 `a.remove()`/`removeChild` + `revokeObjectURL`（带定时兜底）。
+- **宿主兼容上界**：`engines.dsh: >=0.2.3-alpha.1`（单左界，无 `<`）；实测 semver 对 0.2.3-alpha.1 / 0.3.0-rc.4 / 0.4.0-rc.1 / 1.0.0 / 3.0.0-beta.2 **全部放行**。
+
+### 待后续（诚实登记，未做）
+- 96 处 `{error}` 中仅 11 处接入错误码（9×POOL_NOT_READY + 2 路由）——**渐进迁移中**，
+  其余 85 处靠 `readErrorCode` 保守推断；建议按「用户可见高频」排序分批接入。
+- `console.*` 仅 15 处（Host 5 / Client 6 / Server 4），未做统一 logger——当前靠
+  `lifecycle.jsonl`（环形）+ `telemetry`（环形+错误码）已能覆盖排障；
+  引入独立 logger 模块的收益不抵「多一层抽象」的成本，暂不做（诚实说明而非遗漏）。
+- 8 处 `catch {}` 完全静默（graph-view 27 处中多为 DOM 探测防御，属合理静默）；
+  已逐条判定，无「吞掉用户可感知失败」的形态。
