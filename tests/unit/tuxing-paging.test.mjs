@@ -156,4 +156,65 @@ describe('BL-API-26 注释不得虚假声明', () => {
     expect(fn, 'capped 未由常量派生').toMatch(/asked\s*>\s*TUXING_PAGE_MAX/)
     expect(fn, '出现第二个写死的 50（与常量可能漂移）').not.toMatch(/Math\.min\(50,/)
   })
+
+  /**
+   * ── BL-API-26b：生产读路径是 poolTuxing，不是 adapters ──
+   *
+   * 沙箱实测暴露的教训（本轮真机验证的核心收获）：
+   *   我在 `adapters/tuxing.ts` 加了截断三件套，构建产物里也有，
+   *   但独立端口 8401 实测 `/api/tuxing/list?limit=200` 仍返回旧形状
+   *   （无 `capped/available/requested`）——因为 v9 之后**生产读路径**是
+   *   `/api/tuxing/list` → `server/poolTuxing.questions`（统一池），
+   *   而 `adapters/tuxing.ts` 的 `tuxingQuestions` 已是「v9 前的目录直读」，
+   *   只在兜底/测试里用得到。
+   *
+   * 这是本仓库第 N 次「同一语义两处实现」：改一处、另一处继续旧行为，
+   * 而**两边的静态守卫都绿**（因为守卫只 grep 自己那一侧）。
+   * 正解是让上限常量**只有一个事实源**（poolTuxing 从 adapters 导入），
+   * 并用本断言锁住「两处都不得再写死 50」。
+   */
+  it('生产读路径 poolTuxing 必须复用同一上限常量与同一三件套（禁双实现漂移）', () => {
+    const p = fs.readFileSync(path.join(ROOT, 'src/server/poolTuxing.ts'), 'utf8')
+    expect(p, 'poolTuxing 未导入 TUXING_PAGE_MAX（说明又写死了一份上限）').toMatch(/import[^\n]*TUXING_PAGE_MAX/)
+    expect(p, 'poolTuxing 仍有写死的 Math.min(50, …)').not.toMatch(/Math\.min\(50,/)
+    const body = p.slice(p.indexOf('function questions('))
+    const fn = body.slice(0, body.indexOf('\n  }\n') + 4)
+    // 三件套字段必须都出现（否则生产响应形状与 adapters 侧不一致 → 前端读不到）
+    for (const k of ['capped:', 'available:']) {
+      expect(fn, 'poolTuxing.questions 缺三件套字段 ' + k).toContain(k)
+    }
+    expect(fn, 'poolTuxing.questions 缺 requested 透出').toMatch(/out\.requested\s*=\s*asked/)
+    expect(fn, 'poolTuxing 的 capped 未由常量派生').toMatch(/asked\s*>\s*TUXING_PAGE_MAX/)
+  })
+
+  /**
+   * ── BL-API-26c：API 层不得把「未传 limit」伪造成「要了 10 条」──
+   *
+   * 沙箱实测抓到的真实缺陷（本轮真机验证的第二收获）：
+   *   `GET /api/tuxing/list`（无任何参数）返回里带 `requested:10`。
+   *   根因是 `tuxingApi.ts` 写 `parseInt(params.get('limit') || '10')` ——
+   *   未传时也塞 10，下游 `asked` 恒非空。
+   *   而 adapters 侧单测断言「不传 limit 则不出现 requested」——**两层口径不一致**，
+   *   单测绿、真机错。这正是「单测只测一层就宣布正确」的盲区。
+   */
+  it('API 层必须区分「未传 limit」与「传了 10」（不得伪造 requested）', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/server/tuxingApi.ts'), 'utf8')
+    const body = src.slice(src.indexOf("if (path === '/api/tuxing/list')"))
+    /**
+     * ⚠️ 必须先剥注释再判（本项目既有纪律 AUTH-01/COMPAT-01 同款）：
+     * 我这轮的实现注释里**引用**了旧形态 `parseInt(params.get('limit') || '10')`
+     * 作为反面教材，若不剥注释，守卫会把自己的教学注释判成缺陷（假红）。
+     * 「解释缺陷」与「存在缺陷」必须能被机器区分——否则教训就没法写进代码。
+     */
+    const fn = body.slice(0, body.indexOf("if (path === '/api/tuxing/q')"))
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+    // 反向：不得再出现「缺省值就地塞进 args」的形态
+    expect(fn, "parseInt(params.get('limit') || '10') 会把「未传」变成「要了 10 条」").not.toMatch(/params\.get\('limit'\)\s*\|\|\s*'10'/)
+    // 正向：必须显式判缺席（rawLimit 判空后才放进 args）
+    expect(fn, '未显式区分 limit 缺席').toMatch(/rawLimit/)
+    expect(fn, '未在合法性检查后才写入 args.limit').toMatch(/if\s*\(Number\.isFinite\(n\)\s*&&\s*n\s*>\s*0\)\s*args\.limit\s*=\s*n/)
+    // offset 的 parseInt 必须显式十进制（"08" 在旧式八进制解析下会变成 8/异常，显式化是纪律）
+    expect(fn, "parseInt 未显式十进制").toMatch(/parseInt\([^)]*,\s*10\)/)
+  })
 })
