@@ -7,6 +7,10 @@ declare const h: any
 
 export type SvgEl = { tag: string; attrs: Record<string, string> }
 export type KgIconName = 'dashboard' | 'plan' | 'exam' | 'papers' | 'topics' | 'pool' | 'wrongbook' | 'graph' | 'observability' | 'search' | 'method' | 'repos' | 'practice' | 'tuxing' | 'essay' | 'huasheng13'
+  /* cycle-75 BL-UI-23：补三个「emoji 清理后变空壳」的图标（flag/chevron/bookmark）。
+     原类型只收导航图标，故新增图标必须同步扩类型，否则 TS 报 not assignable。 */
+  | 'alert' | 'info' | 'flame' | 'save' | 'image' | 'hourglass' | 'rocket' | 'download' | 'refresh' | 'stop' | 'eye' | 'puzzle' | 'compass' | 'radio' | 'dices'
+  | 'flag' | 'bookmark' | 'chevron'
   // 研究28 P0-1：视图内结构性 emoji 替换所需语义（Lucide 几何，24×24 / strokeWidth 1.75 同族）
   | 'alert' | 'check-circle' | 'circle-x' | 'info' | 'flame' | 'save' | 'image' | 'hourglass'
   | 'rocket' | 'download' | 'refresh' | 'stop' | 'eye' | 'puzzle' | 'graduation-cap' | 'chart-bar' | 'file-text' | 'compass' | 'radio' | 'dices'
@@ -219,6 +223,28 @@ export const KG_ICON_PATHS: Record<KgIconName, SvgEl[]> = {
     { tag: 'path', attrs: { d: 'M12 12h.01' } },
     { tag: 'path', attrs: { d: 'M17 12h.01' } },
     { tag: 'path', attrs: { d: 'M12 17h.01' } },
+  ],
+  /**
+   * cycle-75 BL-UI-23：「标记本题」（答题卡黄点）专用。
+   * 为什么必须补这个图标：emoji 清理提交把标记按钮的 `{flagged ? '⚑' : '⚐'}`
+   * 两个分支**都清成空串** → span 无内容无尺寸 = 0×0，用户既看不见也点不到，
+   * 而 flags 全链路（练习/模考/整卷标记、答题卡黄点、标记筛选）因此全部失效。
+   * 铁律：清理 emoji 必须替换为**等价 SVG**，不能只删字符。
+   */
+  flag: [
+    { tag: 'path', attrs: { d: 'M4 22V4a1 1 0 0 1 1-1h11l-1.5 4L16 11H5a1 1 0 0 0-1 1' } },
+    { tag: 'path', attrs: { d: 'M4 15h12' } },
+  ],
+  bookmark: [
+    { tag: 'path', attrs: { d: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' } },
+  ],
+  /**
+   * cycle-75 BL-UI-23：折叠箭头。同样是 emoji 清理留下的空壳
+   * （原 `{'▼'}` / `{'▶'}` 被清成 `{''}`，折叠指示器变成 0 宽空 span）。
+   * 用旋转的 chevron 表达同一语义，比三角更清晰且可随 transform 动画。
+   */
+  chevron: [
+    { tag: 'path', attrs: { d: 'M9 6l6 6-6 6' } },
   ],
 }
 

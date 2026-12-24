@@ -16,6 +16,8 @@
  */
 import { serveTuxingImage } from '../adapters/tuxing.js'
 import { ensureDomain } from './dataGate.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 export function makeTuxingApi({ repoRoot, poolTuxing, dataCtx }: { repoRoot: string, poolTuxing?: any, dataCtx?: { repoRoot: string, dataDir: string } }) {
   /** 就绪提示（可操作；不制造死路） */
@@ -47,10 +49,32 @@ export function makeTuxingApi({ repoRoot, poolTuxing, dataCtx }: { repoRoot: str
     }
 
     if (path === '/api/tuxing/list') {
-      const args = {
+      /**
+       * ── BL-API-26c：**未传** limit 与「明确要求 10 条」是两件事，不能合并 ──
+       *
+       * 收敛前写 `parseInt(params.get('limit') || '10')` —— 未传时也塞进 10，
+       * 于是下游 `asked=10` 恒非空 → 响应里**总是**出现 `requested:10`。
+       * 后果不是「多一个字段」：`requested` 的语义是「调用方要求了多少」，
+       * 无中生有地写 10 就让「我没提要求」变成「我要了 10 条」，
+       * 而未来的 `capped` 判据就建立在这个谎上（10 > 上限吗？不，但语义已错）。
+       *
+       * 沙箱实测抓到的正是这一条：`/api/tuxing/list`（无参）返回了
+       * `requested:10`，而 adapters 侧单测（直接调 tuxingQuestions 不传 limit）
+       * 断言的是「不出现 requested」——**两层对同一字段的口径不一致**，
+       * 单测绿而真机错。
+       *
+       * 修法：显式区分「参数缺席」与「参数有值」，缺席就不放进 args
+       *（下游按 `undefined` → 走缺省页量，且不产出 requested）。
+       */
+      const args: { cat?: string, limit?: number, offset?: number } = {
         cat: params.get('cat') || undefined,
-        limit: parseInt(params.get('limit') || '10'),
-        offset: parseInt(params.get('offset') || '0'),
+        offset: parseInt(params.get('offset') || '0', 10) || 0,
+      }
+      const rawLimit = params.get('limit')
+      if (rawLimit != null && rawLimit !== '') {
+        const n = parseInt(rawLimit, 10)
+        // 非法值不放进 args（下游按缺省处理），避免把 "abc" 变成 NaN 再被读成 0 条
+        if (Number.isFinite(n) && n > 0) args.limit = n
       }
       let out = poolTuxing.questions(args)
       if (!out.questions.length) {
@@ -63,7 +87,7 @@ export function makeTuxingApi({ repoRoot, poolTuxing, dataCtx }: { repoRoot: str
 
     if (path === '/api/tuxing/q') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺少 id' }
+      if (!id) return { error: '缺少 id', ...errFields('BAD_REQUEST', '从图形推理列表点开一题即可') }
       let q = poolTuxing.question(id)
       if (!q || q.error) {
         const g = await ensure()

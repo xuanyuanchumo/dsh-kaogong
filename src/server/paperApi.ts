@@ -26,13 +26,15 @@ import { resolve, extname, dirname, sep } from 'node:path'
 import { poolListPapers, poolLoadPaper } from './poolPaper.js'
 import { poolBuildTopicTreeCached, poolEssayList, buildTopicsFromPool } from './poolTopics.js'
 import { ensureDomain } from './dataGate.js'
-import { imageMime } from '../shared/media.js'
+import { pipeFileToResponse, imageMime } from '../shared/media.js'
 /**
  * cycle-78 BL-API-16：模考错题入本**复用练习链路的同一实现**。
  * 禁止在 paperApi 里另写一套箱位迁移/去重/容量逻辑——那会让
  * 「同一道题从刷题页答错」与「从模考答错」产生两份不同的 SRS 状态。
  */
 import { srsHooks } from './srs.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -67,16 +69,11 @@ function servePaperImage(repoRoot: any, paperId: any, relPath: any, res: any) {
   const mime = imageMime(ext)
   if (!mime) { res.writeHead(415); res.end('unsupported'); return }
   if (!stat || !target) { res.writeHead(404); res.end('not found'); return }
-  // 头一旦发出，后续任何异常都不能再 writeHead（会二次写头破坏响应）
-  try {
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=86400' })
-  } catch {
-    try { res.destroy() } catch {}
-    return
-  }
-  const stream = createReadStream(target)
-  stream.on('error', () => { try { res.destroy() } catch {} })
-  stream.pipe(res)
+  /**
+   * cycle-76 BL-RES-01：改用 shared 的 `pipeFileToResponse`（断连即停止读盘）。
+   * 原实现只处理读流出错；客户端中途 abort 时读流会继续读完整个文件（实测 648MB）。
+   */
+  pipeFileToResponse(() => createReadStream(target), mime, stat.size, res)
 }
 
 /**
@@ -158,7 +155,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
     // 单卷详情
     if (path === '/api/paper' && method === 'GET') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺少 id 参数' }
+      if (!id) return { error: '缺少 id 参数', ...errFields('BAD_REQUEST', '从真题卷列表点开一卷即可') }
       let paper = loadPaperSafe(id)
       if (paper.error) {
         const g = await ensurePaper()
@@ -209,9 +206,9 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         if (paper.error) return notReady(await ensurePaper(), paper)
         question = (paper.questions || []).find((q: any) => q.no === +post.no)
       }
-      if (!question) return { error: '缺少题目（question 或 paperId+no）' }
+      if (!question) return { error: '缺少题目（question 或 paperId+no）', ...errFields('BAD_REQUEST', '从卷面题目进入评分即可') }
       const answer = String(post.answer || '')
-      if (!answer.trim()) return { error: '作答内容为空' }
+      if (!answer.trim()) return { error: '作答内容为空', ...errFields('BAD_REQUEST', '先输入作答内容再提交评分') }
       const result = gradeEssay(question, answer)
 
       // 落进度：essayRecords（供趋势与历史）
@@ -248,7 +245,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         question = (paper.questions || []).find((q: any) => q.no === +post.no)
       }
       const answer = String(post.answer || '')
-      if (!answer.trim()) return { error: '作答内容为空' }
+      if (!answer.trim()) return { error: '作答内容为空', ...errFields('BAD_REQUEST', '先输入作答内容再提交评分') }
       const result = gradeEssayArticle(answer, (question && question.requirement) || post.requirement || '')
       const progress = loadProgress(wsRaw)
       progress.essayRecords = progress.essayRecords || []
@@ -364,7 +361,17 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
           // 只有「有正确答案 + 用户真的作答了 + 答错」三条同时成立才入本
           if (!right || !mine || mine === right) continue
           srsHooks.upsertWrong(progress, {
-            module: q.module || q.type || '未分类',
+            /**
+             * cycle-75 BL-MOD-03：模块名**只认 module 字段**，不再回落 `q.type`。
+             *
+             * 原写法 `q.module || q.type || '未分类'` 在 poolPaper 漏取 module 时
+             * 静默写入题型值（`综合`/`新思想`/`数学运算`…）→ 实测真实错题本 141/188 行
+             * 的 module 是题型而非模块 → 按模块筛选命中率仅 25%。
+             *
+             * 现在的口径：module 为空 → 归 `未分类`（诚实缺省），不拿题型冒充模块。
+             * 题型仍写进独立的 `type` 字段（它本来就有自己的位置，不该占用模块语义）。
+             */
+            module: String(q.module || '').trim() || '未分类',
             type: q.type || '',
             stem: q.stem,
             options: q.options,

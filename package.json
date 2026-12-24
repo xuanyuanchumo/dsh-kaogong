@@ -1,6 +1,6 @@
 {
   "name": "dsh-kaogong",
-  "version": "1.49.0",
+  "version": "1.52.0",
   "description": "考公备考整合插件 — 一键式题库管理(必选/推荐/可选分级+镜像代理) · 离线可视化 · 双入口 · SRS错题本 · 花生十三体系方法论(BM25检索+六模块覆盖) · 白盒可观测",
   "homepage": "https://github.com/xuanyuanchumo/dsh-kaogong#readme",
   "repository": {
@@ -56,7 +56,8 @@
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
         "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.4": "compatible"
+        "0.3.0-rc.4": "compatible",
+        "0.3.0-rc.5": "compatible"
       }
     },
     "client": {
@@ -81,11 +82,13 @@
     "docs:check": "node scripts/docs/check-docs.mjs",
     "docs:api": "node scripts/docs/gen-api-reference.mjs",
     "docs:api:check": "node scripts/docs/gen-api-reference.mjs --check",
-    "facts:gen": "node scripts/docs/gen-facts.mjs",
+    "facts:gen": "node scripts/docs/gen-facts.mjs && node scripts/docs/sync-readme-facts.mjs",
     "facts:check": "node scripts/docs/check-facts.mjs",
     "hooks:install": "node scripts/git-hooks/install.mjs",
     "hooks:check": "node scripts/git-hooks/install.mjs --check",
-    "clean:dist": "node scripts/clean-dist.mjs"
+    "clean:dist": "node scripts/clean-dist.mjs",
+    "facts:sync": "node scripts/docs/sync-readme-facts.mjs",
+    "facts:sync:check": "node scripts/docs/sync-readme-facts.mjs --check"
   },
   "keywords": [
     "dsh",

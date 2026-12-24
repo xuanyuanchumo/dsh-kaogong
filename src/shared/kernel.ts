@@ -47,13 +47,36 @@ export function kgRound4(v: any): number {
 }
 
 /**
- * 有序样本百分位（p∈[0,100]，最近秩法）。
+ * 有序样本百分位（p∈[0,100]，**最近秩法** nearest-rank）。
+ *
  * 唯一事实源：原 telemetry.ts:67 与 methodologyApi.ts:84 两份逐字重复实现收敛于此。
  * 输入须已排序；空样本返回 0（不臆造、不抛错）。
+ *
+ * ── cycle-75 BL-KERNEL-01：修正两个 off-by-one / 非 total 缺陷 ──
+ *   旧实现 `sorted[min(n-1, floor(p/100 * n))]`：
+ *     ① **秩定义错了一档**。最近秩法应为 `ceil(p/100 * n) - 1`（第 ⌈p·n/100⌉ 个样本）。
+ *        旧式在 p=95、n=100 时取到 `sorted[95]` = 第 96 个（真值第 95 个）；
+ *        p=95、n=20 时取 `sorted[19]` = 最大值（真值 `sorted[18]`）。
+ *        p95 是性能告警阈值（PERF-04 <300ms）的判据，系统性偏高会让告警**更难触发**。
+ *     ② **不是 total 函数**。`p<0` 时 `floor` 为负、`Math.min` 不兜下界 →
+ *        返回 `sorted[-1]` = `undefined` → JSON 序列化时字段整个消失或变 null
+ *        （实测 `{"p95":null}`）；`p=NaN` 同理（`Math.min(x, NaN)` = NaN）。
+ *        `undefined` 混进响应 = 前端 `toFixed` 直接抛错。
+ *
+ *   修法：先把 p 夹到 [0,100] 并处理 NaN，再按最近秩取下标，并夹下标兜底。
+ *   边界锁定：p95(1..100)=95、p95(1..20)=19、p50(1..10)=5、p100=最大值、p0=最小值。
  */
 export function percentile(sorted: number[], p: number): number {
-  if (!sorted.length) return 0
-  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]
+  if (!Array.isArray(sorted) || !sorted.length) return 0
+  const n = sorted.length
+  const raw = Number(p)
+  // NaN / 非数值 → 按 0 处理（返回最小值，语义「不高于任何样本」），绝不返回 undefined
+  const pp = Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : 0
+  // 最近秩：第 ⌈p·n/100⌉ 个（1-based）→ 下标 -1；p=0 时特判为第 1 个
+  const rank = pp <= 0 ? 1 : Math.ceil((pp / 100) * n)
+  const idx = Math.min(n - 1, Math.max(0, rank - 1))
+  const v = sorted[idx]
+  return Number.isFinite(v) ? v : 0
 }
 
 /**
@@ -261,6 +284,123 @@ export function moduleWeakness(modules: string[], byModule: Record<string, any>,
 /** 一天的毫秒数（固定 24h；命名独一份，禁止调用侧再写 86400000） */
 export const KG_DAY_MS = 86_400_000
 
+/* ══ BL-DATA-06：题目有效性判据（抽题质量门）══
+ *
+ * ── 实测背景（2026-12-22 真实库 86,668 题）──
+ *   有 250 道题是**上游占位行**：题干就是「粉笔暂未收录本题（来源缺题，题位保留）」，
+ *   `options={}`、`answer=''`。它们在统一池里被正常存储，而抽题 SQL
+ *   **完全没有过滤题干有效性** → 用户抽到这种题，看到一行「暂未收录」，
+ *   无法作答、无法判分、也没有任何解释。
+ *
+ *   同时另有约 900 道申论**主观题**同样无选项（`options={}`）——
+ *   那是**正常的**（主观题本无选项，走文本评分）。所以不能简单地
+ *   「无选项即剔除」，否则会把申论全砍掉。
+ *
+ * ── 判据（两条都要满足才算占位）──
+ *   ① 题干命中占位标记词（暂未收录 / 缺题 / 题位保留）
+ *   ② 且无选项、无答案（真占位行的三个特征同时成立）
+ *
+ * 只满足 ① 的仍可能是有内容的题（比如解析里提到「本题暂未收录解析」），
+ * 所以用「与」而非「或」——宁可少剔除，不可误杀。
+ *
+ * ── 落地位置 ──
+ *   抽题侧 SQL 用 `KG_PLACEHOLDER_SQL`（NOT LIKE 组合），
+ *   JS 侧用 `kgIsPlaceholderQuestion()`。两侧共用同一组标记词，防漂移。
+ *
+ * ── 性能陷阱（实测，必须物化而非每次现算）──
+ *   把 `KG_PLACEHOLDER_SQL` 直接拼进 `ORDER BY RANDOM()` 抽题会付出 **439ms**
+ *   （EXPLAIN 实测 `SCAN question` + `USE TEMP B-TREE`）——LIKE '%x%' 非左锚定
+ *   无法走索引，等于每次抽题都全表扫 86,668 行。基线（不过滤）只要 10.8ms。
+ *   ⇒ 生产路径**不得**用 `KG_PLACEHOLDER_SQL`。正解是在摄入/迁移期物化
+ *   `question.is_placeholder` 列 + 部分索引，实测 **6.4ms（快 68 倍）**。
+ *   `KG_PLACEHOLDER_SQL` 因此降级为「**物化列的生成依据**」（迁移 UPDATE 的 WHERE），
+ *   不再出现在请求路径上。
+ */
+export const KG_PLACEHOLDER_MARKERS: readonly string[] = ['暂未收录', '缺题', '题位保留']
+
+/**
+ * SQL 片段：判定一棵**未经物化**的题行是否占位（`IS NOT` 形态的布尔表达式）。
+ *
+ * ⚠️ **只用于迁移期的 `UPDATE ... WHERE`**（把判定结果写进 `is_placeholder` 列）。
+ * 请求路径请用 `is_placeholder = 0`（走部分索引，实测 6.4ms vs 439ms）。
+ *
+ * 语义 = NOT (stem 含任一标记 AND 无选项 AND 无答案)。
+ * 调用方需自己加前置 `AND`，本片段以 `(` 开头保证优先级。
+ */
+export const KG_PLACEHOLDER_SQL =
+  "(NOT ((" +
+  KG_PLACEHOLDER_MARKERS.map(m => "stem LIKE '%" + m + "%'").join(' OR ') +
+  ") AND LENGTH(COALESCE(options,'')) <= 2 AND LENGTH(COALESCE(answer,'')) = 0))"
+
+/**
+ * 物化列的**正向**判据（`is_placeholder = 1` 的条件）——与 `KG_PLACEHOLDER_SQL`
+ * 是同一谓词的取反，两边必须同源；迁移用它 `SET is_placeholder = 1`。
+ */
+export const KG_PLACEHOLDER_POSITIVE_SQL =
+  "((" +
+  KG_PLACEHOLDER_MARKERS.map(m => "stem LIKE '%" + m + "%'").join(' OR ') +
+  ") AND LENGTH(COALESCE(options,'')) <= 2 AND LENGTH(COALESCE(answer,'')) = 0)"
+
+/** JS 侧同一判据（白盒/抽样统计/摄入期写列用，与 SQL 片段保持同义） */
+export function kgIsPlaceholderQuestion(q: any): boolean {
+  if (!q) return false
+  const stem = String(q.stem || '')
+  const hitMarker = KG_PLACEHOLDER_MARKERS.some(m => stem.includes(m))
+  if (!hitMarker) return false
+  const optLen = typeof q.options === 'string' ? q.options.length : (q.options ? JSON.stringify(q.options).length : 0)
+  const ansLen = String(q.answer == null ? '' : q.answer).length
+  return optLen <= 2 && ansLen === 0
+}
+
+/**
+ * 单选题可作答判据（cycle-75 BL-DATA-07）：该题能否进入「单选题练习」抽题池。
+ *
+ * ── 实测背景（2026-12-22 真实库 86,668 题）──
+ *   抽题链路假设「每题都是 A/B/C/D 单选」，但库里有两类题**违反这个假设**，
+ *   它们被正常抽出来 → 用户无法作答 / 系统无法判分：
+ *     · **多选题 405 道**（0.5%）：`answer='ABCD'` / `'ABD'` / `'AC'` 等，
+ *       集中在**常识判断 327** 与**政治理论 75**（上海/江苏卷确有多选题，是真实题型）。
+ *       用户在单选题界面只能点一个 → 永远判错（`isCorrect = 'A' === 'ABCD'` 恒假），
+ *       而错题本会把这道题记成「答错」，**污染弱点画像与 SRS**。
+ *       实测抽题 40 次中 42.5% 命中多选/空答案题（常识判断模块）。
+ *     · **空答案 4,417 道**：`answer=''`。其中 3,422 是申论主观题（正常，走文本评分），
+ *       其余约 995 道是行测客观题但上游缺答案 → 无正确答案可判，抽到只能算「无效题」。
+ *       注意：`/api/check` 对 `!q.correctAnswer` 直接返回 `{error}`，
+ *       所以这些题**根本判不了分**——抽到就是死路。
+ *
+ * ── 判据（进入单选题池必须**同时**满足）──
+ *   ① 有非空答案；
+ *   ② 答案是**单个 A-D 字母**（多选/多值一律排除）；
+ *   ③ 非占位题（复用 `kgIsPlaceholderQuestion`）。
+ *
+ * ⚠️ 为什么不在 SQL 里做（学习本项目的既有纪律）：
+ *   本条判据的过滤实现在**物化列**（`is_single_choice`，与 `is_placeholder` 同族），
+ *   请求路径只读列、不现算——原因同 `KG_PLACEHOLDER_SQL` 的性能陷阱（见上）。
+ *   本函数是**JS 侧同源判据**，供摄入期写列、白盒统计与抽样校验使用。
+ */
+export function kgIsSingleChoiceAnswerable(q: any): boolean {
+  if (!q) return false
+  if (kgIsPlaceholderQuestion(q)) return false
+  const ans = String(q.answer == null ? '' : q.answer).trim().toUpperCase()
+  return /^[A-D]$/.test(ans)
+}
+
+/**
+ * SQL 正片段：判定「可进单选题池」的行（物化列 `is_single_choice = 1` 的生成依据）。
+ * 与 `kgIsSingleChoiceAnswerable` 同义（单字母 A-D 且非占位）。
+ */
+export const KG_SINGLE_CHOICE_POSITIVE_SQL =
+  "(LENGTH(TRIM(COALESCE(answer,''))) = 1 AND UPPER(TRIM(answer)) IN ('A','B','C','D') AND " +
+  KG_PLACEHOLDER_SQL + ")"
+
+/**
+ * 单选题可作答判据（cycle-75 BL-DATA-06D）：抽题池有效性的**第二道门**。
+ *
+ * 与占位题过滤的关系：两者是**不同维度**，都要过。
+ *   · `is_placeholder` = 「这题是不是上游的题位占位行」（内容不存在）
+ *   · 本判据         = 「这题能不能在单选题界面作答并判分」（形态不匹配）
+ */
+
 /** 五箱间隔档（天）。索引 = box-1；这是间隔语义的**唯一事实源** */
 export const KG_SRS_INTERVALS: readonly number[] = [1, 2, 3, 7, 15]
 
@@ -372,7 +512,26 @@ export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null
  */
 export function kgTrimWrongBook(list: any, max: number = 300): any[] {
   const arr = Array.isArray(list) ? list : []
-  const cap = Math.max(1, Math.floor(kgNum(max)))
+  /**
+   * ── cycle-75 BL-KERNEL-02：`max<=0` 语义与 `ringTrim` 对齐；非法值不得清空用户数据 ──
+   *
+   * 三档口径（每档都有明确理由）：
+   *   ① **非法/未提供**（NaN/undefined/null/非数）→ 回退默认上限 300。
+   *      ⚠️ 这条最要紧：`kgNum(NaN)` 返回 0，若照直用就会**清空整个错题本**。
+   *      一次脏配置（比如 JSON 里 300 被写成 `"abc"`）不该让用户丢数据——
+   *      「非法输入退化为安全默认」是用户数据的最后一道防线。
+   *   ② **显式 0 或负数** → 清空（上限为零 = 不允许保留任何条目）。
+   *      与同项目另一个环形工具 `ringTrim(arr, 0)` 一致；两处口径必须相同，
+   *      否则「同一语义两个边界答案」无法排查（收敛前就是 1 vs 0 的分歧）。
+   *   ③ **正数** → 向下取整作为上限。
+   */
+  const raw = Number(max)
+  const cap = !Number.isFinite(raw)
+    ? 300                                  // ① 非法 → 安全默认（绝不因脏入参清空）
+    : raw <= 0
+      ? 0                                  // ② 显式非正 → 清空（与 ringTrim 对齐）
+      : Math.floor(raw)                    // ③ 正数 → 取整
+  if (cap === 0) return []
   if (arr.length <= cap) return arr
   /**
    * ⚠️ 排序方向（BL-DATA-05b：**首版判据写反了**，2026-12-21 审计实测发现）

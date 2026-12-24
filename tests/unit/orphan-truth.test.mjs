@@ -113,7 +113,9 @@ test('ORPHAN-04 真实 manifest：孤儿数可信且口径可自证', () => {
    * BL-API-24 形态扩展：**允许成为孤儿的端点 = 如实声明为「无活跃消费方」的两类**：
    *   · `client:legacy-spa` —— 消费者随旧 SPA 一起消失（v1.45.0 移除）；
    *   · `client:unused`     —— 客户端从不直接调用（当前无消费方，如 tuxing/q、
-   *                            search/unified、pool/analysis-versions、pool/graph）。
+   *                            pool/analysis-versions、pool/graph）。
+   *                            BL-API-25 起 search/unified 与 search/providers
+   *                            已被「知识检索 · 跨源聚合」档消费，声明转 ui:search。
    * 这两类**本就该出现在孤儿集里**——它们如实反映「没人用」。
    * 任何**其它**端点成为孤儿 = 真漂移，仍必须为红。
    *

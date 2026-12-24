@@ -102,8 +102,24 @@ test('TRIM-08 脏输入不崩（null / 非数组 / 非法 cap / 脏条目）', (
   expect(kgTrimWrongBook(undefined, 10)).toEqual([])
   expect(kgTrimWrongBook('x', 10)).toEqual([])
   expect(() => kgTrimWrongBook([null, undefined, {}, mk('a', false, 1)], 2)).not.toThrow()
-  const r = kgTrimWrongBook([mk('a', false, 1), mk('b', false, 2)], NaN)
-  expect(r.length, 'cap 非法应夹取为 1').toBe(1)
+  /**
+   * ── cycle-75 BL-KERNEL-02 修正本断言 ──
+   *   原断言：「cap 非法（NaN）应夹取为 1」。
+   *   这个期望本身是危险的：`kgNum(NaN)=0` → 若实现照直用，**整个错题本会被清空**；
+   *   若夹到 1，用户 300 条错题被删到只剩 1 条——两种都不可接受。
+   *   脏配置（JSON 里 300 被写成 "abc"）不该让用户丢数据。
+   *   新语义三档（见 kernel 注释）：
+   *     · 非法/未提供 → **回退默认上限 300**（安全默认，不丢数据）
+   *     · 显式 0/负数 → 清空（与同项目 `ringTrim(x,0)` 口径一致）
+   *     · 正数 → 取整
+   */
+  const dirty = Array.from({ length: 40 }, (_, i) => mk('d' + i, false, i))
+  expect(kgTrimWrongBook(dirty, NaN).length, 'NaN cap 应回退默认 300（不清空、不夹到 1）').toBe(40)
+  expect(kgTrimWrongBook(dirty, undefined).length, 'undefined cap 应回退默认 300').toBe(40)
+  expect(kgTrimWrongBook(dirty, 'abc').length, '非数 cap 应回退默认 300').toBe(40)
+  // 显式非正 → 清空（与 ringTrim 对齐，两处环形工具口径必须相同）
+  expect(kgTrimWrongBook(dirty, 0), 'cap=0 应清空（与 ringTrim 对齐）').toEqual([])
+  expect(kgTrimWrongBook(dirty, -5), 'cap<0 应清空').toEqual([])
 })
 
 test('TRIM-09 结果长度恒等于 min(len, cap) 且元素不重复', () => {

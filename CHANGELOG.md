@@ -2,6 +2,89 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.52.0] - 2026-12-24
+
+**全栈审计与四项闭环修复**（本轮重点：闭环度 · 能力空转 · 真机验证）。
+
+判据来源：机器化**三方对账**（manifest 声明 / 服务端实现 / 消费方），
+不靠阅读印象。详细证据、变异验证与被推翻的假设见
+[docs/research/39-全栈审计与四项闭环修复.md](docs/research/39-全栈审计与四项闭环修复.md)。
+
+### 修复
+
+| 编号 | 缺陷 | 用户可感知后果 |
+|---|---|---|
+| BL-ERR-02 | 宿主同源路由（**生产默认主通道**）的 `finish()` 漏传 `errorCode`，只有独立端口传 | `telemetry.errorCodes` 在真实使用中恒空 → 白盒「用户最常撞到什么错」永久无数据；「可重试码>20次→warn」告警在主通道从未有机会触发 |
+| BL-ERR-02 | `/api/telemetry.errorCodes` 客户端**零消费**（能力空转第七例） | 服务端一直在算、告警一直在跑，只是没人看。而业务错误刻意返回 200 → 端点表 `errRate` 对它们恒 0，坏会话看起来完全健康 |
+| BL-API-25 | `/api/search/unified` + `/api/search/providers` **零消费**（第八例） | 服务端实现完整、记了 `search_event` 流水（实测 pool 367 次调用），客户端 grep 零命中 |
+| BL-API-26 | 图推列表恒 `limit=20` 且**无分页** | 界面写「3 / 354」，翻到第 20 题后按钮变「再来一组」重拉同样 20 条 → **第 21 题永远摸不到** |
+| BL-API-26 | `Math.min(50, …)` 静默截断 | `limit=200` 只拿 50 条，`total` 与 `count` 并存却无「被截」信号（教训㊼ 第 N 次复发） |
+
+### 新增能力
+
+- **白盒「业务错误分类」卡**：按错误码聚合 + `retryable`/`layer` 语义 + 截断透明
+- **知识检索「跨源聚合」档**：第四档，回答「这个考点在各处都怎么讲」（多源各自排序后 round-robin 交替，不跨源比分数）
+- **图推「加载更多」**：offset 分页 + 按 id 去重 + 三档操作行（下一题 / 加载更多（还剩 N 题）/ 重新开始）
+- **截断三件套**：`requested` / `capped` / `available`（`capped` 由 `TUXING_PAGE_MAX` 单一常量派生）
+
+### 结构收敛（消灭「同一语义两处实现」）
+
+- 遥测记账：`telemetry.recordFinished()` 成为**唯一**记账点，两条 HTTP 通道统一调用；`errorCodeOf()` 成为唯一解析点
+- 图推分页上限：`poolTuxing`（生产读路径）从 `adapters/tuxing.ts` **导入** `TUXING_PAGE_MAX`，不再各写一个 50
+
+### 顺带修掉的三处真实 UI 缺口
+
+1. `retryable=false` 的行**不显示任何标注**（只在 `title` 里）→ 与可重试码无从区分，而「重试无用」那半边代价更高（用户会反复点）
+2. 截断判据在「服务端只给 top、无 all」时恒假 → 用户看到 3 行以为全部（静默截断）
+3. 图推位置指示把「总量」当「可翻范围」→ 拆成 `(idx+1)/loadedN` + 「已加载 N · 共 M」
+
+### 本轮自己踩到并修掉的缺陷
+
+- **`loadMore` 只追加不动 idx**：用户停在第 20 题、按钮消失、无下一题入口 = **卡死无路**。
+  教训：C32「降级/过渡≠死路」同样适用于**成功路径**——看似成功的动作也可能把用户留在原地。
+- **生产读路径改错文件**：只改了 `adapters/tuxing.ts`，而 v9 后生产走 `server/poolTuxing.ts`
+  → 单测绿、真机仍旧形状。**两层口径不一致时，单测绿不等于修好**。
+- **API 层伪造 `requested`**：`parseInt(params.get('limit') || '10')` 把「未传」变成「要了 10 条」，
+  而 `capped` 判据就建立在这个谎上。
+
+### 被实测推翻的三个假设（本轮最有价值的部分）
+
+| 假设 | 实测 | 教训 |
+|---|---|---|
+| `/api/tuxing/q` 是「详情更全」，只差接线 | 详情与列表**逐字段相同** → 冗余端点 | 注释里写「含完整字段」是**虚假声明**，会让人写出多余请求 |
+| gk-tuxing 的 `acc`/`trap` 有内容 | 354 题 **100% 为空** | 字段存在 ≠ 有内容 |
+| 单测全绿 = 已修好 | 沙箱真机抓到 2 个缺陷 | 跨层接线必须真机验证 |
+
+### 验证
+
+- 测试：**109 文件 / 937 断言**（轮次起点 105 / 890，+47）
+- Loader 入口 21/21；`build` combo OK；`facts:check` / `docs:api:check` / `docs:check` 全绿
+- **变异验证 12 轮**（每轮证明守卫真的会红，恢复后全绿）
+- 沙箱 `sb-kaogong`（3181 / 独立端口 8401）六项端点复验
+- 真机 `desktop` profile（8400）热重载后四项复验
+
+## [1.51.0] - 2026-12-23
+
+**资源泄漏修复 + 统一错误体系**（`feature/LIFE-02-resource-and-logging`）。
+
+### 修复
+
+- **图片流断连泄漏**：四个图片端点（`kg-img` / `naoku-img` / `tuxing-img` / `paper-img`）各自手写
+  `createReadStream + pipe`，只处理读流出错、**不处理客户端提前断开** —— 实测客户端读 1 块即 abort 时
+  服务端仍读走 **648.1 MB**；修后 **0.1 MB**（差 6480 倍）。收敛到 `shared/media.pipeFileToResponse`，
+  先 `pause()` 立即止血再 `destroy()`
+- **Worker 泄漏**：池重建 Worker 未 terminate
+- **统一错误码体系**（BL-ERR-01）：`shared/errors.ts` 错误码表（route/data/repo/biz/internal 五层 +
+  `retryable` 语义）；响应**追加** `code`/`retryable`/`hint` 三字段，既有 `error` 文案零改动；
+  遥测新增 `errorCodes` 维度（业务错误刻意返回 200，状态码维度看不见它们）
+- **路由级错误映射传输层状态码**：`statusForPayload` 读机器码优先、文案兜底
+- **adopt 校验数据根**：防止 adopt 到错误实例
+
+### 已知残留（由 1.52.0 修复）
+
+- `errorCodes` 只在独立端口记账，宿主同源主通道漏传 → 见 1.52.0 BL-ERR-02
+- `errorCodes` 无客户端消费 → 见 1.52.0
+
 ## [1.49.0] - 2026-12-22
 
 **热重载生命周期补全**（本轮重点：热更新）。

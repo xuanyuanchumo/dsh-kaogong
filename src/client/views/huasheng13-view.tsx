@@ -955,7 +955,22 @@ function Hs13Trace(props: Hs13TraceProps) {
                     <span style={{ ...KV_TAG, fontSize: 10 }}>{'声明总数 ' + hs13Num(decl.declaredTotal)}</span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    {(Array.isArray(decl.endpoints) ? decl.endpoints : []).map((d: any, i: any) => <div {...{ key: 'hs13dc' + i }}>{(d && d.declared ? '' : '') + String((d && d.path) || '')}</div>)}
+                    {/**
+                     * cycle-75 BL-UI-23：此处原为 `{d.declared ? '✅' : '❌'}`，emoji 清理后
+                     * 两个分支都清成空串 → 每个端点行只剩路径文本，**声明/未声明状态彻底消失**
+                     * （而上方汇总行还在说「存在未声明端点」，用户却看不到是哪几条）。
+                     * 改为 SVG 状态点：已声明=实心绿，未声明=空心红（形状+颜色双编码，色盲可辨）。
+                     */}
+                    {(Array.isArray(decl.endpoints) ? decl.endpoints : []).map((d: any, i: any) => <div {...{ key: 'hs13dc' + i }} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span aria-hidden="true" style={{
+                        display: 'inline-block', width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+                        background: d && d.declared ? 'currentColor' : 'transparent',
+                        border: d && d.declared ? 'none' : '1.5px solid currentColor',
+                        color: d && d.declared ? '#059669' : '#dc2626',
+                      }} />
+                      <span>{String((d && d.path) || '')}</span>
+                      <span style={{ fontSize: 9.5, color: d && d.declared ? '#059669' : '#dc2626' }}>{d && d.declared ? '已声明' : '未声明'}</span>
+                    </div>)}
                 </div>
             </Card> : null}
             {/* 最近调用流 */}

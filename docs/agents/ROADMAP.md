@@ -22,7 +22,7 @@ updated: 2026-11-26
 | **内核边界** | 六不变量**已机器化**：`SMOKE-KERNEL-01..06b`（客户端/内核禁 fs 读 · 内核禁第三方字面量 · 媒体走 media_ref · 上游零写） |
 | **可扩展性** | **源注册表**（`poolSources.ts`）：新增源 = 写一个 ingest + 注册表加一条 → 主流程/面板/守卫零改动（`SMOKE-KGDB-08/08b`） |
 | **可观测性** | 白盒健康快照（`/api/pool/health`）：表行数 / 关系分布 / **8 项质量指标（每项附判据 SQL）** / 源覆盖 / Top 知识点 |
-| 端点/工具/视图 | cycle-34 快照 82 端点（含 12 个 `/api/pool/*`）/ 6 工具（**全部接入 presentCall/presentResult**）/ 16 视图（+「🗄️ 统一题库」）；**当前值见 docs/facts.json**（v1.37：82 端点 / 6 工具 / 16 视图（图片搜题能力并入统一检索区，删除独立 imgsearch 视图）） |
+| 端点/工具/视图 | cycle-34 快照（端点数量以 `docs/facts.json` 为准，不在此复述）；6 工具（**全部接入 presentCall/presentResult**）/ 16 视图（图片搜题能力并入统一检索区，已删除独立 imgsearch 视图） |
 | 测试 | smoke **437**（+29）/ render **66**（+3 RENDER-POOL 旅程）；band-detector WARNING（零超预算文件） |
 | 真题卷 | 1683 套（申论 944 / 行测 739，2008–2026）；**v1.29 三模式**（📝答题 / 🎓学习 / 📖全卷） |
 | 深度题库 | 27506 题（知识点覆盖 100%，含图 3548；五维标注 11282 题） |
@@ -79,7 +79,7 @@ updated: 2026-11-26
 
 ### T-030 · awesome-dsh-plugin 收录 PR（**用户指示暂缓**——2026-11-19「暂不T30，继续其他开发完善」）
 - 现状：合规项已全部就绪；条目 YAML 草案已写入 `docs/agents/MARKETPLACE-ENTRY.md`（category `tools`，无 `npm:` 键）。
-- 目标：向 awesome-dsh-plugin 提 `data/plugins/xuanyuanchumo__dsh-kaogong.yml`（一个 PR 一个文件；描述数字以 `docs/facts.json` 为准——当前 82 端点/6 工具/16 视图/16 仓库）。
+- 目标：向 awesome-dsh-plugin 提 `data/plugins/xuanyuanchumo__dsh-kaogong.yml`（一个 PR 一个文件；描述数字以 `docs/facts.json` 为准——端点/工具/视图/仓库数量均从该事实源取，不在此复述）。
 - 前置：仓库创建满 1 天（CI 自动查）、GitHub topic `dsh-plugin`、按 PR 当日复核。
 
 ### T-026 · 图谱「学习画像」叠加层
@@ -160,3 +160,69 @@ updated: 2026-11-26
 | T-026b | 真题卷 browse 态答案选择交互恢复（自答对照：点选→揭示判色→重做；C30-01..05 + RENDER-PP-30） | cycle-30 |
 | T-027 | 学习计划智能排程（/api/plan/schedule：弱度 1/(rate+0.15)×积压放大，每日侧重+题量 softmax 守恒，SMOKE-SCHED-01..05） | cycle-30 |
 | T-031 | 方法论语料更新提示（trace.corpus.updateHint：mtime 探测+30 天陈旧告警+跳题库管理入口） | cycle-30 |
+
+---
+
+## cycle-75 已交付（v1.50.0 · 数据可用性 + 测试卫生 + UI 空壳）
+
+> 全部条目由**只读实测**发现（真实 1.4GB 库 86,668 题 / 735 套行测卷 / 生产 ws 分布），
+> 非代码审查推断。验证：103 文件 / 863 断言全绿 + 真实库迁移实证 + 沙箱真机端点 200。
+
+| 交付项 | 证据 |
+|---|---|
+| **真题卷题型分段回填六模块**（P0）：`parseSectionModules` 按卷首「题型与作答说明」题号区间注入题级 module；`backfillPaperModules` 存量幂等回填 | `src/adapters/paperParse.ts`；`src/adapters/poolDb.ts`；`src/adapters/poolSourceImpls.ts`；实测**六模块可达 43.7%→93.9%**、`staleSubjectName` 44,692→0、731/735 卷可解析且声明题数 731/731 零不吻合 |
+| **占位题过滤**（P0）：250 道上游占位题（「粉笔暂未收录本题」）不再进入抽题；判据=标记词∧无选项∧无答案 | `shared/kernel.ts`（`KG_PLACEHOLDER_*`）；物化列 `is_placeholder` + 部分索引 `ix_q_notph` + 复合索引 `ix_q_mod_ph`；实测 **439ms→9.2ms（44 倍）/ 按模块 52.4→2.4ms**；误杀率 0（申论 3422 + 主观题 420 全保留） |
+| **错题签名 v4 + 三形态归一**（P0）：`stem200+options`，碰撞 12.75%→**1.73%**；options 对象/JSON串/富选项数组统一；三代兜底 v4→v2→v1 | `src/server/srs.ts`（`questionSig`/`kgOptionsKey`/`findWrongItem`/`legacyQuestionSigV2`）；smoke `§11 回炉答对升箱` 实证 capture |
+| **错题本 module 口径**（P0）：`poolPaper` 补取 module/canonical_id；`paperApi` 不再用 qtype 冒充模块；`reviewStore` 读侧归一分层（`moduleLegacy` 保留原值） | 实测 188 行中 141 行 module 是题型值（筛选命中率 25%）→ 修正 |
+| **测试数据根隔离**（P0）：`vitest setupFiles` 设 `KG_DATA_DIR` + 隔离根 `~/.dsh/kaogong-test/` + `prune-test-residue.mjs` | 实测用户库曾累积 1695 行测试残留 → 已清理、真实 27 条错题保留、复核零残留；`tests/unit/test-data-isolation.test.mjs` 7 条守卫 |
+| **UI 空壳修复**（P0）：标记本题按钮 0×0 不可见等 9 处同族 | `KgIcon` 补 flag/chevron/bookmark；`question-kit` 24×24 热区+键盘可达+`data-kg-flag`；`ICON-09/10` 守卫 |
+| **白盒模块覆盖率卡**：`/api/pool/migration` + obs 卡片（stale 时给「去题库管理」可执行去路） | `src/server/poolApi.ts`；`src/client/views/obs-view.tsx`；沙箱 `/api/pool/migration` 200 且返回真实 ratio |
+| **内核边界修复**：`percentile` 最近秩 + total；`kgTrimWrongBook` 非法 cap 退化为安全默认 300（原会清空错题本） | `src/shared/kernel.ts`；`tests/unit/wrongbook-trim.test.mjs` TRIM-08 重写 |
+| **守卫质量治理**：数量快照型断言改语义断言（MKT-06 / HOOK-12） | 增端点不再假红；新增弱依赖源忘标 `fallbackNull` 仍会红 |
+
+### 待后续（诚实登记，未做）
+- `poolTopics.ts:76` 只查 `source_id='naoku'` → 面板模块数与真实库存差 2-3 倍（本轮未动，属独立口径问题）
+- 3 套卷整卷丢失（上海2017 / 江苏2024C / 北京2025，题头用 `## 第 N 题` H2 而解析器只认 `###`）
+- schedulePlan 零直测；`percentile` 秩定义、`pageRank` Σ=1（重复 id 时实测 0.787）无断言
+- A11Y 三类盲区（`var(--x,#hex)` fallback 58 处 / 三元内联 79 处 / CSS 模板串 12 处 → 17 种色不达 AA）；可点 div 29 处仅 1 处键盘可达
+- 44,692 题中 6,374 题（14.3%）多出处，module 单值列只能取最后写入卷（建议显式 `module_basis='last-paper'`）
+
+> 追加（同日）：占位题过滤上线后 `§11` 仍约 1/4 概率失败 → 追查出**第二个抽题池缺口**：
+> 多选题 405 道（`answer='ABCD'`，常识判断 327 + 政治理论 75）+ 行测空答案约 995 道被当作单选题下发，
+> 用户恒判错或直接 `{error}`，而错题本仍记录「答错」污染 SRS。已加第二道门 `is_single_choice`
+> （单字母 A-D ∧ 非占位）+ 双索引（按模块 2.0ms / 无模块 9.6ms；缺第二个索引时 281.7ms）。
+> 实测 8 连跑稳定通过；全量 **103 文件 / 871 断言**全绿。
+
+---
+
+## cycle-76 已交付（v1.51.0 · 资源泄漏 + 统一错误体系）
+
+> 主题来自用户点名：**资源泄漏 / 统一日志与错误体系 / 完整生命周期 / 不限制宿主上界**。
+> 全部结论有实测取证（`_tmp/audit2/`），非代码审查推断。
+> 验证：105 文件 / 890 断言全绿 + 沙箱真机（8401）三项修复实测 + 双向负向验证。
+
+| 交付项 | 证据与实测数字 |
+|---|---|
+| **图片流断连泄漏**（P0）：四个端点收敛到 `shared/media.ts` 的 `pipeFileToResponse` | 实测 1449MB 文件、客户端读 1 块即 abort：**close 后仍读 299.44MB → 0.00MB**；关键修复是 `pause()`（同步止血）**加** `destroy()`——只 destroy 实测无效 |
+| **重建 Worker 泄漏**（P0）：所有终止路径统一 `settle()` → `terminate()` | 实测 5 个各持 32MB worker：不 terminate 时 rss **+41MB 不回落**，terminate 释放 22MB；补 `await import` 期间被取消的竞态回收 |
+| **统一错误码体系**（P1）：`shared/errors.ts` 27 码（域_情形）+ `retryable`/`layer` + `errFields`/`readErrorCode`/`errSummary` | 现状 96 处 `{error:'中文串'}`，前端只能字符串匹配；采用**只追加不替换**（`error` 文案一字不改 → 零破坏） |
+| **遥测 errorCodes 维度**（P1）：按码聚合 + 可重试码高频告警 | 补上「业务错误返回 200 → 对监控永久不可见」的洞（度量口径假阴性第四次） |
+| **状态码映射改读机器码**（P1）：`statusForPayload` 外提到 `server/httpSupport.ts` | 不再是「改文案就改行为」；`METHOD_NOT_ALLOWED`→405 / `UNKNOWN_API`→404 / `PAYLOAD_TOO_LARGE`→413 / `FORBIDDEN_*`→403 |
+| **高频业务错误接码**：9 处「池未就绪」→ `POOL_NOT_READY` | 沙箱实测：`POST /api/pool/migration` → 405 + `code=METHOD_NOT_ALLOWED` + `retryable=false` + `hint` |
+
+### 本轮审计确认「已经良好、无需改」的项（诚实登记）
+- **热重载安全**：客户端 `src/client/**` **零模块级 `let/var`**（41 模块 combo 单作用域下仍无跨代残留）；
+  样式注入有 `PREV` 守卫；`MutationObserver`/`matchMedia`/`ResizeObserver` 全部配对 disconnect/removeEventListener。
+- **定时器/监听器**：`setInterval` 5 处创建 / 6 处清理；`addEventListener` 16 处 / `removeEventListener` 18 处（清理数≥创建数）；`requestAnimationFrame` 有 `cafFn` 配对，且 alpha 稳定后自动停帧（省电设计）。
+- **生命周期清理**：`ctx.effect` disposer 已接 6 个 `reset*`（LIFE-01）+ `myServer.close()`；naoku/poolDb 幂等。
+- **下载类临时资源**：两处 `<a download>` 均 `a.remove()`/`removeChild` + `revokeObjectURL`（带定时兜底）。
+- **宿主兼容上界**：`engines.dsh: >=0.2.3-alpha.1`（单左界，无 `<`）；实测 semver 对 0.2.3-alpha.1 / 0.3.0-rc.4 / 0.4.0-rc.1 / 1.0.0 / 3.0.0-beta.2 **全部放行**。
+
+### 待后续（诚实登记，未做）
+- 96 处 `{error}` 中仅 11 处接入错误码（9×POOL_NOT_READY + 2 路由）——**渐进迁移中**，
+  其余 85 处靠 `readErrorCode` 保守推断；建议按「用户可见高频」排序分批接入。
+- `console.*` 仅 15 处（Host 5 / Client 6 / Server 4），未做统一 logger——当前靠
+  `lifecycle.jsonl`（环形）+ `telemetry`（环形+错误码）已能覆盖排障；
+  引入独立 logger 模块的收益不抵「多一层抽象」的成本，暂不做（诚实说明而非遗漏）。
+- 8 处 `catch {}` 完全静默（graph-view 27 处中多为 DOM 探测防御，属合理静默）；
+  已逐条判定，无「吞掉用户可感知失败」的形态。

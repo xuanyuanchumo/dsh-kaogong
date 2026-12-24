@@ -13,8 +13,27 @@
  *   · 端口段隔离：KG_TEST_PORT_BASE（默认 8495，避开宿主 8400-8404）
  *   · publishRuntime: false（不写真相信标）
  *   · prewarm: false（不与断言争抢缓存热身——cycle-14 教训⑦）
+ *
+ * cycle-75 BL-TEST-06 补第**四**层：**数据根隔离**。
+ *   此前 harness 直接连真实用户根 `~/.dsh/kaogong/`，靠「每个测试用不同 ws 前缀」
+ *   做逻辑隔离——它只防止测试之间互污，**完全不防止写进用户库**。
+ *   实测后果：用户库 wrong_book 188 行里 155 行是测试残留、
+ *   user_kv 135 个 ws 里 128 个是残留 → 用户错题本统计与白盒命名空间面板被污染。
+ *   现默认走 `tests/_harness/sandbox.mjs` 解析出的**隔离数据根**
+ *   （`~/.dsh/kaogong-test/`，用户根的兄弟目录），并保留 `KG_DATA_DIR` 覆盖通道。
  */
 import { startServer } from '../../dist/server/http.js'
+import { resolveTestDataRoot } from './sandbox.mjs'
+
+/**
+ * **在任何 dist 模块按数据根解析路径之前**把 KG_DATA_DIR 指向隔离根。
+ *
+ * 为什么必须在模块顶层跑（而不是 beforeAll）：`server/dataRoot.js` 在
+ * **模块加载期**就算出 USER_DATA_ROOT/PROGRESS_DIR 常量。若等到测试体里再设 env，
+ * 那些常量早已固化为真实用户根——「设了 env 但还是写用户库」的静默失败。
+ * `resolveTestDataRoot()` 自身尊重已存在的 KG_DATA_DIR（CI 可覆盖）。
+ */
+if (!process.env.KG_DATA_DIR) process.env.KG_DATA_DIR = resolveTestDataRoot()
 
 /** 共享 server 单例（跨域文件复用同一实例——vitest 每文件 fork，单例即文件内单例） */
 let _server = null

@@ -62,10 +62,68 @@ const RULES = [
     pattern: /\*{0,2}(\d{1,2})\*{0,2}\s*个?\s*(?:上游\s*)?(?:数据\s*)?仓库/g,
     fact: 'capabilities.repos',
   },
+  /**
+   * ── BL-DOC-09：语料规模三类（此前**完全没有规则消费**）──
+   *
+   * 实测腐坏（2026-12-24）：README 写 `86,454 题` / `1,683 套` / `229,732 处出处`，
+   * 真值分别是 86,668 / 1,648 / 229,312 —— 四处全错，而三道文档门全绿。
+   * 根因不是「忘了改文档」，是**规则只覆盖它认识的四类计数**：
+   * 端点/工具/视图/仓库有规则，题量/卷数/边数没有。
+   *
+   * 现在补上，并遵守两条边界：
+   *   ① **只在 facts 有值时才校验**：无题库环境 `corpus.*` 为 null →
+   *      `getFact` 返回 null → 本循环 `continue` 跳过（不假红，CI 无库也能过）。
+   *   ② 千分位必须精确匹配：题量是**可精确核对**的事实（`SELECT COUNT(*)`），
+   *      不像「卷数随上游补卷变化」那样需要容差。若未来源集合变动导致频繁红，
+   *      正确做法是重跑 `npm run facts:gen` 同步，而不是放宽成模糊匹配。
+   */
+  {
+    name: '题量计数',
+    files: DOC_FILES.corpus,
+    scope: 'managed',
+    pattern: /\*{0,2}([\d,]{5,9})\*{0,2}\s*题/g,
+    fact: 'corpus.questions',
+  },
+  {
+    name: '真题卷计数',
+    files: DOC_FILES.corpus,
+    scope: 'managed',
+    pattern: /\*{0,2}([\d,]{4,7})\*{0,2}\s*套/g,
+    fact: 'corpus.papers',
+  },
+  {
+    name: '关系边计数',
+    files: DOC_FILES.corpus,
+    scope: 'managed',
+    pattern: /\*{0,2}([\d,]{5,9})\*{0,2}\s*条关系边/g,
+    fact: 'corpus.relations',
+  },
 ]
 
 function getFact(dotted) {
   return dotted.split('.').reduce((o, k) => (o == null ? o : o[k]), facts)
+}
+
+/** 千分位字符串 → 数字（`86,668` → 86668）；非法返回 NaN */
+function parseNum(s) {
+  return Number(String(s).replace(/,/g, ''))
+}
+
+/**
+ * 取出 `<!-- gen:facts:begin -->` 与 `<!-- gen:facts:end -->` 之间的内容。
+ *
+ * @returns 受管区正文；标记缺失或顺序颠倒时返回 `''`（调用方 `continue` 跳过）。
+ *   ⚠️ 缺失**不报错**是本函数的刻意选择：受管区是否存在由
+ *   `sync-readme-facts.mjs --check` 负责（它会响亮失败），
+ *   本函数只负责「有就校验、没有就跳过」——两个门禁各回答一个问题，不重复判定。
+ */
+function managedRegion(text) {
+  const B = '<!-- gen:facts:begin -->'
+  const E = '<!-- gen:facts:end -->'
+  const i = text.indexOf(B)
+  const j = text.indexOf(E)
+  if (i < 0 || j < 0 || j < i) return ''
+  return text.slice(i + B.length, j)
 }
 
 const errors = []
@@ -75,11 +133,35 @@ for (const rule of RULES) {
   for (const relFile of rule.files) {
     const file = path.join(ROOT, relFile)
     if (!fs.existsSync(file)) continue
-    const text = fs.readFileSync(file, 'utf-8')
+    let text = fs.readFileSync(file, 'utf-8')
+    /**
+     * ── BL-DOC-09：语料类规则只校验**受管区**，不校验全文 ──
+     *
+     * 首版把 `corpus` 规则的作用域设为整个 README，立刻产生 1 个**真·误报**：
+     *
+     *   README 第 336 行写「SM-2 引擎 · 27,506 题五维深度标注」——
+     *   这是**上游仓库自己有多少题**的客观描述（GongkaoNaoku 确实 27,506 题），
+     *   不是「本仓池子当前多大」。同理「515 套卷 58,890 题」「离线行测 App 22,298 题」
+     *   都是上游事实。
+     *
+     * 把这类数字拿去和本仓 `corpus.questions`（86,668）比，是**把两个不同口径混成一个**——
+     * 与 v1.8 遥测路径口径事故、㉖ 覆盖矩阵假阴性同族：**度量必须先问「这个维度对该对象是否成立」**。
+     *
+     * 正解：语料类规则只在**受管区标记内**生效（那里写的就是「本仓当前规模」），
+     * 受管区由 `sync-readme-facts.mjs` 从 facts.json 渲染 → 双重保证：
+     *   ① 渲染保证「写不错」；② 本规则保证「渲染后没被人手改」。
+     *
+     * 端点/工具/视图/仓库四类**不受此限制**：它们在全文中只以「本插件能力」的含义出现，
+     * 没有「上游仓库有几个端点」这种歧义写法。
+     */
+    if (rule.scope === 'managed') {
+      text = managedRegion(text)
+      if (!text) continue
+    }
     rule.pattern.lastIndex = 0
     let m
     while ((m = rule.pattern.exec(text)) !== null) {
-      const found = Number(m[1])
+      const found = parseNum(m[1])
       if (found !== expected) {
         const line = text.slice(0, m.index).split('\n').length
         errors.push(

@@ -19,10 +19,12 @@
  *   既有端点字段零删改；新能力全部走 `/api/pool/*`。
  *   任何异常收敛为 `{ error }`（HTTP 200），绝不向路由层冒泡（崩溃安全纪律）。
  */
-import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding } from '../adapters/poolDb.js'
+import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding, migrationLog } from '../adapters/poolDb.js'
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
 // weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
-import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight } from '../shared/kernel.js'
+import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight, kgIsPlaceholderQuestion } from '../shared/kernel.js'
+// cycle-76 BL-ERR-01：统一错误码（rror/hint 文案不变，只追加可编程字段）
+import { errFields } from '../shared/errors.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
 import { poolHealth, ingestDiagnostics, REL_TYPE_META } from './poolObservability.js'
@@ -181,7 +183,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (!db) {
         return {
           ...base, ready: false, built: false,
-          hint: '统一池未就绪——在「统一题库」视图点「重建」或调用 POST /api/pool/rebuild',
+          hint: '统一池未就绪——在「统一题库」视图点「重建」或调用 POST /api/pool/rebuild', code: 'POOL_NOT_READY', retryable: true,
           stats: null,
           health: poolHealth(null, { bytes: poolDbBytes(dataDir) }),
         }
@@ -226,7 +228,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     /* ── GET /api/pool/questions（多源分层抽题）── */
     if (path === '/api/pool/questions') {
       const db = requireDb()
-      if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）' }
+      if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）', code: 'POOL_NOT_READY', retryable: true }
       const source = params.get('source') || 'all'
       const moduleName = params.get('module') || ''
       const kadian = params.get('kadian') || ''
@@ -285,6 +287,16 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         if (cols.length) where.push('(' + cols.map(c => `LENGTH(${c}) > 0`).join(' OR ') + ')')
       }
       const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
+      /**
+       * cycle-75 BL-DATA-06：占位题过滤（与 sampleQuestions 同一判据，`shared/kernel` 同源）。
+       *
+       * 本端点（`/api/pool/questions`，统一题库浏览/抽题）同样会把 250 道
+       * 「粉笔暂未收录本题（来源缺题，题位保留）」占位题当作正常题下发——
+       * 用户在统一题库里点进去只看到一行占位说明，既不能作答也没有解释。
+       * 判据必须与 sampleQuestions 完全一致（命中标记词 ∧ 无选项 ∧ 无答案），
+       * 否则两个入口对「什么叫占位题」口径不同 = 同一个缺陷只修一半。
+       */
+      const wSafe = w ? w + ' AND is_placeholder = 0 AND is_single_choice = 1' : 'WHERE is_placeholder = 0 AND is_single_choice = 1'
       // 候选集上限：分层抽题不需要全表扫（性能守卫——研究 13 §4.4「检索响应 < 50ms」）。
       //
       // cycle-36 O3c（研究 17）：无过滤条件时 `ORDER BY RANDOM()` 需为全表 51211 行
@@ -301,7 +313,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           // 忽略 source/kadian 过滤（实测 source=qiuzhao 10 条里 5 条主源是 xingce-app）。
           // cycle-65：补 category/qtype——带图补足曾无视题型过滤，导致「点逻辑判断」
           // 返回的 10 题里有一半是别题型（补足插队进来的）。
-          return db.prepare('SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1').all() as any[]
+          // cycle-75 BL-DATA-06：同时排除占位题——补足通道绕过候选集过滤，
+          // 若不清就会把占位题从「后门」塞回结果（同一缺陷修一半的典型形态）。
+          return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0 AND is_single_choice = 1`).all() as any[]
         } catch { return [] as any[] }
       }).data
       /**
@@ -329,10 +343,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           if (seen.has(rid)) continue
           seen.add(rid)
           const r = pick.get(rid)
-          if (r) cand.push(r)
+          // cycle-75 BL-DATA-06：rowid 采样分支拿不到 WHERE 过滤（按 id 单点取行），
+          // 故用 JS 侧同源判据 `kgIsPlaceholderQuestion` 剔除占位题——
+          // 与 SQL 片段共用同一组标记词（kernel 单一事实源），两侧语义等价。
+          if (r && !kgIsPlaceholderQuestion(r)) cand.push(r)
         }
       } else {
-        cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${w} ORDER BY RANDOM() LIMIT 500`).all(...args)
+        cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${wSafe} ORDER BY RANDOM() LIMIT 500`).all(...args)
       }
       // cycle-42（IMG-04 同族根治 /api/pool/questions）：随机候选窗口内带图占比低
       // （判断推理 15%）→ weightedPick 可能全无图题。与 sampleQuestions 同修：
@@ -504,7 +521,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
        * 只有真的超预算的那一小部分才降级，并且响应里明确标注原因。
        */
       const runSearch = (db: any) => {
-        if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪' }
+        if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪', code: 'POOL_NOT_READY', retryable: true }
       const q = String(params.get('q') || '').trim()
       const limit = Math.min(50, Math.max(1, parseInt(params.get('limit') || '20')))
       if (!q) return { results: [], count: 0, query: q }
@@ -610,9 +627,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     // cycle-40：解析多版本查询（研究 21 纪律③「解析差异必须保留」的可查化）
     if (path === '/api/pool/analysis-versions') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺 id 参数（canonical_id）' }
+      if (!id) return { error: '缺 id 参数（canonical_id）', ...errFields('BAD_REQUEST', '请从检索结果点开题目，或补 ?id=<canonical_id>') }
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）' }
+      if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       try {
         const rows = db.prepare(
           `SELECT source_id AS sourceId, local_key AS localKey, analysis, answer, at
@@ -632,7 +649,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         const versions = [...byContent.values()]
         return { id, versions, count: versions.length, rawCount: rows.length }
       } catch (e: any) {
-        return { error: '查询失败: ' + (e && e.message) }
+        return { error: '查询失败: ' + (e && e.message), ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') }
       }
     }
 
@@ -691,7 +708,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { kadian: '', questions: [], count: 0, sourceTier: 'pool', fallback: true }
       const kadian = String(params.get('kadian') || '').trim()
-      if (!kadian) return { error: '缺少考点（?kadian=考点名）' }
+      if (!kadian) return { error: '缺少考点（?kadian=考点名）', ...errFields('BAD_REQUEST', '先到「统一题库」检索并选定考点') }
       const count = Math.min(50, Math.max(1, parseInt(params.get('count') || '5')))
       const questions = poolNaokuReader.questions({ kadian, count })
       return { kadian, questions, count: questions.length, sourceTier: 'pool' }
@@ -704,7 +721,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { category: '', papers: [], count: 0, sourceTier: 'pool', fallback: true }
       const category = String(params.get('category') || '').trim()
-      if (!category) return { error: '缺少考点分类（?category=分类名）' }
+      if (!category) return { error: '缺少考点分类（?category=分类名）', ...errFields('BAD_REQUEST', '先选择一个考点分类') }
       const limit = Math.min(100, Math.max(1, parseInt(params.get('limit') || '40')))
       const papers = poolNaokuReader.papers(category, limit)
       return { category, papers, count: papers.length, sourceTier: 'pool' }
@@ -718,11 +735,11 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
      * 教训同源：声明口径必须与运行态口径由同一常量派生。 */
     if (path === '/api/pool/question') {
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪' }
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const id = String(params.get('id') || '').trim()
-      if (!id) return { error: '缺少题目 id（?id=canonical_id）' }
+      if (!id) return { error: '缺少题目 id（?id=canonical_id）', ...errFields('BAD_REQUEST', '从检索结果点开题目即可') }
       const d = poolQuestionDetail(db, id)
-      if (!d) return { error: '题目不存在: ' + id }
+      if (!d) return { error: '题目不存在: ' + id, ...errFields('QUESTION_MISSING', '该题可能已随题库更新移除，请重新检索') }
       return d
     }
 
@@ -816,7 +833,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (asyncMode) {
         const jobId = 'pool-rb-' + Date.now().toString(36)
         if (rebuildJobs.has('running') && rebuildJobs.get('running').state === 'running') {
-          return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试' }
+          return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试', ...errFields('REPO_JOB_RUNNING', '等当前重建完成，或在「统一题库」查看进度') }
         }
         const job: any = {
           jobId, state: 'running', mode, maxFiles: maxFiles ?? null, maxPapers: maxPapers ?? null,
@@ -940,7 +957,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
             summary: done.result ? { ok: done.result.ok, elapsedMs: done.result.elapsedMs, stats: done.result.stats, diagnostics: ingestDiagnostics(done.result) } : null,
           }
         }
-        return { error: '作业不存在或已过归档窗口: ' + jobId, jobs: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt })) }
+        return { error: '作业不存在或已过归档窗口: ' + jobId, ...errFields('REPO_JOB_FAILED', '重新发起一次重建即可'), jobs: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt })) }
       }
       // 无参数：返回当前作业 + 归档清单（运维视角：「上次重建是什么结果」）
       return {
@@ -949,14 +966,51 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       }
     }
 
+    /* ── GET /api/pool/migration（迁移台账 + 模块分类覆盖率，cycle-75 BL-MOD-01）──
+     *
+     * 为什么需要这个端点：`runModuleBackfill` 是**尽力而为**的后台迁移，失败或被跳过
+     * （安装态没装题库目录）时用户看不到任何信号。白盒必须能回答两个问题：
+     *   ① 迁移跑过吗？结果如何？（migration 台账）
+     *   ② 现在还有多少题没有归入考纲六模块？（stale 计数 — 这是可执行的诊断）
+     * 两者都取运行期真实值，不缓存（诊断端点读陈旧数据等于撒谎）。
+     */
+    if (path === '/api/pool/migration') {
+      const db = requireDb()
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
+      const q1 = (sql: string): any => { try { return db.prepare(sql).get() } catch { return null } }
+      const all = (sql: string): any[] => { try { return db.prepare(sql).all() as any[] } catch { return [] } }
+      const SIX = ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析']
+      const inSix = q1(`SELECT COUNT(*) c FROM question WHERE module IN (${SIX.map(m => "'" + m + "'").join(',')})`)
+      const total = q1('SELECT COUNT(*) c FROM question')
+      const stale = q1("SELECT COUNT(*) c FROM question WHERE module = '行测'")
+      const byModule = all("SELECT module m, COUNT(*) c FROM question WHERE LENGTH(COALESCE(module,''))>0 GROUP BY module ORDER BY c DESC")
+      const totalN = Number(total && total.c || 0)
+      const sixN = Number(inSix && inSix.c || 0)
+      return {
+        ok: true,
+        migration: migrationLog(db),
+        moduleCoverage: {
+          total: totalN,
+          inSixModules: sixN,
+          // 覆盖率 = 已归入考纲六模块的比例。分母是**全库**（含申论/其它科目），
+          // 因为用户问的是「我的题库有多少可用」而不是「行测里有多少可用」。
+          ratio: totalN ? Number((sixN / totalN).toFixed(4)) : 0,
+          // stale = 仍是科目名「行测」的题数。>0 表示回填未完成（题库目录缺失或迁移未跑），
+          // 这是**可执行**信号：装上题库后重启即自动修正。
+          staleSubjectName: Number(stale && stale.c || 0),
+          byModule: byModule.map((r: any) => ({ module: String(r.m), count: Number(r.c) })),
+        },
+      }
+    }
+
     /* ── POST /api/pool/review（人工校验写入）── */
     if (path === '/api/pool/review' && method === 'POST') {
       const db = requireDb()
-      if (!db) return { error: '统一池未就绪' }
+      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const canonicalId = String((post && post.canonicalId) || '').trim()
       const verifiedAnswer = String((post && post.verifiedAnswer) || '').trim()
-      if (!canonicalId) return { error: '缺少 canonicalId' }
-      if (!verifiedAnswer) return { error: '缺少 verifiedAnswer' }
+      if (!canonicalId) return { error: '缺少 canonicalId', ...errFields('BAD_REQUEST', '从检索结果点开题目后再校验') }
+      if (!verifiedAnswer) return { error: '缺少 verifiedAnswer', ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
       const at = new Date().toISOString()
       try {
         db.prepare(
@@ -969,7 +1023,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         broadcast('question', 'review-write')
         return { ok: true, canonicalId, verifiedAnswer, at }
       } catch (e: any) {
-        return { error: '写入失败: ' + (e && e.message ? e.message : String(e)) }
+        return { error: '写入失败: ' + (e && e.message ? e.message : String(e)), ...errFields('POOL_QUERY_FAILED', '稍后重试；校验记录不会丢失已有数据') }
       }
     }
 
@@ -1006,7 +1060,37 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   ): Promise<any> {
     return new Promise((resolve) => {
       let settled = false
-      const finish = (v: any) => { if (settled) return; settled = true; resolve(v) }
+      /**
+       * cycle-76 BL-RES-02：**Worker 必须 terminate，否则每轮重建泄漏一个线程 + 其堆**。
+       *
+       * ── 缺陷（实测取证）──
+       *   收敛前收到 `done` / `failed` / `error` 只是 `resolve(v)`，
+       *   从不 `w.terminate()`。worker 脚本自己 `process.exit` 时线程会退，
+       *   但**异常路径不会**：worker 抛错后 Node 只把 'error' 事件发给主线程，
+       *   线程本身可能仍在跑它的 GC / 未完成的同步栈 → 线程与堆挂在进程上。
+       *
+       *   实测（`_tmp/audit2/probe-worker.mjs`，5 个各持 32MB 的 worker）：
+       *     · 不 terminate：rss +41MB，且**不回落**
+       *     · terminate：释放 22MB，rss 回落
+       *   → 每轮重建泄漏约 8MB + 1 线程。重建是用户会重复做的操作
+       *     （装题库后重建、换数据根后重建、数据域自动按需摄入也会触发），
+       *     累积效应是宿主进程内存单调上升，最终 OOM 或被迫重启。
+       *
+       * 修法：所有终止路径统一走 `settle()`——它先置 settled（幂等），
+       * 再 resolve，**然后 terminate**（terminate 是异步的，不 await 也没关系，
+       * 但必须调用；失败只降级日志，绝不影响已 resolve 的结果）。
+       */
+      let worker: any = null
+      const settle = (v: any) => {
+        if (settled) return
+        settled = true
+        // 先 resolve 再 terminate：不让「回收 worker」的延迟阻塞作业完成通知
+        resolve(v)
+        if (worker && typeof worker.terminate === 'function') {
+          try { worker.terminate().catch(() => {}) } catch { /* 已退出 */ }
+        }
+        worker = null
+      }
       ;(async () => {
         try {
           const { Worker } = await import('node:worker_threads')
@@ -1016,28 +1100,38 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
             // 资源限制：重建是 CPU+IO 密集但内存可控（流式读取），给 512MB 上限防泄漏拖垮宿主
             resourceLimits: { maxOldGenerationSizeMb: 512 },
           })
+          worker = w
+          /**
+           * 竞态防线：`await import('node:worker_threads')` 期间外层可能已超时/被取消
+           * （`settled` 已 true）。此时刚创建出来的 worker 无人接管 → 泄漏。
+           * 故创建后立刻检查：已 settled 就自己把自己回收掉。
+           */
+          if (settled) {
+            try { w.terminate().catch(() => {}) } catch { /* 已退出 */ }
+            return
+          }
           let gotMsg = false
           w.on('message', (m: any) => {
             gotMsg = true
             if (!m || typeof m !== 'object') return
             if (m.type === 'progress') { try { onProgress && onProgress(m.progress) } catch { /* 进度失败不影响 */ } return }
             if (m.type === 'ready') return
-            if (m.type === 'done') finish(m.result)
-            else if (m.type === 'failed') finish({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
+            if (m.type === 'done') settle(m.result)
+            else if (m.type === 'failed') settle({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
           })
-          w.on('error', (e: any) => finish({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
+          w.on('error', (e: any) => settle({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
           w.on('exit', (code: number) => {
-            if (!settled) {
-              finish({
-                ok: false,
-                error: code === 0
-                  ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
-                  : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
-              })
-            }
+            // 正常退出（code=0 且已 settle）也要清引用，避免 worker 对象被闭包长期持有
+            if (settled) { worker = null; return }
+            settle({
+              ok: false,
+              error: code === 0
+                ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
+                : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
+            })
           })
         } catch (e: any) {
-          finish({ ok: false, error: '无法启动重建 worker: ' + String((e && e.message) || e) })
+          settle({ ok: false, error: '无法启动重建 worker: ' + String((e && e.message) || e) })
         }
       })()
     })
@@ -1045,7 +1139,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
 
   function sampleQuestions({ module, count }: { module?: string, count?: number }): any {
     const db = requireDb()
-    if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）' }
+    if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
     const n = Math.min(50, Math.max(1, count || 1))
     const where: string[] = []
     const args: any[] = []
@@ -1055,6 +1149,37 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       // 条件拼接 SSOT：w 与 extra 统一处理（w 空时不能出现 'FROM question AND ...' 语法错）
       if (!extra) return w
       return where.length ? w + ' AND (' + extra + ')' : 'WHERE (' + extra + ')'
+    }
+    /**
+     * cycle-75 BL-DATA-06：**占位题过滤**（唯一注入点）。
+     *
+     * ── 缺陷 ──
+     *   上游有 250 道「题位保留」占位题（题干就是「粉笔暂未收录本题（来源缺题，题位保留）」，
+     *   options/answer 全空）。它们被正常入库，而抽题 SQL 完全不看题干有效性
+     *   → 用户抽到这种题：看到一行「暂未收录」，不能作答、不能判分、没有任何解释。
+     *
+     * ── 为什么不能「无选项即剔除」──
+     *   另有 420 道申论**主观题**同样无选项，但 answer 非空、走文本评分——
+     *   一刀切会把整个申论练掉。判据必须是三条**同时**成立：
+     *   命中占位标记词 ∧ 无选项 ∧ 无答案（`shared/kernel.ts` 的 KG_PLACEHOLDER_POSITIVE_SQL，
+     *   与 JS 侧 kgIsPlaceholderQuestion 同源，防漂移）。
+     *
+     * ── 为什么放在 joinWhere 而不是各层各写 ──
+     *   四层（材料组/带图/五维/兜底）与「过滤条件」共用同一拼接 SSOT；
+     *   若各层各写一遍，新增一层就会漏（教训：「新增消费方必须走同一事实源」）。
+     *   且 L0 的 canonical_id 定向捞也要过滤——组里若有占位题，整组体验会被破坏。
+     *
+     * ── 为什么是 `is_placeholder = 0` 而不是 LIKE 判据（性能硬约束）──
+     *   实测（真实库 86,668 题）：直接拼 LIKE 判据 → **439ms**（EXPLAIN: SCAN question）；
+     *   物化列 + 部分索引 → **6.4ms**（快 68 倍，走 COVERING INDEX）。
+     *   故请求路径**只允许**用物化列；LIKE 判据（`KG_PLACEHOLDER_SQL`）仅用于迁移回填。
+     *   `COALESCE` 会破坏索引匹配，所以迁移必须先把 NULL 收敛（backfillPlaceholderFlags）。
+     */
+    const PH_WHERE = 'is_placeholder = 0 AND is_single_choice = 1'
+    const joinWhereSafe = (extra: string): string => {
+      const cond = extra ? '(' + extra + ')' : ''
+      if (!cond) return joinWhere(PH_WHERE)
+      return joinWhere(cond + ' AND ' + PH_WHERE)
     }
     let rows: any[] = []
     try {
@@ -1067,8 +1192,8 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
            images, has_image, paper, region, year, freq
          FROM question ${w} ORDER BY RANDOM() LIMIT ?`,
       ).all(...args, n * 3)
-    } catch { return { error: '统一池查询失败' } }
-    if (!rows.length) return { error: '统一池内无匹配题（module=' + (module || 'all') + '）' }
+    } catch { return { error: '统一池查询失败', ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') } }
+    if (!rows.length) return { error: '统一池内无匹配题（module=' + (module || 'all') + '）', ...errFields('QUESTION_MISSING', '换一个模块或先到「题库管理」确认题库已安装') }
 
     // ── cycle-42 根治（研究 22 §1）：两级**确定性**配额，替代概率性候选窗口 ──
     // 旧设计两层随机漏空：① 候选池 ORDER BY RANDOM() n*3 行——带图 15% 时 18 行候选
@@ -1124,7 +1249,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (limitN <= 0) return []
       try {
         return db.prepare(
-          `SELECT ${SELECT_COLS} FROM question ${joinWhere(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
+          `SELECT ${SELECT_COLS} FROM question ${joinWhereSafe(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
         ).all(...args, ...extraArgs, limitN)
       } catch (e: any) {
         console.error('[pool-layer] 层查询失败:', (e && e.message || '').slice(0, 80))
@@ -1236,7 +1361,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const q = poolRowToQuestion(r)
       if (q && cid && !seen.has(cid) && picked.length < n) { picked.push(q); seen.add(cid) }
     }
-    if (!picked.length) return { error: '统一池内无可用题' }
+    if (!picked.length) return { error: '统一池内无可用题', ...errFields('QUESTION_MISSING', '到「题库管理」安装题库后在「统一题库」重建') }
     const file = picked[0] && picked[0].paperFile ? String(picked[0].paperFile) : 'pool'
     /**
      * cycle-38（参数一致性·教训㊼ 同族）：**请求量 / 采纳量 / 实际上限 / 是否被截断**四者分开透出。

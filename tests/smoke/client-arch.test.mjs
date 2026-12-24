@@ -83,7 +83,19 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   // cycle-61 v9：view-registry.ts 加入白名单——它是**纯数据 + 纯函数**（零 JSX、零 hook、
   // 零 React 引用），承载「视图元数据单一事实源」。它不是视图级组件（.tsx），
   // 放在 client/ 根与 ui-kit 同层正合适（视图层 views/ 只放组件）。
-  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts', 'component-registry.ts']
+  /**
+   * cycle-BL-API-25：`search-unified.ts` 加入白名单。
+   *
+   * 它的定位与 `view-registry.ts` 同一类：**纯数据 + 纯函数**（零 JSX、零 hook、
+   * 零 React 引用），承载「统一检索信封 → 可渲染行」的投影口径
+   * （分组计数、去重键、截断、来源标签）。
+   *
+   * 为什么不放 `views/`：该目录的纪律是「只放组件」（下一行断言
+   * `views/ 全部 .tsx` 硬性守住）。投影逻辑放进去会立刻把那条断言打红——
+   * 而这正是它想要的：**目录语义比「图省事」重要**。
+   * 为什么不放 `hooks/`：它不是 hook（无 React 依赖，可被单测直接调用）。
+   */
+  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts', 'component-registry.ts', 'search-unified.ts']
   expect(root.filter(f => f.isFile()).every(f => CLIENT_ROOT_ALLOW.includes(f.name))).toBe(true)
   expect(root.filter(f => f.isDirectory()).map(f => f.name)).toContain('hooks');
   // cycle-48：hooks barrel 形态守卫——禁 export-from 带源形态（bundler 剥皮不认，
@@ -381,6 +393,77 @@ test('ICON-08 零界面 emoji 守卫：src/client 界面可见文本（剔除注
   expect(hits, '界面可见 emoji 回退:\n' + hits.slice(0, 10).join('\n')).toEqual([])
 })
 
+test('ICON-09 禁「空壳图标表达式」：emoji 清理不得把三元两分支清成空串', () => {
+  /**
+   * ── 为什么需要这条守卫（cycle-75 BL-UI-23，真实 P0 事故）──
+   *   ICON-08 只防「emoji 回退」，但清理 emoji 时的**另一种错法**它完全测不到：
+   *   把 `{flagged ? '⚑' : '⚐'}` 直接清成 `{flagged ? '' : ''}` ——
+   *   emoji 确实没了（ICON-08 绿），但 span 变成无内容无尺寸的 0×0 空壳。
+   *
+   *   实测后果（9 处）：练习/模考/整卷三模式的「标记本题」按钮**不可见不可点** →
+   *   flags 全链路失效（答题卡黄点恒 0、标记筛选恒空）；三处折叠箭头退化，
+   *   材料折叠区看不出可折叠；源可用性标记消失（分不清「源没装」与「源没题」）。
+   *
+   *   教训与 ICON-08 同源：**清理必须替换为等价物，不能只删字符**。
+   *   本守卫锁定「表达式内容不得为空」这一形态，与 ICON-08 互补。
+   */
+  const dir = new URL('../../src/client/', import.meta.url)
+  const hits = []
+  // 形态一：三元两分支都为空串 `cond ? '' : ''`
+  const EMPTY_TERNARY = /\?\s*''\s*:\s*''/
+  // 形态二：裸空表达式 `>{''}<`（折叠箭头曾被清成这个，含带前后缀的 `{'' + x}` 变体）
+  const BARE_EMPTY = />\s*\{''\}\s*</
+  /**
+   * 误报排除：`someStyle ? 'x' : ''` 这类**样式/属性值**三元不是「空壳元素」
+   * （空串在 CSS 里是合法「无此声明」），只有落在 **JSX 子节点位置**的空串才是缺陷。
+   * 判据：三元所在行若含 `color:`/`background:`/`border:`/`style` 等样式键 → 跳过。
+   */
+  const STYLEISH = /(?:color|background|border|boxShadow|fontSize|margin|padding|opacity|display|transform)\s*:|\bstyle\s*[:=]|\bclassName\s*=/
+  const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '')
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = new URL(e.name + (e.isDirectory() ? '/' : ''), d)
+      if (e.isDirectory()) walk(p)
+      else if (/\.(tsx?|jsx?)$/.test(e.name)) {
+        const lines = stripComments(fs.readFileSync(p, 'utf8')).split(/\r?\n/)
+        lines.forEach((l, i) => {
+          if (STYLEISH.test(l)) return
+          if (EMPTY_TERNARY.test(l) || BARE_EMPTY.test(l)) {
+            hits.push(p.pathname.split('/src/client/')[1] + ':' + (i + 1) + '  ' + l.trim().slice(0, 90))
+          }
+        })
+      }
+    }
+  }
+  walk(dir)
+  expect(hits, '空壳图标表达式（emoji 清理残留，会渲染成 0×0 不可见元素）:\n' + hits.slice(0, 10).join('\n')).toEqual([])
+})
+
+test('ICON-10 标记本题按钮必须可见可点（flag 全链路的前置条件）', () => {
+  /**
+   * BL-UI-23 的行为级守卫：上一版把三元清空后，ICON-01~08 全绿而功能已死。
+   * 这里直接断言「按钮有自己的渲染内容 + 最小热区 + 无障碍语义」。
+   */
+  const src = fs.readFileSync(new URL('../../src/client/question/question-kit.tsx', import.meta.url), 'utf8')
+  // 定位标记按钮块：从 props 解构处起，到该 JSX 元素闭合为止。
+  // ⚠️ 不能从 `onToggleFlag` 直接往后 greedy 找 `</span>` —— 会先命中父级
+  // `<span style={{display:'inline-flex'…}}>` 的闭合标签，匹配到的是题号圆点块。
+  const block = src.match(/title=\{flagged \? '取消标记本题'[\s\S]{0,2000}?<\/span>/)
+  expect(block, 'QwNumber 的标记按钮块未找到').toBeTruthy()
+  const b = block[0]
+  // 必须渲染一个真实图标（不是空串、不是 emoji）
+  expect(b).toMatch(/KgIcon\s+name="flag"/)
+  // 必须有最小热区（宽高 24）——0×0 就是本次事故的形态
+  expect(b).toMatch(/width:\s*24/)
+  expect(b).toMatch(/height:\s*24/)
+  // 必须可键盘触达 + 有状态语义
+  expect(b).toMatch(/role="button"/)
+  expect(b).toMatch(/tabIndex=\{0\}/)
+  expect(b).toMatch(/aria-pressed/)
+  // 必须有稳定锚点供 render 断言
+  expect(b).toMatch(/data-kg-flag/)
+})
+
 test('ICON-01 view-registry icon 字段全为语义 key（无 emoji）', () => {
   const src = readSrc('src/client/view-registry.ts')
   const icons = [...src.matchAll(/icon: '([^']+)'/g)].map(m => m[1])
@@ -525,14 +608,31 @@ test('HOOK-14 NativePracticeView 一次性深链取数已迁 useApiData（kadBoo
   expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '深链段仍手写 cancelled').toBe(true)
 })
 
-test('HOOK-12 NativeObsView 13 源主取数已迁 useApiMany（轮询覆写走 override）', () => {
+test('HOOK-12 NativeObsView 全源主取数已迁 useApiMany（轮询覆写走 override）', () => {
   const ov = readSrc('src/client/views/obs-view.tsx')
   const seg = ov.slice(ov.indexOf('export function NativeObsView'), ov.indexOf('/**\n   * 债务清理（BL-UI-06）'))
   expect(/useApiMany\(api, \[/.test(seg), 'obs 未迁 useApiMany').toBe(true)
-  for (const p of ['/telemetry', '/capabilities', '/huasheng13/trace', '/data-domains', '/cache']) {
+  for (const p of ['/telemetry', '/capabilities', '/huasheng13/trace', '/data-domains', '/cache', '/pool/migration']) {
     expect(seg.includes(p), 'obs 缺源: ' + p).toBe(true)
   }
-  expect((seg.match(/fallbackNull: true/g) || []).length, '弱依赖应 9 处 fallbackNull').toBe(9)
+  /**
+   * ── cycle-75 修正：把「恰好 9 处」改成「弱依赖数量 == fallbackNull 数量」──
+   *   原来写死 `fallbackNull: true` 出现 9 次。这类**数量快照断言**每加一个源就假红，
+   *   而改法只是「把 9 改成 10」——零信息量的维护噪声（与 MKT-06 端点计数同族：
+   *   周期性地把守卫当成版本号来维护）。
+   *
+   *   真正要守的语义是：**每个弱依赖源都必须标 fallbackNull**（否则任一失败会拖垮整面板），
+   *   而强依赖（telemetry/capabilities）不标（它们失败时本来就应该报错）。
+   *   所以改为：统计所有 `{ key: ..., path: ... }` 源条目，断言其中标了 fallbackNull 的
+   *   恰好等于「非强依赖源」的个数。新增源时只要遵守同样规矩，守卫自动继续绿；
+   *   新增源却忘了标 fallbackNull → 立刻红（这才是我们想抓的）。
+   */
+  const srcEntries = seg.match(/\{\s*key:\s*'[^']+'[^}]*path:\s*'[^']+'[^}]*\}/g) || []
+  expect(srcEntries.length, '未识别到 useApiMany 源条目').toBeGreaterThan(5)
+  const STRONG = new Set(['tel', 'caps'])   // 强依赖：失败即整面板报错，不标 fallbackNull
+  const weak = srcEntries.filter(e => !STRONG.has((e.match(/key:\s*'([^']+)'/) || [])[1]))
+  const marked = srcEntries.filter(e => /fallbackNull:\s*true/.test(e))
+  expect(marked.length, '标 fallbackNull 的源数应等于弱依赖源数（强依赖只有 tel/caps）').toBe(weak.length)
   expect(seg.includes('domainOverride'), '轮询覆写未走 override state').toBe(true)
   const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
   expect(!/let cancelled|cancelled\s*=\s*true/.test(code), 'obs 主取数段仍手写 cancelled').toBe(true)
@@ -595,11 +695,25 @@ test('HOOK-08 useApiData 新选项契约锁（transform/fallback/path=null/{erro
   expect(src.includes("Object.prototype.hasOwnProperty.call(opt, 'fallback')"), 'fallback 判据缺失（falsy 值会误判）').toBe(true)
   expect(src.includes('setData(hasFallback ? opt!.fallback : null)'), 'fallback 写入分支缺失').toBe(true)
   // {error} 响应未指定 fallback 时保持旧语义（err 收敛 + data=null）
-  expect(src.includes("setErr(String(d.error)); setData(null)"), '{error} 旧语义回归风险').toBe(true)
+  /**
+   * ⚠️ BL-ERR-03 形态同步：本轮在 `setErr(...); setData(null)` 之后追加了
+   * `setErrMeta(...)`（把服务端 code/retryable/hint 透出给视图）。
+   * 旧断言锚的是**紧凑同行**形态，插入新语句后假红。
+   * 守卫意图不变：`{error}` 响应在未指定 fallback 时必须走「err 收敛 + data=null」，
+   * 故改为分别断言两条语句存在、且 fallback 分支优先（不被新逻辑打乱）。
+   */
+  expect(src.includes('setErr(String(d.error))'), '{error} 旧语义回归风险：未收敛到 err').toBe(true)
+  expect(src.includes('setData(null)'), '{error} 旧语义回归风险：data 未置 null').toBe(true)
+  // 新逻辑必须**只在**非 fallback 分支追加，不影响 fallback 优先语义
+  expect(/else \{[\s\S]{0,200}setErrMeta\(/.test(src), 'errMeta 未落在非 fallback 分支').toBe(true)
   // cancelled 防御 + cleanup（R7 跨代竞态）
   expect(/let cancelled = false/.test(src) && /return \(\) => \{ cancelled = true \}/.test(src), 'cancelled cleanup 缺失').toBe(true)
   // 向后兼容：不传新选项时 setErr 收敛语义仍在
-  expect(src.includes('else setErr(String((e && e.message) || e))'), '异常 err 收敛语义缺失').toBe(true)
+  /**
+   * ⚠️ 同上：本轮把 `else setErr(...)` 展开成块（为了在异常分支同时置 errMeta=null），
+   * 旧锚点 `else setErr(` 假红。改为断言语义：异常且无 fallback 时仍收敛到 err。
+   */
+  expect(/setErr\(String\(\(e && e\.message\) \|\| e\)\)/.test(src), '异常 err 收敛语义缺失').toBe(true)
 })
 
 test('HOOK-07 NativeMethodView 主取数已迁 useApiData（dual-cancelled 收敛）', () => {

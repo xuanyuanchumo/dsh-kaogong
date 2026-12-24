@@ -22,6 +22,8 @@
  *   策略是业务，存储是机制）。策略改动的正确性由 srs 域守卫保证。
  */
 import { poolDb, putImportBatch, undoSImportBatch, listImportBatches, importedSigs } from '../adapters/poolDb.js'
+// cycle-75 BL-MOD-03：读侧模块归一（与写入侧 normalizeModuleName 同一事实源）
+import { isXingceModule, UNCLASSIFIED_MODULE } from '../shared/modules.js'
 
 /** 读来源标记（白盒可解释：这条数据来自库还是 JSON 降级） */
 export type ReadTier = 'db' | 'json' | 'none'
@@ -33,12 +35,37 @@ export interface WrongBookRead {
   dbRows: number
 }
 
-/** 错题条目（库行 → 与 progress.wrongBook 同形；JSON 消费方零改动） */
+/**
+ * 错题条目（库行 → 与 progress.wrongBook 同形；JSON 消费方零改动）
+ *
+ * ── cycle-75 BL-MOD-03：module **读侧归一** ──
+ *   历史缺陷（实测真实库 188 行）：只有 47 行 module 是合法模块名
+ *   （六模块 ∪ 未分类 ∪ 申论），**141 行（75%）是题型值**
+ *   ——`综合` / `新思想` / `数学运算` / `片段阅读`…
+ *   根因是模考链 `paperApi` 写 `module: q.module || q.type` 而 `poolPaper` 漏取 module 列，
+ *   静默回落成题型。写侧已修（cycle-75 补列 + 改 fallback），但**存量脏值不会自己消失**。
+ *
+ *   处理策略 = **读时归一分层**，不批量改写用户库：
+ *     · 合法模块名 → 原样（`module`）
+ *     · 非法值（题型/空/脏）→ `module='未分类'`，原值放进 `moduleLegacy`
+ *   这样：
+ *     ① 「按模块筛选」立刻正确（不会再出现「筛选判断推理却返回数学运算题」）；
+ *     ② 原值不丢（白盒与 UI 可提示「这 N 条是旧版数据，模块未知」）；
+ *     ③ 幂等 —— 下次 saveProgress 自然写回正确值（本函数不写盘，纯投影）。
+ *   ⚠️ 禁止用 qtype 回填：实测 qtype 标注本身不可靠
+ *      （「将以下6个句子重新排列组合」被标成 `数学运算`，片段阅读题被标 `综合`）。
+ */
 function rowToWrong(w: any): any {
   let options: any = {}
   try { if (w.options) options = typeof w.options === 'string' ? JSON.parse(w.options) : w.options } catch { options = {} }
+  const rawModule = String(w.module == null ? '' : w.module).trim()
+  const moduleOk = isXingceModule(rawModule) || rawModule === '申论'
   return {
-    sig: w.sig, module: w.module, type: w.type, stem: w.stem, options,
+    sig: w.sig,
+    module: moduleOk ? rawModule : UNCLASSIFIED_MODULE,
+    // 仅在发生归一时候带原值（合法条目不带，避免字段噪声）
+    ...(moduleOk ? {} : { moduleLegacy: rawModule }),
+    type: w.type, stem: w.stem, options,
     correctAnswer: w.correct_answer, analysis: w.analysis,
     wrongCount: Number(w.wrong_count || 0), box: Number(w.box || 0),
     consecutive: Number(w.consecutive || 0), mastered: !!w.mastered,

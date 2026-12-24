@@ -18,6 +18,7 @@
 import { weaknessWeight } from '../shared/kernel.js'
 // cycle-73 BL-API-13：模块清单唯一事实源（此前这里手写一份字面量）
 import { xingceModules } from '../shared/modules.js'
+import { errFields } from '../shared/errors.js'
 
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 /**
@@ -34,7 +35,7 @@ const weaknessOf = (rate: any): number => weaknessWeight(rate == null ? 0 : rate
 export function schedulePlan(plan: any, byModule: any, wrongBook: any[]): any {
   try {
     const days: any[] = (plan && Array.isArray(plan.days)) ? plan.days : []
-    if (!days.length) return { error: '计划为空（study-plan.md 未就绪）' }
+    if (!days.length) return { error: '计划为空（study-plan.md 未就绪）', ...errFields('SOURCE_MISSING', '重启插件以初始化学习计划模板') }
 
     // ── 模块画像与综合权重 ──
     const mods = entries(byModule || {}).map(([m, v]: any) => {

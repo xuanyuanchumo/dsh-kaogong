@@ -1144,6 +1144,17 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
      * 这是 C32「降级≠死路」在图形推理专项上的直接违反。
      */
     interface NativeTuxingViewProps { api: ViewApi; onGo?: (v: string, params?: any) => void }
+    /**
+     * 图推列表单页量（客户端分页粒度）。
+     *
+     * 与服务端 `TUXING_PAGE_MAX=50` 是**两个不同的事实**，不可合并：
+     *   · 服务端上限 = 硬边界（保护响应体积，越界即截断，由 `capped` 透出）；
+     *   · 客户端页量 = 体验选择（首屏够快 + 「加载更多」节奏有人感）。
+     * 20 的选择理由：首屏 20 张图的可视化加载感知约 1–2s（实测图均 <40KB），
+     * 一次拉 50 会让首屏白等更久而无收益（用户一次只看一题）。
+     * 纪律：客户端页量**必须 ≤ 服务端上限**，否则每次请求都被截断却以为取了 20+。
+     */
+    const TUXING_PAGE = 20
     export function NativeTuxingView({ api, onGo }: NativeTuxingViewProps) {
       const [cats, setCats] = React.useState(null)
       const [cat, setCat] = React.useState('')
@@ -1167,7 +1178,20 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
         setBusy(true)
         setListErr(null)   // BL-BIZ-07：重试/切换类别先清旧错误，否则旧错会一直挂着
         try {
-          const d = await api('/tuxing/list?limit=20' + (c ? '&cat=' + encodeURIComponent(c) : ''))
+          /**
+           * ── BL-API-26：改为「按需分页」而不是固定取 20 条 ──
+           *
+           * 收敛前恒 `limit=20`：界面上「3 / 354」的头像说明该规律下有 354 题，
+           * 但翻到第 20 题后按钮变成「再来一组」→ 重新拉到**同样那 20 条**（同一 cat、
+           * 同一 offset=0、服务端顺序稳定），于是第 21 题永远摸不到。
+           * 用户可感知：题量大的规律类（如图形推理/数量规律，动辄上百题）实际只能练前 20 道。
+           *
+           * 现在：首屏取一页（20），末尾「加载更多」按 offset 追加下一页，
+           * 直到 `offset+count >= total` 才真正取尽（按钮消失并如实提示已到末尾）。
+           * 单页量仍受服务端 TUXING_PAGE_MAX=50 约束——这里用 20 是为了首屏够快，
+           * 与上限无关（上限是服务端事实，客户端不重复声明）。
+           */
+          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + (c ? '&cat=' + encodeURIComponent(c) : ''))
           setList(d)
           // cycle-15：记忆恢复路径——按上次的 idx 落位（clamp 到列表长度内；非恢复路径 idx=0）
           const ri = Number(resumeIdx) > 0 ? Math.min(Math.floor(Number(resumeIdx)), ((d && d.questions) || []).length - 1) : 0
@@ -1186,6 +1210,58 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
           setListErr(String((e && e.message) || e || '图形推理题库加载失败'))
         } finally { setBusy(false) }
       }, [api])
+
+      /**
+       * 追加下一页（BL-API-26）。
+       *
+       * 独立函数而不是复用 load()：load 会重置 idx/sel/revealed（换类别语义），
+       * 而「加载更多」必须**保留当前答题位置**（用户正看到第 12 题，不能跳回第 1 题）。
+       * 两件事的语义不同，共用一个函数就必须加 mode 参数——那是把两套状态机塞进一个入口。
+       */
+      const loadMore = React.useCallback(async () => {
+        if (!list || busy) return
+        const cur = Array.isArray(list.questions) ? list.questions : []
+        const have = cur.length
+        const tot = Number(list.total) || 0
+        if (have >= tot) return    // 已取尽：不发无意义请求
+        setBusy(true); setListErr(null)
+        try {
+          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + '&offset=' + have + (cat ? '&cat=' + encodeURIComponent(cat) : ''))
+          const more = Array.isArray(d && d.questions) ? d.questions : []
+          setList((prev: any) => {
+            if (!prev) return prev
+            /**
+             * 去重（按 id）：服务端顺序稳定，理论上不该重叠；但若分页期间上游
+             * 数据被重建，offset 会错位并可能重复下发同一题——重复题在练习里
+             * 表现为「同一道题连着出两次」，比少几道更让人困惑。
+             * 按 id 去重是廉价的确定性防线（不依赖服务端保证）。
+             */
+            const seen = new Set(((prev.questions as any[]) || []).map((x: any) => String(x.id)))
+            const add = more.filter((x: any) => !seen.has(String(x.id)))
+            return { ...prev, questions: ((prev.questions as any[]) || []).concat(add), count: (((prev.questions as any[]) || []).length + add.length) }
+          })
+          /**
+           * ── 追加成功后**必须自动前进到新题**（本轮实测抓到的死路）──
+           *
+           * 首版只追加数据、不动 idx：用户正在第 20 题（本页最后一题）点「加载更多」，
+           * 数据变成了 25 条、位置指示更新为「20 / 25」，但**页面仍停在第 20 题**，
+           * 而第 20 题此刻已是「已重做」态（actionRow 只在本页末题时给「加载更多」）——
+           * 加载完按钮消失、题号不动、下一题入口不存在 = **用户卡死，无路可走**。
+           * 这正是 C32「降级/过渡≠死路」的同族：一个看似成功的动作把用户留在原地。
+           *
+           * 正解：追加到「至少有一条新题」后，立即落到第 `have` 条（= 原末题的下一题），
+           * 并重置选择/揭示态（新题必须干净开始）。用户点「加载更多」的意图本就是
+           * 「继续练下一题」，不是「把数据准备好然后自己找」。
+           */
+          if (more.length) {
+            setIdx(have)
+            setSel('')
+            setRevealed(false)
+          }
+        } catch (e: any) {
+          setListErr(String((e && e.message) || e || '加载更多失败'))
+        } finally { setBusy(false) }
+      }, [api, list, cat, busy])
 
       // cycle-15：翻题即记忆（写「上次练到 xx 类 · 第 N 题」；save 稳定引用，不引发循环）
       React.useEffect(() => {
@@ -1295,7 +1371,16 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
       }
 
       // ── 答题页 ──
-      const total = list.total || 0
+      /**
+       * 两个不同口径的计数（BL-API-26）：
+       *   · `loadedN` = **已下发**多少题（用户可翻范围的上界）；
+       *   · `totalN`  = 该筛选下**真实总量**（服务端 total）。
+       * 收敛前只有 `total`，被同时当作「位置分母」和「总题量」用，
+       * 于是「3 / 354」在只加载 20 条时是错的（该 354 里 334 道翻不到）。
+       */
+      const loadedN = (list.questions || []).length
+      const totalN = Number(list.total) || 0
+      const remainN = Math.max(0, totalN - loadedN)
       const pct = stat.done ? Math.round(stat.right / stat.done * 100) : 0
 
       const header = (
@@ -1303,7 +1388,18 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
           <button style={KV_BTN} onClick={() => { setList(null); setSel(''); setRevealed(false) }}>{'换规律'}</button>
           <span style={KV_TAG}>{q.catName}</span>
           {q.src ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.src}</span> : null}
-          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{(idx + 1) + ' / ' + total}</span>
+          {/**
+           * 位置指示必须**同时**说明「本组位置」与「该类总量」，否则两个数字互相打架：
+           *   · `idx+1 / loadedN` —— 用户当前在哪一题（可按「下一题」推进的范围）；
+           *   · `已加载 loadedN / 共 totalN` —— 数据面（还有多少没拉下来）。
+           * 收敛前只显示 `idx+1 / total`（如「3 / 354」），而实际只加载了 20 条 →
+           * 用户翻到第 20 题就卡住，界面上却还写着 /354（教训㊼ 同族：
+           * 「共多少」与「能翻多少」被混成同一个数字）。
+           */}
+          <span data-kg-tuxing-pos="1" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            {(idx + 1) + ' / ' + loadedN}
+            {loadedN < totalN ? '（已加载 ' + loadedN + ' · 共 ' + totalN + '）' : ''}
+          </span>
           <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--text-muted)' }}>{'本次 ' + stat.done + ' 题 · 对 ' + stat.right + (stat.done ? ' · ' + pct + '%' : '')}</span>
         </div>
       )
@@ -1348,9 +1444,26 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
         </div>)
       }
 
+      /**
+       * 操作行（BL-API-26 重写）。
+       *
+       * 收敛前末尾按钮是「再来一组」→ `load(cat)` 重新拉**同样那 20 条**，
+       * 第 21 题永远摸不到（见 load() 内注释）。现在三档分明：
+       *   ① 组内还有未答题 → 「下一题」；
+       *   ② 本页答完但服务端还有更多（loaded < total）→ 「加载更多（还剩 N 题）」；
+       *   ③ 真的全部答完 → 「重新开始」并如实说明「已练完该类的 N 题」。
+       * 关键纪律：**「加载更多」与「下一题」是不同动作**，不能被同一个按钮的
+       * 文案切换糊在一起——用户需要知道点下去是翻页还是拉新数据。
+       */
       const actionRow = revealed
-        ? <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-            <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => { if (idx < (list.questions.length - 1)) { setIdx(idx + 1); setSel(''); setRevealed(false) } else { load(cat) } }}>{idx < (list.questions.length - 1) ? '下一题 ' : '再来一组 '}</button>
+        ? <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+            {idx < (loadedN - 1)
+              ? <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => { setIdx(idx + 1); setSel(''); setRevealed(false) }}>{'下一题 '}</button>
+              : (remainN > 0
+                ? <button data-kg-tuxing-more="1" disabled={busy} style={{ ...KV_BTN, background: 'linear-gradient(135deg,#0ea5e9,#22d3ee)', color: '#fff', border: 0, padding: '8px 20px', opacity: busy ? 0.6 : 1 }} onClick={() => loadMore()}>
+                    {busy ? '加载中…' : ('加载更多（还剩 ' + remainN + ' 题）')}
+                  </button>
+                : <button data-kg-tuxing-restart="1" style={{ ...KV_BTN, background: 'linear-gradient(135deg,#10b981,#34d399)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => load(cat)}>{'重新开始 '}</button>)}
             <button style={KV_BTN} onClick={() => { setSel(''); setRevealed(false) }}>{'重做本题'}</button>
           </div>
         : <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 10 }}>{sel ? '' : '先选一个答案'}</div>

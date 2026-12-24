@@ -16,6 +16,7 @@
  */
 
 import type { SearchHit, SearchEnvelope } from '../shared/types.js'
+import { errFields } from '../shared/errors.js'
 
 /** provider 实现契约（id 与 manifest 端点一一对应） */
 export interface SearchProviderSpec {
@@ -131,7 +132,7 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
         // TypeError 被 search() 的 catch 静默收敛为 total:0，用户面「考点检索恒空」。
         const pool = poolOf()
         if (!pool || typeof pool.handle !== 'function') {
-          return { query: q, results: [], total: 0, error: '统一池句柄缺失（poolApi/pool 均不可用）' }
+          return { query: q, results: [], total: 0, error: '统一池句柄缺失（poolApi/pool 均不可用）', ...errFields('POOL_NOT_READY', '重启插件使统一池重新装配') }
         }
         const raw = await pool.handle('/api/pool/kadians', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({

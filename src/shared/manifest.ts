@@ -119,7 +119,7 @@ export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | '
 }
 
 export const CAPABILITIES = {
-  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.49.0', mode: 'offline-first' },
+  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.52.0', mode: 'offline-first' },
 
   // 宿主 UI 双入口（client 半注册；图谱与可观测面板消费此声明）
   entries: [
@@ -216,8 +216,19 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan'] },
     { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
-    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['client:unused'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
-    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['client:unused'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
+    /**
+     * BL-API-25：这两个端点曾有 6 个 cycle 是 `client:unused`（零消费）。
+     * 服务端实现完整、甚至记了检索流水（`search_event` 表；生产实测 pool 367 次调用、
+     * kadian 均值 215ms），但客户端 grep 零命中 —— 能力空转第八例。
+     *
+     * 现在消费方是知识检索页的「跨源聚合」档（`ui:search`）：
+     *   · `/api/search/unified` → 跨源聚合检索（多源各自排序后 round-robin 交替）；
+     *   · `/api/search/providers` → 检索源选择器（label/domain/requiresPool 全从声明派生）。
+     * 注意 consumers 必须写**真实视图 id**（`ui:search`）——写 `client:unused`
+     * 会让能力对账把它们归入「已无消费方」，等于把修复又声明回去了。
+     */
+    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?providers=a,b,c（缺省=全部已注册源）&q=&limit= → {query,results,total,took?,groups[],providers[],unknown[]}；各源独立排序后交替合并，不跨源比分数' },
+    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:search', 'ui:observability'], desc: '运行时 provider 清单（id/label/domain/requiresPool + 检索流水聚合），与 manifest 检索端点声明对账' },
     // 阶段 4（issue #4 图片搜题）：上传题目图片 → 宿主 LLM 结构化抽取 → 统一检索匹配原题
     // 阶段 4（issue #4 图片搜题）：能力并入「统一题库 → 跨源统一检索」区（用户 2026-11-28 反馈，不设独立视图）
     { method: 'GET|POST', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },
@@ -272,11 +283,20 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/pool/kadians', label: '统一池考点清单/检索', consumers: ['ui:papers', 'ui:pool'], desc: '?q=<关键词>&limit → 有 q=按词检索（{kadian,category,module,count}）；无 q=分类清单（k 与 kadian 双写兼容旧形状）' },
     { method: 'GET', path: '/api/pool/by-kadian', label: '统一池按考点反查题目', consumers: ['ui:practice', 'ui:topics'], desc: '?kadian=<考点>&count → 按考点抽题（支持模糊匹配；原 /api/naoku/practice 语义）' },
     { method: 'GET', path: '/api/pool/papers-by-kadian', label: '统一池考点→试卷反查', consumers: ['ui:papers', 'ui:topics'], desc: '?category=<考点分类>&limit → {papers[{paper,region,year,count}]}（原 /api/naoku/papers 语义）' },
-  { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['client:unused'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
+    /**
+     * BL-API-26：`analysis-versions` 与 `pool/graph` 曾是 `client:unused`（建成无消费方）。
+     * 现在两者都由**统一题库详情页**消费（`PoolAnalysisVersionsBtn` / `PoolGraphBtn`）：
+     *   · 解析多版本 → 回答「这份解析可信吗」（多源一致=交叉验证通过；有差异=需人工裁决）
+     *   · 关系子图   → 回答「这道题和哪些知识单元相连」（题库内部关系，**不是**插件能力图）
+     * consumers 必须写真实视图 id `ui:pool`——继续写 `client:unused` 会让对账把它们
+     * 归入「已无消费方」，等于把刚做的接线又声明回去了（BL-API-25 的同族教训）。
+     */
+    { method: 'GET', path: '/api/pool/analysis-versions', label: '解析多版本查询', consumers: ['ui:pool'], desc: '研究 21 纪律③：?id=<canonical_id> → {versions[{sourceId,localKey,localKeys[],analysis,answer,at}], count, rawCount}——跨源不同来源的解析各存一行可查（展示层按 source+analysis 聚合，localKeys 汇总全部卷出处）' },
     { method: 'GET', path: '/api/pool/relations', label: '统一池关系查询', consumers: ['server:embedded'], desc: '?rel_type&limit → 按关系类型分页。⚠️ 客户端不直接调用：pool-view 读的是 /api/pool/question 响应里的 `relations` 内嵌字段（原声明 ui:pool 是失真）' },
-    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['client:unused'], desc: '?node&depth&rel_type → BFS 邻域子图(节点+边)' },
+    { method: 'GET', path: '/api/pool/graph', label: '统一池关系子图', consumers: ['ui:pool'], desc: '?node&depth&rel_type&limit → BFS 邻域子图 {nodes,edges,nodeCount,edgeCount,focus,depth}。题库**内部**关系图（题↔考点/材料/模块），与 /api/graph/neighborhood（插件能力图）语义不同，勿混用' },
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
+    { method: 'GET', path: '/api/pool/migration', label: '迁移台账 + 模块分类覆盖率', consumers: ['ui:observability'], desc: 'cycle-75：{migration[], moduleCoverage{total,inSixModules,ratio,staleSubjectName,byModule}}——staleSubjectName>0 表示存量「行测」桶回填未完成（装题库后重启自动修正）' },
     { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入 official→verified 答案校验（review 表）' },
     { method: 'GET', path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
     // v1.8 交互式图谱三端点 + 生命周期状态机（白盒链路：client 视图消费）

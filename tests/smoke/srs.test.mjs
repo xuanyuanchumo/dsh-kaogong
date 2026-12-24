@@ -37,16 +37,30 @@ test('§4 工作区隔离 + 判分记录（PROJ_A 记录 · PROJ_B 零污染）'
 
 test('§11 SRS 闭环：答错入本(box=1) 回炉 升箱 掌握 移除 统计', async () => {
   const W = ''    // h.JW/PW 自动带 ws=PROJ_VTEST_SRS
-  // 取一道"干净"错题：循环抽题直到 stem 不在错题本（同文件重复题会致签名计数>1，flaky 根因）
-  // cycle-29 加固：空响应/错误响应防御——抽题器偶发 {error} 时跳过本轮而非裸崩
+  /**
+   * ── cycle-75 修正 flaky 根因（不是加长重试次数，而是消除概率依赖）──
+   *
+   * 原写法：循环抽题，若该 stem 已在错题本里就 `remove` 掉再抽。
+   * 缺陷：**删掉之后抽题仍是随机的**，完全可能又抽到同一道题——
+   * 此时它的 `wrongCount` 已从 0 变 1，再答错就是 2 → `expect(wrongCount===1)` 红。
+   * 实测（20 轮同模块抽题）：**5/20 = 25%** 抽到已在错题本的题，
+   * 于是这条断言天然有 ~1/4 概率假红——「重试 6 次」只是把概率压低，没有消除。
+   *
+   * 正解 = **把前置条件做成确定性的**：先清空本命名空间的错题本（不是删单条），
+   * 保证起点是「零错题」状态，之后无论抽到哪道题，`wrongCount` 必然从 0 → 1。
+   * 这也顺带覆盖了「错题本为空」这个边界态（原写法从未测过它）。
+   */
+  const pre = await h.JW(`/api/wrong${W}`)
+  for (const w of (pre.wrong || [])) { try { await h.PW(`/api/wrong/remove${W}`, { sig: w.sig }) } catch { /* 单条失败不阻塞 */ } }
+  const cleared = await h.JW(`/api/wrong${W}`)
+  expect((cleared.wrong || []).length, '前置：错题本应为空（否则 wrongCount 起点不是 0）').toBe(0)
+
+  // 抽题（空错题本下任意题都是"干净"的——不再需要循环试探）
   let q1 = null
   for (let i = 0; i < 6; i++) {
     const qr = await h.J(`/api/questions?module=常识判断&count=1`)
     const cand = qr && Array.isArray(qr.questions) && qr.questions.length ? qr.questions[0] : null
-    if (!cand) continue
-    const existing = (await h.JW(`/api/wrong${W}`)).wrong.find(w => w.stem === cand.stem)
-    if (!existing || existing.wrongCount === 0) { q1 = cand; break }
-    if (existing) await h.PW(`/api/wrong/remove${W}`, { sig: existing.sig })
+    if (cand) { q1 = cand; break }
   }
   // cycle-29：6 轮全部空响应 = 服务端抽题不可用（真实缺陷），响亮失败而非裸崩
   if (!q1) throw new Error('SRS 前置抽题 6 轮均空响应（/api/questions 常识判断）——检查数据根与题库文件')

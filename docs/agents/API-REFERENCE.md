@@ -37,7 +37,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 > 本节由 `npm run docs:api` 从 `dist/shared/manifest.js` **自动生成**，请勿手改。
 > 真值来源与 `docs/facts.json` 同源；`npm run docs:api:check` 会断言本区与 manifest 完全一致。
 
-**端点总数：82** · 工具：6 · 视图：16
+**端点总数：83** · 工具：6 · 视图：16
 
 ### 核心信标与统计（7）
 
@@ -100,8 +100,8 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/plan` | GET | 学习计划 | ui:plan |
 | `/api/plan/schedule` | GET | 学习计划·智能排程 | ui:plan |
 | `/api/search` | GET | 知识检索 | ui:search · tool:kaogong_ai_tutor |
-| `/api/search/unified` | GET | 统一检索(provider注册表) | client:unused |
-| `/api/search/providers` | GET | 检索provider白盒 | client:unused |
+| `/api/search/unified` | GET | 统一检索(provider注册表) | ui:search |
+| `/api/search/providers` | GET | 检索provider白盒 | ui:search · ui:observability |
 | `/api/method` | GET | 方法论 | ui:method · ui:topics · tool:kaogong_ai_tutor · tool:kaogong_ai_shenlun |
 | `/api/methods` | GET | 方法论目录 | ui:method · ui:topics |
 
@@ -154,7 +154,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/history/undo` | POST | 补录批次撤销 | ui:wrongbook |
 | `/api/history/batches` | GET | 补录批次台账 | ui:wrongbook |
 
-### 统一题目池（`.kaogong.db` 存储层）（14）
+### 统一题目池（`.kaogong.db` 存储层）（15）
 
 | 端点 | 方法 | 说明 | 消费方 |
 |---|---|---|---|
@@ -166,11 +166,12 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/pool/kadians` | GET | 统一池考点清单/检索 | ui:papers · ui:pool |
 | `/api/pool/by-kadian` | GET | 统一池按考点反查题目 | ui:practice · ui:topics |
 | `/api/pool/papers-by-kadian` | GET | 统一池考点→试卷反查 | ui:papers · ui:topics |
-| `/api/pool/analysis-versions` | GET | 解析多版本查询 | client:unused |
+| `/api/pool/analysis-versions` | GET | 解析多版本查询 | ui:pool |
 | `/api/pool/relations` | GET | 统一池关系查询 | server:embedded |
-| `/api/pool/graph` | GET | 统一池关系子图 | client:unused |
+| `/api/pool/graph` | GET | 统一池关系子图 | ui:pool |
 | `/api/pool/rebuild` | POST | 统一池重建(异步作业) | ui:pool |
 | `/api/pool/rebuild/status` | GET | 统一池重建作业轮询 | ui:pool |
+| `/api/pool/migration` | GET | 迁移台账 + 模块分类覆盖率 | ui:observability |
 | `/api/pool/review` | POST | 统一池人工校验 | ui:pool |
 
 ### 图片搜题（3）
