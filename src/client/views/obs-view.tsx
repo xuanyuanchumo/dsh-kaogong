@@ -14,7 +14,7 @@
  */
 import { h, React, Stat, Sparkline, stageColor, alertColor, G_BTN, G_BTN_ON, G_TAG, KgLoad, KgErr } from '../ui-kit.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
-import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints, ObsDataDomainsCard, ObsCacheCard } from './obs-parts.js'
+import { OBS_GLASS, ObsGlassCard, ObsSlowEndpoints, ObsDataDomainsCard, ObsCacheCard, ObsErrorCodesCard } from './obs-parts.js'
 // 债务清理：13 源主取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
 import { useApiMany } from '../hooks/index.js'
 
@@ -1158,6 +1158,16 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
 
     /* ── E 慢端点 TOP（性能优先级直读，纯展示块已外提） ── */
     h(ObsSlowEndpoints, { topSlow, maxP95 }),
+
+    /**
+     * ── 业务错误分类（BL-ERR-02 消费端）──
+     *
+     * 服务端自 cycle-76 起就在算 errorCodes 聚合（含 retryable 高频告警），
+     * 但客户端零消费 → 面板看不到「用户最常撞到哪类错」。
+     * 为什么它不能由端点表代劳：业务错误刻意返回 200，端点 errRate 对它们恒 0，
+     * 一个「抽题必撞池未就绪」的坏会话在端点表里看起来完全健康。
+     */
+    h(ObsErrorCodesCard, { errorCodes: tel.errorCodes || null }),
 
     /* ── G 命名空间清单 ── */
     h(ObsGlassCard, { title: '工作区命名空间 · ' + wsList.length + ' 个', accent: '#8b5cf6' },

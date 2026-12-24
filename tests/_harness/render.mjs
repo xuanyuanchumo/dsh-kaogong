@@ -272,6 +272,29 @@ globalThis.fetch = async (url, opts) => {
     histogram: { p50: 2, p90: 100, p95: 260, p99: 300, max: 320 },
     topSlow: [{ path: '/api/questions', p95: 260, count: 3 }],
     alerts: [{ level: 'warn', msg: '/api/questions p95 260ms 超过 200ms' }],
+    /**
+     * ── BL-ERR-02：错误码聚合 ──
+     *
+     * 收敛前这个 mock **没有该字段**，而它正是「客户端零消费」的镜像：
+     * harness 只 mock 了被消费的字段，没被消费的字段就不存在 → 新卡片
+     * 即使写了也永远走降级分支，测试永远不会发现它渲染不出来。
+     * 故这里补上真实形状（与 telemetrySnapshot:220 逐字段对齐）。
+     *
+     * 三条样本刻意覆盖三种判定：
+     *   · POOL_NOT_READY 可重试且 21>20 → 触发琥珀「hot」样式（告警升级阈值）
+     *   · QUOTA_CAPPED   不可重试但高频 → 不该被误标 hot（retryable=false）
+     *   · BAD_REQUEST    低频不可重试 → 普通态
+     * `all` 比 `top` 多一个码，用于验证「截断透明」分支的判据。
+     */
+    errorCodes: {
+      total: 45,
+      top: [
+        { code: 'POOL_NOT_READY', count: 21, retryable: true, layer: 'data' },
+        { code: 'QUOTA_CAPPED', count: 15, retryable: false, layer: 'biz' },
+        { code: 'BAD_REQUEST', count: 6, retryable: false, layer: 'route' },
+      ],
+      all: { POOL_NOT_READY: 21, QUOTA_CAPPED: 15, BAD_REQUEST: 6, INTERNAL: 3 },
+    },
   }) }
   if (u.includes('/api/capabilities')) return { json: async () => ({
     endpoints: [{ path: '/api/status', label: '信标·状态', consumers: ['ui:header'] }, { path: '/api/questions', label: '抽题', consumers: ['ui:practice'] }],
