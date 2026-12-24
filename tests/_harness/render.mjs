@@ -441,7 +441,36 @@ globalThis.fetch = async (url, opts) => {
   }) }
   // cycle-15 图形推理/深度题库数据源 mock（让横幅与恢复路径可测；N-02 分区切换零降级）
   if (u.includes('/api/tuxing/cats')) return { json: async () => ({ ready: true, total: 354, cats: [{ cat: 'shuliang', name: '数量规律', count: 40 }] }) }
-  if (u.includes('/api/tuxing/list')) return { json: async () => ({ total: 2, questions: [{ no: 1, catName: '数量规律', ans: 'A', imgUrl: '' }, { no: 2, catName: '数量规律', ans: 'B', imgUrl: '' }] }) }
+  /**
+   * ── BL-API-26：图推列表 mock 必须支持 **offset 分页** ──
+   *
+   * 收敛前恒返回同一组 2 条，无论 limit/offset 是什么 —— 那是「客户端固定
+   * limit=20 且无分页」时代的镜像。现在客户端会发 `limit=20&offset=N`，
+   * mock 若不认 offset，「加载更多」永远拿到同样两条 → 分页旅程测不出来
+   * （且会被去重逻辑吃掉，表现为「加载更多点了没反应」的假红）。
+   *
+   * 数据面：总数 25（> 单页 20），足够验证「首屏 20 → 加载更多 5 → 取尽」三态。
+   */
+  if (u.includes('/api/tuxing/list')) {
+    const qp = new URL(u, 'http://x').searchParams
+    const limit = Math.max(1, Math.min(50, parseInt(qp.get('limit') || '20', 10) || 20))
+    const offset = Math.max(0, parseInt(qp.get('offset') || '0', 10) || 0)
+    const TOTAL = 25
+    const all = Array.from({ length: TOTAL }, (_, i) => ({
+      id: 'position_' + (i + 1),
+      no: i + 1, catName: '数量规律', ans: i % 2 === 0 ? 'A' : 'B', imgUrl: '',
+      exp: '第 ' + (i + 1) + ' 题解题思路', acc: '', trap: '',
+    }))
+    const slice = all.slice(offset, offset + limit)
+    const asked = parseInt(qp.get('limit') || '', 10)
+    return { json: async () => ({
+      total: TOTAL, offset, count: slice.length, questions: slice,
+      // 截断三件套（与服务端 2026-12-24 起的形状一致）
+      capped: Number.isFinite(asked) && asked > 50,
+      ...(Number.isFinite(asked) ? { requested: asked } : {}),
+      available: TOTAL,
+    }) }
+  }
   /**
    * 深度题库视图的 mock（cycle-62 端点收敛）：视图不再消费 /api/naoku/*，
    * 改走池端点 —— 此处把原 naoku mock 的**断言驱动能力**平移到池端点形状：
