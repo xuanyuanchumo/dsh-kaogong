@@ -142,3 +142,46 @@ test('FR-07 README 正文不得再出现已知的过时数字（回归锚）', (
     expect(readme.includes(stale), 'README 仍含过时数字「' + stale + '」').toBe(false)
   }
 })
+
+/**
+ * FR-08 — 本轮 CI 抓到的**设计缺陷**（BL-DOC-09b）。
+ *
+ * 首版把 `corpus.*`（题量/卷数/关系边）也塞进了 `gen-facts --check` 的**严格相等**比对，
+ * CI 立刻红：
+ *
+ *     corpus.questions: 86668 → 87767
+ *     corpus.papers:    1648  → 1669
+ *     corpus.relations: 578731 → 571213
+ *
+ * 这不是「事实源过期」，而是**把一个环境相关的量当成了代码派生的常量**：
+ * `corpus` 来自本机统一库，CI 用 `scripts/ci/build-pool.mjs` 从另一组源建池
+ * （同一份 question-banks.txt，但上游仓库在不同克隆时刻的卷数本就不同）。
+ * 要求两地相等 = 要求两个环境装完全相同的题库 —— 不可能也不需要。
+ *
+ * 这与 `market-entry.test.mjs` 早就写过的结论同源（cycle-68 两轮才修对）：
+ * 「这个数字本质上是环境相关的，不该拿来做跨环境的精确断言」。
+ * 我在 A3 只想了「无库 → null 跳过」，**漏了「两地都有库但数值不同」**——
+ * 而后者恰恰是 CI 的常态。
+ */
+test('FR-08 gen-facts --check 必须区分派生型与环境型事实（否则 CI 必然假红）', () => {
+  const src = read('scripts/docs/gen-facts.mjs')
+  /**
+   * 判据三条（缺一即说明退化回「所有事实严格比对」）：
+   *   ① 有 `ENV_FACTS` 正则把 corpus 划为环境型；
+   *   ② 严格比对循环里**跳过**环境型（`continue`）；
+   *   ③ 环境型有独立的**形态**校验（值为正整数或 null），
+   *      即「不比值」不等于「不校验」——退化成一个都不查同样是缺陷。
+   */
+  expect(src, '缺 ENV_FACTS 分类（环境型事实未与派生型区分）').toMatch(/ENV_FACTS/)
+  expect(src, '严格比对未跳过环境型（CI 会在数值不同的机器上假红）').toMatch(/if \(ENV_FACTS\.test\(k\)\) continue/)
+  expect(src, '环境型缺形态校验（不比值 ≠ 不校验）').toMatch(/corpusShapeErrors/)
+  // 派生型必须仍严格比对（这是这道门真正要防的「改了 manifest 没重生成」）
+  expect(src, '派生型未严格比对（门禁失去意义）').toMatch(/if \(a\[k\] !== b\[k\]\) diff\.push/)
+})
+
+test('FR-09 环境型差异只报告不判失败（跨环境差异是正常现象）', () => {
+  const src = read('scripts/docs/gen-facts.mjs')
+  // 必须显式告知维护者「这份 facts 的 corpus 不是本机实测」——信息透明但不阻断
+  expect(src, '环境型差异未报告给维护者').toMatch(/环境型事实与本机不同/)
+  expect(src, '环境型差异被误判为失败').toMatch(/环境型只校验形态/)
+})
