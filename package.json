@@ -81,11 +81,13 @@
     "docs:check": "node scripts/docs/check-docs.mjs",
     "docs:api": "node scripts/docs/gen-api-reference.mjs",
     "docs:api:check": "node scripts/docs/gen-api-reference.mjs --check",
-    "facts:gen": "node scripts/docs/gen-facts.mjs",
+    "facts:gen": "node scripts/docs/gen-facts.mjs && node scripts/docs/sync-readme-facts.mjs",
     "facts:check": "node scripts/docs/check-facts.mjs",
     "hooks:install": "node scripts/git-hooks/install.mjs",
     "hooks:check": "node scripts/git-hooks/install.mjs --check",
-    "clean:dist": "node scripts/clean-dist.mjs"
+    "clean:dist": "node scripts/clean-dist.mjs",
+    "facts:sync": "node scripts/docs/sync-readme-facts.mjs",
+    "facts:sync:check": "node scripts/docs/sync-readme-facts.mjs --check"
   },
   "keywords": [
     "dsh",

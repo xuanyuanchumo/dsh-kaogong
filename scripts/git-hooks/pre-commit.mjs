@@ -113,4 +113,35 @@ try {
   }
 }
 
+/**
+ * ── BL-DOC-09：README 受管区必须与 facts.json 一致 ──
+ *
+ * 为什么是独立一条而不是并入 check-facts：
+ *   `check-facts` 校验「受管区**内**的数字有没有被手改」（只认数字）；
+ *   本条件校验「受管区**内容**是否等于 facts.json 渲染结果」（认整段结构——
+ *   表格行序、说明文字、无库时的 `—` 降级形态）。
+ *   两者职责不同：前者防「改数字」，后者防「改结构/删行/写错单位」。
+ *
+ * 缺 facts.json 时**跳过而非失败**：新克隆的仓库可能还没跑过 facts:gen，
+ * 而提交不该被「产物不存在」绑架（与上面 API 参考 --check 同一取舍）。
+ */
+try {
+  const out = execFileSync(process.execPath, ['scripts/docs/sync-readme-facts.mjs', '--check'], {
+    encoding: 'utf-8',
+    stdio: 'pipe',
+  })
+  process.stdout.write(out)
+} catch (e) {
+  const msg = String((e.stderr || '') + (e.stdout || ''))
+  if (/缺少 docs\/facts\.json/.test(msg)) {
+    console.warn('[pre-commit] ⚠️  跳过 README 受管区校验（缺少 docs/facts.json，先 npm run facts:gen）')
+  } else {
+    if (e.stdout) process.stdout.write(e.stdout)
+    if (e.stderr) process.stderr.write(e.stderr)
+    console.error('[pre-commit] ❌ README 受管区与 docs/facts.json 不一致（见上方详情）')
+    console.error('  修复：npm run facts:sync 并提交；确需跳过：SKIP_DOCS_CHECK=1')
+    process.exit(1)
+  }
+}
+
 console.log('[pre-commit] ✅ 文档门禁通过')
