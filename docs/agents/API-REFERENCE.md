@@ -166,9 +166,9 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/pool/kadians` | GET | 统一池考点清单/检索 | ui:papers · ui:pool |
 | `/api/pool/by-kadian` | GET | 统一池按考点反查题目 | ui:practice · ui:topics |
 | `/api/pool/papers-by-kadian` | GET | 统一池考点→试卷反查 | ui:papers · ui:topics |
-| `/api/pool/analysis-versions` | GET | 解析多版本查询 | client:unused |
+| `/api/pool/analysis-versions` | GET | 解析多版本查询 | ui:pool |
 | `/api/pool/relations` | GET | 统一池关系查询 | server:embedded |
-| `/api/pool/graph` | GET | 统一池关系子图 | client:unused |
+| `/api/pool/graph` | GET | 统一池关系子图 | ui:pool |
 | `/api/pool/rebuild` | POST | 统一池重建(异步作业) | ui:pool |
 | `/api/pool/rebuild/status` | GET | 统一池重建作业轮询 | ui:pool |
 | `/api/pool/migration` | GET | 迁移台账 + 模块分类覆盖率 | ui:observability |

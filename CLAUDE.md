@@ -4,7 +4,7 @@
 
 ## Commands
 - Build/类型门: `npm run build`（**tsc + scripts/bundle-client.mjs**：类型错误阻断 + 多文件产物拓扑序合并为宿主要求的单 combo）。**改完 .ts 必须 build（宿主编织的是 dist），改完任何 src/client/*.ts 也必须 build（client 产物是 bundler 合并的，裸 tsc 会把 dist/client/client.js 重写回裸 ESM → 宿主拒绝加载）**
-- Test 全量: `npm run test:all` = build（tsc+bundler+combo 守卫）→ `tests/e2e/loader.test.mjs`（**17 断言**真实 Cordis Loader，三层隔离）→ `npx vitest run`（**508 断言 × 62 分域文件**：unit 纯函数直测 / smoke 端点契约+静态守卫 / render 真实 React 旅程——覆盖旧 smoke+render 全部语义，旧双单文件已退役为 legacy-*.bak；tests/ 实存 65 文件 · 8706 行，e2e 与 harness 不计入 vitest）
+- Test 全量: `npm run test:all` = build（tsc+bundler+combo 守卫）→ `tests/e2e/loader.test.mjs`（**21 断言**真实 Cordis Loader，三层隔离）→ `npx vitest run`（**970 断言 × 113 文件**：unit 纯函数直测 / smoke 端点契约+静态守卫 / render 真实 React 旅程——覆盖旧 smoke+render 全部语义，旧双单文件已退役为 legacy-*.bak；e2e 与 harness 不计入 vitest）。**具体数字随每次加测试变化，以 `npm run test:all` 实跑输出为准，不要以本行为准**（BL-DOC-09：写死的计数必然腐坏）
 - **沙箱验证（禁主力直测）**: `node ../_dshcli/node_modules/@deepseek-ai/dsh/lib/bin.js --profile sb-kaogong --port 3181 --no-open`（token 行取 URL；插件崩只崩沙箱）
 - 热更新重载: `plugin_manager set_plugin include:kaogong enabled=false → true`（fiber 重挂载）
 - 安装/重装: `plugin_manager remove_bundle dsh-kaogong → install_bundle <绝对路径>`
@@ -309,3 +309,16 @@
 - **（· 请求路径同步 I/O 全清）**：生命周期日志每次请求 `appendFileSync` + 读整文件 + 可能重写，重建期把 `/api/status` 卡到 2316ms。修法 = 内存环形 + 2s 节流刷盘（读路径零文件 IO），实测 8ms。用户态写入（错题/进度镜像/流水）→ 写队列。**教训：审计日志属于「可延迟」数据，不该占据请求的同步栈。**
 - **（· 测试 harness 会毁用户数据）**：`ensurePoolReady` 只要 `ready=false` 就 POST **截断全量重建**，而测试与主 profile 共用 `~/.dsh/kaogong` → 实测跑完测试生产库 86534→84284、gk-tuxing=0、kadian=0。修法 = 「库里有题就绝不重建」。**教训：测试夹具对「共享外部状态」的任何写操作都必须先判「这个状态属于用户吗」——`ready=false` 是质量信号，不是重建许可。**
 - **（· 读锁竞争用只读连接解决）**：同一连接读会参与写锁等待（bm25+JOIN 实测 5086ms）。修法 = 重建期另开 `readOnly:true` 连接（WAL 快照），结束后关闭。**教训：WAL 的价值只有「读写分连接」才能兑现——单连接共享时 WAL 帮不上忙。**
+
+## cycle-82 事故与教训（v1.53.0 阶段 A：闭环缺口 + 错误码 + 文档事实源）
+
+- **（· 能力空转第 N 例：端点建成但无消费方）**：`/api/pool/graph`（实测 201 节点/200 边可用）与 `/api/pool/analysis-versions`（实测 2 版本）自落地起实现完整，但 `src/client/**` 对二者 **grep 零命中**。修法：接入统一题库详情的「关系子图」与「跨源解析对照」两个深化区。**教训：审计「闭环度」必须做「声明 ∧ 服务端实现 ∧ 消费方」三方对账，只看前两者会漏掉整整一类缺陷——代码在、能跑、没人用。**
+- **（· 同类名不同语义：两个「图」不能混）**：`/api/graph/neighborhood` 是**插件能力图**（端点/视图/工具的 produces/consumes 边），`/api/pool/graph` 是**题库内部关系图**（题↔考点/材料/模块）。两者都叫 graph，混用会得到错误认知（在能力图上找考点关系 / 在题库图上找端点消费者）。修法：接线时显式引用列表/芯片形态（**不复用知识图谱 canvas 引擎**），并在 manifest desc 里写明二者区别。**教训：命名撞车时，唯一可靠的区分手段是把差异写进「单一事实源的描述字段」，而不是靠人记。**
+- **（· 三态不可合并：「无对照」≠「一致」）**：跨源解析对照的三种状态——一致（交叉验证通过）/ 有差异（需人工核对）/ 无解析（没有对照信息）——在界面上若合并成「没有红字」一种表现，用户会把「无对照信息」误读成「已验证」。修法：三态各有独立锚点与措辞（`same`/`diff`/`notext`），并明写「这不等于解析一致」。**教训：状态的「呈现相似」会被读成「语义相同」；凡三态必三措辞。**
+- **（· 端点迁移必须同一波次改声明）**：`client:unused` → `ui:pool` 若只改代码不改 manifest，能力对账仍把它们归入「已无消费方」——等于把刚做的接线又声明回去了（与 BL-API-25 同族，本轮第二次）。**教训：四方对账（manifest→server→UI→smoke）里，manifest 是声明侧唯一事实源，「修好了」必须同时「声明改了」。**
+- **（· 错误码体系只做一半 = 没做）**：cycle-76 定义了 `ERROR_CODES` 却在全仓只用了 7 处（手写 error 串 85 处），且**前端读 `code` 的次数为 0**。中间层（`useApiData`/`useApiMany`）拿响应后只 `setErr(String(d.error))`，把同响应里的 `code`/`retryable`/`hint` 全部丢弃。修法：errFields 7→71 处、手写串 85→12；hook 新增 `errMeta` 三态严格（有码透出/无码 null 不臆造/成功与异常都清空）；`KgErr` 按 `retryable` 分流动作。**教训：错误码的价值不在「服务端有没有码」，而在「界面能不能据此做不同的正确动作」——判断标准是消费端，不是生产端。**
+- **（· 不可重试的错误给「重试」是负价值）**：`KgErr` 原逻辑是「有 onRetry 就渲染重试按钮」，与错误是否可重试无关 → 缺参数/路径非法/镜像配错这类**重试必然同样失败**的错误也显示重试，用户点几次后开始怀疑插件坏了。修法：`retryable===false` 时**不给重试**，改给 `hint`（下一步该做什么）。**教训：给用户一个注定无效的动作，比不给动作更消耗信任。**
+- **（· 文档门禁只检查它认识的东西）**：`check-facts` 四条规则覆盖「端点/工具/视图/仓库」，而 README 里出现频率最高的题量/卷数/关系边/断言数**没有任何规则消费** → 实测四处全错（86,454 vs 86,668 / 1,683 vs 1,648 / 508 vs 970 断言 / 62 vs 113 文件）而三道文档门全绿。修法：① `gen-facts` 扩 `corpus{}`（从统一库 `SELECT COUNT(*)` 派生，不可用即 null 不编 0）；② 新增 `sync-readme-facts.mjs` 把数字**渲染**进 README 受管区（结构上不可能腐坏，强于「加规则事后发现」）；③ `check-facts` 补三类语料规则。**教训：门禁的覆盖面必须随文档内容增长而增长，否则「全绿」只说明「检查过的那部分没问题」。**
+- **（· 数字规则的作用域必须按口径限定）**：首版把语料规则的作用域设为**整个 README**，立刻产生真误报——README 里「SM-2 引擎 27,506 题五维标注」「515 套卷 58,890 题」「离线行测 App 22,298 题」都是**上游仓库自报规模**的客观描述，与「本仓池子多大」是两个口径。修法：语料规则 `scope:'managed'`（只校验受管区），端点/工具/视图/仓库四类不受限（全文中无歧义）。**教训：设度量前先问「这个维度对该对象是否成立」（㉖ 同族）——假阳性会训练人忽略门禁，比没有门禁更糟。**
+- **（· PowerShell `-replace` 会吃掉 `$`）**：用 `-replace` 批量改 `srs.ts` 中含正则 `/^[a-z][a-z0-9-]{0,31}$/` 的那一行时，`$` 在替换串里被当作锚点/组引用处理 → 该行及其后 **315 行被错误覆盖**（`tsc` 报 5 处语法错）。修法：`git checkout --` 恢复文件，改用 Node `split/join` 做**纯字面替换**。**教训：批量文本替换一律用字面替换 API（split/join / replaceAll 且不用正则），不要用支持反向引用的替换；改完必须 `tsc --noEmit` + 对比行数。**
+- **（· 守卫必须跟架构形态走，本轮第二次）**：`RETRY-03` 锚 `onRetry ?`、`HOOK-08` 锚 `setErr(...); setData(null)` 紧凑同行——本轮把判断收拢成 `canRetry`、在中间插入 `setErrMeta(...)` 后两处假红。修法：改为语义断言（`canRetry` 参与渲染 + 由 `!!onRetry` 派生；`setErr`/`setData(null)` 分别存在且 errMeta 只在非 fallback 分支）。**教训：守卫应锚「意图」而非「文本形态」；改架构时同波次 grep 所有形态锚点（教训④/㊲ 的又一次实证）。**

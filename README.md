@@ -112,7 +112,7 @@ plugin_manager install_bundle <克隆目录>/dsh-kaogong
 | 必选 | `huasheng13` | 336KB | 花生十三体系方法论（25 篇 + BM25 检索） |
 | 必选 | `xingcezhenti` | 341MB | 行测刷题（58,890 题） |
 | 必选 | `gk-tuxing` | 19MB | 图形推理（354 题） |
-| 推荐 | `gwy-zhenti` | 626MB | 真题卷 1,683 套 / 整卷模考 / 申论评改 |
+| 推荐 | `gwy-zhenti` | 626MB | 真题卷（数量见上方「能力事实」）/ 整卷模考 / 申论评改 |
 | 推荐 | `GongkaoNaoku` | 120MB | 五维标注题源（27,506 题，摄入统一池） |
 | 推荐 | `kaogong-skill` | 3MB | 专题「另见」区的十主题方法论 |
 | 可选 | 其余 9 个 | 见面板列表 | 检索增强 / PDF 试卷 / 笔记模板 / 面试素材 |
@@ -166,12 +166,12 @@ curl -s http://127.0.0.1:51093/kaogong/api/capabilities | head -c 300
 | | |
 |---|---|
 | 🏠 **宿主原生** | DSH Web GUI 双入口：左栏「考公学习」全屏沉浸面板 + 右侧 Sidebar 并排标签；同源路由零 CORS，**非 iframe** |
-| 🗄️ **统一题目池** | **`.kaogong.db` 项目自有知识库**（v1.31 起）：**86,454 题**（跨源内容级去重，140,465 → 86,454，−38.4%）+ **570,187 条关系边** + **229,732 处出处** + **141,121 行解析多版本**（保留差异并溯源到 source_id）· **跨源聚合**（34,204 题跨源出现 → 合并为 1 条 + 列出 N 处出处）· **FTS5 中文全文检索**（19–38ms）· **分层抽题**（复用 SRS 弱点权重）· 白盒健康快照（8 项质量指标，判据来自 SQL）· **可重建**（上游只读；v1.34 起重建跑 **worker 线程**，全量重建期间宿主零阻塞、读请求走只读连接照常服务） |
+| 🗄️ **统一题目池** | **`.kaogong.db` 项目自有知识库**（v1.31 起）：**86,668 题**（跨源内容级去重，140,465 → 86,668，−38.3%）+ **578,731 条关系边** + **229,312 处出处** + 跨源解析多版本对照（`/api/pool/analysis-versions`）（保留差异并溯源到 source_id）· **跨源聚合**（34,204 题跨源出现 → 合并为 1 条 + 列出 N 处出处）· **FTS5 中文全文检索**（19–38ms）· **分层抽题**（复用 SRS 弱点权重）· 白盒健康快照（8 项质量指标，判据来自 SQL）· **可重建**（上游只读；v1.34 起重建跑 **worker 线程**，全量重建期间宿主零阻塞、读请求走只读连接照常服务） |
 | 📦 **一键式题库管理** | 必选/推荐/可选三级分装 · `git` 浅克隆/更新/删除 · 目录浏览 · 自定义数据根 · 镜像代理 · 作业实时日志与取消 · **「关于本项目」卡**（GitHub/Release/Issue/npm 一键跳转） |
 | 🔒 **跨项目隔离** | 进度 / 专项记忆 / 图谱缓存 / 方法论链路计数全部按工作区命名空间分槽——不同项目互不污染；Windows 子进程静默（`windowsHide`，无控制台闪现） |
 | ✏️ **智能刷题** | 58,890 题行测真题 · 五箱 SRS 错题本（答错收集 → 回炉升箱 → 掌握）· 弱点加权抽题 · 键盘流 |
 | 💾 **专项刷题记忆** | 进入刷题 / 图形推理自动显示「上次练到 xx 的 xx 题」，一键跳回原题 |
-| 📚 **真题卷 1,683 套** | 申论 944 / 行测 739（2008–2026）· 科目/省份/年份三维筛选 · 材料逐份折叠 · 题目配图 · **三模式**（📝答题=限时+服务端判分 / 🎓学习=单题即判即析 / 📖全卷=答案对照） |
+| 📚 **真题卷（见「能力事实」）** | 申论 944 / 行测 739（2008–2026）· 科目/省份/年份三维筛选 · 材料逐份折叠 · 题目配图 · **三模式**（📝答题=限时+服务端判分 / 🎓学习=单题即判即析 / 📖全卷=答案对照） |
 | ✍️ **申论离线评改** | 零模型规则引擎：采分点覆盖 50% + 结构 20% + 字数 15% + 语言 15%；大作文五档字数分档 |
 | ⏱ **整卷模考** | 限时倒计时 · 服务端判分（答案不下发，防作弊）· 模块得分分布 · 历史战绩 |
 | 🧠 **五维标注刷题** | 27,506 题带五维标注（考点定位 / 推理链 / 最快解法 / 易错点 / 母题思维）· 10,647 题含图；**已并入统一题库**——按考点/题型直接检索，或在刷题页按题型开卷 |
@@ -339,7 +339,7 @@ src/
 | [kaogong-skill](https://github.com/KeWang0622/kaogong-skill) | [@KeWang0622](https://github.com/KeWang0622) | 考公 AI 技能包（出题/讲解/批改/复盘） |
 | [sakib](https://github.com/vsakib/sakib) | [@vsakib](https://github.com/vsakib) | 公考知识文档库 |
 | [developer2gwy](https://github.com/miss-mumu/developer2gwy) | [@miss-mumu](https://github.com/miss-mumu) | 程序员上岸公考实践指南 |
-| [gwy-zhenti](https://github.com/ProfessorZhi/gwy-zhenti) | [@ProfessorZhi](https://github.com/ProfessorZhi) | 国考省考行测申论图文真题 1,683 套 |
+| [gwy-zhenti](https://github.com/ProfessorZhi/gwy-zhenti) | [@ProfessorZhi](https://github.com/ProfessorZhi) | 国考省考行测申论图文真题（上游仓库自报 1,683 套；本仓池内实测见「能力事实」） |
 | [Exam_Database](https://github.com/869909419/Exam_Database) | [@869909419](https://github.com/869909419) | 多渠道考公素材题库 |
 | [qiuzhao-epi-bank](https://github.com/Timothy-yqw19/qiuzhao-epi-bank) | [@Timothy-yqw19](https://github.com/Timothy-yqw19) | 秋招行测/银行 EPI 刷题（697 题 PWA） |
 | [xingce-app](https://github.com/YMDHZBSJ/xingce-app) | [@YMDHZBSJ](https://github.com/YMDHZBSJ) | 离线行测 App（22,298 题） |
@@ -353,7 +353,7 @@ src/
 
 ```bash
 npm run build        # tsc 类型门 → scripts/bundle-client.mjs 合并 25 模块为宿主单 combo → assert-combo 终检
-npm run test:all     # 单命令全链：build → 真实 Cordis Loader e2e（17 断言，三层隔离）→ vitest 分域 508 断言
+npm run test:all     # 单命令全链：build（tsc+bundler+combo 守卫）→ 真实 Cordis Loader e2e（21 断言，三层隔离）→ vitest 全量
                      # tests/ 分域体系：unit（纯函数直测）/ smoke（多域端点契约+静态守卫）/ render（多旅程真实 React）/ e2e（loader）
                      # 覆盖：SRS 闭环/图谱算法确定性/题库管理/方法论 HS13/工具展示契约/打包卫生 R28/
                      # 真题卷三模式/白盒面板/记忆横幅/数据外置/补录旅程/重建安全 C61——旧 4173 行双单文件已分域退役
@@ -382,10 +382,30 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 | **GitHub** | [xuanyuanchumo/dsh-kaogong](https://github.com/xuanyuanchumo/dsh-kaogong)（topic `dsh-plugin`） | 源码安装 / issue 反馈 |
 | **市场卡片** | `icon-180.png`（GitHub 托管位图）+ `screenshots.json`（4 图） | 符合市场图标与截图规范 |
 
-**能力事实（维护者可对代码核对）**：HTTP 端点数量见 `docs/facts.json` · **6** 个宿主工具 · **16** 个视图 ·
-**16** 个上游仓库（按需安装）· 统一题库池 **86,454** 题 / **229,732** 出处行 / **141,121** 解析版本 ·
-测试 **vitest 508 断言 × 62 分域文件**（`npm run test:all` 实测）。端点/工具/视图数来自 `src/shared/manifest.ts`（单一事实源）
-与 `docs/facts.json`（`node scripts/docs/gen-facts.mjs` 自动生成）；**测试数字不进 facts**——唯一质量门是 `npm run test:all` 的退出码（见 `gen-facts.mjs` 头部说明）。
+### 能力事实（维护者可对代码核对）
+
+<!-- gen:facts:begin -->
+
+<!-- 本节由 scripts/docs/sync-readme-facts.mjs 从 docs/facts.json 生成，勿手改。 -->
+
+| 规模项 | 数值 | 数据来源 |
+|---|---|---|
+| 统一题库池 | **86,668 题** | 本机 `.kaogong.db` 的 `question` 表实测 |
+| 真题卷 | **1,648 套** | 本机 `.kaogong.db` 的 `paper` 表实测 |
+| 知识关系边 | **578,731 条** | 本机 `.kaogong.db` 的 `relation` 表实测 |
+| 上游数据仓库 | **16 个上游仓库** | `REPOS_META`（manifest 单一事实源） |
+| 服务端点 | **83 个端点** | `CAPABILITIES.endpoints`（manifest 单一事实源） |
+| 宿主 AI 工具 | **6 个 AI 工具** | `CAPABILITIES.tools`（manifest 单一事实源） |
+| 原生视图 | **16 个视图** | `CAPABILITIES.views`（manifest 单一事实源） |
+
+> 题量/卷数/关系边数为**本机统一库实测值**，随安装的题库集合变化；不同机器的数值会不同。重新生成：`npm run facts:gen`。
+<!-- gen:facts:end -->
+
+端点/工具/视图/仓库数来自 `src/shared/manifest.ts`（**单一事实源**）经 `docs/facts.json` 派生；
+题量/卷数/关系边数从本机统一库 `SELECT COUNT(*)` 实测派生。三处都由脚本生成，**手改会被 `docs:check` 拒绝**。
+
+**测试质量不进 facts**：测试数字是「跑出来的」而不是「声明出来的」，唯一质量门是 `npm run test:all` 的退出码
+（见 `gen-facts.mjs` 头部对「自我声明式假门禁」的说明）。
 
 ## ⚖️ 许可与免责
 
