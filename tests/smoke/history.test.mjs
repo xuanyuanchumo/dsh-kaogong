@@ -114,8 +114,19 @@ test('SMOKE-HIST-12 运行时抽题带出处（source ∈ 已知来源词表 + p
   const qsr = await J1(base + `/api/questions?module=判断推理&count=1&ws=${CX}`)
   const q0 = (qsr.questions || [])[0]
   expect(q0).toBeTruthy()
-  const KNOWN_SOURCES = ['xingcezhenti', 'naoku', 'gk-tuxing', 'gwy_zhenti', 'xingce-app', 'qiuzhao-epi-bank', 'civil-exam-agent']
-  expect(KNOWN_SOURCES.includes(q0.source)).toBe(true)
+  /**
+   * ── cycle-75 修正词表错字：`gwy_zhenti` → `gwy-zhenti` ──
+   *   原词表把真题卷源写成下划线形态（`gwy_zhenti`），而池内真实 `source_id`
+   *   是连字符 `gwy-zhenti`（实测 48,114 题）。这个错字之所以长期没被发现，
+   *   是因为**在 cycle-75 之前按模块抽题根本抽不到真题卷的题**——
+   *   行测卷 44,692 题的 module 全是科目名「行测」，`module=判断推理` 只能命中 naoku 源。
+   *   cycle-75 修好模块细分后，抽题首次能抽到 gwy-zhenti 的题 → 词表错字立刻暴露。
+   *
+   *   教训：**词表类断言必须与数据源的真实取值核对**，不能凭印象拼写；
+   *   而「一直绿」有时是「根本走不到那条分支」的假象（与 IMG-04 间歇假红同族）。
+   */
+  const KNOWN_SOURCES = ['xingcezhenti', 'naoku', 'gk-tuxing', 'gwy-zhenti', 'xingce-app', 'qiuzhao-epi-bank', 'civil-exam-agent']
+  expect(KNOWN_SOURCES.includes(q0.source), `未知来源: ${q0.source}`).toBe(true)
   expect(typeof q0.paperFile === 'string' && q0.paperFile.length > 0).toBe(true)
 })
 

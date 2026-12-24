@@ -122,7 +122,19 @@ function PoolStatusCard({ st, onRebuild, busy, onGo }: any) {
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {registry.map((r: any) => (
                   <span key={r.id} style={{ ...KV_TAG, background: r.available ? 'rgba(16,185,129,.12)' : 'rgba(148,163,184,.14)', color: r.available ? '#059669' : 'var(--text-muted)' }}>
-                    {r.available ? '' : ''} {r.label || r.id}
+                    {/**
+                     * cycle-75 BL-UI-23：此处原为 `{r.available ? '✅' : '⏸'}`，emoji 清理后
+                     * 变成 `{r.available ? '' : ''}` —— 源可用性标记彻底消失，
+                     * 用户无法分辨「这个源已就绪」还是「源没装所以聚合里没有它」。
+                     * 改为 SVG 状态点（可用=实心圆，不可用=空心圆）+ 文字说明，
+                     * 状态不再只靠颜色表达（色盲可辨）。
+                     */}
+                    <span aria-hidden="true" style={{
+                      display: 'inline-block', width: 7, height: 7, borderRadius: '50%', marginRight: 5, verticalAlign: 'middle',
+                      background: r.available ? 'currentColor' : 'transparent',
+                      border: r.available ? 'none' : '1.5px solid currentColor',
+                    }} />
+                    {r.label || r.id}
                   </span>
                 ))}
               </div>

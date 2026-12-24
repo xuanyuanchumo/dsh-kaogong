@@ -19,10 +19,10 @@
  *   既有端点字段零删改；新能力全部走 `/api/pool/*`。
  *   任何异常收敛为 `{ error }`（HTTP 200），绝不向路由层冒泡（崩溃安全纪律）。
  */
-import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding } from '../adapters/poolDb.js'
+import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding, migrationLog } from '../adapters/poolDb.js'
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
 // weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
-import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight } from '../shared/kernel.js'
+import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight, kgIsPlaceholderQuestion } from '../shared/kernel.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
 import { poolHealth, ingestDiagnostics, REL_TYPE_META } from './poolObservability.js'
@@ -285,6 +285,16 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         if (cols.length) where.push('(' + cols.map(c => `LENGTH(${c}) > 0`).join(' OR ') + ')')
       }
       const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
+      /**
+       * cycle-75 BL-DATA-06：占位题过滤（与 sampleQuestions 同一判据，`shared/kernel` 同源）。
+       *
+       * 本端点（`/api/pool/questions`，统一题库浏览/抽题）同样会把 250 道
+       * 「粉笔暂未收录本题（来源缺题，题位保留）」占位题当作正常题下发——
+       * 用户在统一题库里点进去只看到一行占位说明，既不能作答也没有解释。
+       * 判据必须与 sampleQuestions 完全一致（命中标记词 ∧ 无选项 ∧ 无答案），
+       * 否则两个入口对「什么叫占位题」口径不同 = 同一个缺陷只修一半。
+       */
+      const wSafe = w ? w + ' AND is_placeholder = 0 AND is_single_choice = 1' : 'WHERE is_placeholder = 0 AND is_single_choice = 1'
       // 候选集上限：分层抽题不需要全表扫（性能守卫——研究 13 §4.4「检索响应 < 50ms」）。
       //
       // cycle-36 O3c（研究 17）：无过滤条件时 `ORDER BY RANDOM()` 需为全表 51211 行
@@ -301,7 +311,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           // 忽略 source/kadian 过滤（实测 source=qiuzhao 10 条里 5 条主源是 xingce-app）。
           // cycle-65：补 category/qtype——带图补足曾无视题型过滤，导致「点逻辑判断」
           // 返回的 10 题里有一半是别题型（补足插队进来的）。
-          return db.prepare('SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1').all() as any[]
+          // cycle-75 BL-DATA-06：同时排除占位题——补足通道绕过候选集过滤，
+          // 若不清就会把占位题从「后门」塞回结果（同一缺陷修一半的典型形态）。
+          return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0 AND is_single_choice = 1`).all() as any[]
         } catch { return [] as any[] }
       }).data
       /**
@@ -329,10 +341,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           if (seen.has(rid)) continue
           seen.add(rid)
           const r = pick.get(rid)
-          if (r) cand.push(r)
+          // cycle-75 BL-DATA-06：rowid 采样分支拿不到 WHERE 过滤（按 id 单点取行），
+          // 故用 JS 侧同源判据 `kgIsPlaceholderQuestion` 剔除占位题——
+          // 与 SQL 片段共用同一组标记词（kernel 单一事实源），两侧语义等价。
+          if (r && !kgIsPlaceholderQuestion(r)) cand.push(r)
         }
       } else {
-        cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${w} ORDER BY RANDOM() LIMIT 500`).all(...args)
+        cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${wSafe} ORDER BY RANDOM() LIMIT 500`).all(...args)
       }
       // cycle-42（IMG-04 同族根治 /api/pool/questions）：随机候选窗口内带图占比低
       // （判断推理 15%）→ weightedPick 可能全无图题。与 sampleQuestions 同修：
@@ -949,6 +964,43 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       }
     }
 
+    /* ── GET /api/pool/migration（迁移台账 + 模块分类覆盖率，cycle-75 BL-MOD-01）──
+     *
+     * 为什么需要这个端点：`runModuleBackfill` 是**尽力而为**的后台迁移，失败或被跳过
+     * （安装态没装题库目录）时用户看不到任何信号。白盒必须能回答两个问题：
+     *   ① 迁移跑过吗？结果如何？（migration 台账）
+     *   ② 现在还有多少题没有归入考纲六模块？（stale 计数 — 这是可执行的诊断）
+     * 两者都取运行期真实值，不缓存（诊断端点读陈旧数据等于撒谎）。
+     */
+    if (path === '/api/pool/migration') {
+      const db = requireDb()
+      if (!db) return { error: '统一池未就绪' }
+      const q1 = (sql: string): any => { try { return db.prepare(sql).get() } catch { return null } }
+      const all = (sql: string): any[] => { try { return db.prepare(sql).all() as any[] } catch { return [] } }
+      const SIX = ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析']
+      const inSix = q1(`SELECT COUNT(*) c FROM question WHERE module IN (${SIX.map(m => "'" + m + "'").join(',')})`)
+      const total = q1('SELECT COUNT(*) c FROM question')
+      const stale = q1("SELECT COUNT(*) c FROM question WHERE module = '行测'")
+      const byModule = all("SELECT module m, COUNT(*) c FROM question WHERE LENGTH(COALESCE(module,''))>0 GROUP BY module ORDER BY c DESC")
+      const totalN = Number(total && total.c || 0)
+      const sixN = Number(inSix && inSix.c || 0)
+      return {
+        ok: true,
+        migration: migrationLog(db),
+        moduleCoverage: {
+          total: totalN,
+          inSixModules: sixN,
+          // 覆盖率 = 已归入考纲六模块的比例。分母是**全库**（含申论/其它科目），
+          // 因为用户问的是「我的题库有多少可用」而不是「行测里有多少可用」。
+          ratio: totalN ? Number((sixN / totalN).toFixed(4)) : 0,
+          // stale = 仍是科目名「行测」的题数。>0 表示回填未完成（题库目录缺失或迁移未跑），
+          // 这是**可执行**信号：装上题库后重启即自动修正。
+          staleSubjectName: Number(stale && stale.c || 0),
+          byModule: byModule.map((r: any) => ({ module: String(r.m), count: Number(r.c) })),
+        },
+      }
+    }
+
     /* ── POST /api/pool/review（人工校验写入）── */
     if (path === '/api/pool/review' && method === 'POST') {
       const db = requireDb()
@@ -1056,6 +1108,37 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (!extra) return w
       return where.length ? w + ' AND (' + extra + ')' : 'WHERE (' + extra + ')'
     }
+    /**
+     * cycle-75 BL-DATA-06：**占位题过滤**（唯一注入点）。
+     *
+     * ── 缺陷 ──
+     *   上游有 250 道「题位保留」占位题（题干就是「粉笔暂未收录本题（来源缺题，题位保留）」，
+     *   options/answer 全空）。它们被正常入库，而抽题 SQL 完全不看题干有效性
+     *   → 用户抽到这种题：看到一行「暂未收录」，不能作答、不能判分、没有任何解释。
+     *
+     * ── 为什么不能「无选项即剔除」──
+     *   另有 420 道申论**主观题**同样无选项，但 answer 非空、走文本评分——
+     *   一刀切会把整个申论练掉。判据必须是三条**同时**成立：
+     *   命中占位标记词 ∧ 无选项 ∧ 无答案（`shared/kernel.ts` 的 KG_PLACEHOLDER_POSITIVE_SQL，
+     *   与 JS 侧 kgIsPlaceholderQuestion 同源，防漂移）。
+     *
+     * ── 为什么放在 joinWhere 而不是各层各写 ──
+     *   四层（材料组/带图/五维/兜底）与「过滤条件」共用同一拼接 SSOT；
+     *   若各层各写一遍，新增一层就会漏（教训：「新增消费方必须走同一事实源」）。
+     *   且 L0 的 canonical_id 定向捞也要过滤——组里若有占位题，整组体验会被破坏。
+     *
+     * ── 为什么是 `is_placeholder = 0` 而不是 LIKE 判据（性能硬约束）──
+     *   实测（真实库 86,668 题）：直接拼 LIKE 判据 → **439ms**（EXPLAIN: SCAN question）；
+     *   物化列 + 部分索引 → **6.4ms**（快 68 倍，走 COVERING INDEX）。
+     *   故请求路径**只允许**用物化列；LIKE 判据（`KG_PLACEHOLDER_SQL`）仅用于迁移回填。
+     *   `COALESCE` 会破坏索引匹配，所以迁移必须先把 NULL 收敛（backfillPlaceholderFlags）。
+     */
+    const PH_WHERE = 'is_placeholder = 0 AND is_single_choice = 1'
+    const joinWhereSafe = (extra: string): string => {
+      const cond = extra ? '(' + extra + ')' : ''
+      if (!cond) return joinWhere(PH_WHERE)
+      return joinWhere(cond + ' AND ' + PH_WHERE)
+    }
     let rows: any[] = []
     try {
       // cycle-38 阶段 2（研究 15 阶段 2）：SELECT 补五维列——练习卡片要贯通
@@ -1124,7 +1207,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (limitN <= 0) return []
       try {
         return db.prepare(
-          `SELECT ${SELECT_COLS} FROM question ${joinWhere(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
+          `SELECT ${SELECT_COLS} FROM question ${joinWhereSafe(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
         ).all(...args, ...extraArgs, limitN)
       } catch (e: any) {
         console.error('[pool-layer] 层查询失败:', (e && e.message || '').slice(0, 80))

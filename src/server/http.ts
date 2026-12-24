@@ -50,7 +50,7 @@ import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
-import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot, runModuleBackfill } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
 import { kgSrsDueAt } from '../shared/kernel.js'
@@ -147,8 +147,15 @@ function buildDomains(root: string) {
   ;(d as any).searchRegistry = searchRegistry
   // cycle-61 v9：**不再预先打开 .naoku.db**（运行期零外源直读）。
   // 它只在 ingestNaokuSource（适配层）内部按需以只读方式打开。
-  // 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）
-  initPoolDb(DATA_DIR).catch(() => {})
+  /**
+   * 统一库惰性打开（失败只降级——域内诚实报「未就绪」，绝不崩宿主）。
+   * cycle-75 BL-MOD-01：打开成功后顺带跑**存量「行测」桶 → 六模块**的一次性幂等回填
+   * （`runModuleBackfill` 内部先查快路径：库里没有「行测」桶即秒回，不加载卷解析器）。
+   * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
+   */
+  initPoolDb(DATA_DIR)
+    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r), repoRoot: root }) : null))
+    .catch(() => {})
   return d
 }
 export function getRepoRoot(): string {
@@ -958,10 +965,42 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
 }
 
 // ══ 崩溃安全启动（信标发现 + adopt + 降级）══
+/**
+ * 探测端口上是否已有**本应用且同一数据根**的实例。
+ *
+ * ── cycle-75 BL-HOST-03：adopt 必须校验数据根（真实事故）──
+ *   原判据只有 `j.app === APP_NAME`。于是**不同数据根的两个实例会互相 adopt**：
+ *   沙箱 profile（`KG_DATA_DIR=~/.dsh/kaogong-sandbox`）启动时探测到
+ *   主力 profile 的实例（`~/.dsh/kaogong`）→ 判定「已有实例」→ 直接复用，
+ *   结果沙箱请求全部读写**用户的真实库**。
+ *
+ *   症状极隐蔽：沙箱日志显示「server-adopt」一切正常，但 `/api/status.dbPath`
+ *   指向的是主力数据根；在沙箱里做任何写操作都落在用户数据上。
+ *   与 CLAUDE.md 记录的历史事故「手动起测试 server 后忘记清理 → 插件装回时
+ *   adopt 到旧代码实例」是同族：**adopt 的判据必须足以证明「就是我要的那个实例」**，
+ *   「同一个应用名」远不够——应用名相同但数据根/版本/代码代次都可以不同。
+ *
+ * 判据补两维：
+ *   ① `dbPath` 的父目录必须等于本进程的 `DATA_DIR`（resolve 归一后比较，防斜杠/大小写差异）；
+ *   ② 版本一致（跨版本 adopt 会让「装回新版却跑旧代码」的重演）。
+ *   任一不符 → 视为「不是我的实例」，继续逐端口受控绑定（不 adopt、不抢占）。
+ */
 function probePort(port: any) {
   return fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) })
     .then(r => r.json())
-    .then(j => (j && j.app === APP_NAME ? j : null))
+    .then((j: any) => {
+      if (!j || j.app !== APP_NAME) return null
+      // ① 数据根一致：dbPath 位于本进程的数据根下（dbPath 可能为 null = 未打开库 → 用 repoRoot 兜底不判）
+      const dbp = j.dbPath ? String(j.dbPath) : ''
+      if (dbp) {
+        let same = false
+        try { same = resolve(dirname(dbp)) === resolve(DATA_DIR) } catch { same = false }
+        if (!same) return null
+      }
+      // ② 版本一致：跨版本 adopt = 「装了新版却跑旧代码」（历史事故形态）
+      if (j.version && String(j.version) !== String(CAPABILITIES.plugin.version)) return null
+      return j
+    })
     .catch(() => null)
 }
 function tryListen(server: any, port: any) {
@@ -1337,7 +1376,37 @@ function buildHttpServer(port: any) {
           if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
           try {
             const post = body ? JSON.parse(body) : {}
-            finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(path, params, post, req.method, wsRaw, port)))
+            const payload = await handleApi(path, params, post, req.method, wsRaw, port)
+            /**
+             * ── cycle-75 BL-SEC-07：方法不允许必须回 **405**，而不是 200+error ──
+             *
+             * 缺陷（沙箱真机实测）：`handleApi` 的方法守卫确实拦住了
+             * (`/api/pool/migration` 声明 GET、收到 POST → 返回
+             * `{error:'方法不允许：…声明 GET，收到 POST'}`)，但这里**无条件 `finish(200, …)`**
+             * → HTTP 状态码仍是 200。
+             *
+             * 为什么这不是「小瑕疵」：
+             *   · 任何按状态码判定的客户端/脚本/监控都会把它当成功
+             *     （`curl -f`、`fetch().ok`、探活脚本、CI 探测全部失效）；
+             *   · 遥测把它记为「非错误」（`status >= 400` 才计错误）→ 方法误用**永久不可观测**；
+             *   · 这正是「声明 vs 运行态」纪律在**传输层**的缺口：
+             *     业务层拒绝了，传输层却说成功——两层口径分裂。
+             *
+             * 修法：只对「方法不允许 / 未知 API」这两类**可识别**的守卫错误映射成 4xx。
+             * 其余业务错误仍走 200——业务错误的语义是「请求成功处理、但结果是错误」
+             * （如 `{error:'统一池未就绪'}`、`{error:'缺少 question'}`），
+             * 改成 5xx 会破坏全部既有前端断言与 smoke 契约；本次映射**零破坏**。
+             */
+            const statusFor = (p: any): number => {
+              const msg = String((p && p.error) || '')
+              if (!msg) return 200
+              if (/方法不允许/.test(msg)) return 405
+              // 域内未知子路径（`/api/huasheng13/__no_such_sub__`）也归「未知 API」
+              if (/Unknown API/.test(msg)) return 404
+              return 200
+            }
+            const status = statusFor(payload)
+            finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
           } catch (e) {
             finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
           }

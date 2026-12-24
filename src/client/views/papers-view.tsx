@@ -467,7 +467,7 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                       onClick={() => toggleMat(m.no)}
                       title={isCollapsed ? '展开材料 ' + m.no : '折叠材料 ' + m.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
+                      <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 12, height: 12, transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}><KgIcon name="chevron" size={12} /></span>
                       <span>{'材料 ' + m.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
@@ -1214,7 +1214,7 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
               className="kg-navbtn"
               data-kg-hub-legacy="1"
               onClick={() => setShowLegacy((v: any) => !v)}
-            >{(showLegacy ? '' : '') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
+            >{(showLegacy ? '收起 · ' : '展开 · ') + '另见：kaogong-skill 十主题方法论 + 深度题库母题精选'}</button>
             <div style={{ fontSize: 11, color: 'var(--text-faint)', margin: '4px 0 0' }}>
               {'（这一部分是外部仓库内容：kaogong-skill 十主题 + GongkaoNaoku 母题精选；'}
               {'上方花生十三体系同样需要先在「题库管理」安装必选包 huasheng13，未装时上方会显示安装引导）'}
@@ -1442,7 +1442,7 @@ import { KgIcon, isKgIconName } from '../components/primitives/KgIcon.js'
                       onClick={() => toggleMat(mm.no)}
                       title={isCollapsed ? '展开材料 ' + mm.no : '折叠材料 ' + mm.no}
                     >
-                      <span style={{ display: 'inline-block', transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}>{''}</span>
+                      <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 12, height: 12, transition: 'transform .2s', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}><KgIcon name="chevron" size={12} /></span>
                       <span>{'材料 ' + mm.no}</span>
                       <span style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--text-faint)' }}>{'约 ' + wordCount + ' 字' + (isCollapsed ? ' · 已折叠' : '')}</span>
                     </div>
