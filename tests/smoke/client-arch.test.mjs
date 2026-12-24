@@ -83,7 +83,19 @@ test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx c
   // cycle-61 v9：view-registry.ts 加入白名单——它是**纯数据 + 纯函数**（零 JSX、零 hook、
   // 零 React 引用），承载「视图元数据单一事实源」。它不是视图级组件（.tsx），
   // 放在 client/ 根与 ui-kit 同层正合适（视图层 views/ 只放组件）。
-  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts', 'component-registry.ts']
+  /**
+   * cycle-BL-API-25：`search-unified.ts` 加入白名单。
+   *
+   * 它的定位与 `view-registry.ts` 同一类：**纯数据 + 纯函数**（零 JSX、零 hook、
+   * 零 React 引用），承载「统一检索信封 → 可渲染行」的投影口径
+   * （分组计数、去重键、截断、来源标签）。
+   *
+   * 为什么不放 `views/`：该目录的纪律是「只放组件」（下一行断言
+   * `views/ 全部 .tsx` 硬性守住）。投影逻辑放进去会立刻把那条断言打红——
+   * 而这正是它想要的：**目录语义比「图省事」重要**。
+   * 为什么不放 `hooks/`：它不是 hook（无 React 依赖，可被单测直接调用）。
+   */
+  const CLIENT_ROOT_ALLOW = ['client.tsx', 'ui-kit.tsx', 'view-registry.ts', 'component-registry.ts', 'search-unified.ts']
   expect(root.filter(f => f.isFile()).every(f => CLIENT_ROOT_ALLOW.includes(f.name))).toBe(true)
   expect(root.filter(f => f.isDirectory()).map(f => f.name)).toContain('hooks');
   // cycle-48：hooks barrel 形态守卫——禁 export-from 带源形态（bundler 剥皮不认，

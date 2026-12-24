@@ -17,6 +17,8 @@ import { useApiData, useApiMany } from '../hooks/index.js'
 import type { ViewApi } from '../ui-kit.js'
 // 研究 28 P1-2：边界处用泛型标注检索信封（下游 results 得到类型，不再裸 any；import type 编译期完全擦除）
 import type { SearchEnvelope } from '../../shared/types.js'
+// BL-API-25：统一检索信封的纯投影层（分组/去重/截断口径全在那边，组件只管渲染）
+import { unifiedRows, unifiedGroupStats, unifiedUnknownNote, unifiedProviderChoices } from '../search-unified.js'
 
 /* ══════════════ NativePlanView · 学习计划 ══════════════ */
 
@@ -263,8 +265,77 @@ interface SearchViewProps { api: ViewApi; onGo?: (view: string, params?: any) =>
 /**
  * 检索语料源（cycle-49 md 三库 / 花生十三 BM25；cycle-58 加统一池 FTS5 跨源检索）。
  * 三源统一映射为 {file, snippet} 行渲染——不统一打分算法（各源语义不同，见 SearchHit 契约）。
+ *
+ * BL-API-25 再加第四档 `unified`：**跨源聚合**（`/api/search/unified`）。
+ * 与前三档是互补的产品问法而不是重复功能：
+ *   · 前三档回答「这一个源里有什么」（单源、单打分语义）；
+ *   · unified 回答「这个考点在各处都怎么讲」（多源、各自排序后 round-robin 交替）。
+ * 服务端自 cycle-60 起就实现了该端点并记检索流水（实测 pool 367 次调用），
+ * 但客户端 grep 零命中——能力空转。本档是它的第一个消费方。
  */
-type SearchSource = 'md' | 'hs13' | 'pool'
+type SearchSource = 'md' | 'hs13' | 'pool' | 'unified'
+
+/**
+ * 检索源选择器（仅 unified 档渲染）。
+ *
+ * 为什么抽成函数而不是内联 JSX：组件体已经承载了四档分支 + 三态渲染，
+ * 再内联一段 picker 会把 `NativeSearchView` 推到复杂度预算边界
+ * （本项目硬纪律：单函数 ≤180，见 `.cycles/config.yml` 的 band-detector）。
+ * 抽成**无 hook 的纯渲染函数**（不是组件——不引入新 fiber，也不触发重挂载）。
+ *
+ * 语义纪律：**全不选 = 查全部源**。这条不能靠文案暗示，必须在 run() 里
+ * 落实成「省略参数」（空串会被服务端当假值回落成只查 pool，见 run() 注释）。
+ */
+function renderPicker(choices: any[], picked: string[], setPicked: any) {
+  return (
+    <div data-kg-uni-picker="1" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' }}>
+      <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>检索源</span>
+      {choices.map((c: any) => {
+        const on = picked.includes(c.id)
+        return <button key={c.id} className="kg-navbtn"
+          data-kg-search-pick={c.id}
+          aria-pressed={on}
+          title={c.label + '（' + (c.domain || '通用') + (c.requiresPool ? ' · 需统一池' : '') + '）'}
+          style={{ fontSize: 10.5, padding: '2px 9px', ...(on ? { background: 'rgba(16,185,129,.14)', borderColor: C_SUCCESS, color: '#047857', fontWeight: 700 } : {}) }}
+          onClick={() => setPicked((prev: string[]) => prev.includes(c.id) ? prev.filter((x: string) => x !== c.id) : prev.concat([c.id]))}>
+          {c.label}
+        </button>
+      })}
+      <span data-kg-uni-picked={picked.length ? 'some' : 'all'} style={{ fontSize: 10, color: 'var(--text-faint)' }}>
+        {picked.length ? '已选 ' + picked.length + ' 个源' : '未选（= 查全部源）'}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * 各源命中统计 + 未知源提示（仅 unified 档）。
+ *
+ * 为什么这是本档的核心可解释性：交替合并后用户看到的是混排列表，
+ * 不给分组计数就无法判断「是不是某个源一条都没出」——而那通常意味着
+ * 该源未安装/未入库（用户下一步该去题库管理，而不是换关键词）。
+ *
+ * 口径纪律：计数取信封 `groups[].total`（服务端真实命中量），
+ * **不是**投影后的行数（受 limit 与去重影响）——两者混用会出现
+ * 「显示 3 条却说命中 0 条」的自相矛盾（教训㊼ 分页口径同族）。
+ */
+function renderUniStats(env: any, rows: any[]) {
+  const stats = unifiedGroupStats(env, rows)
+  const note = unifiedUnknownNote(env)
+  if (!stats.length && !note) return null
+  return (
+    <div data-kg-uni-stats="1" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+      {stats.map((g: any) => (
+        <span key={g.provider} data-kg-uni-group={g.provider}
+          title={'真实命中 ' + g.total + ' 条' + (g.took != null ? ' · ' + g.took + 'ms' : '')}
+          style={{ fontSize: 10.5, padding: '2px 9px', borderRadius: 20, background: 'rgba(99,102,241,.10)', color: 'var(--text-brand,#4338ca)', fontWeight: 600 }}>
+          {g.label + ' · ' + g.total + ' 条' + (g.took != null ? ' · ' + g.took + 'ms' : '')}
+        </span>
+      ))}
+      {note ? <span data-kg-uni-unknown="1" style={{ fontSize: 10.5, color: C_WARN, fontWeight: 700 }}>{note}</span> : null}
+    </div>
+  )
+}
 
 export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const [q, setQ] = React.useState('')
@@ -273,13 +344,54 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const [results, setResults] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState('')
+  /**
+   * unified 档的额外状态（其余三档不用，保持各自最小状态机）：
+   *   · uniEnv    服务端原始信封（解构出 groups/unknown，用于「各源出几条」与未知源提示）
+   *   · uniPicked 用户勾选的源（空数组 = 全部，交给服务端 searchMany 默认语义）
+   *   · choices   可用源清单（消费 /api/search/providers；失败则回落「全部」）
+   */
+  const [uniEnv, setUniEnv] = React.useState(null)
+  const [uniPicked, setUniPicked] = React.useState([])
+  const [choices, setChoices] = React.useState([])
+  /**
+   * 源清单懒加载：只在首次切到 unified 档时取一次。
+   *
+   * 为什么不挂载即取：其余三档根本不需要它，挂载即取会让「打开检索页」
+   * 多打一个端点（首屏请求数是实测过的成本项）。切档才取 = 按需。
+   * 失败静默回落：没有源清单也能检索（服务端默认查全部源），
+   * 只是少了「按源筛选」这个可选动作——不阻断主流程。
+   */
+  const needChoices = source === 'unified' && choices.length === 0
+  React.useEffect(() => {
+    if (!needChoices) return
+    let cancelled = false
+    api('/search/providers').then((r: any) => {
+      if (cancelled) return
+      const list = unifiedProviderChoices(r)
+      if (list.length) setChoices(list)
+    }).catch(() => { /* 静默：无源清单也能检索（默认全部源） */ })
+    return () => { cancelled = true }
+  }, [api, needChoices])
 
   const run = React.useCallback(async (kw: string) => {
     const k = String(kw || '').trim()
     if (!k) return
     setBusy(true); setErr('')
     try {
-      if (source === 'hs13') {
+      if (source === 'unified') {
+        /**
+         * 跨源聚合：`providers` 为空时**不带该参数**（服务端缺省 = 全部已注册源）。
+         *
+         * ⚠️ 不能传 `providers=`（空串）：服务端 `rawIds = params.get('providers') || 'pool'`
+         * 会把空串当假值 → 回落成「只查 pool」，用户勾掉全部源后反而只剩一个源，
+         * 与「全不选 = 全部」的直觉相反。所以空数组时**整条参数省略**。
+         */
+        const qs = 'q=' + encodeURIComponent(k) + '&limit=12' +
+          (uniPicked.length ? '&providers=' + encodeURIComponent(uniPicked.join(',')) : '')
+        const env = await api('/search/unified?' + qs)
+        setUniEnv(env)
+        setResults(unifiedRows(env))
+      } else if (source === 'hs13') {
         // cycle-49：落地 manifest 声明的 ui:search 消费 /api/huasheng13/search
         //（此前仅 /api/search 三库全文，方法论语料检索页查不到 → 声明漂移）。
         const r = await api('/huasheng13/search?q=' + encodeURIComponent(k) + '&limit=15')
@@ -304,7 +416,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
     } catch (e: any) {
       setErr(String((e && e.message) || e)); setResults([])
     } finally { setBusy(false) }
-  }, [api, source])
+  }, [api, source, uniPicked])
 
   return (
     <div>
@@ -313,17 +425,20 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {source === 'md' ? 'sakib / kaogong-skill / developer2gwy 三库全文（DFS 限深 3 · 命中上限 15）'
             : source === 'hs13' ? '花生十三体系 25 篇语料全文（BM25 · 只裁尾留首）'
-            : '统一题库 .kaogong.db 跨源检索（FTS5 trigram · 去重聚合 + 源轮转）'}
+            : source === 'pool' ? '统一题库 .kaogong.db 跨源检索（FTS5 trigram · 去重聚合 + 源轮转）'
+            : '跨源聚合检索（多源各自排序后交替合并 · 分数只在同源内可比 · 不跨源总分排序）'}
         </span>
         {/* cycle-49：语料源切换——同一入口覆盖 md 三库与方法论语料（落地 manifest ui:search 双消费声明） */}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }} role="group" aria-label="检索语料源">
-          {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库']] as Array<[SearchSource, string]>).map(([s, label]) => (
+          {([['md', '三库全文'], ['hs13', '方法论语料'], ['pool', '统一题库'], ['unified', '跨源聚合']] as Array<[SearchSource, string]>).map(([s, label]) => (
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
+              data-kg-search-src={s}
               style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : {}) }}
-              onClick={() => { if (source !== s) { setSource(s); setResults(null) } }}>{label}</button>
+              onClick={() => { if (source !== s) { setSource(s); setResults(null); setUniEnv(null) } }}>{label}</button>
           ))}
         </span>
       </div>
+      {source === 'unified' && choices.length ? renderPicker(choices, uniPicked, setUniPicked) : null}
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
         <input
           value={q}
@@ -338,22 +453,45 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
       </div>
       {busy ? <KgLoad label="全文扫描中…" /> : null}
       {!busy && err ? <KgErr msg={err} label="检索失败" onRetry={() => run(q)} /> : null}
+      {!busy && source === 'unified' && results !== null && !err
+        ? renderUniStats(uniEnv, results as any[])
+        : null}
       {!busy && results !== null && !err ? (
         (results as any[]).length
-          ? <div>{(results as any[]).map((r, i) => (
-              <div key={String(i)}>
-                <Card>
-                  <div style={{ fontSize: 11, color: C_BRAND, marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>
-                </Card>
-              </div>
-            ))}</div>
+          ? (source === 'unified'
+            ? <div>{(results as any[]).map((r: any) => (
+                <div key={r.key}>
+                  <Card>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <span data-kg-uni-src={r.provider}
+                        style={{ fontSize: 10.5, fontWeight: 700, color: C_BRAND, padding: '1px 8px', borderRadius: 20, background: 'rgba(99,102,241,.10)' }}>{r.source}</span>
+                      <span style={{ fontSize: 12.5, fontWeight: 700 }}>{r.title}</span>
+                      {r.score != null
+                        ? <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-faint)' }} title="分数只在同源内可比，不可跨源比较">{'同源分 ' + r.score.toFixed(2)}</span>
+                        : null}
+                    </div>
+                    <div style={{ fontSize: 12.5, lineHeight: 1.75, color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>
+                    {r.note ? <div style={{ fontSize: 10, color: 'var(--text-faint)', marginTop: 6 }}>{r.note}</div> : null}
+                  </Card>
+                </div>
+              ))}</div>
+            : <div>{(results as any[]).map((r, i) => (
+                <div key={String(i)}>
+                  <Card>
+                    <div style={{ fontSize: 11, color: C_BRAND, marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
+                    <div style={{ fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>
+                  </Card>
+                </div>
+              ))}</div>)
           : <div>
-              <KgEmpty text={'「' + q + '」无命中 —— 换个关键词试试（' + (source === 'md' ? '仅匹配 md/txt 文件内容' : source === 'hs13' ? '检索方法论语料，未安装时请先到题库管理下载' : '统一池未就绪时先到题库管理重建') + '）'} pad={30} />
+              <KgEmpty text={'「' + q + '」无命中 —— 换个关键词试试（' + (source === 'md' ? '仅匹配 md/txt 文件内容'
+                : source === 'hs13' ? '检索方法论语料，未安装时请先到题库管理下载'
+                : source === 'pool' ? '统一池未就绪时先到题库管理重建'
+                : '多源均无命中：可减少勾选的源、或确认对应题库已安装') + '）'} pad={30} />
               {/* BL-BIZ-12：无命中时给真按钮 —— 原文案只是「告诉你去题库管理」，却没给手 */}
               {onGo ? <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: -8 }}>
                 <button className="kg-navbtn" data-kg-search-go="repos" onClick={() => onGo('repos')}>去题库管理</button>
-                {source === 'pool' ? <button className="kg-navbtn" data-kg-search-go="pool" onClick={() => onGo('pool')}>去统一题库</button> : null}
+                {source === 'pool' || source === 'unified' ? <button className="kg-navbtn" data-kg-search-go="pool" onClick={() => onGo('pool')}>去统一题库</button> : null}
               </div> : null}
             </div>
       ) : null}

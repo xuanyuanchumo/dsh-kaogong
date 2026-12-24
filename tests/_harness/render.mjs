@@ -372,6 +372,57 @@ globalThis.fetch = async (url, opts) => {
     ],
     days: Array.from({ length: 30 }, (_, i) => ({ day: i + 1, title: '第 ' + (i + 1) + ' 天 · 训练', phase: '', tasks: ['刷题 30 题', '错题复盘'] })),
   }) }
+  /**
+   * ── BL-API-25：统一检索层两个端点（必须排在 `/api/search` 通配**之前**）──
+   *
+   * 顺序纪律：`/api/search` 的 `includes` 会连 `/api/search/unified` 一起吞掉
+   * （这正是本仓库反复出现的「通配分支吃掉具体分支」形态，repos/install-batch
+   * 那次也是同一个坑）。故具体分支必须前置。
+   *
+   * 形状对齐生产实测（2026-12-24 探针 `/api/search/unified?providers=pool,huasheng13`）：
+   *   · `results` 是 round-robin 交替过的扁平数组（每条带 provider 标注）；
+   *   · `groups[]` 保留各源原序与真实 total（与 results 行数**不等**——受 limit 影响）；
+   *   · `providers[]` 是实际查询的源，`unknown[]` 是不存在的源（服务端不报错）。
+   */
+  if (u.includes('/api/search/providers')) return { json: async () => ({
+    providers: ['docs', 'history', 'huasheng13', 'kadian', 'pool'],
+    list: [
+      { id: 'docs', label: '知识检索', endpoint: '/api/search', domain: 'method', requiresPool: true },
+      { id: 'history', label: '题干关键词搜索(补录候选)', endpoint: '/api/history/search', domain: 'pool', requiresPool: true },
+      { id: 'huasheng13', label: '方法论全文检索(BM25)', endpoint: '/api/huasheng13/search', domain: 'method', requiresPool: true },
+      { id: 'kadian', label: '统一池考点清单/检索', endpoint: '/api/pool/kadians', domain: 'pool', requiresPool: true },
+      { id: 'pool', label: '统一池跨源检索(去重聚合)', endpoint: '/api/pool/search', domain: 'pool', requiresPool: true },
+    ],
+    stats: [{ provider: 'pool', calls: 12, hits: 30, empty: 2, emptyRate: 17, avgMs: 14.8, maxMs: 120 }],
+  }) }
+  if (u.includes('/api/search/unified')) return { json: async () => ({
+    query: '图形推理',
+    results: [
+      { id: 'q:gwy-zhenti:国考/2026/行测#79', provider: 'pool',
+        source: { source: 'gwy-zhenti', paper: '国考/2026/行测', region: '全国', year: '2026' },
+        title: '请从所给的四个选项中，选择最合适的一项填在问号处，使之呈现一定的规律性：',
+        snippet: '本题考点为图形推理中的数数——数面，观察发现图形中面的个数分别为 1、2、3、4，问号处应选 5 个面的。故正确答案为 A。',
+        meta: { module: '判断推理', kadian: '图形推理 / 面数量' } },
+      { id: 'panduan-tuxing', provider: 'huasheng13', source: 'huasheng13',
+        title: '图形推理专项', snippet: '针对图形推理各子题型提供专项突破方法。',
+        score: 10.2055, meta: { moduleId: 'panduan', kind: 'doc', coverage: 1 } },
+      { id: 'q:11454019', provider: 'pool',
+        source: { source: 'naoku', paper: '2024年重庆市选调《行测》题', region: '选调', year: '2024' },
+        title: '从所给四个选项中，选择最合适的一个填入问号处',
+        snippet: '观察发现，题干每幅图形中各元素的重心均重合于中心一点，只有 C 项符合。',
+        meta: { module: '判断推理', kadian: '图形推理 / 位置规律' } },
+    ],
+    total: 8,
+    took: 121,
+    groups: [
+      { provider: 'pool', label: '统一池跨源检索(去重聚合)', total: 5, took: 110,
+        hits: [{ id: 'q:gwy-zhenti:国考/2026/行测#79', provider: 'pool' }, { id: 'q:11454019', provider: 'pool' }] },
+      { provider: 'huasheng13', label: '方法论全文检索(BM25)', total: 3, took: 8, confidence: 'high',
+        hits: [{ id: 'panduan-tuxing', provider: 'huasheng13' }] },
+    ],
+    providers: ['pool', 'huasheng13'],
+    unknown: [],
+  }) }
   if (u.includes('/api/search')) return { json: async () => ({
     results: [
       { file: 'sakib/判断推理/index.md', snippet: '1. 图形推理\n   - 定义：每道题给出一套图形' },
