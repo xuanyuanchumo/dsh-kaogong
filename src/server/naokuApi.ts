@@ -23,7 +23,7 @@
 import { safeImagePath } from '../adapters/naokuImage.js'
 import { createReadStream, statSync } from 'node:fs'
 import { extname } from 'node:path'
-import { imageMime } from '../shared/media.js'
+import { pipeFileToResponse, imageMime } from '../shared/media.js'
 
 /**
  * @param repoRoot 题库数据根（图片按 rel_path 从此读取）
@@ -40,11 +40,14 @@ export function makeNaokuApi({ repoRoot }: any) {
     const mime = imageMime(ext)
     if (!mime) { try { res.writeHead(415); res.end('unsupported') } catch { /* 响应已断开 */ } ; return }
     let size = 0
-    try { size = statSync(target).size; res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Cache-Control': 'public, max-age=86400' }) }
+    try { size = statSync(target).size }
     catch { try { res.writeHead(500); res.end('stat error') } catch { /* 响应已断开 */ } ; return }
-    const st = createReadStream(target)
-    st.on('error', () => { try { res.destroy() } catch { /* 流已销毁 */ } })
-    st.pipe(res)
+    /**
+     * cycle-76 BL-RES-01：改用 shared 的 `pipeFileToResponse`。
+     * 原实现只处理「读流出错」，未处理「客户端提前断开」——实测断连后仍读走 648MB。
+     * 见 `shared/media.ts` 该函数注释的实测取证。
+     */
+    pipeFileToResponse(() => createReadStream(target), mime, size, res)
   }
 
   return { serveImage }

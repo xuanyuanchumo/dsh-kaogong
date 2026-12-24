@@ -12,7 +12,7 @@
  */
 import { readFileSync, existsSync, statSync, createReadStream } from 'node:fs'
 import { join, resolve, extname, sep } from 'node:path'
-import { imageMime } from '../shared/media.js'
+import { pipeFileToResponse, imageMime } from '../shared/media.js'
 
 const REPO = 'gk-tuxing'
 const DATA_FILE = 'assets/data.js'
@@ -147,10 +147,9 @@ export function serveTuxingImage(repoRoot: string, relPath: string, res: any): v
   let st: any = null
   try { st = existsSync(target) ? statSync(target) : null } catch { st = null }
   if (!st || !st.isFile()) { res.writeHead(404); res.end('not found'); return }
-  try {
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': st.size, 'Cache-Control': 'public, max-age=86400' })
-  } catch { try { res.destroy() } catch {} ; return }
-  const stream = createReadStream(target)
-  stream.on('error', () => { try { res.destroy() } catch {} })
-  stream.pipe(res)
+  /**
+   * cycle-76 BL-RES-01：改用 shared 的 `pipeFileToResponse`（断连即停止读盘）。
+   * 原实现只在读流出错时 destroy 响应，客户端中途 abort 时读流会读完整个文件。
+   */
+  pipeFileToResponse(() => createReadStream(target), mime, st.size, res)
 }

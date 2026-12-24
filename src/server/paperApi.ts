@@ -26,7 +26,7 @@ import { resolve, extname, dirname, sep } from 'node:path'
 import { poolListPapers, poolLoadPaper } from './poolPaper.js'
 import { poolBuildTopicTreeCached, poolEssayList, buildTopicsFromPool } from './poolTopics.js'
 import { ensureDomain } from './dataGate.js'
-import { imageMime } from '../shared/media.js'
+import { pipeFileToResponse, imageMime } from '../shared/media.js'
 /**
  * cycle-78 BL-API-16：模考错题入本**复用练习链路的同一实现**。
  * 禁止在 paperApi 里另写一套箱位迁移/去重/容量逻辑——那会让
@@ -67,16 +67,11 @@ function servePaperImage(repoRoot: any, paperId: any, relPath: any, res: any) {
   const mime = imageMime(ext)
   if (!mime) { res.writeHead(415); res.end('unsupported'); return }
   if (!stat || !target) { res.writeHead(404); res.end('not found'); return }
-  // 头一旦发出，后续任何异常都不能再 writeHead（会二次写头破坏响应）
-  try {
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=86400' })
-  } catch {
-    try { res.destroy() } catch {}
-    return
-  }
-  const stream = createReadStream(target)
-  stream.on('error', () => { try { res.destroy() } catch {} })
-  stream.pipe(res)
+  /**
+   * cycle-76 BL-RES-01：改用 shared 的 `pipeFileToResponse`（断连即停止读盘）。
+   * 原实现只处理读流出错；客户端中途 abort 时读流会继续读完整个文件（实测 648MB）。
+   */
+  pipeFileToResponse(() => createReadStream(target), mime, stat.size, res)
 }
 
 /**

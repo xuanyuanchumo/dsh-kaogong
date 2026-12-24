@@ -125,15 +125,20 @@ test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404）�
    * 同时必须**不破坏**既有语义：业务错误（未就绪/缺少参数）仍是 200，
    * 因为那是「请求成功处理、结果为错误」，改成 5xx 会让全部前端断言失效。
    */
-  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
-  // 必须有映射函数且覆盖两类路由错误
-  expect(src, '缺 statusFor 映射').toMatch(/const statusFor = \(p: any\): number/)
-  const fn = src.match(/const statusFor = \(p: any\): number => \{[\s\S]*?\n            \}/)
-  expect(fn).toBeTruthy()
-  expect(fn[0], '方法不允许必须 405').toMatch(/方法不允许.*405|405[\s\S]*方法不允许/)
-  expect(fn[0], '未知 API 必须 404').toMatch(/Unknown API.*404|404[\s\S]*Unknown API/)
+  /**
+   * cycle-76：映射函数已外提为 `server/httpSupport.ts` 的 `statusForPayload`
+   * （复杂度预算纪律：不调预算、只拆纯函数）。守卫锚点随之更新——
+   * 这是「改架构必须同波次改守卫锚点」（教训④）的又一次应用。
+   */
+  const support = fs.readFileSync(new URL('../../src/server/httpSupport.ts', import.meta.url), 'utf8')
+  const fn = support.match(/export function statusForPayload\(p: any\): number \{[\s\S]*?\n\}/)
+  expect(fn, '缺 statusForPayload 映射').toBeTruthy()
+  expect(fn[0], '方法不允许必须 405').toMatch(/METHOD_NOT_ALLOWED'\) return 405/)
+  expect(fn[0], '未知 API 必须 404').toMatch(/UNKNOWN_API'\) return 404/)
   // 业务错误默认 200（不得一刀切 5xx）
   expect(fn[0], '默认分支必须是 200（业务错误不能被改成 5xx）').toMatch(/return 200/)
-  // 响应构造必须用映射结果，不得硬编码 200
+  // http.ts 必须调用它，且响应构造不得硬编码 200
+  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
+  expect(src, 'http.ts 未调用 statusForPayload').toMatch(/statusForPayload\(payload\)/)
   expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
 })

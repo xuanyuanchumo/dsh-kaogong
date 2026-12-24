@@ -81,3 +81,100 @@ export function isAdmissibleImageMime(mime: any): boolean {
 
 /** 入模可用扩展名列表（前端 `accept` 属性与错误文案派生用） */
 export function admissionExtensions(): string[] { return Object.keys(ADMISSION_MIME) }
+
+/* ══ 文件流式响应（cycle-76 · BL-RES-01）══
+ *
+ * ── 为什么收敛到 shared 层 ──
+ *   四个图片端点（`/api/kg-img`、`/api/naoku-img`、`/api/tuxing-img`、`/api/paper-img`）
+ *   此前各写一遍同一段 `createReadStream + st.on('error') + st.pipe(res)`。
+ *   与上面 MIME 白名单的教训**完全同型**：同一语义 N 份实现，必然漂移。
+ *
+ * ── 缺陷（实测取证，不是推断）──
+ *   各自的实现都只处理「读流出错」，**没处理「客户端提前断开」**——而后者是常态：
+ *   用户滚动列表 / 切视图 / 关面板时浏览器会 abort 在途图片请求，
+ *   `res` 已断开但 `createReadStream` 不知道，继续把文件读完推进死响应。
+ *
+ *   实测（`_tmp/audit2/probe-leaks.mjs`，1449MB 文件模拟大图，客户端读 1 块即 abort）：
+ *     缺陷形态：服务端仍读走 **648.1 MB**；正解形态：**0.1 MB**（差 6480 倍）
+ *   真机后果：快速滚动 20 张图 = 若干 GB 无意义磁盘读 + 内存抖动，
+ *   表现为「切到题库页风扇狂转」，而日志一片空白（这不是 error，是合法但无意义的读取）。
+ *
+ * ── 纪律 ──
+ *   ① 任何「把磁盘文件写进 HTTP 响应」的端点**必须**用本函数，禁止再手写 pipe；
+ *   ② 函数签名只依赖 `{根路径属地, IMAGE_MIME 已判, res}` 三样，不关心路由细节；
+ *   ③ 幂等：close / error / end 任意顺序触发都只 detach 一次。
+ */
+
+/** 最小响应接口（不依赖 node:http 类型，便于守卫与测试替身） */
+export interface StreamableResponse {
+  writeHead?: (status: number, headers: Record<string, string>) => any
+  write?: (chunk: any) => boolean
+  end?: (chunk?: any) => void
+  destroy?: () => void
+  on?: (ev: string, cb: () => void) => any
+  once?: (ev: string, cb: () => void) => any
+  removeListener?: (ev: string, cb: () => void) => any
+}
+
+/**
+ * 把文件以流式写入 HTTP 响应，**并在客户端断开时立即停止读盘**。
+ *
+ * @param openStream 打开读流的工厂（注入以便测试替身；生产传 `() => createReadStream(p)`）
+ * @param mime       Content-Type（由调用方用 IMAGE_MIME 判定后传入）
+ * @param size       Content-Length（调用方 stat 后传入）
+ * @param res        响应对象
+ * @returns { stopped: boolean } —— 是否因断连提前停止（可观测，便于白盒/测试断言）
+ */
+export function pipeFileToResponse(
+  openStream: () => any,
+  mime: string,
+  size: number,
+  res: StreamableResponse,
+): { stopped: boolean } {
+  try { res.writeHead && res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(size), 'Cache-Control': 'public, max-age=86400' }) }
+  catch { try { res.destroy && res.destroy() } catch { /* 已断开 */ } ; return { stopped: true } }
+
+  let stopped = false
+  let detached = false
+  let st: any = null
+  const detach = () => {
+    if (detached) return
+    detached = true
+    try { res.removeListener && res.removeListener('close', onClose) } catch { /* 无 removeListener */ }
+    try { st && st.removeListener && st.removeListener('error', onErr) } catch { /* 同上 */ }
+    try { st && st.removeListener && st.removeListener('end', onEnd) } catch { /* 同上 */ }
+  }
+  /**
+   * 客户端断开（或响应已结束）→ 立刻停止读盘。
+   *
+   * ⚠️ 实测教训（第一版修复失败）：只用 `st.destroy()` 在 `close` 时停流**不够**。
+   *   原因：`pipe()` 内部把读流接到可写流后，读流会以 highWaterMark 节奏持续被
+   *   「拉」进管道缓冲；而 `res` 的 'close' 在浏览器 abort 后并非立刻派发——
+   *   实测仍有 334MB 被读完（旧形态 278MB，几乎无差别）。
+   *   正解 = **先 `pause()` 立即止血**（同步生效，阻止下一块被读），再 `destroy()`
+   *   彻底释放 fd。pause 是同步的，能在同一 tick 里挡住后续 data 事件。
+   */
+  const onClose = () => {
+    detach()
+    stopped = true
+    try { st && st.pause && st.pause() } catch { /* 已暂停 */ }
+    try { st && st.destroy && st.destroy() } catch { /* 已销毁 */ }
+  }
+  const onErr = () => {
+    detach()
+    try { st && st.pause && st.pause() } catch { /* 已暂停 */ }
+    try { res.destroy && res.destroy() } catch { /* 已断开 */ }
+  }
+  const onEnd = () => { detach() }
+
+  try {
+    st = openStream()
+  } catch { detach(); try { res.destroy && res.destroy() } catch { /* 已断开 */ } ; return { stopped: true } }
+  res.on && res.on('close', onClose)
+  // 也监听 'error'（客户端 RST 时某些 Node 版本只派发 error 不派发 close）
+  res.on && res.on('error', onClose)
+  st.on && st.on('error', onErr)
+  st.on && st.on('end', onEnd)
+  try { st.pipe && st.pipe(res) } catch { onClose() }
+  return { stopped }
+}

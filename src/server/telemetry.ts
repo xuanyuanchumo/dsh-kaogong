@@ -20,6 +20,8 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 // cycle-49 内核收敛：分位函数改用 shared/kernel 单一事实源
 //（原本地 percentile 与 methodologyApi.ts 逐字重复，现删除）。
 import { percentile, ringPush } from '../shared/kernel.js'
+// cycle-76 BL-ERR-01：错误码语义（retryable/layer）—— 告警分级用
+import { isRetryable, errorLayer } from '../shared/errors.js'
 
 /** 单端点统计（环形延迟样本 + 计数） */
 export interface EpStat { count: number; errors: number; lat: number[]; lastTs?: number }
@@ -35,11 +37,26 @@ export interface TelemetryState {
   endpoints: Record<string, EpStat>
   requests: number[]
   window: number
+  /**
+   * cycle-76 BL-ERR-01：**按错误码聚合的计数**。
+   *
+   * ── 为什么必须单独一维 ──
+   *   `EpStat.errors` 的口径是「HTTP 状态码 >= 400」。而本项目的业务错误
+   *   **刻意仍返回 200**（「请求成功处理、但结果是错误」——如 `{error:'统一池未就绪'}`），
+   *   否则会破坏全部既有前端断言。结果是：
+   *     · 用户反复遇到「池未就绪」→ 端点 errors 恒 0 → 监控完全看不见；
+   *     · 白盒面板上这个端点健康度满分，而用户实际上一个题都刷不了。
+   *   这是「度量口径假阴性」（教训㉖ / BL-UI-11 同族）：**维度选错了，指标恒绿**。
+   *
+   *   加上这一维后，`/api/telemetry` 能回答「用户最常撞到哪类错误」——
+   *   这比 p95 更接近真实体验。零成本（一次对象自增），且不影响既有字段。
+   */
+  errorCodes: Record<string, number>
 }
 
 /** 创建独立的遥测状态（便于测试隔离；避免模块级可变状态跨 fiber 残留——教训 R7） */
 export function createTelemetry(): TelemetryState {
-  return { endpoints: {}, requests: [], window: 60_000 }
+  return { endpoints: {}, requests: [], window: 60_000, errorCodes: {} }
 }
 
 /**
@@ -68,13 +85,24 @@ export function isDeclaredEndpoint(path: any, declaredSet: Set<string>): boolean
  * 现在：只有 `/api/` 前缀才可能进端点表，其余（UI/静态/扫描探针）一律进 `__unmatched__` 桶
  * ——观测余量保留（能看到有人扫），但对账不被污染。
  */
-export function recordRequest(telemetry: TelemetryState, path: any, ms: any, isError: any, declared?: boolean): void {
+export function recordRequest(telemetry: TelemetryState, path: any, ms: any, isError: any, declared?: boolean, errorCode?: any): void {
   const p = String(path || '')
   const isApiPath = p.startsWith('/api/')
   const key = (declared === false || !isApiPath) ? UNMATCHED_BUCKET : p
   const t = (telemetry.endpoints[key] = telemetry.endpoints[key] || { count: 0, errors: 0, lat: [] })
   t.count++
   if (isError) t.errors++
+  /**
+   * cycle-76 BL-ERR-01：错误码单独聚合（见 TelemetryState.errorCodes 的注释）。
+   * 只在**确有错误码**时才记账——正常响应不该产生噪声键。
+   */
+  if (errorCode) {
+    const c = String(errorCode)
+    if (c) {
+      if (!telemetry.errorCodes) telemetry.errorCodes = {}
+      telemetry.errorCodes[c] = (telemetry.errorCodes[c] || 0) + 1
+    }
+  }
   ringPush(t.lat, Math.round(ms), LAT_RING)
   t.lastTs = Date.now()
   ringPush(telemetry.requests, t.lastTs, 1000)
@@ -146,6 +174,26 @@ export function telemetrySnapshot(telemetry: TelemetryState, declaredCount: numb
   if (unmatchedCount > 0) {
     alerts.push({ level: 'info', msg: `有 ${unmatchedCount} 次请求命中未声明端点（已聚合，未计入端点对账）` })
   }
+  /**
+   * cycle-76 BL-ERR-01：**业务错误按码告警**——补上「业务错误对监控不可见」的洞。
+   *
+   * 背景：业务错误刻意返回 200（不破坏既有断言），所以 `errors` 恒 0、
+   * 告警永远不会为「池未就绪」这类真实体验问题亮灯。这里用错误码独立聚合补上：
+   *   · 任一码累计出现 → info（让面板能显示「用户最常撞到什么」）
+   *   · 可重试码高频出现（>20 次）→ warn（说明某个依赖长期不可用，
+   *     例如池一直没建、数据根不可写）
+   * 阈值用绝对值而非比例：比例在低流量下会乱叫，而「同一种错撞了 20 次」
+   * 无论流量多少都值得看一眼。
+   */
+  const errorCodes = telemetry.errorCodes || {}
+  const errorTop = Object.entries(errorCodes)
+    .map(([code, count]) => ({ code, count, retryable: isRetryable(code), layer: errorLayer(code) }))
+    .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+  for (const e of errorTop) {
+    if (e.count > 20 && e.retryable) {
+      alerts.push({ level: 'warn', msg: `错误码 ${e.code} 已出现 ${e.count} 次（可重试但持续发生，依赖可能长期不可用）` })
+    }
+  }
   // 稳定排序：error 在前，同级按消息字典序（避免 telemetry 插入序导致抖动）
   alerts.sort((a, b) => (a.level === b.level
     ? (a.msg < b.msg ? -1 : a.msg > b.msg ? 1 : 0)
@@ -165,5 +213,10 @@ export function telemetrySnapshot(telemetry: TelemetryState, declaredCount: numb
     // 未声明端点请求的可观测余量（不含具体路径，避免影子端点回流；
     // 有计数就说明「有人在打不存在的 API」——这个信号本身必须保留）
     unmatched: { count: unmatchedCount, errors: unmatchedErrors },
+    /**
+     * cycle-76 BL-ERR-01：按错误码聚合（含 retryable/layer 语义），
+     * 让「业务错误」与「HTTP 错误」两个口径都能被看到。
+     */
+    errorCodes: { total: errorTop.reduce((s, e) => s + e.count, 0), top: errorTop.slice(0, 12), all: errorCodes },
   }
 }

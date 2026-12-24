@@ -18,7 +18,11 @@ import { join, resolve, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
 // 图片 MIME 白名单统一走 shared/media（四个出图端点同口径，杜绝 415 判据漂移）
-import { imageMime } from '../shared/media.js'
+import { imageMime, pipeFileToResponse } from '../shared/media.js'
+// cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；rror 文案保持不变）
+import { errFields, readErrorCode } from '../shared/errors.js'
+// cycle-76：HTTP 纯支撑函数外提（复杂度预算纪律：不调预算，只拆代码）
+import { statusForPayload } from './httpSupport.js'
 import {
   CAPABILITIES, NODE_META, EDGE_META, buildGraph, graphMetrics, healthScore,
   degreeAnalysis, labelPropagation, clusteringCoefficient, brandesBetweenness,
@@ -287,6 +291,19 @@ function logLifecycle(event: any, data = {}) {
 // 练习链路（/api/questions）的题干图片在 parseQuestions 时被剥成中立占位 `kgimg://相对路径`，
 // 前端 RichText 把占位改写为 `${MOUNT_PATH}/api/kg-img?p=` 请求本端点。
 // 安全模型与 naokuImage.safeImagePath 同族：resolve 归一后必须仍在 xingcezhenti 内 + 扩展名白名单。
+
+
+/**
+ * 把磁盘文件流式写给 HTTP 响应。
+ *
+ * cycle-76 BL-RES-01：实现已收敛到 `shared/media.ts` 的 `pipeFileToResponse`
+ * （四个图片端点共用，见该函数注释里的实测取证：断连不停止读盘 = close 后仍读 299MB）。
+ * 此处保留薄壳只为让本文件的调用点读起来自然，**不得**再写第二份 pipe 逻辑。
+ */
+function streamFile(target: string, mime: string, size: number, res: any) {
+  return pipeFileToResponse(() => createReadStream(target), mime, size, res)
+}
+
 function serveKgImage(params: any, res: any) {
   const dec = (v: any) => { try { return decodeURIComponent(v || '') } catch { return v || '' } }
   const rel = dec(params.get('p'))
@@ -305,11 +322,7 @@ function serveKgImage(params: any, res: any) {
   if (!mime) { try { res.writeHead(415); res.end('unsupported') } catch {} ; return }
   let size = 0
   try { size = statSync(target).size } catch { try { res.writeHead(500); res.end('stat error') } catch {} ; return }
-  try { res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Cache-Control': 'public, max-age=86400' }) }
-  catch { try { res.destroy() } catch {} ; return }
-  const st = createReadStream(target)
-  st.on('error', () => { try { res.destroy() } catch {} })
-  st.pipe(res)
+  streamFile(target, mime, size, res)
 }
 
 /**
@@ -606,7 +619,8 @@ async function handleApi(path: any, params: any, post: any, method: any, wsRaw: 
     const m = String(method || 'GET').toUpperCase()
     const allowed = declaredMethod.split('|').map((x: string) => x.trim().toUpperCase())
     if (!allowed.includes(m)) {
-      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}` }
+      // cycle-76 BL-ERR-01：追加可编程错误码（`error` 文案保持不变 —— 零破坏）
+      return { error: `方法不允许：${path} 声明 ${declaredMethod}，收到 ${m}`, ...errFields('METHOD_NOT_ALLOWED', '该端点是只读的，请改用 ' + allowed.join('/')) }
     }
   }
   // cycle-16 题库管理域（异步：git 作业控制面）——前置于域链，仅接管 /api/repos*
@@ -961,7 +975,8 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
       total: list.length,
     }
   }
-  return { error: `Unknown API: ${path}` }
+  // cycle-76 BL-ERR-01：追加错误码（可编程判定「路径不存在」）；error 文案保持不变
+  return { error: `Unknown API: ${path}`, ...errFields('UNKNOWN_API', '检查端点路径是否在 manifest 中声明') }
 }
 
 // ══ 崩溃安全启动（信标发现 + adopt + 降级）══
@@ -1359,7 +1374,14 @@ function buildHttpServer(port: any) {
       }
       const finish = (status: any, type: any, body: any) => {
         sendBody(res, status, type, body, req)
-        recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
+        /**
+         * cycle-76 BL-ERR-01：把**错误码**一并记入遥测。
+         * 关键：不只按 status >= 400 判错——业务错误刻意返回 200，
+         * 若只看状态码，「池未就绪」这类真实体验问题对监控永久不可见。
+         */
+        let code = ''
+        try { code = readErrorCode(typeof body === 'string' ? JSON.parse(body) : body) } catch { code = '' }
+        recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET), code)
       }
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
       // BL-UI-20：与同源通道同口径（两侧共用 rootInfo，避免「只改一处」）
@@ -1377,35 +1399,9 @@ function buildHttpServer(port: any) {
           try {
             const post = body ? JSON.parse(body) : {}
             const payload = await handleApi(path, params, post, req.method, wsRaw, port)
-            /**
-             * ── cycle-75 BL-SEC-07：方法不允许必须回 **405**，而不是 200+error ──
-             *
-             * 缺陷（沙箱真机实测）：`handleApi` 的方法守卫确实拦住了
-             * (`/api/pool/migration` 声明 GET、收到 POST → 返回
-             * `{error:'方法不允许：…声明 GET，收到 POST'}`)，但这里**无条件 `finish(200, …)`**
-             * → HTTP 状态码仍是 200。
-             *
-             * 为什么这不是「小瑕疵」：
-             *   · 任何按状态码判定的客户端/脚本/监控都会把它当成功
-             *     （`curl -f`、`fetch().ok`、探活脚本、CI 探测全部失效）；
-             *   · 遥测把它记为「非错误」（`status >= 400` 才计错误）→ 方法误用**永久不可观测**；
-             *   · 这正是「声明 vs 运行态」纪律在**传输层**的缺口：
-             *     业务层拒绝了，传输层却说成功——两层口径分裂。
-             *
-             * 修法：只对「方法不允许 / 未知 API」这两类**可识别**的守卫错误映射成 4xx。
-             * 其余业务错误仍走 200——业务错误的语义是「请求成功处理、但结果是错误」
-             * （如 `{error:'统一池未就绪'}`、`{error:'缺少 question'}`），
-             * 改成 5xx 会破坏全部既有前端断言与 smoke 契约；本次映射**零破坏**。
-             */
-            const statusFor = (p: any): number => {
-              const msg = String((p && p.error) || '')
-              if (!msg) return 200
-              if (/方法不允许/.test(msg)) return 405
-              // 域内未知子路径（`/api/huasheng13/__no_such_sub__`）也归「未知 API」
-              if (/Unknown API/.test(msg)) return 404
-              return 200
-            }
-            const status = statusFor(payload)
+            // cycle-76 BL-ERR-01：状态码映射已外提为纯函数 `statusForPayload`
+            //（读机器码优先、文案兜底；见该函数注释）
+            const status = statusForPayload(payload)
             finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
           } catch (e) {
             finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
