@@ -30,6 +30,7 @@ import { ingestAll } from '../adapters/poolSources.js'
 import { rebuildFts } from '../adapters/poolDb.js'
 import { findDomain, DOMAINS, type DomainId } from '../shared/domains.js'
 import { emitDataChanged, type DataEntity } from './dataEvents.js'
+import { errFields } from '../shared/errors.js'
 
 /**
  * 域 → 变更实体（失效图的源域）。
@@ -160,7 +161,7 @@ export async function ensureDomain(
   const task = (async () => {
     try {
       const db = poolDb()
-      if (!db) return { ok: false, error: '统一库未就绪（node:sqlite 不可用）' }
+      if (!db) return { ok: false, error: '统一库未就绪（node:sqlite 不可用）', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
       // 只摄该域的源（不重跑全库——这是「按域供数」与「全量重建」的关键区别）
       const out = await ingestAll({ repoRoot: ctx.repoRoot, dataDir: ctx.dataDir, db, opts: {} }, spec.sources)
       // 知识域与题域都要刷新对应 FTS（外部内容表必须显式 rebuild 才与内容一致）

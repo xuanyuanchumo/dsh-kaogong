@@ -42,6 +42,7 @@ import {
 // cycle-61 v9：运行期正文来自统一库（knowledge 表），不再直读语料目录（I-DB-1）
 import { poolDb } from '../adapters/poolDb.js'
 import { ensureDomain } from './dataGate.js'
+import { errFields } from '../shared/errors.js'
 
 // ── 端点路径常量（路由表 + trace 键 + 声明对账，三者共用同一组字面量）──
 const EP_CATALOG = '/api/huasheng13/catalog'
@@ -238,7 +239,7 @@ export function makeMethodologyApi(options: any = {}) {
     const at = Date.now()
     const db = poolDb()
     if (!db) {
-      return { idx: null, at, degraded: true, error: '统一库未就绪（node:sqlite 不可用）——方法论正文无法读取' }
+      return { idx: null, at, degraded: true, error: '统一库未就绪（node:sqlite 不可用）——方法论正文无法读取', ...errFields('POOL_NOT_READY', '到「题库管理」安装 huasheng13 后在「统一题库」重建') }
     }
     try {
       const rows = force
@@ -254,7 +255,7 @@ export function makeMethodologyApi(options: any = {}) {
       const idx = buildIndexFromRows(rows)
       const docs = docsOf(idx)
       if (!idx || !docs.length) {
-        return { idx, at, degraded: true, error: '库内方法论正文为空（请重装 huasheng13 并重建统一库）' }
+        return { idx, at, degraded: true, error: '库内方法论正文为空（请重装 huasheng13 并重建统一库）', ...errFields('SOURCE_MISSING', '到「题库管理」重新安装 huasheng13') }
       }
       const degraded = !!idx.degraded
       const error = degraded
@@ -410,7 +411,7 @@ export function makeMethodologyApi(options: any = {}) {
     const raw = qget(params, 'file')
     if (!raw) {
       return {
-        error: '缺少 file 参数', file: '',
+        error: '缺少 file 参数', file: '', ...errFields('BAD_REQUEST', '从方法论目录点开一篇即可'),
         hint: '示例：/api/huasheng13/doc?file=ziliao-fenxi',
         known: DECLARED_IDS,
       }
@@ -739,7 +740,7 @@ export function makeMethodologyApi(options: any = {}) {
     const raw = qget(params, 'file')
     if (!raw) {
       return {
-        error: '缺少 file 参数', file: '',
+        error: '缺少 file 参数', file: '', ...errFields('BAD_REQUEST', '从方法论目录点开一篇即可'),
         hint: '示例：/api/huasheng13/practice?file=ziliao-lianxi',
         known: DECLARED_IDS,
       }

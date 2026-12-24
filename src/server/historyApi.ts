@@ -32,6 +32,8 @@ import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewS
 import { kgSrsDueAt, kgTrimWrongBook } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 // v9：批次列表改走 reviewStore（库优先），本地 entries 辅助不再需要
 
@@ -191,7 +193,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
    */
   function addEntries(post: any, wsRaw: any) {
     const list = Array.isArray(post && post.entries) ? post.entries : (post && post.contentSig ? [post] : [])
-    if (!list.length) return { error: '缺少 entries（至少一条 {contentSig|question, result}）' }
+    if (!list.length) return { error: '缺少 entries（至少一条 {contentSig|question, result}）', ...errFields('BAD_REQUEST', '补录需要至少一条记录') }
     const p = loadProgress(wsRaw)
     p.wrongBook = p.wrongBook || []
     p.importedSigs = p.importedSigs || {}      // sig → batchId（幂等台账）
@@ -315,11 +317,11 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
   /** 按批次撤销：只删 source==='import' ∧ importMeta.batchId===batchId 的 history 条目
    *  与 fromImport===batchId 且**仅由补录产生**的错题（在线答错的同指纹题不动）。 */
   function undo(batchId: string, wsRaw: any) {
-    if (!batchId) return { error: '缺少 batchId' }
+    if (!batchId) return { error: '缺少 batchId', ...errFields('BAD_REQUEST', '从补录批次列表选择一个批次') }
     const p = loadProgress(wsRaw)
     p.importBatches = p.importBatches || {}
     const batch = p.importBatches[batchId]
-    if (!batch) return { error: '批次不存在或已过撤销窗口（环形 30）', batchId }
+    if (!batch) return { error: '批次不存在或已过撤销窗口（环形 30）', batchId, ...errFields('BAD_REQUEST', '撤销窗口只保留最近 30 个批次') }
     const before = (p.history || []).length
     p.history = (p.history || []).filter((h: any) => !(h.source === 'import' && h.importMeta && h.importMeta.batchId === batchId))
     const removedHistory = before - p.history.length

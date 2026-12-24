@@ -9,6 +9,7 @@
  * 绝不向路由层冒泡（路由层 catch 会退化成 500）。
  */
 import { neighborhood, shortestPath, reverseReach } from '../shared/manifest.js'
+import { errFields } from '../shared/errors.js'
 
 export function graphQuery(path: any, params: any, wsRaw: any, graphSnapshot: any) {
   try {
@@ -30,7 +31,7 @@ export function graphQuery(path: any, params: any, wsRaw: any, graphSnapshot: an
     if (path === '/api/graph/path') {
       const from = params.get('from') || ''
       const to = params.get('to') || ''
-      if (!from || !to) return { error: '缺少 from/to 参数', found: false, path: [], length: 0 }
+      if (!from || !to) return { error: '缺少 from/to 参数', found: false, path: [], length: 0, ...errFields('BAD_REQUEST', '在图谱里选择起点与终点') }
       if (!known.has(from) || !known.has(to)) {
         const bad = !known.has(from) ? from : to
         return { error: `未知节点: ${bad}`, found: false, path: [], length: 0 }

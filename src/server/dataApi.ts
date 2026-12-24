@@ -19,6 +19,7 @@
 import { REPOS, XINGCE_MODULES, METHOD_MAP, safeReadFile, parsePlanStructure } from '../adapters/repoData.js'
 import { poolDb, getCachedStats } from '../adapters/poolDb.js'
 import { ensureDomain } from './dataGate.js'
+import { errFields } from '../shared/errors.js'
 
 /** 学习计划（结构化 + 单日聚焦）——模板文件是**随包资产**（package.json files 声明），
  *  不属于「题库数据」，故仍从数据根读取（它是静态模板，非外源题库）。 */
@@ -176,17 +177,17 @@ export function makeDataApi({ repoRoot, planFile, dataCtx }: any) {
   /** 方法论参考（knowledge 表；未入库时按需摄入后重试一次） */
   function methodRef(topic: string): any {
     const db = poolDb()
-    if (!db) return { topic, error: '统一库未就绪（node:sqlite 不可用）', content: '' }
+    if (!db) return { topic, error: '统一库未就绪（node:sqlite 不可用）', content: '', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
     // 主题 → 文件名的映射仍由 METHOD_MAP（manifest 声明）提供（单一事实源）
     const fileName = (METHOD_MAP as Record<string, any>)[topic] || (METHOD_MAP as Record<string, any>)[(topic || '').slice(0, 2)]
-    if (!fileName) return { topic, error: '未知方法论主题', content: '', known: Object.keys(METHOD_MAP) }
+    if (!fileName) return { topic, error: '未知方法论主题', content: '', known: Object.keys(METHOD_MAP), ...errFields('BAD_REQUEST', '从主题列表中选择') }
     try {
       const knId = 'skill:' + String(fileName).replace(/\.md$/, '')
       const row = db.prepare('SELECT body, title, path FROM knowledge WHERE kn_id = ?').get(knId) as any
       if (!row) return { topic, file: fileName, error: `方法论未入库：${fileName}（请到「📦 题库管理」安装 kaogong-skill 后重建）`, content: '', ready: false }
       return { topic, file: fileName, content: String(row.body || ''), title: row.title || '', path: row.path || '', sourceTier: 'pool' }
     } catch (e: any) {
-      return { topic, error: '读取失败: ' + (e && e.message ? e.message : String(e)), content: '' }
+      return { topic, error: '读取失败: ' + (e && e.message ? e.message : String(e)), content: '', ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') }
     }
   }
 }

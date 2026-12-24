@@ -33,6 +33,8 @@ import { pipeFileToResponse, imageMime } from '../shared/media.js'
  * 「同一道题从刷题页答错」与「从模考答错」产生两份不同的 SRS 状态。
  */
 import { srsHooks } from './srs.js'
+// BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
+import { errFields } from '../shared/errors.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -153,7 +155,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
     // 单卷详情
     if (path === '/api/paper' && method === 'GET') {
       const id = params.get('id') || ''
-      if (!id) return { error: '缺少 id 参数' }
+      if (!id) return { error: '缺少 id 参数', ...errFields('BAD_REQUEST', '从真题卷列表点开一卷即可') }
       let paper = loadPaperSafe(id)
       if (paper.error) {
         const g = await ensurePaper()
@@ -204,9 +206,9 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         if (paper.error) return notReady(await ensurePaper(), paper)
         question = (paper.questions || []).find((q: any) => q.no === +post.no)
       }
-      if (!question) return { error: '缺少题目（question 或 paperId+no）' }
+      if (!question) return { error: '缺少题目（question 或 paperId+no）', ...errFields('BAD_REQUEST', '从卷面题目进入评分即可') }
       const answer = String(post.answer || '')
-      if (!answer.trim()) return { error: '作答内容为空' }
+      if (!answer.trim()) return { error: '作答内容为空', ...errFields('BAD_REQUEST', '先输入作答内容再提交评分') }
       const result = gradeEssay(question, answer)
 
       // 落进度：essayRecords（供趋势与历史）
@@ -243,7 +245,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         question = (paper.questions || []).find((q: any) => q.no === +post.no)
       }
       const answer = String(post.answer || '')
-      if (!answer.trim()) return { error: '作答内容为空' }
+      if (!answer.trim()) return { error: '作答内容为空', ...errFields('BAD_REQUEST', '先输入作答内容再提交评分') }
       const result = gradeEssayArticle(answer, (question && question.requirement) || post.requirement || '')
       const progress = loadProgress(wsRaw)
       progress.essayRecords = progress.essayRecords || []

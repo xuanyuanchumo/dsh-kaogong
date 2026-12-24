@@ -714,7 +714,7 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
   }
   if (path === '/api/check' && method === 'POST') {
     const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）' }
+    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)

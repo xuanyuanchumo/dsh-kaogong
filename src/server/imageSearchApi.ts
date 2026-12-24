@@ -25,6 +25,7 @@
  */
 // cycle-74 BL-API-14：入模附件白名单与出图白名单是两个语义面，本文件只用**入模**那套
 import { isAdmissibleImageMime, admissionExtensions } from '../shared/media.js'
+import { errFields } from '../shared/errors.js'
 
 /** AI 能力桥（由 Host 半注入；server 层零宿主包依赖） */
 export interface AiBridge {
@@ -122,9 +123,9 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       if (!bridge) return { ok: false, models: [] }
       try {
         const provider = String((post && post.provider) || '')
-        if (!provider) return { ok: false, models: [], error: '缺少 provider' }
+        if (!provider) return { ok: false, models: [], error: '缺少 provider', ...errFields('BAD_REQUEST', '先在「图片搜题」里选择 provider') }
         const all = bridge.listProviders().map(p => p.id)
-        if (!all.includes(provider)) return { ok: false, models: [], error: '未注册的 provider' }
+        if (!all.includes(provider)) return { ok: false, models: [], error: '未注册的 provider', ...errFields('AI_UNAVAILABLE', '宿主未注册该 provider，换一个或到设置里配置模型') }
         const models = await bridge.listModels(provider)
         return { ok: true, models: models.map(m => ({ id: m.id, name: m.name || m.id, vision: !!m.inputModalities?.includes('image') })) }
       } catch (e) {
@@ -142,7 +143,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       const kind = KINDS.has(kindRaw) ? kindRaw as ImageExtraction['kind'] : 'auto'
       const provider = String((post && post.provider) || '')
       const model = String((post && post.model) || '')
-      if (!image || !BASE64_RE.test(image)) return { ok: false, error: '图片数据无效（需 base64）' }
+      if (!image || !BASE64_RE.test(image)) return { ok: false, error: '图片数据无效（需 base64）', ...errFields('IMAGE_UNSUPPORTED', '重新选择图片文件（不要粘贴文本）') }
       if (Buffer.byteLength(image, 'utf8') > MAX_IMAGE_BYTES) return { ok: false, error: '图片过大（上限 8MB）' }
       /**
        * MIME 白名单：必须用**入模**白名单（ADMISSION_MIME），不是**出图**白名单（IMAGE_MIME）。
@@ -158,21 +159,21 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       }
       // provider/model 白名单（兑现本文件安全契约：绝不信任客户端透传的任意值）
       if (!provider || !bridge.listProviders().some(p => p.id === provider)) {
-        return { ok: false, error: '未注册的 provider' }
+        return { ok: false, error: '未注册的 provider', ...errFields('AI_UNAVAILABLE', '宿主未注册该 provider，换一个或到设置里配置模型') }
       }
       try {
         const models = await bridge.listModels(provider)
         if (!model || !models.some(m => m.id === model)) {
-          return { ok: false, error: '该 provider 下未注册此 model' }
+          return { ok: false, error: '该 provider 下未注册此 model', ...errFields('AI_UNAVAILABLE', '重新选择模型（清单可能已变化）') }
         }
       } catch (e) {
-        return { ok: false, error: '模型清单校验失败：' + (e as Error).message }
+        return { ok: false, error: '模型清单校验失败：' + (e as Error).message, ...errFields('AI_UNAVAILABLE', '到设置里确认模型服务可用后重试') }
       }
       try {
         const raw = await bridge.analyze({ imageBase64: image, mediaType, kind, provider, model, hint: (post && post.hint) || undefined })
         const extraction = parseExtraction(raw)
         // 不回显原始模型输出：它可能含 OCR 出的题目文本，泄露到客户端日志/网络面板无必要
-        if (!extraction) return { ok: false, error: '模型输出无法解析为结构化结果（输出长度 ' + raw.length + '）' }
+        if (!extraction) return { ok: false, error: '模型输出无法解析为结构化结果（输出长度 ' + raw.length + '）', ...errFields('AI_UNAVAILABLE', '换一个支持结构化输出的模型，或关闭模型改用关键词检索') }
         return { ok: true, extraction, tookMs: Date.now() - t0 }
       } catch (e) {
         return { ok: false, error: (e as Error).message, tookMs: Date.now() - t0 }
@@ -188,7 +189,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
         module: String(ex.module || ''), kind: KINDS.has(ex.kind) ? ex.kind : 'auto',
       }
       const q = extractionQuery(extraction)
-      if (!q) return { ok: false, hits: [], error: '抽取结果为空，无可检索内容' }
+      if (!q) return { ok: false, hits: [], error: '抽取结果为空，无可检索内容', ...errFields('IMAGE_UNSUPPORTED', '换一张更清晰的题干截图，或关闭模型直接用关键词检索') }
       // v1.38：limit 是「每组」上限（searchMany 语义），总上限 = limit × provider 数。
       // 旧实现 slice(0, limit) 把跨源高相关结果截回 limit 条，是「图片搜题只出 10 条」的根因——
       // 这里按已注册 provider 数放开的 maxHits 兜底（防无界），不再按单组 limit 截断。
