@@ -13,8 +13,11 @@
  *   A. **被服务端内嵌**（`server:embedded`）：`pool/health` 的快照嵌在 `/pool/status` 里、
  *      `repos/job(s)` 嵌在 `/repos` 里、`pool/relations` 嵌在 `/pool/question` 里——
  *      数据确实到了用户眼前，但没人**直接调**这些端点。
- *   B. **真无消费方**（`client:unused`）：`tuxing/q`、`search/unified`、
- *      `search/providers`、`pool/analysis-versions`、`pool/graph`。
+ *   B. **真无消费方**（`client:unused`）：`tuxing/q`、`pool/analysis-versions`、
+ *      `pool/graph`。（BL-API-25 起 `search/unified` 与 `search/providers`
+ *      已由「知识检索 · 跨源聚合」档消费，声明改为 `ui:search`——
+ *      这正是本守护要暴露的那类漂移：**修好之后必须同步改声明**，
+ *      否则对账仍把它们算作「无人消费」的孤儿。）
  *      继续标 `ui:*` 会让能力面板显示「有人用」的假绿。
  *
  * ── 本文件锁什么 ──

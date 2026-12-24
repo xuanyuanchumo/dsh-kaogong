@@ -272,6 +272,29 @@ globalThis.fetch = async (url, opts) => {
     histogram: { p50: 2, p90: 100, p95: 260, p99: 300, max: 320 },
     topSlow: [{ path: '/api/questions', p95: 260, count: 3 }],
     alerts: [{ level: 'warn', msg: '/api/questions p95 260ms 超过 200ms' }],
+    /**
+     * ── BL-ERR-02：错误码聚合 ──
+     *
+     * 收敛前这个 mock **没有该字段**，而它正是「客户端零消费」的镜像：
+     * harness 只 mock 了被消费的字段，没被消费的字段就不存在 → 新卡片
+     * 即使写了也永远走降级分支，测试永远不会发现它渲染不出来。
+     * 故这里补上真实形状（与 telemetrySnapshot:220 逐字段对齐）。
+     *
+     * 三条样本刻意覆盖三种判定：
+     *   · POOL_NOT_READY 可重试且 21>20 → 触发琥珀「hot」样式（告警升级阈值）
+     *   · QUOTA_CAPPED   不可重试但高频 → 不该被误标 hot（retryable=false）
+     *   · BAD_REQUEST    低频不可重试 → 普通态
+     * `all` 比 `top` 多一个码，用于验证「截断透明」分支的判据。
+     */
+    errorCodes: {
+      total: 45,
+      top: [
+        { code: 'POOL_NOT_READY', count: 21, retryable: true, layer: 'data' },
+        { code: 'QUOTA_CAPPED', count: 15, retryable: false, layer: 'biz' },
+        { code: 'BAD_REQUEST', count: 6, retryable: false, layer: 'route' },
+      ],
+      all: { POOL_NOT_READY: 21, QUOTA_CAPPED: 15, BAD_REQUEST: 6, INTERNAL: 3 },
+    },
   }) }
   if (u.includes('/api/capabilities')) return { json: async () => ({
     endpoints: [{ path: '/api/status', label: '信标·状态', consumers: ['ui:header'] }, { path: '/api/questions', label: '抽题', consumers: ['ui:practice'] }],
@@ -349,6 +372,57 @@ globalThis.fetch = async (url, opts) => {
     ],
     days: Array.from({ length: 30 }, (_, i) => ({ day: i + 1, title: '第 ' + (i + 1) + ' 天 · 训练', phase: '', tasks: ['刷题 30 题', '错题复盘'] })),
   }) }
+  /**
+   * ── BL-API-25：统一检索层两个端点（必须排在 `/api/search` 通配**之前**）──
+   *
+   * 顺序纪律：`/api/search` 的 `includes` 会连 `/api/search/unified` 一起吞掉
+   * （这正是本仓库反复出现的「通配分支吃掉具体分支」形态，repos/install-batch
+   * 那次也是同一个坑）。故具体分支必须前置。
+   *
+   * 形状对齐生产实测（2026-12-24 探针 `/api/search/unified?providers=pool,huasheng13`）：
+   *   · `results` 是 round-robin 交替过的扁平数组（每条带 provider 标注）；
+   *   · `groups[]` 保留各源原序与真实 total（与 results 行数**不等**——受 limit 影响）；
+   *   · `providers[]` 是实际查询的源，`unknown[]` 是不存在的源（服务端不报错）。
+   */
+  if (u.includes('/api/search/providers')) return { json: async () => ({
+    providers: ['docs', 'history', 'huasheng13', 'kadian', 'pool'],
+    list: [
+      { id: 'docs', label: '知识检索', endpoint: '/api/search', domain: 'method', requiresPool: true },
+      { id: 'history', label: '题干关键词搜索(补录候选)', endpoint: '/api/history/search', domain: 'pool', requiresPool: true },
+      { id: 'huasheng13', label: '方法论全文检索(BM25)', endpoint: '/api/huasheng13/search', domain: 'method', requiresPool: true },
+      { id: 'kadian', label: '统一池考点清单/检索', endpoint: '/api/pool/kadians', domain: 'pool', requiresPool: true },
+      { id: 'pool', label: '统一池跨源检索(去重聚合)', endpoint: '/api/pool/search', domain: 'pool', requiresPool: true },
+    ],
+    stats: [{ provider: 'pool', calls: 12, hits: 30, empty: 2, emptyRate: 17, avgMs: 14.8, maxMs: 120 }],
+  }) }
+  if (u.includes('/api/search/unified')) return { json: async () => ({
+    query: '图形推理',
+    results: [
+      { id: 'q:gwy-zhenti:国考/2026/行测#79', provider: 'pool',
+        source: { source: 'gwy-zhenti', paper: '国考/2026/行测', region: '全国', year: '2026' },
+        title: '请从所给的四个选项中，选择最合适的一项填在问号处，使之呈现一定的规律性：',
+        snippet: '本题考点为图形推理中的数数——数面，观察发现图形中面的个数分别为 1、2、3、4，问号处应选 5 个面的。故正确答案为 A。',
+        meta: { module: '判断推理', kadian: '图形推理 / 面数量' } },
+      { id: 'panduan-tuxing', provider: 'huasheng13', source: 'huasheng13',
+        title: '图形推理专项', snippet: '针对图形推理各子题型提供专项突破方法。',
+        score: 10.2055, meta: { moduleId: 'panduan', kind: 'doc', coverage: 1 } },
+      { id: 'q:11454019', provider: 'pool',
+        source: { source: 'naoku', paper: '2024年重庆市选调《行测》题', region: '选调', year: '2024' },
+        title: '从所给四个选项中，选择最合适的一个填入问号处',
+        snippet: '观察发现，题干每幅图形中各元素的重心均重合于中心一点，只有 C 项符合。',
+        meta: { module: '判断推理', kadian: '图形推理 / 位置规律' } },
+    ],
+    total: 8,
+    took: 121,
+    groups: [
+      { provider: 'pool', label: '统一池跨源检索(去重聚合)', total: 5, took: 110,
+        hits: [{ id: 'q:gwy-zhenti:国考/2026/行测#79', provider: 'pool' }, { id: 'q:11454019', provider: 'pool' }] },
+      { provider: 'huasheng13', label: '方法论全文检索(BM25)', total: 3, took: 8, confidence: 'high',
+        hits: [{ id: 'panduan-tuxing', provider: 'huasheng13' }] },
+    ],
+    providers: ['pool', 'huasheng13'],
+    unknown: [],
+  }) }
   if (u.includes('/api/search')) return { json: async () => ({
     results: [
       { file: 'sakib/判断推理/index.md', snippet: '1. 图形推理\n   - 定义：每道题给出一套图形' },
@@ -367,7 +441,36 @@ globalThis.fetch = async (url, opts) => {
   }) }
   // cycle-15 图形推理/深度题库数据源 mock（让横幅与恢复路径可测；N-02 分区切换零降级）
   if (u.includes('/api/tuxing/cats')) return { json: async () => ({ ready: true, total: 354, cats: [{ cat: 'shuliang', name: '数量规律', count: 40 }] }) }
-  if (u.includes('/api/tuxing/list')) return { json: async () => ({ total: 2, questions: [{ no: 1, catName: '数量规律', ans: 'A', imgUrl: '' }, { no: 2, catName: '数量规律', ans: 'B', imgUrl: '' }] }) }
+  /**
+   * ── BL-API-26：图推列表 mock 必须支持 **offset 分页** ──
+   *
+   * 收敛前恒返回同一组 2 条，无论 limit/offset 是什么 —— 那是「客户端固定
+   * limit=20 且无分页」时代的镜像。现在客户端会发 `limit=20&offset=N`，
+   * mock 若不认 offset，「加载更多」永远拿到同样两条 → 分页旅程测不出来
+   * （且会被去重逻辑吃掉，表现为「加载更多点了没反应」的假红）。
+   *
+   * 数据面：总数 25（> 单页 20），足够验证「首屏 20 → 加载更多 5 → 取尽」三态。
+   */
+  if (u.includes('/api/tuxing/list')) {
+    const qp = new URL(u, 'http://x').searchParams
+    const limit = Math.max(1, Math.min(50, parseInt(qp.get('limit') || '20', 10) || 20))
+    const offset = Math.max(0, parseInt(qp.get('offset') || '0', 10) || 0)
+    const TOTAL = 25
+    const all = Array.from({ length: TOTAL }, (_, i) => ({
+      id: 'position_' + (i + 1),
+      no: i + 1, catName: '数量规律', ans: i % 2 === 0 ? 'A' : 'B', imgUrl: '',
+      exp: '第 ' + (i + 1) + ' 题解题思路', acc: '', trap: '',
+    }))
+    const slice = all.slice(offset, offset + limit)
+    const asked = parseInt(qp.get('limit') || '', 10)
+    return { json: async () => ({
+      total: TOTAL, offset, count: slice.length, questions: slice,
+      // 截断三件套（与服务端 2026-12-24 起的形状一致）
+      capped: Number.isFinite(asked) && asked > 50,
+      ...(Number.isFinite(asked) ? { requested: asked } : {}),
+      available: TOTAL,
+    }) }
+  }
   /**
    * 深度题库视图的 mock（cycle-62 端点收敛）：视图不再消费 /api/naoku/*，
    * 改走池端点 —— 此处把原 naoku mock 的**断言驱动能力**平移到池端点形状：

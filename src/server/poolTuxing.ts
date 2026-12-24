@@ -15,7 +15,8 @@
  *   图片二进制端点维持直读磁盘（有正当理由：图片不入池，内容寻址引用——L3 不做）。
  */
 import { poolDb } from '../adapters/poolDb.js'
-import { CAT_NAMES } from '../adapters/tuxing.js'
+// BL-API-26b：TUXING_PAGE_MAX 与 CAT_NAMES 同源导入——分页上限只允许有一个事实源
+import { CAT_NAMES, TUXING_PAGE_MAX } from '../adapters/tuxing.js'
 
 /** 中文分类名 → cat 代码（rule_type 的反向索引；extras 优先，此表仅旧库兜底） */
 const CAT_CODES: Record<string, string> = (() => {
@@ -121,9 +122,31 @@ export function makePoolTuxingReader(dbOverride?: any) {
   function questions(opts: { cat?: string, limit?: number, offset?: number } = {}): any {
     const src = opts.cat ? all(database()).filter(q => q.cat === opts.cat) : all(database())
     const offset = Math.max(0, opts.offset || 0)
-    const limit = Math.min(50, opts.limit || 10)
+    /**
+     * ── BL-API-26b：截断三件套必须与 adapters/tuxing.ts **同源** ──
+     *
+     * 生产读路径是**这里**（`/api/tuxing/list` → `poolTuxing.questions`，v9 统一池），
+     * 而 `adapters/tuxing.ts` 的 `tuxingQuestions` 是 v9 前的目录直读实现（现仅测试/兜底用）。
+     * 我在 adapters 侧加了 capped/available/requested，独立端口实测仍返回旧形状——
+     * 因为真正跑的是本文件这份**第二实现**。这是本仓库第 N 次「同一语义两处实现」：
+     * 改了一处、另一处继续旧行为，而两边的静态守卫都绿。
+     *
+     * 正解：常量与语义都从 adapters 侧**导入**（单一事实源），不在此再写一个 50。
+     * 注意：adapters/tuxing.ts 只 import `node:fs`/`node:path`/shared/media，
+     * 在 server 层引用它不引入新的运行时依赖面，也不违背分层（server 可依赖 adapters）。
+     */
+    const rawLimit = Number(opts.limit)
+    const asked: number | null = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : null
+    const limit = Math.min(TUXING_PAGE_MAX, asked == null ? 10 : asked)
     const slice = src.slice(offset, offset + limit)
-    return { total: src.length, offset, count: slice.length, questions: slice.map(decorate) }
+    const out: any = {
+      total: src.length, offset, count: slice.length, questions: slice.map(decorate),
+      // 与 adapters 侧逐字段同义（capped 由同一常量派生，存在第二处数字即漂移源）
+      capped: asked != null && asked > TUXING_PAGE_MAX,
+      available: src.length,
+    }
+    if (asked != null) out.requested = asked
+    return out
   }
   function question(id: string): any {
     const q = all(database()).find(x => x.id === id)

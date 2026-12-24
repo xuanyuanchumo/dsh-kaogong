@@ -20,7 +20,8 @@ import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
 // 图片 MIME 白名单统一走 shared/media（四个出图端点同口径，杜绝 415 判据漂移）
 import { imageMime, pipeFileToResponse } from '../shared/media.js'
 // cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；rror 文案保持不变）
-import { errFields, readErrorCode } from '../shared/errors.js'
+// BL-ERR-02：`readErrorCode` 的解析点已收敛进 telemetry.recordFinished（本文件不再直接解析）
+import { errFields } from '../shared/errors.js'
 // cycle-76：HTTP 纯支撑函数外提（复杂度预算纪律：不调预算，只拆代码）
 import { statusForPayload } from './httpSupport.js'
 import {
@@ -53,7 +54,15 @@ import { resolveReposRoot, USER_DATA_ROOT, PROGRESS_DIR_USER, migratePkgData, da
 import { makeRepoManager } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
-import { createTelemetry, isDeclaredEndpoint, recordRequest, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
+/**
+ * BL-ERR-02：`recordFinished` 是「发响应 + 记遥测」的唯一收敛点。
+ *
+ * 为什么不再直接用 `recordRequest`：两条通道（宿主同源 / 独立端口）此前各写一遍
+ * 记账语句，同源侧漏了错误码 → 生产主通道的 `errorCodes` 恒空。
+ * 现在两侧都调 `recordFinished`，**结构上没有第二处可漂移**。
+ * `recordRequest` 仍是底层原语（供 recordFinished 与测试直接调用）。
+ */
+import { createTelemetry, isDeclaredEndpoint, recordFinished, telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
 import { initPoolDb, resetPoolDb, putStudyEvent, poolDb, poolDbReady, poolDbStatus, invalidateStatsCacheFor, putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot, runModuleBackfill } from '../adapters/poolDb.js'
 import { schedulePlan } from './planSchedule.js'
 // cycle-72 BL-API-10：SRS 间隔函数（五箱 1/2/3/7/15 天的唯一事实源，与 srs.ts 同源）
@@ -1217,7 +1226,19 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
       // → 能力对账永远匹配不上 → 全部端点被判「未声明」，白盒面板失去意义（假阳性）。
-      recordRequest(telemetry, rel, Date.now() - t0, status >= 400, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
+      //
+      // ── BL-ERR-02：同源通道也必须记错误码（cycle-76 BL-ERR-01 的半修复态）──
+      // 收敛前本行只传 5 个参数、**漏了 errorCode**；而独立端口（本文件 :1400 附近）
+      // 是传的。后果不是「少一个数字」：宿主同源路由是**生产默认主通道**
+      // （ctx.webServer 挂 /kaogong），独立端口只在 webServer 懒到达/挂载失败时兜底
+      // → `telemetry.errorCodes` 在真实使用中**永远为空** →
+      //   · /api/telemetry.errorCodes 恒 {total:0,top:[],all:{}}；
+      //   · snapshot 里「可重试码 >20 次 → warn」那条告警**在主通道从未有机会触发**；
+      //   · BL-ERR-01 声称补上的「业务错误对监控不可见」，实际只补在一条几乎不用的通道上。
+      // 与 v1.8 遥测口径 / cycle-18 影子端点 / cycle-19 UI 壳混入对账是同一族：
+      // 语义两处实现 → 改了一处 → 那条通道静默失效，而静态守卫（只 grep 一处）全绿。
+      // 现在两侧统一走 `recordFinished`（唯一实现，含错误码解析）。
+      recordFinished(telemetry, rel, status, body, t0, isDeclaredEndpoint(rel, DECLARED_ENDPOINT_SET))
     }
     /**
      * BL-PERF-08：同源通道同样按方法分流缓存策略（与独立端口同口径）。
@@ -1375,15 +1396,15 @@ function buildHttpServer(port: any) {
       const finish = (status: any, type: any, body: any) => {
         sendBody(res, status, type, body, req)
         /**
-         * cycle-76 BL-ERR-01：把**错误码**一并记入遥测。
-         * 关键：不只按 status >= 400 判错——业务错误刻意返回 200，
-         * 若只看状态码，「池未就绪」这类真实体验问题对监控永久不可见。
+         * BL-ERR-02：记账收敛到 `recordFinished`（与同源通道同一个实现）。
+         *
+         * 这里原本是本文件**唯一**正确记账的地方（带错误码），而生产主通道
+         * （`attachWebRoute`）漏了同一件事——两处实现必然漂移，故合并为共用函数。
+         * 语义不变：错误判定 = `status >= 400` ∨ 有业务错误码（后者由 recordFinished 解析）。
          */
-        let code = ''
-        try { code = readErrorCode(typeof body === 'string' ? JSON.parse(body) : body) } catch { code = '' }
-        recordRequest(telemetry, path, Date.now() - t0, status >= 400, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET), code)
+        recordFinished(telemetry, path, status, body, t0, isDeclaredEndpoint(path, DECLARED_ENDPOINT_SET))
       }
-      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordRequest(telemetry, path, Date.now() - t0, false); return }
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); recordFinished(telemetry, path, 204, '', t0, true); return }
       // BL-UI-20：与同源通道同口径（两侧共用 rootInfo，避免「只改一处」）
       if (path === '/' || path === '/index.html') {
         return finish(200, 'application/json; charset=utf-8', JSON.stringify(rootInfo()))

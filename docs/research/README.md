@@ -52,6 +52,7 @@ updated: 2026-11-26
 | **跨平台假红审计与 BL 实测决策** | [37-跨平台假红审计与BL实测决策.md](37-跨平台假红审计与BL实测决策.md) | 外部命令跨平台判据 + 图谱 6 档规模实测（stride 降级有效）+ 列表 739 行渲染 13.4ms | graph-physics.ts paperApi.ts 	ests/smoke/* | ✅ 已落地 |
 | **性能实测基线** | [38-性能实测基线.md](38-性能实测基线.md) | 真机 9 端点 p50/max 取样（稳态全 ≤51ms）+ 长尾归因（topics 缓存命中 226→3ms、questions 冷路径 604ms 非稳态）+ 三条未测项诚实标注 | `server/poolTopics.ts` `server/cache.ts` `server/poolApi.ts` | ✅ 已落地（只记录实测，未测项显式标注） |
 | **能力空转与截断透明化** | [32-能力空转与截断透明化.md](32-能力空转与截断透明化.md) | 空转机制识别（建成无消费方）+ 截断三件套（requested/capped/available）+ 中间层静默丢弃点 | `server/poolTopics.ts` `server/poolApi.ts` `adapters/repoData.ts` | ✅ 已落地 |
+| **全栈审计与四项闭环修复（v1.52）** | [39-全栈审计与四项闭环修复.md](39-全栈审计与四项闭环修复.md) | 机器化三方对账（83 端点）+ 同源主通道漏记错误码 + 三处能力空转接线 + 图推分页可达性 + **被测试推翻的三个假设** | `server/telemetry.ts` `client/views/obs-parts.tsx` `client/search-unified.ts` `server/poolTuxing.ts` `server/tuxingApi.ts` | ✅ 已落地 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

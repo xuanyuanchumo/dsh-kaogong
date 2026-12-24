@@ -119,7 +119,7 @@ export function consumerLayer(c: any, viewIds?: ReadonlySet<string>): 'view' | '
 }
 
 export const CAPABILITIES = {
-  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.51.0', mode: 'offline-first' },
+  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.52.0', mode: 'offline-first' },
 
   // 宿主 UI 双入口（client 半注册；图谱与可观测面板消费此声明）
   entries: [
@@ -216,8 +216,19 @@ export const CAPABILITIES = {
     { method: 'GET', path: '/api/plan/schedule', label: '学习计划·智能排程', consumers: ['ui:plan'] },
     { method: 'GET', path: '/api/search', label: '知识检索', consumers: ['ui:search', 'tool:kaogong_ai_tutor'] },
     // cycle-60 统一检索层：provider 注册表单一入口（统一信封，旧五端点零删改）+ 白盒
-    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['client:unused'], desc: '?provider=pool|huasheng13|docs|kadian|history&q=&limit= → {query,results,total,took?,confidence?}；旧端点保留兼容' },
-    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['client:unused'], desc: '运行时 provider id 清单（与 manifest 检索端点声明对账）' },
+    /**
+     * BL-API-25：这两个端点曾有 6 个 cycle 是 `client:unused`（零消费）。
+     * 服务端实现完整、甚至记了检索流水（`search_event` 表；生产实测 pool 367 次调用、
+     * kadian 均值 215ms），但客户端 grep 零命中 —— 能力空转第八例。
+     *
+     * 现在消费方是知识检索页的「跨源聚合」档（`ui:search`）：
+     *   · `/api/search/unified` → 跨源聚合检索（多源各自排序后 round-robin 交替）；
+     *   · `/api/search/providers` → 检索源选择器（label/domain/requiresPool 全从声明派生）。
+     * 注意 consumers 必须写**真实视图 id**（`ui:search`）——写 `client:unused`
+     * 会让能力对账把它们归入「已无消费方」，等于把修复又声明回去了。
+     */
+    { method: 'GET', path: '/api/search/unified', label: '统一检索(provider注册表)', consumers: ['ui:search'], desc: '?providers=a,b,c（缺省=全部已注册源）&q=&limit= → {query,results,total,took?,groups[],providers[],unknown[]}；各源独立排序后交替合并，不跨源比分数' },
+    { method: 'GET', path: '/api/search/providers', label: '检索provider白盒', consumers: ['ui:search', 'ui:observability'], desc: '运行时 provider 清单（id/label/domain/requiresPool + 检索流水聚合），与 manifest 检索端点声明对账' },
     // 阶段 4（issue #4 图片搜题）：上传题目图片 → 宿主 LLM 结构化抽取 → 统一检索匹配原题
     // 阶段 4（issue #4 图片搜题）：能力并入「统一题库 → 跨源统一检索」区（用户 2026-11-28 反馈，不设独立视图）
     { method: 'GET|POST', path: '/api/img-search/models', label: '图像搜题·provider清单', consumers: ['ui:pool'], desc: '?method=POST {provider} → 模型清单；返回宿主已注册 provider（无模型则诚实降级）' },

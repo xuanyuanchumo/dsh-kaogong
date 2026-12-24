@@ -100,8 +100,8 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 | `/api/plan` | GET | 学习计划 | ui:plan |
 | `/api/plan/schedule` | GET | 学习计划·智能排程 | ui:plan |
 | `/api/search` | GET | 知识检索 | ui:search · tool:kaogong_ai_tutor |
-| `/api/search/unified` | GET | 统一检索(provider注册表) | client:unused |
-| `/api/search/providers` | GET | 检索provider白盒 | client:unused |
+| `/api/search/unified` | GET | 统一检索(provider注册表) | ui:search |
+| `/api/search/providers` | GET | 检索provider白盒 | ui:search · ui:observability |
 | `/api/method` | GET | 方法论 | ui:method · ui:topics · tool:kaogong_ai_tutor · tool:kaogong_ai_shenlun |
 | `/api/methods` | GET | 方法论目录 | ui:method · ui:topics |
 

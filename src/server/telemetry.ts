@@ -21,7 +21,8 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 //（原本地 percentile 与 methodologyApi.ts 逐字重复，现删除）。
 import { percentile, ringPush } from '../shared/kernel.js'
 // cycle-76 BL-ERR-01：错误码语义（retryable/layer）—— 告警分级用
-import { isRetryable, errorLayer } from '../shared/errors.js'
+// BL-ERR-02：readErrorCode 供 errorCodeOf 复用（两条 HTTP 通道共用的唯一解析点）
+import { isRetryable, errorLayer, readErrorCode } from '../shared/errors.js'
 
 /** 单端点统计（环形延迟样本 + 计数） */
 export interface EpStat { count: number; errors: number; lat: number[]; lastTs?: number }
@@ -106,6 +107,53 @@ export function recordRequest(telemetry: TelemetryState, path: any, ms: any, isE
   ringPush(t.lat, Math.round(ms), LAT_RING)
   t.lastTs = Date.now()
   ringPush(telemetry.requests, t.lastTs, 1000)
+}
+
+/**
+ * 从响应体里读错误码（**纯函数**，两条 HTTP 通道共用）。
+ *
+ * BL-ERR-02：此前这段逻辑只在独立端口的 `finish` 里手写了一遍，
+ * 同源通道（生产主通道）漏了 → `errorCodes` 在真实使用中恒空。
+ * 抽出来是为了让「记什么码」只有一个实现，两侧不可能再分叉。
+ *
+ * @param body 已序列化的响应体（string）或已解析对象
+ * @returns 错误码字符串；无错误/解析失败返回 ''（**不臆造**）
+ */
+export function errorCodeOf(body: any): string {
+  try {
+    const b = typeof body === 'string' ? JSON.parse(body) : body
+    return readErrorCode(b) || ''
+  } catch { return '' }
+}
+
+/**
+ * 「发响应 + 记遥测」的唯一收敛点（两条通道都调这个，**禁止再各写一份**）。
+ *
+ * 为什么要把它做成一个函数而不是「两边各写两行」：本项目的三轮假漂移事故
+ * （v1.8 遥测路径口径 / cycle-18 影子端点 / cycle-19 UI 壳混入对账）全是
+ * 「同一语义两处实现，改了一处」；BL-ERR-02 是第四个同族。
+ * 结构上只留一个实现，就不会有第五个。
+ *
+ * ⚠️ 本函数**只记账、不发响应**——发包仍由调用方 `sendBody` 完成，
+ *    因为两条通道的 res 句柄类型不同（宿主 webServer 与 node:http）。
+ *    调用顺序无关：记账在发包前后都等价（只依赖 body 与 status）。
+ */
+export function recordFinished(
+  telemetry: TelemetryState,
+  path: any,
+  status: any,
+  body: any,
+  t0: number,
+  declared?: boolean,
+): void {
+  const code = errorCodeOf(body)
+  /**
+   * 错误判定口径（**与独立端口逐字同义**）：
+   *   · `status >= 400` → 传输层错误；
+   *   · 业务错误刻意返回 200（见 TelemetryState.errorCodes 注释），
+   *     它们靠 `errorCode` 这一维被看见，而不是靠 status。
+   */
+  recordRequest(telemetry, path, Date.now() - t0, Number(status) >= 400, declared, code)
 }
 
 /**
