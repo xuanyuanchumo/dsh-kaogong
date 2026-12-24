@@ -155,6 +155,84 @@ describe('BL-ERR-01 服务端接线', () => {
 
   it('http.ts 必须把错误码传给 recordRequest（否则聚合永远空）', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
-    expect(src).toMatch(/recordRequest\(telemetry, path, Date\.now\(\) - t0, status >= 400, isDeclaredEndpoint\(path, DECLARED_ENDPOINT_SET\), code\)/)
+    /**
+     * ── BL-ERR-02（本守卫的第二形态）──
+     *
+     * 首版守卫锚定的是**独立端口那一条**记账语句（`recordRequest(..., code)`）。
+     * 它确实把「独立端口会记码」固化了，却让**生产主通道**（attachWebRoute）
+     * 的漏记长期无人发现——守卫只盯一处，就等于宣告另一处不重要。
+     * 这正是「守卫与事实漂移」的同族：守卫锚的不是语义，是某一行文本。
+     *
+     * 现在判据改为**结构性**：两条通道都必须调同一个 `recordFinished`，
+     * 且全文件不得再出现「手写 recordRequest + 自行解析错误码」的第二份实现。
+     */
+    /**
+     * ⚠️ 首版这条断言只数调用次数（`recordFinished(telemetry,` ≥ 2）。
+     * 变异验证当场揭穿它：把同源通道的参数从
+     *   `recordFinished(telemetry, rel, status, body, t0, isDeclaredEndpoint(...))`
+     * 删成 `recordFinished(telemetry, rel, status, body, t0)`（丢掉 declared 维度）
+     * 后，调用次数仍是 2 → **测试仍然全绿**。
+     * 这就是「守卫锚文本不锚语义」的又一次现场证据（教训㊲ 同族）。
+     *
+     * 现在按**通道**分别断言完整调用形态：每个通道必须同时给出
+     * 「响应体」「t0」「declared 维度」三样，缺一即红。
+     */
+    const callRe = /recordFinished\(telemetry,\s*(\w+),\s*status,\s*body,\s*t0,\s*isDeclaredEndpoint\(\1,\s*DECLARED_ENDPOINT_SET\)\)/g
+    const full = (src.match(callRe) || []).length
+    expect(full, '两条通道都必须传完整 6 参（含 declared 维度）—— 同源 + 独立端口').toBeGreaterThanOrEqual(2)
+    // 通道级判定：同源用 rel、独立端口用 path，两个变量名各出现一次
+    expect(src, '同源通道未走 recordFinished').toMatch(/recordFinished\(telemetry,\s*rel,/)
+    expect(src, '独立端口未走 recordFinished').toMatch(/recordFinished\(telemetry,\s*path,/)
+    // 反向：不得再有裸 recordRequest 记账（否则又是第二份实现）
+    expect(src, '出现裸 recordRequest 记账 = 第二份实现，会再次漂移').not.toMatch(/\brecordRequest\(telemetry/)
+    expect(src, 'import 了 recordRequest 就说明有人想再手写一份').not.toMatch(/import[^\n]*\brecordRequest\b/)
+    // 不得在 http.ts 里自己解析错误码（解析点唯一在 telemetry.errorCodeOf）
+    expect(src, 'http.ts 自行解析错误码 = 解析点分叉').not.toMatch(/readErrorCode\(/)
+  })
+
+  /**
+   * ── BL-ERR-02 行为级断言（不是看代码，是看它真的记账）──
+   *
+   * 静态守卫能保证「调用了 recordFinished」，但保证不了「解析真的有效」。
+   * 本组直接喂三种真实响应体，断言聚合结果符合预期——
+   * 这就是「度量口径必须可计算，不能靠看起来对」的落实。
+   */
+  it('recordFinished 真的把业务错误码记进聚合（行为级）', async () => {
+    const { createTelemetry, recordFinished, telemetrySnapshot } = await import('../../dist/server/telemetry.js')
+    const t = createTelemetry()
+    // ① 业务错误刻意返回 200 —— 状态码维度看不见，错误码维度必须看见
+    recordFinished(t, '/api/pool/questions', 200, JSON.stringify({ error: '统一池未就绪', code: 'POOL_NOT_READY' }), 0, true)
+    let snap = telemetrySnapshot(t, 1, Date.now())
+    expect(snap.errorCodes.all.POOL_NOT_READY, '业务错误码未入聚合').toBe(1)
+    expect(snap.endpoints['/api/pool/questions'].errors, '业务错误不应计入 HTTP 错误数（口径分离）').toBe(0)
+
+    // ② 正常响应不该产生噪声码
+    recordFinished(t, '/api/status', 200, JSON.stringify({ app: 'dsh-kaogong' }), 0, true)
+    snap = telemetrySnapshot(t, 1, Date.now())
+    expect(snap.errorCodes.total, '正常响应产生了错误码噪声').toBe(1)
+
+    // ③ 传输层错（413）既计 errors 也应能被看见
+    recordFinished(t, '/api/check', 413, JSON.stringify({ error: '请求体超过上限', code: 'PAYLOAD_TOO_LARGE' }), 0, true)
+    snap = telemetrySnapshot(t, 1, Date.now())
+    expect(snap.endpoints['/api/check'].errors, '4xx 未计入 HTTP 错误数').toBe(1)
+    expect(snap.errorCodes.all.PAYLOAD_TOO_LARGE).toBe(1)
+
+    // ④ 非 JSON 体（图片/纯文本）不得抛错、不得臆造码
+    expect(() => recordFinished(t, '/api/kg-img', 404, 'not found', 0, true)).not.toThrow()
+    snap = telemetrySnapshot(t, 1, Date.now())
+    expect(snap.errorCodes.total, '非 JSON 体臆造了错误码').toBe(2)
+  })
+
+  it('可重试码高频出现必须升级成告警（否则「持续发生」无人知）', async () => {
+    const { createTelemetry, recordFinished, telemetrySnapshot } = await import('../../dist/server/telemetry.js')
+    const t = createTelemetry()
+    for (let i = 0; i < 21; i++) {
+      recordFinished(t, '/api/pool/questions', 200, JSON.stringify({ error: '未就绪', code: 'POOL_NOT_READY' }), 0, true)
+    }
+    const snap = telemetrySnapshot(t, 1, Date.now())
+    const hit = (snap.alerts || []).find((a) => /POOL_NOT_READY/.test(a.msg))
+    expect(hit, '可重试码 21 次仍未告警').toBeTruthy()
+    expect(hit.level, '告警级别应为 warn').toBe('warn')
+    expect(hit.msg, '告警文案未说明可重试').toMatch(/可重试/)
   })
 })
