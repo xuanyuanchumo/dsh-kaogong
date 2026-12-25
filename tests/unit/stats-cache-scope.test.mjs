@@ -22,9 +22,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+
   getCachedStats, invalidateStatsCache, invalidateStatsCacheFor, statsCacheStatus, STATS_CACHE_DEPS,
   poolDbReady,
 } from '../../dist/adapters/poolDb.js'
+
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/** poolDb 职责族（BL-SPLIT-01 后已拆 8 文件；族定义见 src-scan.mjs 的 FAMILIES） */
+const readPdbFamily = () => readFamily('poolDb')
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -71,7 +77,7 @@ test('STATS-CACHE-04 invalidateStatsCacheFor("question")：题目变化必须清
 })
 
 test('STATS-CACHE-05 依赖表覆盖全部已知 key（新增 getCachedStats 必须登记）', () => {
-  const src = stripComments(readSrc('src/adapters/poolDb.ts')) + stripComments(readSrc('src/server/poolApi.ts'))
+  const src = stripComments(readPdbFamily()) + stripComments(readSrc('src/server/poolApi.ts'))
     + stripComments(readSrc('src/server/dataApi.ts'))
   const used = new Set([...src.matchAll(/getCachedStats\(\s*'([^']+)'/g)].map(m => m[1]))
   expect(used.size, '未找到任何 getCachedStats 调用点（正则失效？）').toBeGreaterThan(0)

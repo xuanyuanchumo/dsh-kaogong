@@ -29,6 +29,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CAPABILITIES, consumerLayer, MEDIA_CONSUMER_PREFIX } from '../../dist/shared/manifest.js'
 
+/** 视图 id 集合（consumerLayer 的第 2 参：BL-SPLIT-01 后必须显式传入，模块保持零依赖） */
+const viewIds = new Set(CAPABILITIES.views.map(v => v.id))
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -123,12 +126,12 @@ test('CONSTRUTH-05 旧 SPA 专属端点必须标 client:legacy-spa（不得继�
 })
 
 test('CONSTRUTH-06 consumerLayer 能识别 media: 层（扩展了词表）', () => {
-  expect(consumerLayer('media:practice')).toBe('media')
-  expect(consumerLayer('media:richtext')).toBe('media')
+  expect(consumerLayer('media:practice', viewIds)).toBe('media')
+  expect(consumerLayer('media:richtext', viewIds)).toBe('media')
   // 既有层不受影响
-  expect(consumerLayer('ui:pool')).toBe('view')
-  expect(consumerLayer('tool:kaogong_launch')).toBe('tool')
-  expect(consumerLayer('client:discovery')).toBe('client')
+  expect(consumerLayer('ui:pool', viewIds)).toBe('view')
+  expect(consumerLayer('tool:kaogong_launch', viewIds)).toBe('tool')
+  expect(consumerLayer('client:discovery', viewIds)).toBe('client')
   // 未知层仍然是 unknown（对账信号）
-  expect(consumerLayer('bogus:whatever')).toBe('unknown')
+  expect(consumerLayer('bogus:whatever', viewIds)).toBe('unknown')
 })

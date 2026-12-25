@@ -13,6 +13,16 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { setupDomain } from '../_harness/server.mjs'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 let h = null
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf-8')
 
@@ -26,13 +36,13 @@ afterAll(async () => {
 
 test('SMOKE-DEDUPE-01 内容指纹机制（contentFingerprint + content_fp 列 + 索引）', () => {
   const implD = readSrc('src/adapters/poolSourceImpls.ts')
-  const pdbD = readSrc('src/adapters/poolDb.ts')
+  const pdbD = readPdbFamily()
   expect(implD.includes('contentFingerprint') && pdbD.includes('content_fp')).toBe(true)
 })
 
 test('SMOKE-DEDUPE-02/03 归并保留出处 + 解析多版本（表 + putAnalysis 全源接入）', () => {
   const implD = readSrc('src/adapters/poolSourceImpls.ts')
-  const pdbD = readSrc('src/adapters/poolDb.ts')
+  const pdbD = readPdbFamily()
   expect(implD.includes('putQuestionSource') && (implD.includes('mergeTarget') || pdbD.includes('content_fp'))).toBe(true)
   expect(pdbD.includes('CREATE TABLE IF NOT EXISTS question_analysis') &&
     implD.includes('putAnalysis(db, canon,') && implD.includes('putAnalysis(db, mergeTarget,')).toBe(true)
@@ -59,7 +69,7 @@ test('SMOKE-S2-01/02 五维贯通（池供数 SELECT 含五维字段链）', () 
 
 test('SMOKE-S2-03/05 判分双写静态守卫（saveProgress 权威 + putStudyEvent 接线 + 双写语义声明）', () => {
   const httpSrc = readSrc('src/server/http.ts')
-  const pdbSrc = readSrc('src/adapters/poolDb.ts')
+  const pdbSrc = readPdbFamily()
   expect(httpSrc.includes('putStudyEvent(poolDb()') && httpSrc.includes('domains.store.saveProgress(wsRaw, progress)')).toBe(true)
   expect(pdbSrc.includes('progress json 仍是统计/错题本') && pdbSrc.includes('只写表，不改读路径')).toBe(true)
 })

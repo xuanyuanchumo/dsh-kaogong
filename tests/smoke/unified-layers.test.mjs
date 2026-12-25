@@ -11,6 +11,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -56,7 +66,7 @@ test('C60-04 换根失效链补 tuxing 缺口（cycle-16 ⑬）+ resetTuxing 导
 })
 
 test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用户态 + 双写边界', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   const ws = readSrc('src/server/ws.ts')
   // v9：schema 版本常量外提到 shared/storage（单一事实源，client 侧亦引用）
@@ -73,7 +83,7 @@ test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用�
 })
 
 test('C60-06 卷级元数据 schema（v7+）：paper/paper_material 派生表 + question 卷级列 + 独立 UPDATE 纪律', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   // 两张派生表 + 索引 + question 新列（追加在 content_fp 之后，不打偏 UPSERT 位置参数）
   expect(pdb.includes('CREATE TABLE IF NOT EXISTS paper (') && pdb.includes('CREATE TABLE IF NOT EXISTS paper_material (')).toBe(true)
@@ -146,7 +156,7 @@ test('C60-09 方法论参考：knowledge 表读 skill 文档（v9：无 md 回�
 })
 
 test('C60-10 图形推理无损换源：source_extras 摄入 + 池唯一读路径 + shape 字段映射', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   const ingest = readSrc('src/adapters/poolSourceJson.ts')
   const api = readSrc('src/server/tuxingApi.ts')

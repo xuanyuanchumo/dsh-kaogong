@@ -472,7 +472,7 @@ function graphSnapshot(wsRaw: any) {
   })) }
   const plan = domains.studyPlan('all')
   delete plan.raw
-  const ge = buildGraph({ banks, modules, plan })
+  const ge = buildGraph({ banks, modules, plan, capabilities: CAPABILITIES })
   const metrics = graphMetrics(ge.nodes, ge.edges)
   const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, BOOT_TS)
   const p = domains.store.loadProgress(wsRaw || undefined)
@@ -917,7 +917,7 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
     const consumed = new Set(Object.keys(tel.endpoints).filter(p => p !== '/' && p !== '/index.html' && p !== UNMATCHED_BUCKET))
     const declared = new Set(CAPABILITIES.endpoints.map(e => e.path))
     // 静态对账：以「不含运行时数据的纯声明图」求入度，孤儿=声明了却无人指向
-    const staticGraph = buildGraph({})
+    const staticGraph = buildGraph({ capabilities: CAPABILITIES })
     const sm = graphMetrics(staticGraph.nodes, staticGraph.edges)
     const reconciliation = {
       orphanEndpoints: sm.orphans.filter((id: string) => id.startsWith('endpoint:')).map((id: string) => id.slice(9)),

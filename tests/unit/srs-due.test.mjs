@@ -20,8 +20,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+
   KG_DAY_MS, KG_SRS_INTERVALS, kgSrsBox, kgSrsIntervalDays, kgSrsDueAt, kgSrsIsDue, kgSrsDueAtOf,
 } from '../../dist/shared/kernel.js'
+
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/** poolDb 职责族（BL-SPLIT-01 后已拆 8 文件；族定义见 src-scan.mjs 的 FAMILIES） */
+const readPdbFamily = () => readFamily('poolDb')
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -111,7 +117,7 @@ test('SRS-DUE-06 到期判定取闭区间（正好到期那一秒必须可复习
 test('SRS-DUE-07 三个写口调用同一间隔函数（快照/单条 upsert/整本镜像）', () => {
   const srs = readSrc('src/server/srs.ts')
   const http = readSrc('src/server/http.ts')
-  const poolDb = readSrc('src/adapters/poolDb.ts')
+  const poolDb = readPdbFamily()
   const history = readSrc('src/server/historyApi.ts')
   // ① 快照两个箱位迁移点（答错降箱 / 答对升箱）都必须算 dueAt
   expect((srs.match(/item\.srsDueAt = kgSrsDueAt\(/g) || []).length,
@@ -129,7 +135,7 @@ test('SRS-DUE-07 三个写口调用同一间隔函数（快照/单条 upsert/整
 test('SRS-DUE-08 负向守卫：零偏移写法不得复辟（研究 33 §5 断言 14 静态形态）', () => {
   // 先剥注释：本项目注释会引用缺陷原文说明修复动机，不剥会导致对注释假红
   const http = stripComments(readSrc('src/server/http.ts'))
-  const poolDb = stripComments(readSrc('src/adapters/poolDb.ts'))
+  const poolDb = stripComments(readPdbFamily())
   /**
    * 缺陷本体的精确形态：
    *   http.ts   曾写 `srsDueAt: Number(entry.lastAt || Date.now())`（零偏移）

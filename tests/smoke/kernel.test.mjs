@@ -15,6 +15,16 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -81,7 +91,7 @@ test('SMOKE-KERNEL-05b 存储层供数路径零 fs 读（解析在摄入期完�
 
 test('SMOKE-KERNEL-06 摄入链路只写用户数据根、不写上游（I5 只读整合）', () => {
   const implSrcK = readSrc('src/adapters/poolSourceImpls.ts')
-  const pdbSrcK = readSrc('src/adapters/poolDb.ts')
+  const pdbSrcK = readPdbFamily()
   const writesOnlyDataDir = !/writeFileSync|appendFileSync|rmSync|renameSync|copyFileSync/.test(implSrcK) &&
     pdbSrcK.includes('mkdirSync(dataDir, { recursive: true })') &&
     !/join\(repoRoot[^)]*\)/.test(pdbSrcK.replace(/poolDbPath\(dataDir\)/g, ''))

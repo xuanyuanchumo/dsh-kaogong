@@ -14,11 +14,21 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
 
 const implSrc = readSrc('src/adapters/poolSourceImpls.ts')
 const regSrc = readSrc('src/adapters/poolSources.ts')
-const pdbSrc = readSrc('src/adapters/poolDb.ts')
+const pdbSrc = readPdbFamily()
 const pingSrc = readSrc('src/adapters/poolIngest.ts')
 
 test('SMOKE-KGDB-06c 重建幂等：写入全走 UPSERT（canonical_id/mid/关系五元组唯一键）', () => {
@@ -116,7 +126,7 @@ test('SMOKE-KGDB-11 content_fp 家族富字段回填接入 rebuild 且幂等计�
 
 // ── cycle-57 cf 过度合并根治：图推 img 区分因子 ──
 test('SMOKE-KGDB-12 contentFingerprint 保留 img 区分因子（不同图不误并、同图跨源仍合）', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   expect(pdb.includes('const imgRefs'), 'img 区分因子提取缺失').toBe(true)
   expect(pdb.includes("<img\\b[^>]*\\bsrc"), 'img src 正则缺失').toBe(true)
   expect(pdb.includes("'|img:' + imgRefs(stem)"), 'img 因子未附入指纹').toBe(true)
@@ -134,7 +144,7 @@ test('SMOKE-KGDB-13 cf 修复实测数字留档（1895 零丢失 + merge 981→9
 
 // ── cycle-59 学习事件统计口径：NULL 判定不得拉低正确率 ──
 test('SMOKE-KGDB-14 studyEventStats 正确率分母只算有判定行（NULL 口径修正）', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   // 分母 COUNT(is_correct) 与分子 SUM(is_correct) 口径一致（旧 COUNT(*) 含 NULL 行 低估）
   expect(pdb.includes('COUNT(is_correct) judged, COUNT(*) c, SUM(is_correct) ok'), '判定口径未修正').toBe(true)
   expect(pdb.includes('rate: Number(r.judged) ? Math.round(Number(r.ok || 0) / Number(r.judged) * 100) : null'), '正确率分母仍用总数').toBe(true)

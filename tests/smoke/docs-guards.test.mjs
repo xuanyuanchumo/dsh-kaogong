@@ -16,6 +16,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -27,7 +37,7 @@ test('RDOC-01 研究文档 23 篇 + 索引全部存在（声明实体零断链�
 })
 
 test('RDOC-01b 研究 11-15 落地闭环：关键断言在已实现代码中可查（≥8/9）', () => {
-  const poolDbSrc = readSrc('src/adapters/poolDb.ts')
+  const poolDbSrc = readPdbFamily()
   const httpSrc34 = readSrc('src/server/http.ts')
   const manifestSrc34 = readSrc('src/shared/manifest.ts')
   const poolRegSrc = readSrc('src/adapters/poolSources.ts')

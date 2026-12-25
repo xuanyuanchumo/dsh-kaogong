@@ -31,6 +31,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildGraph, graphMetrics, KG_EDGE_REL, CAPABILITIES } from '../../dist/shared/manifest.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -91,7 +92,7 @@ test('ORPHAN-03 合成图：视图只有被指向才不算孤儿', () => {
 /* ══ B. 真实 manifest 结果可信 + 口径可自证 ══ */
 
 test('ORPHAN-04 真实 manifest：孤儿数可信且口径可自证', () => {
-  const g = buildGraph({})
+  const g = buildGraph({ capabilities: CAPABILITIES })
   const met = graphMetrics(g.nodes, g.edges)
   // 口径标记必须存在（否则「0 个孤儿」无法分辨真假）
   expect(met.orphanBasis, '孤儿口径未自证').toBe('consumption-by-role-direction')
@@ -150,7 +151,13 @@ test('ORPHAN-05 生产类边词表里不得出现消费类边（口径不可混�
 /* ══ C. 负向守卫 ══ */
 
 test('ORPHAN-06 负向：孤儿判据不得退回「总入度为 0」（被 produces 污染）', () => {
-  const src = stripComments(readSrc('src/shared/manifest.ts'))
+  /**
+   * ⚠️ BL-SPLIT-01 形态同步：`graphMetrics` 已从 `manifest.ts` 拆到 `graph-manifest.ts`。
+   *   守卫意图是「孤儿判据用按角色分方向的消费边」，与函数写在哪个文件无关——
+   *   故改读 **manifest 职责族**（族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.manifest），
+   *   以后再细分也不会假红。
+   */
+  const src = stripComments(readFamily('manifest'))
   const fn = src.slice(src.indexOf('export function graphMetrics'))
   const body = fn.slice(0, fn.indexOf('\n}') + 2)
   // 缺陷本体形态：用 degree.in 判孤儿

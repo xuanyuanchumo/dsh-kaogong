@@ -135,7 +135,19 @@ test('WRITEQ-06 /api/status 真的透出 writeQueue（不是生产了没人看�
 })
 
 test('WRITEQ-07 负向守卫：三条静默路径不得退回「无计数」形态', () => {
-  const src = stripComments(readSrc('src/adapters/poolDb.ts'))
+  /**
+   * ⚠️ BL-SPLIT-01 形态同步（教训④/㊲ 的又一次实证）：
+   *   写队列实现已从 `poolDb.ts` 拆到 `poolWriteQueue.ts`（按职责边界）。
+   *   本守卫原本只读 `poolDb.ts` → 拆分后立刻假红（找不到那些形态）。
+   *
+   * 修法不是「把路径改到新文件」，而是**扫描全部候选文件**：
+   *   守卫的意图是「三条静默路径不得退回无计数形态」，与「代码在哪个文件」无关。
+   *   写死单一路径 = 下次再拆分又会假红，而假红会训练人忽略门禁。
+   *   故这里把「实现可能所在的文件」列出来并合并扫描——
+   *   无论实现住哪儿，只要形态退化就必红。
+   */
+  const CANDIDATES = ['src/adapters/poolWriteQueue.ts', 'src/adapters/poolDb.ts']
+  const src = CANDIDATES.map(p => stripComments(readSrc(p))).join('\n')
   // ① 失败分支必须带计数（旧形态是裸 catch + 注释）
   expect(/catch \{ writeQueueStats\.failed\+\+ \}/.test(src), '单条失败计数被移除（静默吞错复辟）').toBe(true)
   expect(!/catch \{ \/\* 单条失败不影响队列 \*\/ \}/.test(src), '旧的无计数 catch 注释形态复辟').toBe(true)

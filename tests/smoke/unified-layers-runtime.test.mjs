@@ -10,6 +10,16 @@ import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { setupDomain } from '../_harness/server.mjs'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 let h = null
 beforeAll(async () => { h = await setupDomain({ ws: 'PROJ_USEARCH_C60' }) })
 afterAll(async () => { if (h) await h.close() })
@@ -147,7 +157,7 @@ test('C61-RB-02 重建状态透出进度（phase/source/index/total 可观测）
 })
 
 test('C61-RB-03 重建期读走只读连接（写锁不阻塞读）', () => {
-  const pdb = fs.readFileSync(new URL('../../src/adapters/poolDb.ts', import.meta.url), 'utf-8')
+  const pdb = readPdbFamily()
   expect(pdb.includes('export async function withReadConnAsync'), '缺只读连接读函数').toBe(true)
   expect(pdb.includes("readOnly: true") && pdb.includes('setRebuilding'), '缺只读连接/重建标记').toBe(true)
   const poolApi = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
@@ -156,7 +166,7 @@ test('C61-RB-03 重建期读走只读连接（写锁不阻塞读）', () => {
 })
 
 test('C61-RB-04 用户态写入不阻塞请求栈（写队列 + 生命周期内存环形）', () => {
-  const pdb = fs.readFileSync(new URL('../../src/adapters/poolDb.ts', import.meta.url), 'utf-8')
+  const pdb = readPdbFamily()
   expect(pdb.includes('export function enqueueUserWrite'), '缺用户态写队列').toBe(true)
   expect(pdb.includes('export function writeQueueDepth'), '缺队列深度白盒').toBe(true)
   const ws = fs.readFileSync(new URL('../../src/server/ws.ts', import.meta.url), 'utf-8')

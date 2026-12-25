@@ -27,6 +27,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/^[ \t]*--.*$/gm, '').replace(/^[ \t]*\/\/.*$/gm, '')
@@ -34,7 +44,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n
 /* ══ A. 部分索引 ══ */
 
 test('PERFQ-01 两条部分索引已声明（has_image / LENGTH(reasoning)）', () => {
-  const src = readSrc('src/adapters/poolDb.ts')
+  const src = readPdbFamily()
   expect(/CREATE INDEX IF NOT EXISTS ix_q_img ON question\(has_image\) WHERE has_image = 1/.test(src),
     '缺 ix_q_img 部分索引').toBe(true)
   expect(/CREATE INDEX IF NOT EXISTS ix_q_reason ON question\(LENGTH\(reasoning\)\) WHERE LENGTH\(reasoning\) > 0/.test(src),
