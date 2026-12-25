@@ -182,7 +182,7 @@ plugin_manager({ action: 'set_plugin', target: 'include:kaogong', enabled: true 
 ```bash
 # 1) 干净快照：源码 + dist + 文档 + 测试；绝不含 data/ .dsh/ .cycles/ node_modules/
 mkdir _publish-kaogong && cp -r dsh-kaogong/{src,dist,locale,scripts,docs,assets,icon.svg,\
-package.json,cordis.patch.yml,smoke.test.mjs,render.test.mjs,README.md,CLAUDE.md,LICENSE,\
+package.json,cordis.patch.yml,smoke.test.mjs,render.test.mjs,README.md,AGENTS.md,LICENSE,\
 screenshots.json,.gitignore} _publish-kaogong/
 rm -rf _publish-kaogong/data _publish-kaogong/cordis.local.yml
 
@@ -295,7 +295,7 @@ DSH 社区 dsh-testkit（npm v0.4.4，MIT）提供「真实宿主发布门禁」
 
 | 生态工具 | 本项目现状 | 状态 |
 |---|---|---|
-| dsh-plugin-dev-kb | 已在用（dsh_kb_search/read；CLAUDE.md 事实基线即其纪律的落地） | ✅ |
+| dsh-plugin-dev-kb | 已在用（dsh_kb_search/read；AGENTS.md 事实基线即其纪律的落地） | ✅ |
 | vitest | tests/ 分域迁移中（阶段 1-3 已迁 52 断言） | ✅ 进行中 |
 | dsh-testkit | **未引入**。文档 §4.2：公开适配器证据止于 rc.1/rc.2，rc.5 未适配——**不强行代跑**（exit code 4 是保护机制） | ⚠️ 待适配器跟进 rc.5 后引入 |
 | dsh-seam | **未引入**。文档 §3.4：编译期兼容性检查（源码 vs 目标版本接口面），升级适配的秒级快速失败门禁 | ⚠️ 缺口：本项目 peer 范围宽（>=0.2.0-rc.2），升基线时应引入 |

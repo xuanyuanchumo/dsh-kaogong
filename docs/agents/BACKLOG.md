@@ -80,7 +80,7 @@ BL-<域>-<两位序号>
 | **BL-PROC-01** | 建立 backlog 唯一清单 | 债务散落在 `ROADMAP.md`，且原 `.cycles/tech-debt/backlog.md` 已随 `305c13c` 取消跟踪，实际维护位置失联 | — | 本文件存在；每条在办工作能指到 BL 编号 | ✅ |
 | **BL-PROC-02** | git 钩子机器化提交/分支校验 | 无 husky/commitlint；CI 无提交信息校验；Conventional Commits 纯靠自觉 | — | `scripts/git-hooks/` 三钩子生效；违规提交被拒；负向验证通过 | ✅ |
 | **BL-PROC-03** | 评审制度化（四员 + 五维 + 定级） | PR #7 实证 4 评审员抓 17 blocker 有效，但流程未落文档、无报告模板 | — | `docs/agents/REVIEW.md` 存在；`reviews/` 目录存在；模板可用 | ✅ |
-| **BL-DOC-01** | 修复文档数字漂移 | README badge `437/66`、README 正文 `350/59`、ROADMAP `404`、CLAUDE.md `262` 四处不一致（R25 陈旧文案教训复发） | — | 单一事实源 `docs/facts.json`；`check-facts.mjs` 校验全绿；负向验证通过 | ✅ |
+| **BL-DOC-01** | 修复文档数字漂移 | README badge `437/66`、README 正文 `350/59`、ROADMAP `404`、AGENTS.md `262` 四处不一致（R25 陈旧文案教训复发） | — | 单一事实源 `docs/facts.json`；`check-facts.mjs` 校验全绿；负向验证通过 | ✅ |
 | **BL-TEST-01** | 补「真实 Loader 入口」测试 | smoke 直接 `import dist/server/http.js` 启真实 server（这是真实产物路径 ✅），但 **`dist/host/index.js` 经真实 Cordis Loader 加载的路径完全无覆盖**。这是官方事故复盘 0001 的核心教训 | — | `loader.test.mjs` 17/17：真实 Loader 激活 + 命名空间导出 + 6 工具注册 + 服务就绪；**负向验证注入 `export default` 后降到 5/17**（证明守卫有效） | ✅ |
 
 ### 5.2 P1（体验与完整性）

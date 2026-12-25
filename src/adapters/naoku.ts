@@ -14,6 +14,8 @@
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, } from 'node:fs'
 import { join, } from 'node:path'
+// LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
+import { kgLikeContains } from '../shared/kernel.js'
 
 let db: any = null
 let dbFailed = false
@@ -175,7 +177,8 @@ export function naokuQuestions({ module, category, kadian, count = 1, random = t
     const args: any[] = []
     if (module) { where.push('module = ?'); args.push(module) }
     if (category) { where.push('category = ?'); args.push(category) }
-    if (kadian) { where.push('kadian LIKE ?'); args.push('%' + kadian + '%') }
+    // LIKE 通配符转义（与 poolNaoku/poolQuestions 同一事实源）：未转义时 `%` 匹配全表
+    if (kadian) { where.push("kadian LIKE ? ESCAPE '\\'"); args.push(kgLikeContains(kadian)) }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
     const order = random ? 'ORDER BY RANDOM()' : 'ORDER BY id'
     rows = safeAll(`SELECT ${COLS} FROM questions ${w} ${order} LIMIT ?`, [...args, Math.min(20, count)])
@@ -222,8 +225,8 @@ export function searchKadian(keyword: any, limit = 20) {
   if (!db) return []
   const rows: any[] = safeAll(
     `SELECT kadian, category, module, COUNT(*) c FROM questions
-     WHERE kadian LIKE ? GROUP BY kadian ORDER BY c DESC LIMIT ?`,
-    ['%' + keyword + '%', Math.min(50, limit)]
+     WHERE kadian LIKE ? ESCAPE '\\' GROUP BY kadian ORDER BY c DESC LIMIT ?`,
+    [kgLikeContains(keyword), Math.min(50, limit)]
   )
   return rows.map(r => ({ kadian: r.kadian, category: r.category, module: r.module, count: r.c }))
 }
@@ -235,10 +238,18 @@ export function searchQuestionsByStem(keyword: any, limit = 12, repoRoot: any = 
   if (!db) return []
   const kw = String(keyword || '').trim()
   if (!kw) return []
+  /**
+   * 题干关键词搜索：模式串转义通配符。
+   *
+   * 旧版此处已手写 `kw.replace(/[%_]/g, …)`——**但没有配套 `ESCAPE` 子句**，
+   * 而反斜杠在 SQLite 的 LIKE 里默认是普通字符 → 转义实际未生效
+   * （`\%` 会被当作「字面反斜杠 + 通配符」）。这正是「只转义不写 ESCAPE
+   * 等于没转义」的实例，故统一改用 `kgLikeContains` + 显式 `ESCAPE`。
+   */
   const rows: any[] = safeAll(
     `SELECT id,qid,module,category,kadian,region,year,paper,stem,options,answer,analysis,material,material_ref,has_image,img_refs,qtype
-     FROM questions WHERE stem LIKE ? ORDER BY year DESC, id ASC LIMIT ?`,
-    ['%' + kw.replace(/[%_]/g, m => '\\' + m) + '%', Math.min(50, limit)])
+     FROM questions WHERE stem LIKE ? ESCAPE '\\' ORDER BY year DESC, id ASC LIMIT ?`,
+    [kgLikeContains(kw), Math.min(50, limit)])
   return rows.map(r => {
     const materialText = stripHtmlKeepImg(r.material || '')
     const stemText = stripHtmlKeepImg(r.stem || '')

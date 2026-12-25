@@ -13,6 +13,8 @@
  */
 import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
+// LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
+import { kgLikeContains } from '../shared/kernel.js'
 
 /**
  * 整库数据质量门（仍有独立用途：白盒提示「旧库建议重建」）。
@@ -118,7 +120,8 @@ export function makePoolNaokuReader() {
     const args: any[] = []
     if (opts.module) { where.push('module = ?'); args.push(opts.module) }
     if (opts.category) { where.push('category = ?'); args.push(opts.category) }
-    if (opts.kadian) { where.push('(kadian = ? OR kadian LIKE ?)'); args.push(opts.kadian, '%' + opts.kadian + '%') }
+    // 考点模糊匹配：模式串转义通配符，SQL 侧 `ESCAPE '\'` 成对（见 kernel.kgLikeContains）
+    if (opts.kadian) { where.push("(kadian = ? OR kadian LIKE ? ESCAPE '\\')"); args.push(opts.kadian, kgLikeContains(opts.kadian)) }
     const order = opts.random === false ? 'id' : 'RANDOM()'
     const rows = q(db, `SELECT * FROM question WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`, ...args, Math.min(100, Math.max(1, opts.count || 1)))
     return rows.map(poolRowToNaoku)
@@ -129,8 +132,8 @@ export function makePoolNaokuReader() {
     if (!db || !query) return []
     return q(db,
       `SELECT kadian, category, module, COUNT(*) c FROM question
-       WHERE source_id='naoku' AND kadian LIKE ? GROUP BY kadian, category, module
-       ORDER BY c DESC LIMIT ?`, '%' + query + '%', Math.min(100, Math.max(1, limit)),
+       WHERE source_id='naoku' AND kadian LIKE ? ESCAPE '\\' GROUP BY kadian, category, module
+       ORDER BY c DESC LIMIT ?`, kgLikeContains(query), Math.min(100, Math.max(1, limit)),
     ).map(r => ({ kadian: r.kadian, category: r.category, module: r.module, count: Number(r.c) }))
   }
 

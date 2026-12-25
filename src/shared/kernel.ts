@@ -47,6 +47,44 @@ export function kgRound4(v: any): number {
 }
 
 /**
+ * LIKE 模式转义（`%` / `_` / 转义符自身）——**LIKE 查询的唯一事实源**。
+ *
+ * ── 为什么必须有它（真实缺陷，2026-12-25 实测取证）──
+ *   全仓有 6 处「参数化 LIKE」写成 `'%' + q + '%'`。参数化挡住了 SQL 注入，
+ *   但**没有挡住 LIKE 自己的通配符语义**：
+ *
+ *     const like = q => db.prepare('… WHERE s LIKE ?').get('%' + q + '%').c
+ *     like('行测')  → 1   （正常）
+ *     like('%')     → 2   （用户输入一个百分号 = 匹配**全表**）
+ *     like('_')     → 2   （下划线 = 匹配任意单字符）
+ *
+ *   后果不是安全漏洞而是**语义失真**：用户搜 `%` 得到全库当成「相关结果」，
+ *   搜 `2023_国考` 得到比预期宽得多的命中，而界面无从解释为什么。
+ *   本仓纪律「诚实降级优于静默错误」在此同样适用——要么正确转义，
+ *   要么明确告诉用户「不支持该字符」，不能装作命中。
+ *
+ * ── 为什么把 `%`/`_` 之外还转义 `\` ──
+ *   SQLite 的 `LIKE` 支持 `ESCAPE` 子句指定转义符。若只转义 `%`/`_` 而放过 `\`，
+ *   用户输入 `\%` 就会变成「转义符 + 已转义的百分号」→ 双转义歧义。
+ *   故三字符同转，并在所有调用点的 SQL 里统一带 `ESCAPE '\'`。
+ *
+ * ⚠️ **调用契约**：本函数只产出模式串，调用方 SQL **必须**写 `LIKE ? ESCAPE '\'`。
+ *   漏写 ESCAPE 等于没转义（反斜杠会被当普通字符）——这一点由
+ *   `tests/unit/like-escape.test.mjs` 的源码守卫兜底（禁止裸 `'%' + x + '%'`）。
+ */
+export function kgLikeEscape(s: any): string {
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')   // 转义符自身必须先处理，否则会二次转义
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_')
+}
+
+/** 含通配符包裹的完整 LIKE 模式（`%escaped%`）——避免调用方各写一遍拼接 */
+export function kgLikeContains(s: any): string {
+  return '%' + kgLikeEscape(s) + '%'
+}
+
+/**
  * 有序样本百分位（p∈[0,100]，**最近秩法** nearest-rank）。
  *
  * 唯一事实源：原 telemetry.ts:67 与 methodologyApi.ts:84 两份逐字重复实现收敛于此。
