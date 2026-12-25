@@ -20,6 +20,7 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFamily, extractFunction } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -118,12 +119,20 @@ test('DEADFIELD-05 三处提示都禁用 role=alert（面板降级纪律）', ()
  * 无法发现服务端根本没给。
  */
 test('DEADFIELD-06 /api/pool/questions 也生产配额三件套（实际被消费的那条路径）', () => {
-  const pool = stripComments(readSrc('src/server/poolApi.ts'))
-  const i = pool.indexOf("path === '/api/pool/questions'")
-  expect(i, '找不到 /api/pool/questions 分支').toBeGreaterThan(-1)
-  // 取到该分支的 return（到下一个端点注释前）
-  const end = pool.indexOf("path === '/api/pool/search'", i)
-  const block = pool.slice(i, end > 0 ? end : i + 8000)
+  /**
+   * 读**职责族**而不是单个文件：取题分支已拆到 `poolQuestions.ts`。
+   * 断言对象仍是「这个端点有没有生产三件套」，与文件边界无关。
+   */
+  const pool = stripComments(readFamily('poolApi'))
+  /**
+   * 端点实现可能以「分发 + 独立实现」两段出现（poolApi 转发 → poolQuestions 实现）。
+   * 用**花括号配平**取出实现体，而不是从分支锚点向前切固定长度：
+   * 固定长度切法在文件重排后会切不到判定行，是 AGENTS.md 明令禁止的守卫写法。
+   */
+  const impl = extractFunction(pool, 'export function handlePoolQuestions(')
+    || extractFunction(pool, 'function handlePoolQuestions(')
+  expect(impl, '找不到 /api/pool/questions 的实现体').toBeTruthy()
+  const block = impl
   expect(block.includes('requested,'), 'pool/questions 未返回 requested').toBe(true)
   expect(block.includes('capped,'), 'pool/questions 未返回 capped').toBe(true)
   expect(block.includes('available:'), 'pool/questions 未返回 available').toBe(true)

@@ -83,7 +83,8 @@ test('SMOKE-KERNEL-05 抽题唯一走存储层（v9：目录回落分支已物�
 })
 
 test('SMOKE-KERNEL-05b 存储层供数路径零 fs 读（解析在摄入期完成）', () => {
-  const poolApiSrc34 = readSrc('src/server/poolApi.ts')
+  // poolApi 职责族（拆分后读族）：断言对象是「这条链路有没有做 X」，与文件边界无关
+const poolApiSrc34 = readFamily('poolApi')
   const sampleFn = poolApiSrc34.slice(poolApiSrc34.indexOf('function sampleQuestions'))
   const sampleBody = sampleFn.slice(0, sampleFn.indexOf('\n  }\n'))
   expect(!/readFileSync|readdirSync|createReadStream/.test(sampleBody), '池供数路径含文件读').toBe(true)
@@ -171,7 +172,7 @@ test('SMOKE-KERNEL-09 弱点公式收敛到 kernel，业务先验差异保留在
   const kernel = readSrc('src/shared/kernel.ts')
   const srs = readSrc('src/server/srs.ts')
   const plan = readSrc('src/server/planSchedule.ts')
-  const pool = readSrc('src/server/poolApi.ts')
+  const pool = readFamily('poolApi')
   // 公式单一事实源：内核导出 weaknessWeight + moduleWeakness（向量版，v9 新增）
   expect(kernel.includes('export function weaknessWeight')).toBe(true)
   expect(kernel.includes('export function moduleWeakness')).toBe(true)

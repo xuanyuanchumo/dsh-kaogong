@@ -27,7 +27,8 @@ const readPdbFamily = () => readFamily('poolDb')
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
 
 const pdbSrcP = readPdbFamily()
-const poolApiSrcP = readSrc('src/server/poolApi.ts')
+// poolApi 职责族（含 poolQuestions/poolSearch/poolRebuild）：拆分后读族，不读单文件
+const poolApiSrcP = readFamily('poolApi')
 const obsSrcP = readSrc('src/server/poolObservability.ts')
 
 test('SMOKE-PERF-01 统计快照缓存落地（getCachedStats + invalidateStatsCache + 双失效钩子）', () => {

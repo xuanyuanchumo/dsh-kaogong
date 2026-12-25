@@ -61,8 +61,20 @@ export const FAMILIES = {
     'src/shared/graph-algorithms.ts',
     'src/shared/consumer-vocab.ts',
   ],
-  /** 统一题库 HTTP 域 */
-  poolApi: ['src/server/poolApi.ts'],
+  /**
+   * 统一题库 HTTP 域（原 poolApi.ts 单一文件，已按端点职责拆分）。
+   *
+   * 拆出的三个模块与本文件是**同一职责族**：取题、检索、重建三条主链路。
+   * 守卫的意图是「这条链路做了 X」，与「它写在哪个文件」无关——把新文件
+   * 登记在这里，拆分才不会再制造一批假红。
+   */
+  poolApi: [
+    'src/server/poolApi.ts',
+    'src/server/poolQuestions.ts',
+    'src/server/poolSearch.ts',
+    'src/server/poolRebuild.ts',
+    'src/server/poolObservability.ts',
+  ],
 }
 
 /** 读取单个文件（相对仓库根） */
@@ -113,4 +125,107 @@ export function stripComments(src) {
 export function hasImpl(familyOrFiles, needle) {
   const src = Array.isArray(familyOrFiles) ? stripComments(readFiles(familyOrFiles)) : readFamilyCode(familyOrFiles)
   return src.includes(needle)
+}
+
+/**
+ * 按**花括号配平**提取一个函数/方法的函数体源码。
+ *
+ * ── 为什么不能用正则 `function foo\([\s\S]*?\n\s*\}\)` ──
+ *   AGENTS.md 已写明纪律：**切点用顶层声明 + 花括号配平，禁括号/引号平衡推断**。
+ *   非贪婪正则会停在**函数体内第一个**形如 `\n    }` 的行——只要函数里有嵌套块
+ *   （Promise executor、try/finally、回调），提取就会截断，断言随之在**被截断的**
+ *   片段上做判断：要么假红（找不到后面的实现），要么假绿（前面的注释/半截代码蒙对）。
+ *   本仓已多次踩到（BL-RES-02 守卫因拆分后缩进变化而截断即一例）。
+ *
+ * @param {string} src 源码
+ * @param {string|RegExp} signature 函数签名锚点（如 `function runRebuildInWorker(`）
+ * @returns {string|null} 从签名起、到配平的右花括号为止的源码；找不到返回 null
+ */
+export function extractFunction(src, signature) {
+  const needle = signature instanceof RegExp ? null : String(signature)
+  const start = needle ? src.indexOf(needle) : src.search(signature)
+  if (start < 0) return null
+  /**
+   * 必须先**配平参数列表**再找函数体起点。
+   * 反例（本仓真实踩到）：`function f(env: { repoRoot: string })` 的形参里有对象
+   * 类型字面量 `{ ... }`，直接找第一个 `{` 会把这半个类型当成函数体，
+   * 于是配平立刻在类型字面量的 `}` 处归零 → 提取出**签名 + 一半形参**，
+   * 后续断言全部在残片上进行。
+   */
+  /**
+   * 起点用 `needle.length - 1`：签名通常已含开括号（`function f(`），
+   * 从签名末字符开始找 `(` 才会命中**签名自己的**参数列表。若从签名之后找，
+   * 会跳过参数列表、命中函数体里的第一个 `(`（反例：`handlePoolQuestions` 体内
+   * 的 `ctx` 解构后紧跟 `if (!db) return ...`，提取器会停在第一个 return 上）。
+   */
+  const bodyStart = findBodyBrace(src, start + Math.max(0, (needle ? needle.length : 1) - 1))
+  if (bodyStart < 0) return null
+  return sliceBalanced(src, bodyStart, start)
+}
+
+/**
+ * 从签名末尾出发，跳过参数列表（配平圆括号），返回函数体 `{` 的下标；失败返回 -1。
+ * 返回类型注解里也可能出现 `{...}`，故取**参数列表之后**的第一个 `{`。
+ */
+function findBodyBrace(src, from) {
+  const open = src.indexOf('(', from)
+  if (open < 0) return -1
+  let depth = 0
+  let i = open
+  while (i < src.length) {
+    i = skipLiteralOrComment(src, i)
+    if (i < 0) return -1
+    const ch = src[i]
+    if (ch === '(') depth++
+    else if (ch === ')') {
+      depth--
+      if (depth === 0) {
+        const brace = src.indexOf('{', i + 1)
+        return brace
+      }
+    }
+    i++
+  }
+  return -1
+}
+
+/**
+ * 跳过字符串/模板串/注释。返回**下一个需要判定的**下标；
+ * 当前字符不是这几类时原样返回 `i`。
+ */
+function skipLiteralOrComment(src, i) {
+  const ch = src[i]
+  const next = src[i + 1]
+  if (ch === '/' && next === '/') { const nl = src.indexOf('\n', i); return nl < 0 ? -1 : nl + 1 }
+  if (ch === '/' && next === '*') { const end = src.indexOf('*/', i + 2); return end < 0 ? -1 : end + 2 }
+  if (ch === '"' || ch === "'" || ch === '`') {
+    const quote = ch
+    let j = i + 1
+    while (j < src.length) {
+      if (src[j] === '\\') { j += 2; continue }
+      if (src[j] === quote) return j + 1
+      j++
+    }
+    return -1
+  }
+  return i
+}
+
+/** 从 `{` 起配平花括号，返回 [signatureStart, 匹配右括号] 的切片 */
+function sliceBalanced(src, bodyStart, sigStart) {
+  let depth = 0
+  let i = bodyStart
+  while (i < src.length) {
+    const skipped = skipLiteralOrComment(src, i)
+    if (skipped < 0) return null
+    if (skipped !== i) { i = skipped; continue }
+    const ch = src[i]
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return src.slice(sigStart, i + 1)
+    }
+    i++
+  }
+  return null
 }

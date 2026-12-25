@@ -26,7 +26,8 @@ import { readFamily } from '../_harness/src-scan.mjs'
 const readPdbFamily = () => readFamily('poolDb')
 
 const ROOT = process.cwd()
-const POOL_API = path.join(ROOT, 'src/server/poolApi.ts')
+// 抽题/检索/重建已按职责拆分到 poolApi 族，读族而不是读单文件
+const POOL_API_SRC = () => readFamily('poolApi')
 
 describe('BL-DATA-06 占位题判据', () => {
   it('真占位题（标记词 + 无选项 + 无答案）必须判为占位', () => {
@@ -81,7 +82,7 @@ describe('BL-DATA-06 占位题判据', () => {
 
 describe('BL-DATA-06 性能：请求路径必须用物化列，不得用 LIKE 判据', () => {
   it('请求路径用 is_placeholder = 0（走部分索引，实测 6.4ms）', () => {
-    const src = fs.readFileSync(POOL_API, 'utf8')
+    const src = POOL_API_SRC()
     expect(src).toMatch(/PH_WHERE = 'is_placeholder = 0 AND is_single_choice = 1'/)
     // 反向：请求路径不得直接拼 LIKE 判据（实测 439ms，慢 68 倍）
     expect(src).not.toMatch(/joinWhere\(KG_PLACEHOLDER_SQL\)/)
@@ -116,7 +117,7 @@ describe('BL-DATA-06 性能：请求路径必须用物化列，不得用 LIKE �
 
 describe('BL-DATA-06 两个抽题入口均接入过滤', () => {
   it('sampleQuestions 的四层查询走 joinWhereSafe（含占位过滤）', () => {
-    const src = fs.readFileSync(POOL_API, 'utf8')
+    const src = POOL_API_SRC()
     // 四层共用 layerQuery 一个 SQL 通道——必须用 safe 版本
     expect(src).toMatch(/joinWhereSafe/)
     const layer = src.match(/const layerQuery = [\s\S]*?\n    \}/)
@@ -127,20 +128,20 @@ describe('BL-DATA-06 两个抽题入口均接入过滤', () => {
   })
 
   it('/api/pool/questions 候选查询用 wSafe（含占位过滤）', () => {
-    const src = fs.readFileSync(POOL_API, 'utf8')
+    const src = POOL_API_SRC()
     expect(src).toMatch(/const wSafe = /)
     expect(src).toMatch(/FROM question \$\{wSafe\} ORDER BY RANDOM\(\)/)
   })
 
   it('rowid 采样分支用 JS 同源判据剔除（该分支拿不到 WHERE）', () => {
-    const src = fs.readFileSync(POOL_API, 'utf8')
+    const src = POOL_API_SRC()
     const branch = src.match(/while \(cand\.length < want[\s\S]*?\n        \}/)
     expect(branch).toBeTruthy()
     expect(branch[0]).toMatch(/kgIsPlaceholderQuestion/)
   })
 
   it('imgPool 带图补足通道也过滤（防后门塞回）', () => {
-    const src = fs.readFileSync(POOL_API, 'utf8')
+    const src = POOL_API_SRC()
     const img = src.match(/getCachedStats\('imgPool'[\s\S]*?\}\)\.data/)
     expect(img).toBeTruthy()
     expect(img[0]).toMatch(/is_placeholder = 0/)
@@ -185,7 +186,7 @@ describe('BL-DATA-07 单选题可作答过滤（多选/空答案题不进单选�
   })
 
   it('请求路径双列过滤 + 两个索引（两条分支各一个，缺一则慢 29 倍）', () => {
-    const poolApi = fs.readFileSync(POOL_API, 'utf8')
+    const poolApi = POOL_API_SRC()
     expect(poolApi).toMatch(/is_placeholder = 0 AND is_single_choice = 1/)
     const poolDb = readPdbFamily()
     // 按模块分支（主链路）

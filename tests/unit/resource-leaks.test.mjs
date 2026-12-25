@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { pipeFileToResponse } from '../../dist/shared/media.js'
+import { readFamily, extractFunction } from '../_harness/src-scan.mjs'
 
 const ROOT = process.cwd()
 
@@ -102,10 +103,19 @@ describe('BL-RES-01 形态守卫：四个图片端点不得再手写 pipe', () =
 
 describe('BL-RES-02 Worker：所有终止路径必须 terminate', () => {
   it('重建 worker 的 settle() 必须调用 terminate，且覆盖 done/failed/error/exit', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/poolApi.ts'), 'utf8')
-    const fn = src.match(/function runRebuildInWorker\([\s\S]*?\n    \}\)/m)
-    expect(fn, 'runRebuildInWorker 未找到').toBeTruthy()
-    const b = fn[0]
+    /**
+     * 按**职责族**读取而不是写死单一路径：`runRebuildInWorker` 已随重建职责
+     * 迁到 `src/server/poolRebuild.ts`。守卫的意图是「重建 worker 的终止路径必须
+     * 调用 terminate」，与它写在哪个文件无关——写死路径会让每次职责搬迁都假红。
+     */
+    const src = readFamily('poolApi')
+    /**
+     * 按**花括号配平**提取，不用非贪婪正则：`runRebuildInWorker` 体内有 Promise
+     * executor + try/catch + 三个事件回调，非贪婪模式会停在第一个 `\n    }` 上，
+     * 让「竞态分支必须自我回收」这条断言在**被截断的**片段上判定（假红/假绿都可能）。
+     */
+    const b = extractFunction(src, 'function runRebuildInWorker(')
+    expect(b, 'runRebuildInWorker 未找到').toBeTruthy()
     // settle 必须是唯一出口且调用 terminate
     expect(b).toMatch(/const settle = \(v: any\)/)
     // 必须剥掉注释再断言（否则注释里的 `.terminate()` 会让变异守卫假绿——本轮实证踩到）

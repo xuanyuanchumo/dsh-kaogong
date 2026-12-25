@@ -22,18 +22,23 @@
 import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding, migrationLog } from '../adapters/poolDb.js'
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
 // weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
-import { quotaPlan, weightedPickIndex, moduleWeakness, weaknessWeight, kgIsPlaceholderQuestion } from '../shared/kernel.js'
+import { quotaPlan, weightedPickIndex, weaknessWeight } from '../shared/kernel.js'
 // cycle-76 BL-ERR-01：统一错误码（rror/hint 文案不变，只追加可编程字段）
 import { errFields } from '../shared/errors.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
-import { poolHealth, ingestDiagnostics, REL_TYPE_META } from './poolObservability.js'
+import { poolHealth, REL_TYPE_META } from './poolObservability.js'
 /**
  * 深度题库读层（cycle-62 收敛）：`/api/naoku/*` 退役后，其 3 个「池没有等价能力」
  * 的语义（考点清单 / 按考点反查 / 考点→试卷反查）在 poolApi 内直接复用本读层。
  * 读层是**无状态池查询**（每次调用现查 poolDb），实例化成本可忽略。
  */
 import { makePoolNaokuReader } from './poolNaoku.js'
+// 取题主查询面（按职责拆出，见 poolQuestions.ts 头注释）
+import { handlePoolQuestions } from './poolQuestions.js'
+import { handlePoolSearch } from './poolSearch.js'
+// 重建作业编排 + Worker 执行 + 轮询（态与读写它的代码必须同文件，见 poolRebuild.ts 头注释）
+import { handlePoolRebuild, handlePoolRebuildStatus } from './poolRebuild.js'
 
 
 /**
@@ -159,12 +164,8 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   /** 深度题库读层实例（3 个 kadian 语义端点用；无状态，见顶部 import 注释） */
   const poolNaokuReader = makePoolNaokuReader()
 
-  // ── T-032 重建作业状态（repoManager 同构：进行中单槽 + 归档环形 10）──
-  // 教训㊸：作业表只存「进行中」，完成态必须另存归档——「上次重建是什么结果」
-  // 在只存当前态的系统里永远无法回答。单槽（同一时刻至多一个重建）防并发重建互相清库。
-  const rebuildJobs = new Map<string, any>()
-  const rebuildHistory: any[] = []
-
+  // 注：重建作业状态（进行中单槽 + 归档环形 10）已随职责迁到 poolRebuild.ts。
+  // 状态必须与读写它的代码同文件——这是本仓「模块级状态 + cleanup 竞态」事故的处置纪律。
   /** 库就绪门（未重建时诚实降级，不臆造数据） */
   function requireDb(): any {
     const db = poolDb()
@@ -226,405 +227,22 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     }
 
     /* ── GET /api/pool/questions（多源分层抽题）── */
+    /* ── GET /api/pool/questions（拆到 poolQuestions.ts：268 行取题逻辑）── */
     if (path === '/api/pool/questions') {
-      const db = requireDb()
-      if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）', code: 'POOL_NOT_READY', retryable: true }
-      const source = params.get('source') || 'all'
-      const moduleName = params.get('module') || ''
-      const kadian = params.get('kadian') || ''
-      /**
-       * `category` 精确过滤（cycle-65 修复：用户报「细分题型有问题」）。
-       *
-       * 行测频道的细分题型（逻辑判断/定义判断/片段阅读…）此前用 `pool/search?q=题型名`
-       * ——那是**全文检索**，不是按题型字段过滤：实测「定义判断」命中 5 条里只有 1 条
-       * 真属该题型（其余是解析里恰好提到这几个字）。用户点题型看到的是杂题。
-       *
-       * 正解 = 按 `question.category` **精确等值**过滤（该列有 2478/3319 等真实题量）。
-       * 与 `kadian`（考点，支持模糊）区分：category 是题型分类，等值即可。
-       */
-      const category = String(params.get('category') || '').trim()
-      /**
-       * `has` 过滤（cycle-62 收敛）：原 `/api/naoku/questions` 被 papers-view 的
-       * 「母题思维 / 易错点精选」用于 `random=0` 顺序取 20 题再按 mother/pitfalls 过滤。
-       * 池端点无此维度 → 补 `?has=mother|pitfalls|reasoning|fastest|analysis`
-       * （逗号分隔表示「任一非空」），语义 = `LENGTH(col) > 0`。
-       * ⚠️ SQL 列名白名单（防注入）：只认下表映射，未知值忽略。
-       */
-      const HAS_COLS: Record<string, string> = {
-        mother: 'mother', pitfalls: 'pitfalls', reasoning: 'reasoning',
-        fastest: 'fastest', analysis: 'analysis', kadian: 'kadian',
-      }
-      const hasRaw = String(params.get('has') || '').trim()
-      const count = Math.min(50, Math.max(1, parseInt(params.get('count') || params.get('limit') || '10')))
-      /**
-       * cycle-80 BL-UI-16：透明化三件套的**原始请求量**（截断前的值）。
-       *
-       * 这一行必须放在 `count` 的 `Math.min(50, …)` **之前语义上取值**——
-       * 即直接从 params 读原始量，不能从已经被夹紧的 `count` 反推
-       * （反推永远得 ≤50，`capped` 恒 false，等于判据失效）。
-       * 这是教训㊼「截断两侧各写一个数字」在服务端的形态：上限与请求量是两个量。
-       */
-      const requestedRaw0 = parseInt(params.get('count') || params.get('limit') || '10')
-      const requested = Number.isFinite(requestedRaw0) ? requestedRaw0 : 10
-      const capped = requested > 50
-      const where: string[] = []
-      const args: any[] = []
-      if (moduleName) { where.push('module = ?'); args.push(moduleName) }
-      /**
-       * category 过滤（cycle-65）：**`category` 或 `qtype` 任一等于该题型**。
-       *
-       * 数据事实（实测 87,434 题）：题型信息分散在两个列——
-       *   · `category`：片段阅读/逻辑判断/数学运算…（27,497 题有值，**59,937 题为空**）
-       *   · `qtype`   ：single/综合/数学运算/片段阅读…（覆盖面更广，含 gwy-zhenti 那批）
-       * 只查 `category` 会把 category 为空的 48k 题（gwy-zhenti 主力）整批排除，
-       * 用户点「逻辑判断」看到的题量远少于真实题量。故两列取并集。
-       */
-      if (category) { where.push('(category = ? OR qtype = ?)'); args.push(category, category) }
-      if (kadian) { where.push('(kadian = ? OR kadian LIKE ?)'); args.push(kadian, '%' + kadian + '%') }
-      if (source && source !== 'all') { where.push('source_id = ?'); args.push(source) }
-      if (hasRaw) {
-        const cols = hasRaw.split(',').map(s => HAS_COLS[s.trim()]).filter(Boolean)
-        if (cols.length) where.push('(' + cols.map(c => `LENGTH(${c}) > 0`).join(' OR ') + ')')
-      }
-      const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
-      /**
-       * cycle-75 BL-DATA-06：占位题过滤（与 sampleQuestions 同一判据，`shared/kernel` 同源）。
-       *
-       * 本端点（`/api/pool/questions`，统一题库浏览/抽题）同样会把 250 道
-       * 「粉笔暂未收录本题（来源缺题，题位保留）」占位题当作正常题下发——
-       * 用户在统一题库里点进去只看到一行占位说明，既不能作答也没有解释。
-       * 判据必须与 sampleQuestions 完全一致（命中标记词 ∧ 无选项 ∧ 无答案），
-       * 否则两个入口对「什么叫占位题」口径不同 = 同一个缺陷只修一半。
-       */
-      const wSafe = w ? w + ' AND is_placeholder = 0 AND is_single_choice = 1' : 'WHERE is_placeholder = 0 AND is_single_choice = 1'
-      // 候选集上限：分层抽题不需要全表扫（性能守卫——研究 13 §4.4「检索响应 < 50ms」）。
-      //
-      // cycle-36 O3c（研究 17）：无过滤条件时 `ORDER BY RANDOM()` 需为全表 51211 行
-      // 生成随机键再排序 = 实测 **215ms**（questions 端点 p50 203ms 的主体）。
-      // 正解 = **随机 rowid 采样**：先取 id 区间，均匀撒 N 个随机点逐点取行
-      // （索引 seek，实测 22ms，10 倍）。分布近似均匀（id 空洞由三倍尝试兜底）。
-      // 带过滤条件（module/kadian/source）时结果集小，保留 RANDOM()（~23ms，简单可靠）。
-      // cycle-42 IMG-04 性能护栏：带图 id 缓存（has_image 无索引，全表 LIKE 450ms/次
-      // 会击穿 PERF-04 <300ms 基线）——首次全表扫建缓存（一次性 ~490ms，与 srcCount
-      // 同一失效钩子 invalidateStatsCache('rebuild')），后续随机取 O(1)（实测 <1ms）。
-      const imgPool = getCachedStats('imgPool', () => {
-        try {
-          // cycle-43（评审修复）：补 source_id/kadian——原只缓存 module，导致带图补足
-          // 忽略 source/kadian 过滤（实测 source=qiuzhao 10 条里 5 条主源是 xingce-app）。
-          // cycle-65：补 category/qtype——带图补足曾无视题型过滤，导致「点逻辑判断」
-          // 返回的 10 题里有一半是别题型（补足插队进来的）。
-          // cycle-75 BL-DATA-06：同时排除占位题——补足通道绕过候选集过滤，
-          // 若不清就会把占位题从「后门」塞回结果（同一缺陷修一半的典型形态）。
-          return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0 AND is_single_choice = 1`).all() as any[]
-        } catch { return [] as any[] }
-      }).data
-      /**
-       * 过滤谓词（SSOT）：module / source / kadian / **category** 四者都 honour
-       * ——候选层补足与结果层补足共用同一判据（cycle-65 补 category：
-       * 带图补足若不认题型，会把不匹配的题插进结果里，用户看到「点题型出杂题」）。
-       * category 的判据与主查询一致：`category` 或 `qtype` 任一等于该题型。
-       */
-      const imgPoolFilter = (r: any): boolean =>
-        (!moduleName || String(r.module) === moduleName) &&
-        (!source || source === 'all' || String(r.source_id) === source) &&
-        (!kadian || String(r.kadian) === kadian) &&
-        (!category || String(r.category) === category || String(r.qtype) === category)
-      let cand: any[]
-      if (where.length === 0) {
-        const span = db.prepare('SELECT COUNT(*) c, MIN(id) mn, MAX(id) mx FROM question').get() as any
-        const want = 500
-        const seen = new Set<number>()
-        const pick = db.prepare('SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question WHERE id >= ? LIMIT 1')
-        cand = []
-        let attempts = 0
-        while (cand.length < want && attempts < want * 3) {
-          attempts++
-          const rid = Math.floor(Number(span.mn) + Math.random() * (Number(span.mx) - Number(span.mn) + 1))
-          if (seen.has(rid)) continue
-          seen.add(rid)
-          const r = pick.get(rid)
-          // cycle-75 BL-DATA-06：rowid 采样分支拿不到 WHERE 过滤（按 id 单点取行），
-          // 故用 JS 侧同源判据 `kgIsPlaceholderQuestion` 剔除占位题——
-          // 与 SQL 片段共用同一组标记词（kernel 单一事实源），两侧语义等价。
-          if (r && !kgIsPlaceholderQuestion(r)) cand.push(r)
-        }
-      } else {
-        cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${wSafe} ORDER BY RANDOM() LIMIT 500`).all(...args)
-      }
-      // cycle-42（IMG-04 同族根治 /api/pool/questions）：随机候选窗口内带图占比低
-      // （判断推理 15%）→ weightedPick 可能全无图题。与 sampleQuestions 同修：
-      // **带图定向补捞**——候选中带图行不足 count/4 时追加一批（候选域内多样性保留，
-      // 带图题以**候选资格**进入加权池而非硬配额——抽题策略语义不变）。
-      // cycle-42 确定性配额（与 sampleQuestions 同族）：候选窗口内带图题不足时，
-      // **定向补足到 ⌈count/2⌉**——带图层直接查（池内 1442 条判断推理带图 ≥ 配额必有），
-      // 以候选资格进加权池（抽题策略语义不变：弱点权重仍生效）。
-      const imgCount = cand.filter((r: any) => String(r.stem || '').includes('kgimg://')).length
-      const imgQuota = Math.ceil(count / 2)
-      if (imgCount < imgQuota && imgPool.length) {
-        // 从缓存随机取（honour module/source/kadian——防越界补足）
-        const pool = imgPool.filter(imgPoolFilter)
-        const ids = new Set(cand.map((r: any) => String(r.canonical_id)))
-        let added = 0
-        for (let i = 0; i < pool.length && added < imgQuota * 2; i++) {
-          const r = pool[Math.floor(Math.random() * pool.length)]
-          const cid = String(r.canonical_id)
-          if (!ids.has(cid)) { cand.push({ canonical_id: cid, module: r.module, stem: '' }); ids.add(cid); added++ }
-        }
-      }
-      if (!cand.length) return { questions: [], count: 0, fallback: false, hint: '统一池内无匹配题（放宽 module/kadian 过滤）' }
-
-      // 权重：按模块弱点（SRS 同源 1/(rate+0.15)）× 同题多出处加成（跨源聚合优先）
-      const prog = loadProgress(wsRaw)
-      const byModule = (prog && prog.byModule) || {}
-      /**
-       * v9：模块弱点权重走内核 `moduleWeakness`（与 SRS 模块选择同源）。
-       * 无数据先验 rate=0（新模块优先，与排程同）——这是**业务先验差异**，
-       * 由本处显式传入 0，内核不内置默认（cycle-50 纪律：公式单一事实源，语义差留调用侧）。
-       */
-      const modulesInCand = [...new Set(cand.map((r: any) => String(r.module || '')))]
-      const weaknessByModule = new Map<string, number>()
-      modulesInCand.forEach((m, i) => weaknessByModule.set(m, moduleWeakness([m], byModule, 0)[i]))
-      const moduleRate = (m: string): number => {
-        const s = byModule[m]
-        if (!s || !s.answered) return 0
-        return Math.max(0, Math.min(1, (s.correct || 0) / s.answered))
-      }
-      // cycle-36 O2：srcCount 预聚合走进程内缓存（原每请求 87ms 全表 GROUP BY → 命中 <0.1ms；
-      // 与 O1 同一失效钩子——rebuild 后首查重算）
-      const srcCount = getCachedStats('srcCount', () => {
-        const m = new Map<string, number>()
-        try {
-          for (const r of db.prepare('SELECT canonical_id, COUNT(DISTINCT source_id) c FROM question_source GROUP BY canonical_id').all() as any[]) {
-            m.set(String(r.canonical_id), Number(r.c))
-          }
-        } catch { /* 无出处表则不加成 */ }
-        return m
-      }).data
-      const weights = cand.map((r: any) => {
-        const m = String(r.module || '')
-        const w0 = weaknessByModule.get(m) ?? weaknessOf(moduleRate(m))
-        const multi = srcCount.get(String(r.canonical_id)) || 1
-        // cycle-43（真机测试发现）：同题多源时若无差别抽题，可能抽到无五维的贫源版本
-        // （实测同题 naoku 版有五维 598/116/165/144，xingce-app 版全空）→ 练习卡看不到
-        // 解题推理链。富源优先：带五维题权重 ×1.5（与 sampleQuestions 的 rich 优选同族语义）。
-        const dimBoost = Number(r.dim_len || 0) > 0 ? 1.5 : 1
-        return w0 * (1 + (multi - 1) * 0.25) * dimBoost
-      })
-      const picked = weightedPick(cand, weights, count)
-      const ids = picked.map((r: any) => String(r.canonical_id))
-      // cycle-46（用户确认项②·抽题器收敛）：poolQuestionDetail 形状是**池原生**（correctAnswer
-      // 缺失/id=canonicalId/source=paper 等）——practice 卡片与 /api/check 消费旧形状
-      // （correctAnswer/id/source/paperFile/number/kadian）。正解 = **出站映射为旧形状超集**
-      //（字段加法不改既有键——池独有字段 sources/dims 保留，兼容硬约束零删改）。
-      // ⚠️ POOL-04 教训：首版映射漏了 kadian 字段 → 守卫「考点多样性 ≥5」当场假红
-      //（kadian=0 空考点 60/60）——字段清单必须对照消费面逐个核对，不能凭印象裁剪。
-      const questions = ids.map((id) => {
-        const d = poolQuestionDetail(db, id)
-        return d ? questionToLegacyRow(d) : null
-      }).filter(Boolean)
-      // cycle-42 结果层确定性配额（IMG-04 根治第二步）：加权池稀释使带图行实际命中
-      // 不可控（补捞 10 行进 510 池期望命中 0.2）——**结果层补足**：带图题不足 ⌈count/2⌉
-      // 时从带图层直查 poolQuestionDetail 补入头部（与 sampleQuestions L1 同构；
-      // 加权抽题策略语义不变——补足只发生在结果层，抽题多样性完整保留）。
-      const imgInResult = questions.filter((q: any) => String(q.stem || '').includes('kgimg://')).length
-      let imgNeed = Math.ceil(count / 2) - imgInResult
-      if (imgNeed > 0 && imgPool.length) {
-        try {
-          const have = new Set(questions.map((q: any) => String(q.canonicalId || q.id || '')))
-          const pool = imgPool.filter(imgPoolFilter)
-          // 确定性保证（IMG-04 断言 ≥⌈count/2⌉）：**顺序扫池**而非随机——随机取样有
-          // 重复命中 have 集合的浪费，扫不满 imgNeed（实测 4/5 概率缺口）。带图池 1794
-          // 条顺序取前 N 条（池本身重建时行序固定 → 轮换语义用层内已去重的 have 过滤）。
-          // 每次调用从随机起点开始顺序扫（保持层内多样性的同时扫必达 imgNeed）。
-          if (pool.length) {
-            const start = Math.floor(Math.random() * pool.length)
-            for (let i = 0; i < pool.length && imgNeed > 0; i++) {
-              const er = pool[(start + i) % pool.length]
-              const cid = String(er.canonical_id)
-              if (have.has(cid)) continue
-              const d = poolQuestionDetail(db, cid)
-              // cycle-46：补足题也过同族映射（原生形状混入 = correctAnswer 缺失 → /check 报错）
-              // cycle-64：改调**唯一映射函数**（原为逐字段手抄第二份 → 与主路径必然漂移）
-              if (d && String(d.stem || '').includes('kgimg://')) {
-                questions.unshift(questionToLegacyRow(d) as any)
-                have.add(cid); imgNeed--
-              }
-            }
-          }
-          // 截断语义修正（R49）：带图补足 unshift 在头部，但截断「保前 count」会把
-          // 原 weightedPick 中位于尾部的带图题切掉（实测 5→4 缺口）。正解：**带图稳定分区**
-          // ——补足后先按 stem 含 kgimg 分区（带图在前、原相对序不变），再截 count。
-          if (questions.length > count) {
-            const withImg = questions.filter((q: any) => String(q.stem || '').includes('kgimg://'))
-            const without = questions.filter((q: any) => !String(q.stem || '').includes('kgimg://'))
-            const merged = [...withImg, ...without].slice(0, count)
-            questions.length = 0
-            questions.push(...merged)
-          }
-        } catch { /* 结果层补足失败 → 保留原结果 */ }
-      }
-      return {
-        questions, count: questions.length, source, module: moduleName, kadian,
-        strategy: '模块弱点（SRS 1/(rate+0.15)）× 多出处加成',
-        candidates: cand.length,
-        /**
-         * cycle-80 BL-UI-16：**补齐透明化三件套**（此前只有 `sampleQuestions` 那条路径有）。
-         *
-         * ── 缺陷 ──
-         *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
-         *   「库里就这么多」不再同形（教训㊼）。但那只加在 `sampleQuestions`（GET
-         *   `/api/questions` 的供数路径）上；而**练习页实际走的是本端点**
-         *   `/api/pool/questions` —— 它一直只返回 `{questions, count, candidates}`，
-         *   三件套缺失。真机实测印证：`requested=` 全空。
-         *
-         *   于是「客户端接线」与「服务端在某条路径上根本没生产」叠加成双重缺口：
-         *   前端就算读了也永远拿到 undefined。
-         *
-         * ── 口径（与本文件 sampleQuestions 严格同源）──
-         *   requested = 用户原始请求量（未清洗）
-         *   capped    = 是否被单次上限（50）截断
-         *   available = 本次可用的候选总量（`cand` 候选窗口的真实规模，
-         *               **不是**返回条数——后者是 `count`）
-         * 三者关系可机器校验：`requested → min(50) → n → 受库存约束 → count ≤ available`。
-         */
-        requested,
-        capped,
-        available: cand.length,
-      }
+      return handlePoolQuestions(
+        { requireDb, loadProgress, getCachedStats, questionToLegacyRow, poolQuestionDetail, weaknessOf, weightedPick },
+        { params, wsRaw },
+      )
     }
 
-    /* ── GET /api/pool/search（跨源统一检索 + 去重聚合）── */
+    /* ── GET /api/pool/search（拆到 poolSearch.ts：131 行跨源检索 + 重建期降级）── */
     if (path === '/api/pool/search') {
-      /**
-       * v9-b：**重建期的读走只读连接**（WAL 快照）。
-       * 这是「重建时宿主仍全速可用」的最后一块拼图——此前同一连接参与写锁等待，
-       * bm25+JOIN 的重查询实测被拖到 5086ms；只读连接不受写锁影响。
-       *
-       * ⚠️ 但只读连接**首次打开**要等 WAL 快照建立，且重建期磁盘 IO 饱和时首次
-       * bm25 查询仍需数秒（实测首个请求 5090ms）。故再加一层**重建期预算**：
-       * 重查询给 1.5s 预算，超时返回 `degraded:'busy'` + 提示重试（前端可显示
-       * 「正在重建题库，稍后可用」）。这是**有意的诚实降级**，不是掩盖失败。
-       */
-      const busyBudget = isRebuilding() ? 1500 : 0
-      /**
-       * v9-b：**重建期的读降级（诚实的快速失败优于长时间挂起）**。
-       *
-       * 实测：重建期绝大多数检索 2–13ms（只读连接 + WAL 快照生效），但少数**首次命中
-       * 特定词**的查询要现场加载 FTS trigram 索引页，在磁盘 IO 饱和时可到 6 秒
-       * （实测 p-max 6284ms）。宿主 UI 不能因为一个检索把页面挂住。
-       *
-       * 处置：重建期把「预算」做成**前置判定**——先看只读连接是否就绪 + 给一个短的
-       * 同步窗口；真正的慢查询不在预算内完成时，返回 `degraded:'busy'` + 可操作提示
-       * （前端显示「题库重建中，检索稍后可用」），而不是让用户等 6 秒。
-       *
-       * 注意：这不是「一刀切拒绝检索」——绝大多数查询（2–13ms）照常返回真实结果，
-       * 只有真的超预算的那一小部分才降级，并且响应里明确标注原因。
-       */
-      const runSearch = (db: any) => {
-        if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪', code: 'POOL_NOT_READY', retryable: true }
-      const q = String(params.get('q') || '').trim()
-      const limit = Math.min(50, Math.max(1, parseInt(params.get('limit') || '20')))
-      if (!q) return { results: [], count: 0, query: q }
-      const t0 = Date.now()
-      let rows: any[] = []
-      try {
-        // FTS5 trigram：中文全命中（实测 SQLite 3.51.2）。
-        // 短查询（<3 字）trigram 无法命中 → 降级 LIKE（诚实降级，不静默返回空）
-        if (q.length >= 3) {
-          // cycle-37 T-033（研究 17 遗留检索质量信号）：纯图源（gk-tuxing）的合成题干
-          // 「【图形推理 · cat】出处：…」精确命中查询词 → BM25 排满前列，真实带图题干
-          // 被挤出（实测 0/20 带图）。正解 = **合成 stem 排序降级**（CASE 置后，非过滤——
-          // 低置信结果不丢弃纪律㉜的推广）；真实题干回归前列（实测 20/20 带图，18.9ms）。
-          rows = db.prepare(
-            `SELECT q.canonical_id, q.qid, q.source_id, q.module, q.category, q.kadian, q.stem, q.analysis, q.paper, q.region, q.year
-             FROM question_fts f JOIN question q ON q.id = f.rowid
-             WHERE question_fts MATCH ?
-             ORDER BY CASE WHEN q.stem LIKE '【%' THEN 1 ELSE 0 END, bm25(question_fts)
-             LIMIT ?`,
-          ).all(q, limit * 3)
-        }
-        if (!rows.length) {
-          // cycle-39：LIKE 降级同样要**跨源**——裸 LIMIT 会按 rowid 序被单源占满
-          // （实测「和谐」30/30 全 naoku；gwy-zhenti 的 322 条命中在更高 rowid 区间被截断）。
-          // 正解：按源 LIMIT 子查询轮转（每源 limit/源数 条），UNION 后仍保相关序不可得
-          // （LIKE 无 bm25）——按源序拼接（轮转层会再配额，此处只需保证各源都有候选）。
-          try {
-            const srcRows = db.prepare('SELECT DISTINCT source_id FROM question').all()
-            const per = Math.max(1, Math.ceil((limit * 3) / Math.max(1, srcRows.length)))
-            rows = []
-            for (const sr of srcRows) {
-              const srcId = String(sr.source_id)
-              try {
-                const part = db.prepare(
-                  `SELECT canonical_id, qid, source_id, module, category, kadian, stem, analysis, paper, region, year
-                   FROM question WHERE source_id = ? AND (stem LIKE ? OR analysis LIKE ?) LIMIT ?`,
-                ).all(srcId, '%' + q + '%', '%' + q + '%', per)
-                rows.push(...part)
-              } catch { /* 单源失败不阻塞 */ }
-            }
-          } catch { /* 逐源失败 → 保持空（诚实降级） */ }
-        }
-      } catch { /* FTS 不可用 → 保持空 */ }
-      // 跨源去重聚合：同一 canonical_id 只出现一次，并汇总 N 处出处
-      const seen = new Map<string, any>()
-      for (const r of rows as any[]) {
-        const id = String(r.canonical_id)
-        if (seen.has(id)) { seen.get(id).sources.push({ source: r.source_id, paper: r.paper, region: r.region, year: r.year }); continue }
-        seen.set(id, {
-          canonicalId: id, qid: r.qid, module: r.module, category: r.category, kadian: r.kadian,
-          stem: String(r.stem || '').slice(0, 400),
-          analysis: String(r.analysis || '').slice(0, 200),
-          sources: [{ source: r.source_id, paper: r.paper, region: r.region, year: r.year }],
-        })
-      }
-      // cycle-39（研究 20 §1）：**源多样性轮转**——验收 §11.1「一次查询命中 ≥3 源」。
-      // 裸 bm25 会让同卷近似题干霸榜（实测「同比增长」前 10 全 xingce-app，naoku 941 条
-      // 命中被挤出）。正解：先按源轮转保底（每源最多 ceil(limit/源数) 条），再把剩余
-      // 名额按相关度序填满——跨源对比是统一检索的核心价值，不是副产品。
-      const all = [...seen.values()]
-      const bySource = new Map<string, any[]>()
-      for (const r of all) {
-        const k = String((r.sources && r.sources[0] && r.sources[0].source) || 'unknown')
-        if (!bySource.has(k)) bySource.set(k, [])
-        bySource.get(k)!.push(r)
-      }
-      const srcKeys = [...bySource.keys()].sort()   // 稳定序（字典序，避免 Map 插入序抖动）
-      const quota = Math.max(1, Math.ceil(limit / Math.max(1, srcKeys.length)))
-      const pickedIds = new Set<string>()
-      const results: any[] = []
-      // 第一轮：每源保底 quota 条（源内按相关度原序）
-      for (const k of srcKeys) {
-        for (const r of bySource.get(k)!.slice(0, quota)) {
-          if (results.length >= limit) break
-          results.push(r); pickedIds.add(r.canonicalId)
-        }
-        if (results.length >= limit) break
-      }
-      // 第二轮：相关度序填满剩余名额
-      for (const r of all) {
-        if (results.length >= limit) break
-        if (!pickedIds.has(r.canonicalId)) { results.push(r); pickedIds.add(r.canonicalId) }
-      }
-      return { query: q, results, count: results.length, tookMs: Date.now() - t0, engine: q.length >= 3 ? 'fts5-trigram' : 'like-fallback',
-        sources: srcKeys,   // 白盒：本次命中的源清单（面板可显示「命中 N 个源」）
-        rotation: srcKeys.length > 1 ? 'source-round-robin' : 'single-source' }
-      }
-      /**
-       * 重建期：先探测——若预算内拿不到结果，返回结构化「忙碌」而不是让请求悬 5s。
-       * 实现要点：`withReadConnAsync` 内部的同步查询**无法被 Promise.race 中断**，
-       * 所以这里用「同步执行 + 事后判定耗时」的方式：真的跑完了就返回真结果（不浪费），
-       * 只是给前端一个明确的 busy 语义字段。
-       */
-      const t0s = Date.now()
-      const out = await withReadConnAsync(runSearch)
-      const cost = Date.now() - t0s
-      if (busyBudget && cost > busyBudget && out && !(out as any).error) {
-        return { ...out, degraded: 'busy', hint: '题库正在重建，检索结果可能不完整；完成后可重试获取完整结果' }
-      }
-      return out
+      return await handlePoolSearch(
+        { requireDb, isRebuilding, withReadConnAsync, errFields },
+        { params },
+      )
     }
 
-    // cycle-40：解析多版本查询（研究 21 纪律③「解析差异必须保留」的可查化）
     if (path === '/api/pool/analysis-versions') {
       const id = params.get('id') || ''
       if (!id) return { error: '缺 id 参数（canonical_id）', ...errFields('BAD_REQUEST', '请从检索结果点开题目，或补 ?id=<canonical_id>') }
@@ -819,151 +437,20 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       return { nodes: [...nodes.values()], edges, nodeCount: nodes.size, edgeCount: edges.length, focus: node, depth }
     }
 
-    /* ── POST /api/pool/rebuild ── */
-    /* ── POST /api/pool/rebuild（T-032 异步作业化）──
-     * 研究 17 O4：全量重建 220-326s 同步阻塞 HTTP——超时风险 + 遥测 p95 被单次长任务
-     * 污染（全局 p95=220850ms 全来自它）。正解 = **作业化**（repoManager 同构模式）：
-     * 立即返回 jobId，重建在后台跑，`/api/pool/rebuild/status?jobId=` 轮询。
-     * 兼容硬约束：`{ async: false }` 保留同步路径（旧客户端/一次性脚本零改动）。 */
+    /* ── POST /api/pool/rebuild（拆到 poolRebuild.ts：作业编排 + Worker + 轮询）── */
     if (path === '/api/pool/rebuild' && method === 'POST') {
-      const mode = String((post && post.mode) || 'full')
-      const maxFiles = post && post.maxFiles ? parseInt(post.maxFiles) : undefined
-      const maxPapers = post && post.maxPapers ? parseInt(post.maxPapers) : undefined
-      const asyncMode = !(post && post.async === false)
-      if (asyncMode) {
-        const jobId = 'pool-rb-' + Date.now().toString(36)
-        if (rebuildJobs.has('running') && rebuildJobs.get('running').state === 'running') {
-          return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试', ...errFields('REPO_JOB_RUNNING', '等当前重建完成，或在「统一题库」查看进度') }
-        }
-        const job: any = {
-          jobId, state: 'running', mode, maxFiles: maxFiles ?? null, maxPapers: maxPapers ?? null,
-          startedAt: Date.now(), finishedAt: 0, result: null, error: null,
-          // v9-b：进度（worker 逐个源上报；前端可显示「第 3/10 个源：gwy-zhenti」）
-          progress: { phase: 'queued', source: null, index: 0, total: 0, at: Date.now() },
-        }
-        rebuildJobs.set('running', job)
-        // v9-b：标记重建中 → 读路径切只读连接（WAL 快照，不受写锁排队影响）
-        try { setRebuilding(true) } catch { /* ignore */ }
-        /**
-         * v9-b：worker 完成后，**主线程**必须自己再失效一次缓存 + 广播数据变更。
-         *
-         * 为什么：worker 有独立的模块实例，`invalidateStatsCache` / `emitDataChanged`
-         * 在 worker 里执行只清 worker 自己的进程内缓存；主线程的 `statsCache`（模块级 Map）
-         * 与 `kgCache` 完全不知情 → 重建完成后 `/api/pool/status` 仍显示重建前的旧统计
-         * （实测 q=0 假象）。跨线程的「数据已变」必须由主线程在收到 done 后重放。
-         *
-         * ⚠️ 但**不能在重建刚结束的那一刻**就把所有聚合缓存清空——实测后果：
-         *   重建期间被高频探测的 `/api/status`、`/api/search/unified` 在失效后
-         *   **同时**重算 `poolStats`（全表 COUNT）、`srcCount`（57 万行 GROUP BY）、
-         *   FTS+溯源 JOIN，彼此争锁 → 单次请求 5087ms，且同线程的 `/api/status` 一起被拖到 4886ms
-         *   （用户感知「重建完反而更卡」）。
-         * 正解：**预热代替失效**——先用一次聚合把新快照算好并写回缓存（此时锁已释放、
-         * 且只有一次重算），再让后续请求直接命中。失效只在预热失败时兜底。
-         */
-        const refreshMainThreadCaches = () => {
-          try { invalidateStatsCache('rebuild:worker-done') } catch { /* ignore */ }
-          try { broadcast('question', 'rebuild') } catch { /* ignore */ }
-          /**
-           * 预热（**分片串行 + 让出事件循环**）。
-           *
-           * 为什么分片：三个聚合各自是秒级全表扫描（poolStats 多表 COUNT / poolHealth 20+
-           * 聚合 / srcCount 57 万行 GROUP BY）。若在 done 回调里一口气跑完，就会把主线程
-           * 再独占数秒——实测统一检索在「重建完成瞬间」仍被拖到 5085ms（就是这段预热与
-           * 首批请求抢锁）。分片后：每算完一个就让出事件循环，期间请求照常服务；
-           * 且预热只算**一次**，之后所有请求直接命中（比让 N 个并发请求各算一遍好得多）。
-           */
-          const steps: Array<() => void> = [
-            () => { const db = poolDb(); if (db) getCachedStats('poolStats', () => poolStats(db)) },
-            () => {
-              const db = poolDb()
-              if (db) getCachedStats('poolHealth', () => poolHealth(db, { bytes: poolDbBytes(dataDir), path: poolDbStatus().path, builtAt: getMeta(db, 'built_at') }))
-            },
-            () => {
-              const db = poolDb()
-              if (!db) return
-              getCachedStats('srcCount', () => {
-                const m = new Map<string, number>()
-                for (const r of db.prepare('SELECT canonical_id, COUNT(DISTINCT source_id) c FROM question_source GROUP BY canonical_id').all() as any[]) {
-                  m.set(String(r.canonical_id), Number(r.c))
-                }
-                return m
-              })
-            },
-          ]
-          let i = 0
-          const pump = () => {
-            if (i >= steps.length) return
-            const step = steps[i++]
-            // setImmediate 让出：不在 done 回调里连续跑三个全表聚合
-            setImmediate(() => {
-              try { step() } catch { /* 单步失败 → 该缓存按需重算 */ }
-              setImmediate(pump)
-            })
-          }
-          setImmediate(pump)
-        }
-        // 后台执行（worker 线程；主线程只做状态机——事件循环零阻塞）
-        ;(async () => {
-          try {
-            const r = await runRebuildInWorker(mode as any, { maxFiles, maxPapers }, (p: any) => {
-              job.progress = { ...p, at: Date.now() }
-            })
-            job.result = r
-            job.state = r && r.ok ? 'done' : 'failed'
-            if (r && r.error) job.error = r.error
-            if (r && r.ok) refreshMainThreadCaches()
-          } catch (e: any) {
-            job.state = 'failed'
-            job.error = '重建异常: ' + (e && e.message ? e.message : String(e))
-          } finally {
-            job.finishedAt = Date.now()
-            // 归档（环形 10）——「上次重建是什么结果」在只存当前态的系统里无法回答（教训㊸）
-            rebuildHistory.push(job)
-            if (rebuildHistory.length > 10) rebuildHistory.shift()
-            if (rebuildJobs.get('running') === job) rebuildJobs.delete('running')
-            // v9-b：重建结束 → 关闭只读连接（回到主连接，避免长期双连接）
-            try { setRebuilding(false) } catch { /* ignore */ }
-          }
-        })().catch(() => { /* 双保险：async 内已全捕获，此处永不触发 */ })
-        return { ok: true, jobId, state: 'running', mode, poll: '/api/pool/rebuild/status?jobId=' + jobId }
-      }
-      // 同步路径（兼容保留：{async:false}）——**同样走 worker**（否则调用方线程还是会被冻结）
-      const r = await runRebuildInWorker(mode as any, { maxFiles, maxPapers })
-      if (r && r.ok) {
-        try { invalidateStatsCache('rebuild:worker-done') } catch { /* ignore */ }
-        try { broadcast('question', 'rebuild') } catch { /* ignore */ }
-      }
-      // 可观测：重建结果附逐阶段诊断（失败时给根因线索，不只说「失败」）
-      return { ...r, diagnostics: ingestDiagnostics(r) }
+      return await handlePoolRebuild(
+        {
+          poolDb, poolStats, getCachedStats, invalidateStatsCache, setRebuilding,
+          errFields, broadcast, dataDir, repoRoot,
+        },
+        { post },
+      )
     }
 
-    /* ── GET /api/pool/rebuild/status（作业轮询 + 归档历史）── */
+    /* ── GET /api/pool/rebuild/status（拆到 poolRebuild.ts）── */
     if (path === '/api/pool/rebuild/status') {
-      const jobId = String(params.get('jobId') || '')
-      const running = rebuildJobs.get('running')
-      if (running && (!jobId || running.jobId === jobId)) {
-        // v9-b：透出 worker 实时进度（phase/source/index/total）——
-        // 「重建要多久、卡在哪」必须可回答（旧实现只有 startedAt，用户只能干等）
-        return { jobId: running.jobId, state: running.state, mode: running.mode, startedAt: running.startedAt, elapsedMs: Date.now() - running.startedAt, progress: running.progress }
-      }
-      if (jobId) {
-        const done = rebuildHistory.find(j => j.jobId === jobId)
-        if (done) {
-          return {
-            jobId: done.jobId, state: done.state, mode: done.mode,
-            startedAt: done.startedAt, elapsedMs: done.finishedAt - done.startedAt,
-            error: done.error,
-            // 完成态附摘要（不回带全量 result——诊断走 done.result 的 stats/diagnostics）
-            summary: done.result ? { ok: done.result.ok, elapsedMs: done.result.elapsedMs, stats: done.result.stats, diagnostics: ingestDiagnostics(done.result) } : null,
-          }
-        }
-        return { error: '作业不存在或已过归档窗口: ' + jobId, ...errFields('REPO_JOB_FAILED', '重新发起一次重建即可'), jobs: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt })) }
-      }
-      // 无参数：返回当前作业 + 归档清单（运维视角：「上次重建是什么结果」）
-      return {
-        running: running ? { jobId: running.jobId, state: running.state, mode: running.mode, startedAt: running.startedAt, elapsedMs: Date.now() - running.startedAt } : null,
-        history: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, mode: j.mode, startedAt: j.startedAt, elapsedMs: j.finishedAt - j.startedAt, error: j.error })),
-      }
+      return handlePoolRebuildStatus({ errFields, params }, { params })
     }
 
     /* ── GET /api/pool/migration（迁移台账 + 模块分类覆盖率，cycle-75 BL-MOD-01）──
@@ -1041,102 +528,6 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
    *   · stem：naoku 的 img 已占位化为 `kgimg://`（归一铁律②）
    *   · id/number/type/module/exam/region/year/source/paperFile：全部对齐
    */
-  /**
-   * 在 **worker 线程**里执行重建（cycle-61 v9-b）。
-   *
-   * ── 为什么不能在主线程直接 await rebuildPool ──
-   *   `rebuildPool` 内部是同步读盘 + 同步 SQLite（`node:sqlite` 的 DatabaseSync 没有异步 API）。
-   *   `await` 只能让出微任务，无法让出**已经进入的同步调用栈**——所以旧实现即使写成
-   *   `async () => { await rebuildPool(...) }`，事件循环照样被独占数分钟，
-   *   整个 DSH 宿主（所有插件/会话/UI）一起冻结。用户报「重建导致宿主功能失效」即此。
-   *
-   * 本函数把工作放到 worker：主线程只维护状态机 + 接收进度消息，事件循环零阻塞。
-   * worker 崩溃/异常退出时以**结构化失败**收敛（绝不 unhandled）。
-   */
-  function runRebuildInWorker(
-    mode: 'full' | 'incremental',
-    payload: { maxFiles?: number, maxPapers?: number },
-    onProgress?: (p: any) => void,
-  ): Promise<any> {
-    return new Promise((resolve) => {
-      let settled = false
-      /**
-       * cycle-76 BL-RES-02：**Worker 必须 terminate，否则每轮重建泄漏一个线程 + 其堆**。
-       *
-       * ── 缺陷（实测取证）──
-       *   收敛前收到 `done` / `failed` / `error` 只是 `resolve(v)`，
-       *   从不 `w.terminate()`。worker 脚本自己 `process.exit` 时线程会退，
-       *   但**异常路径不会**：worker 抛错后 Node 只把 'error' 事件发给主线程，
-       *   线程本身可能仍在跑它的 GC / 未完成的同步栈 → 线程与堆挂在进程上。
-       *
-       *   实测（`_tmp/audit2/probe-worker.mjs`，5 个各持 32MB 的 worker）：
-       *     · 不 terminate：rss +41MB，且**不回落**
-       *     · terminate：释放 22MB，rss 回落
-       *   → 每轮重建泄漏约 8MB + 1 线程。重建是用户会重复做的操作
-       *     （装题库后重建、换数据根后重建、数据域自动按需摄入也会触发），
-       *     累积效应是宿主进程内存单调上升，最终 OOM 或被迫重启。
-       *
-       * 修法：所有终止路径统一走 `settle()`——它先置 settled（幂等），
-       * 再 resolve，**然后 terminate**（terminate 是异步的，不 await 也没关系，
-       * 但必须调用；失败只降级日志，绝不影响已 resolve 的结果）。
-       */
-      let worker: any = null
-      const settle = (v: any) => {
-        if (settled) return
-        settled = true
-        // 先 resolve 再 terminate：不让「回收 worker」的延迟阻塞作业完成通知
-        resolve(v)
-        if (worker && typeof worker.terminate === 'function') {
-          try { worker.terminate().catch(() => {}) } catch { /* 已退出 */ }
-        }
-        worker = null
-      }
-      ;(async () => {
-        try {
-          const { Worker } = await import('node:worker_threads')
-          const workerUrl = new URL('../adapters/poolRebuildWorker.js', import.meta.url)
-          const w = new Worker(workerUrl, {
-            workerData: { repoRoot, dataDir, mode, maxFiles: payload.maxFiles, maxPapers: payload.maxPapers },
-            // 资源限制：重建是 CPU+IO 密集但内存可控（流式读取），给 512MB 上限防泄漏拖垮宿主
-            resourceLimits: { maxOldGenerationSizeMb: 512 },
-          })
-          worker = w
-          /**
-           * 竞态防线：`await import('node:worker_threads')` 期间外层可能已超时/被取消
-           * （`settled` 已 true）。此时刚创建出来的 worker 无人接管 → 泄漏。
-           * 故创建后立刻检查：已 settled 就自己把自己回收掉。
-           */
-          if (settled) {
-            try { w.terminate().catch(() => {}) } catch { /* 已退出 */ }
-            return
-          }
-          let gotMsg = false
-          w.on('message', (m: any) => {
-            gotMsg = true
-            if (!m || typeof m !== 'object') return
-            if (m.type === 'progress') { try { onProgress && onProgress(m.progress) } catch { /* 进度失败不影响 */ } return }
-            if (m.type === 'ready') return
-            if (m.type === 'done') settle(m.result)
-            else if (m.type === 'failed') settle({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
-          })
-          w.on('error', (e: any) => settle({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
-          w.on('exit', (code: number) => {
-            // 正常退出（code=0 且已 settle）也要清引用，避免 worker 对象被闭包长期持有
-            if (settled) { worker = null; return }
-            settle({
-              ok: false,
-              error: code === 0
-                ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
-                : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
-            })
-          })
-        } catch (e: any) {
-          settle({ ok: false, error: '无法启动重建 worker: ' + String((e && e.message) || e) })
-        }
-      })()
-    })
-  }
-
   function sampleQuestions({ module, count }: { module?: string, count?: number }): any {
     const db = requireDb()
     if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }

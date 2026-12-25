@@ -10,7 +10,7 @@ import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { setupDomain } from '../_harness/server.mjs'
 
-import { readFamily } from '../_harness/src-scan.mjs'
+import { readFamily, stripComments } from '../_harness/src-scan.mjs'
 
 /**
  * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
@@ -136,11 +136,17 @@ test('C61-RT-04 空结果不缓存（装好题库后不该还要等缓存过期�
 
 /* ══ cycle-61 v9-b：重建不阻塞宿主（运行时契约） ══ */
 
+/**
+ * poolApi 职责族的**去注释源码**（拆分后取族，不取单文件）。
+ * `runRebuildInWorker` / `setRebuilding` / 进度透出已随重建职责迁到 poolRebuild.ts，
+ * 而这些断言问的是「重建这条链路有没有做 X」——与文件边界无关。
+ */
+const poolApiCode = () => stripComments(readFamily('poolApi'))
+
 test('C61-RB-01 重建在 worker 线程执行（主线程不持有 rebuildPool 调用）', () => {
-  const raw = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
   // ⚠️ 去注释后判定：文件注释里会**引用**旧的 `await rebuildPool(...)` 作为反例说明，
   // 直接 grep 会把历史注解当成违规证据（cycle-61 教训㊹ 同族）。
-  const poolApi = raw.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  const poolApi = poolApiCode()
   expect(/runRebuildInWorker\(/.test(poolApi), '重建未经 worker').toBe(true)
   expect(/await rebuildPool\(/.test(poolApi), '主线程仍直接 await rebuildPool（会冻结事件循环）').toBe(false)
   expect(/await incrementalRebuild\(/.test(poolApi), '主线程仍直接 await incrementalRebuild').toBe(false)
@@ -151,7 +157,7 @@ test('C61-RB-01 重建在 worker 线程执行（主线程不持有 rebuildPool �
 })
 
 test('C61-RB-02 重建状态透出进度（phase/source/index/total 可观测）', () => {
-  const poolApi = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
+  const poolApi = poolApiCode()
   expect(/progress: running\.progress/.test(poolApi), '进度未透出到 /api/pool/rebuild/status').toBe(true)
   expect(/job\.progress = \{ \.\.\.p, at: Date\.now\(\) \}/.test(poolApi), 'worker 进度未写入作业').toBe(true)
 })
@@ -160,7 +166,7 @@ test('C61-RB-03 重建期读走只读连接（写锁不阻塞读）', () => {
   const pdb = readPdbFamily()
   expect(pdb.includes('export async function withReadConnAsync'), '缺只读连接读函数').toBe(true)
   expect(pdb.includes("readOnly: true") && pdb.includes('setRebuilding'), '缺只读连接/重建标记').toBe(true)
-  const poolApi = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
+  const poolApi = poolApiCode()
   expect(/withReadConnAsync\(/.test(poolApi), '检索未走只读连接').toBe(true)
   expect(/setRebuilding\(true\)/.test(poolApi) && /setRebuilding\(false\)/.test(poolApi), '重建标记未成对设置').toBe(true)
 })
