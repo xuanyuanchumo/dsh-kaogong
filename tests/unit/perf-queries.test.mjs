@@ -86,8 +86,17 @@ test('PERFQ-02 真实库上 EXPLAIN 必须走索引（不是 SCAN）', async () 
 test('PERFQ-03 history 检索是三段式（FTS → stem → analysis）', () => {
   const src = stripComments(readSrc('src/server/historyApi.ts'))
   expect(/question_fts MATCH/.test(src), '缺 FTS 段').toBe(true)
-  expect(/WHERE stem LIKE \? LIMIT \?/.test(src), '缺 stem 单列段').toBe(true)
-  expect(/WHERE analysis LIKE \? LIMIT \?/.test(src), '缺 analysis 兜底段').toBe(true)
+  /**
+   * 锚**意图**（「题干单列段」/「解析单列段」是否存在），不锚**文本形态**。
+   *
+   * 原断言写死 `WHERE stem LIKE ? LIMIT ?`。MA-01 给 LIKE 补上 `ESCAPE '\'`
+   * 之后 SQL 变成 `WHERE stem LIKE ? ESCAPE '\' LIMIT ?` —— 段还在、意图没变，
+   * 断言却因为多了一个子句而变红。这正是 AGENTS.md 警告的「锚文本形态」
+   * 反模式：它把「安全修复」误报成「性能段丢失」。
+   * 改为 `LIKE ?[\s\S]{0,40}?LIMIT ?`：允许中间出现 ESCAPE 等合法修饰。
+   */
+  expect(/WHERE stem LIKE \?[\s\S]{0,40}?LIMIT \?/.test(src), '缺 stem 单列段').toBe(true)
+  expect(/WHERE analysis LIKE \?[\s\S]{0,40}?LIMIT \?/.test(src), '缺 analysis 兜底段').toBe(true)
 })
 
 test('PERFQ-04 停止条件必须是「有命中」而非「凑够 N 条」（首版踩过的坑）', () => {
