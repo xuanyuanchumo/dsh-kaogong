@@ -20,7 +20,7 @@ updated: 2026-11-20
 | 2 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 分支模型、提交规范、PR 流程、变更连带义务 |
 | 3 | [ARCH-LAYOUT.md](./agents/ARCH-LAYOUT.md) | 目录职责与分层禁区 |
 | 4 | [REVIEW.md](./agents/REVIEW.md) | 评审分工、五维检查单、负向验证要求 |
-| 5 | [CLAUDE.md](../CLAUDE.md) | 项目事实基线与事故簿（R1–R28） |
+| 5 | [AGENTS.md](../AGENTS.md) | 项目事实基线（当前规则） |
 
 ---
 
@@ -36,7 +36,7 @@ updated: 2026-11-20
 | 接入新数据源 | [DATA-SOURCES.md](./agents/DATA-SOURCES.md) | [STORAGE-LAYER.md](./agents/STORAGE-LAYER.md) §5 |
 | 提交前验证 / 发布 | [TESTING.md](./agents/TESTING.md) | [BRANCHING-STRATEGY.md](./agents/BRANCHING-STRATEGY.md) §6 |
 | **准备开 PR（评审）** | [**REVIEW.md**](./agents/REVIEW.md) | [CONTRIBUTING.md](../CONTRIBUTING.md) §三 |
-| 踩到奇怪的坑 | [INCIDENTS.md](./agents/INCIDENTS.md) | [CLAUDE.md](../CLAUDE.md) 事故簿 |
+| 踩到奇怪的坑 | [INCIDENTS.md](./agents/INCIDENTS.md) | [AGENTS.md](../AGENTS.md) 事故簿 |
 | **沙箱/真机验证会不会污染目录** | [**ISOLATION.md**](./agents/ISOLATION.md) | [TESTING.md](./agents/TESTING.md) §三 |
 | 登记未完成项 | [BACKLOG.md](./agents/BACKLOG.md) | — |
 | 市场投稿 | [MARKETPLACE-ENTRY.md](./agents/MARKETPLACE-ENTRY.md) | [marketplace/](./marketplace/) |

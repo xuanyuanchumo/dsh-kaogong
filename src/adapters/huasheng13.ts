@@ -1234,7 +1234,7 @@ const ANY_HEAD_RE = /^(#{1,6})[ \t]+(.*)$/
  *   A. h2 形态：`## 练习 1：基期计算`（ziliao-lianxi 10 题 / shuliang-lianxi 18 题）
  *   B. h3 形态：`## 一、逻辑填空` 为分类标题，其下 `### 练习 1：转折对应`
  *      （yanyu-lianxi 15 题 / panduan-lianxi 18 题 / shenlun-lianxi 13 题）
- * 这正是项目历史踩坑的复发点（CLAUDE.md：解析器必须兼容 h3，paperData 踩过一次）。
+ * 这正是项目历史踩坑的复发点（AGENTS.md §2.3：解析器必须兼容 h3，paperData 踩过一次）。
  *
  * 分块规则：一题的结束 = **下一个同级或更高级标题**（h3 题块遇 `## 配套速记` 也结束），
  *   或文件末尾。这样 h3 题不会吞掉后面的分类标题内容。

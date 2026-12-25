@@ -21,7 +21,7 @@ const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, '')
 
 /** 语料根解析（与 poolSourceKnowledge/huasheng13 摄入同口径：repoRoot/huasheng13——
  *  语料与题库仓库同级在数据根下；KG_REPOS_DIR 感知。开发态 repoRoot = 插件根的上级，
- *  与 CLAUDE.md「REPO_ROOT=上级目录」的四级解析一致） */
+ *  与 AGENTS.md §2.6「数据根四级解析」一致） */
 function corpusRoot() {
   if (process.env.KG_REPOS_DIR) return path.join(process.env.KG_REPOS_DIR, 'huasheng13')
   // 开发态：REPO_ROOT 的上级是数据根（kaogong/），语料在数据根/huasheng13

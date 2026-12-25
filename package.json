@@ -44,7 +44,7 @@
     "cordis.patch.yml",
     "data/study-plan.md",
     "README.md",
-    "CLAUDE.md"
+    "AGENTS.md"
   ],
   "dsh": {
     "bundle": {

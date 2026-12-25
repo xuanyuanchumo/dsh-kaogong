@@ -135,7 +135,7 @@ test('SMOKE-HIST-13 补录搜索通道 2 走统一池真搜索（随机假搜索
   expect(src.includes("from '../adapters/poolDb.js'") && src.includes('putImportBatch'), '未接入统一池').toBe(true)
   expect(src.includes('question_fts MATCH'), '池 FTS5 检索分支缺失').toBe(true)
   expect(src.includes("matchSource: 'pool'"), '池来源标注缺失').toBe(true)
-  // 负向：不得再用 getRandomQuestions 随机抽题当搜索兜底（CLAUDE.md C33 教训）
+  // 负向：不得再用 getRandomQuestions 随机抽题当搜索兜底（INCIDENTS.md C33 教训）
   const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')  // 去注释后判定
   expect(/getRandomQuestions\s*\(/.test(code), '随机假搜索复辟').toBe(false)
 })

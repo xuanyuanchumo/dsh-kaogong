@@ -329,7 +329,7 @@ DSH 社区 dsh-testkit（npm v0.4.4，MIT）提供「真实宿主发布门禁」
 - 守卫：`npm run build`（tsc+bundler+combo）全绿 + `npm run test:vitest` 全绿；CI 口径与本地 `test:all` 对齐。
 
 **（B）dsh-seam 编译期兼容性门禁（有据暂缓，不强行引入）**：
-- 实测：`npx github:YMoose/dsh-seam#v0.1.0 verify --repo .` 在本环境退出码 128（`github:` 协议 clone 失败；本项目 GitHub HTTPS 直连不稳定已见 CLAUDE.md 教训㉓）。
+- 实测：`npx github:YMoose/dsh-seam#v0.1.0 verify --repo .` 在本环境退出码 128（`github:` 协议 clone 失败；本项目 GitHub HTTPS 直连不稳定已见 INCIDENTS.md 教训㉓）。
 - 版本口径：dsh-seam 自述 tested with DSH `0.2.2-rc.1`；本项目兼容范围自 cycle-35 起改为**只设下界**（`>=0.3.0-rc.0` 等分段，不再声明 `<0.4.0-0` 上界），已实测宿主线 `0.2.1-rc.5` 与 `0.3.0-rc.1`。按文档 §4.2「未适配版本不强行代跑」与 §9 矩阵「⚠️ 结果需人工复核」——**强行把一个不可运行/未覆盖宿主线版本的外挂工具塞进硬门禁，只会制造假绿或假红，违背 §10.5「不凑绿」纪律**。
 - 结论：dsh-seam 保留为「升级宿主基线时的人工复核项」；硬门禁仍由 `tsc --strict`（已全档开启，cycle-48）+ `assert-combo` + loader e2e + vitest 分域构成。待条件满足（网络 clone 可用 + 工具声明覆盖宿主线版本）再按文档 §3.3.1 Level 1 流程引入 `coupling.json` 契约门禁。
 - 等价能力已具备：文档 §3.4 的核心诉求「源码用到的 DSH 接口是否被删除」在本项目由三重防线覆盖——① `tsc --strict` + `@types/react`（类型面）；② loader.test 真实 Cordis Loader 装载（运行面）；③ smoke 静态守卫对 `sidebarRightTabs`/`slots.inject`/`ctx.inject(['webServer'])` 等契约形状固化（声明面）。三者不依赖外部网络且已全绿。

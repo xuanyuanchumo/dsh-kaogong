@@ -1000,7 +1000,7 @@ async function coreApi(path: any, params: any, post: any, method: any, wsRaw: an
  *
  *   症状极隐蔽：沙箱日志显示「server-adopt」一切正常，但 `/api/status.dbPath`
  *   指向的是主力数据根；在沙箱里做任何写操作都落在用户数据上。
- *   与 CLAUDE.md 记录的历史事故「手动起测试 server 后忘记清理 → 插件装回时
+ *   与 INCIDENTS.md 记录的历史事故「手动起测试 server 后忘记清理 → 插件装回时
  *   adopt 到旧代码实例」是同族：**adopt 的判据必须足以证明「就是我要的那个实例」**，
  *   「同一个应用名」远不够——应用名相同但数据根/版本/代码代次都可以不同。
  *

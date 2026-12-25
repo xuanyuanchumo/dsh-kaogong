@@ -45,7 +45,7 @@ export type RelType = typeof REL_TYPES[number]
 
 /* ══ Schema ══
  * 逐条对齐设计契约 §9c.2。SQL 里**不用双引号空串**（SQLite 视为标识符），
- * 用 `''` 或参数绑定——本项目既有纪律（CLAUDE.md v1.7）。
+ * 用 `''` 或参数绑定——本项目既有纪律（AGENTS.md §2.3）。
  */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);

@@ -98,7 +98,7 @@ dsh-kaogong/
 ├── tsconfig.json         编译配置（jsx:"react" classic，禁 react-jsx）
 ├── README.md             对外文档（数字须与 docs/facts.json 一致）
 ├── CHANGELOG.md          Keep a Changelog + SemVer
-├── CLAUDE.md             AI agent 事实基线（事故簿 R1–R28）
+├── AGENTS.md             AI agent 事实基线（当前规则；事故簿见 docs/agents/INCIDENTS.md）
 ├── CONTRIBUTING.md       贡献规范契约（分支/提交/PR/连带义务）
 ├── LICENSE
 ├── smoke.test.mjs        ★ E2E 冒烟（真实 server + 真实数据）

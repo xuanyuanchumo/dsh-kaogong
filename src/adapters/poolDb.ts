@@ -190,7 +190,7 @@ export function contentFingerprint(stem: any, options: any): string {
    * 通用题干 + 不同图（内容寻址文件名不同）剥完后文本完全相同 → 不同考点的题被
    * 误判同题合并（实测 naoku 1895 图形推理题仅 545 唯一题干，1350 行冗余被吞成 925）。
    *
-   * 正解沿用项目「剥 HTML 必须保留 img 语义」纪律（CLAUDE.md cycle-22）：
+   * 正解沿用项目「剥 HTML 必须保留 img 语义」纪律（INCIDENTS.md cycle-22）：
    * 先把 img 的 src 提取为**稳定区分因子**（取内容寻址文件名/路径，不含尺寸等表现属性），
    * 再剥 HTML。图片是内容寻址（sha256 文件名）——同图跨源 src 文件名一致，仍能正常合并；
    * 不同图文件名不同 → 指纹不同 → 保住不同考点的题为独立题。
@@ -452,7 +452,7 @@ export function poolStats(db: any): any {
     reviews: one('SELECT COUNT(*) c FROM review'),
     studyEvents: one('SELECT COUNT(*) c FROM study_event'),
     // ⚠️ 空串判定必须用 `LENGTH(x) > 0`，**不可用双引号空串**（SQLite 视为标识符 → 查询报错 → 恒为 0）
-    // （本项目既有纪律，见 CLAUDE.md v1.7）
+    // （本项目既有纪律，见 AGENTS.md §2.3）
     distinctQid: one('SELECT COUNT(DISTINCT qid) c FROM question WHERE qid IS NOT NULL AND LENGTH(qid) > 0'),
     distinctFp: one('SELECT COUNT(DISTINCT fp) c FROM question WHERE fp IS NOT NULL AND LENGTH(fp) > 0'),
     withKadian: one("SELECT COUNT(*) c FROM question WHERE kadian IS NOT NULL AND LENGTH(kadian) > 0"),

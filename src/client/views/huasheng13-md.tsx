@@ -2,7 +2,7 @@
  * client/huasheng13-md.ts — 方法论视图的零依赖 Markdown 渲染链（cycle-18 复杂度拆分）
  *
  * 拆分动因：huasheng13-view.ts 单文件复杂度 218 > 预算 180（.cycles/config.yml complexity_budget）。
- * 拆法＝**只读纯函数外提**（本项目既定模式，见 CLAUDE.md cycle-13 教训①）：
+ * 拆法＝**只读纯函数外提**（本项目既定模式，见 INCIDENTS.md cycle-13 教训①）：
  * 本模块只做「Markdown 文本 → React 节点」的纯变换，不持有可变状态、不发请求、不读盘。
  *
  * 覆盖：标题 / 段落 / 无序·有序列表 / 表格 / 代码围栏 / 引用 / 分隔线；检索命中高亮。
