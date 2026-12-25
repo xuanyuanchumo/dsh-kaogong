@@ -239,7 +239,25 @@ export function brandesBetweenness(nodes: any[] = [], edges: any[] = []) {
       if (w !== s) CB[w] += delta[w]
     }
   }
-  const norm = 1 / (((n - 1) * (n - 2)) / 2)
+  /**
+   * 归一化因子（MA-01 修正，2026-12-25）。
+   *
+   * ── 缺陷 ──
+   *   Brandes 的无向版本在 BFS 中对**每个源各跑一次**，边 (s,t) 与 (t,s) 各累加一次，
+   *   故 `CB` 天然是「双计数」的两倍值。教科书给出的无向归一化是
+   *   `1 / ((V-1)(V-2)/2)`——注意它**正是**要除以「双计数」后的分母：
+   *   单源对数的最大值是 (V-1)(V-2)/2，双计数后变成 (V-1)(V-2)，故分母应为后者。
+   *
+   *   旧代码写 `1 / (((V-1)(V-2))/2)`，等价于**只除了单源分母**，
+   *   于是归一化后的上限是 **2** 而不是注释承诺的 1。
+   *   实测（路径图 a-b-c）：中间点得 **2**；修正后得 **1**。
+   *
+   * ── 为什么这条缺陷长期没被发现 ──
+   *   既有守卫（`graph-analytics.test.mjs`）只断言 `score >= 0`——一个恒真的下界，
+   *   上限错了也测不出来。**守卫断言必须覆盖量纲**（此处是 [0,1]），
+   *   只测「存在且非负」等于没测。
+   */
+  const norm = n > 2 ? 1 / ((n - 1) * (n - 2)) : 0
   const out: any[] = []
   for (let i = 0; i < n; i++) {
     const score = CB[i] * norm
@@ -411,4 +429,3 @@ export function layeredLayout(nodes: any[] = [], edges: any[] = []) {
   }
   return { id: pos, width: 1, height: 1 }
 }
-

@@ -75,6 +75,69 @@ export const FAMILIES = {
     'src/server/poolRebuild.ts',
     'src/server/poolObservability.ts',
   ],
+  /**
+   * HTTP 装配与路由域（原 http.ts 单一文件，已按职责拆分）。
+   *
+   * 拆出的模块与本文件是**同一职责族**：装配、路由、媒体、生命周期日志、图谱快照。
+   * 守卫问的是「HTTP 层有没有做 X」，与「它写在哪个文件」无关——把新文件登记在这里，
+   * 拆分才不会再制造一批假红（假红会训练人忽略门禁，比没有门禁更糟）。
+   */
+  http: [
+    'src/server/http.ts',
+    'src/server/httpSupport.ts',
+    'src/server/lifecycleLog.ts',
+    'src/server/graphSnapshot.ts',
+    'src/server/graphQuery.ts',
+    'src/server/telemetry.ts',
+  ],
+  /**
+   * 花生十三体系方法论 HTTP 域（原 methodologyApi.ts 单一文件，已按端点职责拆分）。
+   *
+   * 拆出的 8 个模块与本文件是**同一职责族**，按「输入→输出」的边界划界：
+   *   endpoints（路径常量）/ support（入参归一 + 语料登记表）/ counters（白盒计数）
+   *   / catalog（目录+全文）/ search（BM25）/ coverage（覆盖矩阵）/ practice（练习）
+   *   / trace（链路追踪）。
+   *
+   * 守卫的意图是「这件事由方法论域负责」（如 percentile 走 kernel、ringPush 收口），
+   * 与「它写在这个族的哪个文件」完全无关。登记后，拆分不再制造假红——
+   * 而假红会训练人忽略门禁，比没有门禁更糟。
+   */
+  methodology: [
+    'src/server/methodologyApi.ts',
+    'src/server/methodologyEndpoints.ts',
+    'src/server/methodologySupport.ts',
+    'src/server/methodologyCounters.ts',
+    'src/server/methodologyCatalog.ts',
+    'src/server/methodologySearch.ts',
+    'src/server/methodologyCoverage.ts',
+    'src/server/methodologyPractice.ts',
+    'src/server/methodologyTrace.ts',
+  ],
+  /**
+   * 花生十三方法论语料适配层（原 huasheng13.ts 单一文件，已按职责拆分）。
+   *
+   * 拆出的 5 个模块 + barrel 是**同一职责族**，切点按「解析 → 索引 → 检索 → 投影」的
+   * 数据流向划界：
+   *   model（检索参数与版本号）/ parse（语料定位 + Markdown 解析）
+   *   / index（快照 + fixtureHash + 进程内缓存）/ search（BM25 打分）
+   *   / practice（覆盖矩阵 + 练习解析 + 便捷查询）。
+   *
+   * 加上 `huasheng13-text.ts`（cycle-18 就外提走的纯文本工具）：spec 里写的
+   * 「BM25_K1=1.2」「tokenize 双粒度」这类事实，**现在可能落在任一成员文件里**，
+   * 守卫问的是「这个检索模型有没有这条实现」，不是「它写在哪个文件」。
+   *
+   * 注意：本族成员之间存在**模块级可变状态纪律**（index 的 memCache、search 的
+   * invertedCache 必须与读写它的函数同文件）——那是实现约束，不是族边界。
+   */
+  huasheng13: [
+    'src/adapters/huasheng13.ts',
+    'src/adapters/huasheng13Model.ts',
+    'src/adapters/huasheng13Parse.ts',
+    'src/adapters/huasheng13Index.ts',
+    'src/adapters/huasheng13Search.ts',
+    'src/adapters/huasheng13Practice.ts',
+    'src/adapters/huasheng13-text.ts',
+  ],
 }
 
 /** 读取单个文件（相对仓库根） */

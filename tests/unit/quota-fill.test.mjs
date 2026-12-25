@@ -59,6 +59,19 @@ test('QUOTA-03 负向：needOf 不得把兜底层限制在 plan[i]（缺口永�
 })
 
 test('QUOTA-04 行为级模拟：库存不足时兜底层必须把 count 填满', () => {
+  /**
+   * ⚠️ 本条是「复刻实现逻辑」的模拟测试，**不能替代真实行为验证**。
+   *
+   * ── 为什么保留它 ──
+   *   它表达的是**需求**（「库存不足时兜底层必须补满」），且模拟逻辑与实现同形，
+   *   改需求时两边一起改很直观。
+   *
+   * ── 为什么要另加 QUOTA-05 ──
+   *   模拟测试的致命弱点是：**它测的是自己，不是产物**。若实现漂移（例如有人把
+   *   `i>=2 ? n : plan[i]` 改回 `plan[i]`），模拟逻辑仍写着新写法 → 断言继续绿。
+   *   本仓已多次踩到这个坑（「守卫逐字复刻了被守卫的缺陷」）。
+   *   QUOTA-05 用**真实导入的 `quotaPlan`** + 真实产物常量做量纲断言，形成互补。
+   */
   // 复刻 poolApi 的两段逻辑（plan 生成 + needOf），验证「库存不足 → 补齐」
   const simulate = (n, stock) => {
     const half = Math.ceil(n / 2)
@@ -87,4 +100,33 @@ test('QUOTA-04 行为级模拟：库存不足时兜底层必须把 count 填满'
   expect(simulate(10, [2, 3, 999, 999]), '库存部分不足应补齐').toBe(10)
   // 场景：全部库存不足（诚实返回实际数量，不臆造）
   expect(simulate(10, [1, 1, 2, 2])).toBe(6)
+})
+
+test('QUOTA-05 真实 quotaPlan：前两层 cap 之和 ≥ n，故 L2/L3 配额必为 0（绕过是必须的）', () => {
+  /**
+   * 这条断言的作用是把「为什么调用方必须绕过 plan」变成**可执行事实**。
+   *
+   * `quotaPlan` 是「上限式」分配：每层拿到 min(cap, 剩余需求)。
+   * 前两层 cap 各为 ceil(n/2)，两者之和 ≥ n → 分配完前两层，需求已被吃光，
+   * `plan[2] === plan[3] === 0`。这不是 quotaPlan 的缺陷，而是它的**定义**。
+   *
+   * 于是：若调用方照抄 plan[2]/plan[3] 当兜底名额，兜底层恒为 0 →
+   * 库存不足时缺口永远补不满（BL-ALGO-01 实测：n=10 抽到 5~9、
+   * 申论无材料无图时直接报「无可用题」）。
+   *
+   * 结论：`poolApi` 的 `i >= 2 ? n : plan[i]` 是**有意的绕过**，不是缺陷。
+   * 本条守卫把它钉住，防止后人「统一口径」时把它改回去。
+   */
+  for (const n of [10, 20, 50]) {
+    const half = Math.ceil(n / 2)
+    const plan = quotaPlan(n, [
+      { name: 'material', cap: half }, { name: 'image', cap: half },
+      { name: 'dims', cap: n }, { name: 'fallback', cap: n },
+    ])
+    // 前两层已吃光全部需求
+    expect(plan[0] + plan[1], `n=${n}：前两层 cap 之和应 ≥ n`).toBeGreaterThanOrEqual(n)
+    // 兜底层配额为 0 —— 这正是调用方必须绕过的原因
+    expect(plan[2], `n=${n}：兜底层配额应为 0（plan 是上限式分配的定义使然）`).toBe(0)
+    expect(plan[3], `n=${n}：L3 配额应为 0`).toBe(0)
+  }
 })

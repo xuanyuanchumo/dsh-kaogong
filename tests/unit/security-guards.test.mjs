@@ -22,6 +22,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeclaredEndpoint, recordRequest, createTelemetry, telemetrySnapshot } from '../../dist/server/telemetry.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -30,7 +31,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*
 /* ══ ① Host 白名单（防 DNS rebinding）══ */
 
 test('SEC-HOST-01 源码含 Host 白名单校验且拒绝非回环 Host', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   expect(/req\.headers\.host/.test(code), '未读取 Host 头').toBe(true)
   expect(/hostOk/.test(code), '缺 hostOk 判定').toBe(true)
   // 必须是「本机回环 + 本端口」形态，不能是任意 host
@@ -47,12 +48,19 @@ test('SEC-HOST-01 源码含 Host 白名单校验且拒绝非回环 Host', () => 
 /* ══ ② Origin 端口收紧 ══ */
 
 test('SEC-ORIGIN-01 Origin 只放行本服务端口（禁任意 localhost 端口）', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
-  const m = code.match(/const loopbackRe = new RegExp\(([\s\S]{0,300}?)\)\n/)
-  expect(m, '未找到 loopbackRe').toBeTruthy()
+  const code = stripComments(readFamily('http'))
+  /**
+   * 用**定界**提取而不是 `\)\n` 结尾的非贪婪正则：族读取会把多个文件拼在一起，
+   * 行尾形态随文件拼接而变（`)\n` / `)\r\n` / 紧跟下一行都不稀奇）。
+   * 取 `const loopbackRe = new RegExp(` 起 300 字符——意图是「看这条正则的构造表达式」，
+   * 与它的行尾无关。
+   */
+  const idx = code.indexOf('const loopbackRe = new RegExp(')
+  expect(idx, '未找到 loopbackRe').toBeGreaterThan(-1)
+  const snippet = code.slice(idx, idx + 400)
   // 关键：必须把 selfPort 拼进正则，而不是 `(:\d+)?`
-  expect(/selfPort/.test(m[1]), 'Origin 正则未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
-  expect(/\\d\+/.test(m[1]), 'Origin 正则仍用通配端口 `\\d+`').toBe(false)
+  expect(/selfPort/.test(snippet), 'Origin 正则未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
+  expect(/\\d\+/.test(snippet), 'Origin 正则仍用通配端口 `\\d+`').toBe(false)
 })
 
 /* ══ ③ 遥测不污染对账 ══ */
@@ -88,14 +96,15 @@ test('SEC-TELEM-03 未声明的 /api/ 路径仍落 __unmatched__（影子端点�
 /* ══ ④ 方法守卫 ══ */
 
 test('SEC-METHOD-01 handleApi 有声明式方法守卫，且以 manifest 为唯一事实源', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   expect(/DECLARED_METHOD/.test(code), '缺 DECLARED_METHOD 表').toBe(true)
   expect(/方法不允许/.test(code), '缺 405 语义错误文案').toBe(true)
   // 唯一事实源：必须从 CAPABILITIES.endpoints 派生，不得手写第二份
-  const decl = code.match(/const DECLARED_METHOD = new Map<string, string>\(([\s\S]{0,400}?)\)\n/)
-  expect(decl, '未找到 DECLARED_METHOD 定义').toBeTruthy()
-  expect(/CAPABILITIES\.endpoints/.test(decl[1]), 'DECLARED_METHOD 未从 manifest 派生（会形成第二事实源）').toBe(true)
-  expect(/e\.method/.test(decl[1]), '未按 method 字段过滤').toBe(true)
+  const idx = code.indexOf('const DECLARED_METHOD = new Map<string, string>(')
+  expect(idx, '未找到 DECLARED_METHOD 定义').toBeGreaterThan(-1)
+  const decl = code.slice(idx, idx + 500)
+  expect(/CAPABILITIES\.endpoints/.test(decl), 'DECLARED_METHOD 未从 manifest 派生（会形成第二事实源）').toBe(true)
+  expect(/e\.method/.test(decl), '未按 method 字段过滤').toBe(true)
 })
 
 test('SEC-METHOD-02 方法守卫对「声明 GET 收到 POST」判定拒绝', () => {
@@ -138,7 +147,7 @@ test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404）�
   // 业务错误默认 200（不得一刀切 5xx）
   expect(fn[0], '默认分支必须是 200（业务错误不能被改成 5xx）').toMatch(/return 200/)
   // http.ts 必须调用它，且响应构造不得硬编码 200
-  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
+  const src = readFamily('http')
   expect(src, 'http.ts 未调用 statusForPayload').toMatch(/statusForPayload\(payload\)/)
   expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
 })

@@ -13,7 +13,7 @@
 
 import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
-import { writeFileSync, appendFileSync, mkdirSync, createReadStream, statSync } from 'node:fs'
+import { writeFileSync, mkdirSync, createReadStream, statSync } from 'node:fs'
 import { join, resolve, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
@@ -24,14 +24,14 @@ import { imageMime, pipeFileToResponse } from '../shared/media.js'
 import { errFields } from '../shared/errors.js'
 // cycle-76：HTTP 纯支撑函数外提（复杂度预算纪律：不调预算，只拆代码）
 import { statusForPayload } from './httpSupport.js'
+// 图谱快照（领域概念 + 缓存键口径同处一地；依赖注入避免 domains/kgCache 循环依赖）
+import { configureGraphSnapshot, graphSnapshot } from './graphSnapshot.js'
 import {
-  CAPABILITIES, NODE_META, EDGE_META, buildGraph, graphMetrics, healthScore,
-  degreeAnalysis, labelPropagation, clusteringCoefficient, brandesBetweenness,
-  topoLayers, layeredLayout,
+  CAPABILITIES, buildGraph, graphMetrics,
   // cycle-79 BL-API-17：consumer 词表分层的单一事实源（对账用，禁止按前缀自行解释）
   consumerLayer, SHELL_CONSUMERS,
 } from '../shared/manifest.js'
-import { REPOS, XINGCE_MODULES, safeReadFile, exists, safeReadDir, getRandomQuestions, repoStats } from '../adapters/repoData.js'
+import { REPOS, exists, getRandomQuestions, repoStats } from '../adapters/repoData.js'
 import { prewarmPaperIndex, resetPaperIndex } from '../adapters/paperData.js'
 import { makeWsStore } from './ws.js'
 import { makeSrsApi, srsHooks } from './srs.js'
@@ -80,8 +80,9 @@ import { createSearchRegistry } from './searchRegistry.js'
 // 阶段 4（issue #4 图片搜题）：图片识别域（AI 能力经 options.aiBridge 注入，零宿主包依赖）
 import { makeImageSearchApi } from './imageSearchApi.js'
 
-/** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
-const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
+// 注：`entries`（Object.entries 的 any 保持辅助，T-022）已随图谱快照迁到 graphSnapshot.ts。
+// 本文件若再需要请重新引入——不保留未使用的副本（noUnusedLocals 会拦，但更重要的是
+// 「同一辅助两份副本」是漂移源：一份改了另一份没改，行为就分叉了）。
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(HERE, '..', '..')          // <pkg>
@@ -93,6 +94,8 @@ const DATA_DIR = USER_DATA_ROOT
 const PROGRESS_DIR = PROGRESS_DIR_USER
 const RUNTIME_FILE = join(DATA_DIR, 'runtime.json')
 const LIFECYCLE_FILE = join(DATA_DIR, 'lifecycle.jsonl')
+// 生命周期日志（内存环形 + 延迟刷盘 + 阶段合成）：状态与读写它的代码同文件，故独立成模块
+import { configureLifecycleLog, flushLifecycle, logLifecycle, lifecycleSnapshot, readLifecycleEvents } from './lifecycleLog.js'
 const PLAN_FILE = join(DATA_DIR, 'study-plan.md')
 const APP_NAME = 'dsh-kaogong'
 const BOOT_TS = Date.now()
@@ -241,66 +244,21 @@ subscribeDataEvents({
   clear: (entity: any) => { if (entity === 'question') kgCache.invalidate({ domain: 'stats' }) },
 })
 
-// ══ 生命周期事件日志（环形 300 行）══
 /**
- * 生命周期事件记录（cycle-61 v9-b：改为**内存环形 + 延迟刷盘**）。
+ * 生命周期日志整块外提到 `server/lifecycleLog.ts`。
  *
- * ── 旧实现的两处同步 I/O（重建压测实测）──
- *   每个事件都做 `appendFileSync` + `readFileSync(整文件)` + 可能的 `writeFileSync(重写)`。
- *   在重建期（WAL checkpoint 繁忙 + 磁盘 IO 饱和）这些同步调用会把主线程卡住数百毫秒
- *   （实测 `/api/status` 峰值 2316ms → 就是它）。
- *
- * ── 新语义 ──
- *   · 事件先进**内存环形**（有界，最多 300 + 缓冲），对外读取（`/api/lifecycle`、
- *     白盒面板）先读内存——**读路径不再碰文件**；
- *   · 刷盘节流：最多每 2 秒追加一次（一次性 append 本批事件）；
- *   · 裁剪按「每 100 次追加」执行，且只读一次文件；
- *   · 进程退出/热重载前 flush（`flushLifecycle`），保证审计链不丢。
- *   语义等价性：内存环形 == 文件尾部 300 条（字段与顺序不变）。
+ * 迁移理由（AGENTS.md §2.1 拆分纪律）：它持有模块级可变状态（内存环形 + 刷盘节流计数），
+ * 而「状态必须与读写它的代码同文件」是本仓对「谁持有、谁清理」的处置纪律。
+ * 外提后 http.ts 只保留调用点与 re-export，语义逐条等价（含 2s 节流与 100 次裁剪）。
  */
-const LIFECYCLE_RING_MAX = 300
-const lifecycleMem: any[] = []
-let lifecycleDirty = 0
-let lifecycleLastFlush = 0
-const LIFECYCLE_FLUSH_MS = 2000
-let lifecycleAppendsSinceTrim = 0
-
-function flushLifecycle(force = false): void {
-  try {
-    const now = Date.now()
-    if (!lifecycleDirty) return
-    if (!force && now - lifecycleLastFlush < LIFECYCLE_FLUSH_MS) return
-    mkdirSync(DATA_DIR, { recursive: true })
-    const batch = lifecycleMem.slice(-Math.min(lifecycleDirty, lifecycleMem.length))
-    appendFileSync(LIFECYCLE_FILE, batch.map(e => JSON.stringify(e)).join('\n') + '\n')
-    lifecycleDirty = 0
-    lifecycleLastFlush = now
-    lifecycleAppendsSinceTrim++
-    // 裁剪节流：每 100 次追加做一次（读文件也只在这里发生）
-    if (lifecycleAppendsSinceTrim >= 100) {
-      lifecycleAppendsSinceTrim = 0
-      const all = safeReadFile(LIFECYCLE_FILE, 900000)?.split('\n').filter(Boolean) || []
-      if (all.length > LIFECYCLE_RING_MAX) writeFileSync(LIFECYCLE_FILE, all.slice(-LIFECYCLE_RING_MAX).join('\n') + '\n')
-    }
-  } catch { /* 日志失败不影响业务 */ }
-}
-
-function logLifecycle(event: any, data = {}) {
-  try {
-    lifecycleMem.push({ ts: new Date().toISOString(), event, ...data })
-    if (lifecycleMem.length > LIFECYCLE_RING_MAX * 2) lifecycleMem.splice(0, lifecycleMem.length - LIFECYCLE_RING_MAX * 2)
-    lifecycleDirty++
-    flushLifecycle(false)
-  } catch { /* 日志失败不影响业务 */ }
-}
-
-
+configureLifecycleLog(DATA_DIR, LIFECYCLE_FILE)
+// 供既有消费方（host 生命周期、smoke 守卫）零改动继续 import http.ts
+export { flushLifecycle, logLifecycle, readLifecycleEvents, lifecycleSnapshot }
 
 // ══ cycle-21（issue #1）：xingcezhenti 题库配图服务 ══
 // 练习链路（/api/questions）的题干图片在 parseQuestions 时被剥成中立占位 `kgimg://相对路径`，
 // 前端 RichText 把占位改写为 `${MOUNT_PATH}/api/kg-img?p=` 请求本端点。
 // 安全模型与 naokuImage.safeImagePath 同族：resolve 归一后必须仍在 xingcezhenti 内 + 扩展名白名单。
-
 
 /**
  * 把磁盘文件流式写给 HTTP 响应。
@@ -362,160 +320,20 @@ const DECLARED_METHOD = new Map<string, string>(
     .map((e: any) => [String(e.path), String(e.method)]),
 )
 
-// ══ v1.8 生命周期状态机（data/lifecycle.jsonl 最近事件 + CAPABILITIES.lifecycle 合成）══
 /**
- * 读取生命周期环形日志（最多 limit 条，按文件顺序 = 时间升序）。
- * 单行损坏（半行写入/进程被杀）只丢该行，绝不影响端点可用性。
+ * 图谱快照整块外提到 `server/graphSnapshot.ts`（领域概念 + 缓存键口径同处一地）。
+ *
+ * 迁移理由：缓存维度（domain/ws/root）与快照内容是一体两面，分居两文件时最容易漂移的
+ * 是「键少了一个维度」——那会变成跨工作区读到别处进度的事故（cycle-17 已踩过）。
+ * 依赖用注入而非 import：`domains` 与 `kgCache` 都是随热重载换代重建的模块级单例，
+ * 直接 import 会成循环依赖、并在 bundle 场景绑死旧代闭包。
  */
-function readLifecycleEvents(limit = 50) {
-  try {
-    // v9-b：内存优先（读路径零文件 IO）；内存为空（冷启动首读）才回落文件
-    if (lifecycleMem.length) return lifecycleMem.slice(-limit)
-    const raw = safeReadFile(LIFECYCLE_FILE, 900000) || ''
-    const list: any[] = []
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue
-      try { list.push(JSON.parse(line)) } catch { /* 单行损坏：跳过 */ }
-    }
-    // 回读时把文件内容灌入内存环形，后续读就不再碰文件
-    if (list.length) {
-      lifecycleMem.push(...list.slice(-LIFECYCLE_RING_MAX))
-      if (lifecycleMem.length > LIFECYCLE_RING_MAX) lifecycleMem.splice(0, lifecycleMem.length - LIFECYCLE_RING_MAX)
-    }
-    return list.slice(-limit)
-  } catch { return [] }
-}
-
-/** 阶段 → 可判定其完成的生命周期事件名（一个阶段允许多种事件来源） */
-const STAGE_EVENTS: Record<string, string[]> = {
-  load: ['load', 'plugin-load'],
-  apply: ['apply', 'plugin-apply'],
-  'server-start': ['server-listen', 'server-listen-probe', 'server-adopt'],
-  'tools-register': ['tools-register', 'tool-register'],
-  'runtime-publish': ['runtime-publish', 'server-listen'],
-  serve: ['serve', 'server-adopt'],
-  cleanup: ['cleanup', 'plugin-cleanup'],
-}
-
-/**
- * 合成生命周期视图：{stages, events, current}。
- * - stage 状态：最近一个已发生的阶段为 current，其前 done、其后 pending；
- * - at 取该阶段**最近一次**事件时间戳；
- * - events 最近 50 条，按时间**倒序**（最新在前，面板时间线直接渲染）。
- */
-function lifecycleSnapshot() {
-  const events = readLifecycleEvents(50)
-  const at: Record<string, string> = {}
-  for (const ev of events) {
-    const name = ev && ev.event
-    if (!name || !ev.ts) continue
-    for (const [stage, names] of entries(STAGE_EVENTS) as Array<[string, string[]]>) {
-      if (names.indexOf(name) >= 0) at[stage] = ev.ts // 文件升序 → 最后写入者即最近一次
-    }
-  }
-  const stages: any[] = CAPABILITIES.lifecycle.map((s: any) => {
-    const item: any = { stage: s.stage, desc: s.desc, state: 'pending' }
-    if (at[s.stage]) item.at = at[s.stage]
-    return item
-  })
-  let currentIdx = -1
-  stages.forEach((s, i) => { if (at[s.stage]) currentIdx = i })
-  if (currentIdx < 0) {
-    // 无任何日志（首次启动前）：以加载阶段为当前态，避免出现「全是 pending」
-    if (stages.length) stages[0].state = 'current'
-    return { stages, events: events.slice().reverse(), current: stages.length ? stages[0].stage : null }
-  }
-  stages.forEach((s, i) => {
-    s.state = i < currentIdx ? 'done' : i === currentIdx ? 'current' : 'pending'
-  })
-  // cycle-19 R-OBS-1 生命周期量化：给每阶段补「从启动到该阶段最近一次事件的耗时」。
-  // 口径说明：lifecycle.jsonl 只记事件时间戳，无显式 duration——这里用
-  // 「阶段 at − 进程首事件 ts」得到自启动起的累计耗时（cumMs），白盒时间线把它渲染为
-  // 「启动后 X ms 到达此阶段」的量化徽章。字段可选：无时间戳 → 不带 cumMs，UI 降级。
-  const firstTs = events.length && events[0] && events[0].ts
-    ? Date.parse(events[0].ts) : NaN
-  for (const s of stages) {
-    if (s.at && !isNaN(firstTs)) {
-      const t = Date.parse(s.at)
-      if (!isNaN(t) && t >= firstTs) s.cumMs = Math.max(0, t - firstTs)
-    }
-  }
-  // 最近一次重启（最新 server-listen/server-adopt 事件）距首事件的启动耗时，供面板头部展示
-  let bootMs: number | null = null
-  const firstTsOk = typeof firstTs === 'number' && isFinite(firstTs)
-  if (firstTsOk) {
-    const bootEv = events.filter((e: any) => e && (e.event === 'server-listen' || e.event === 'server-adopt' || e.event === 'server-listen-probe'))
-    if (bootEv.length) {
-      const last = bootEv[bootEv.length - 1]
-      const t0 = firstTs as number, t1 = Date.parse(String(last.ts))
-      if (!isNaN(t1) && t1 >= t0) bootMs = Math.max(0, t1 - t0)
-    }
-  }
-  return { stages, events: events.slice().reverse(), current: stages[currentIdx].stage, bootMs }
-}
-
-// ══ 图谱快照（5s TTL 缓存；节点/边/指标/健康度）══
-// cycle-17 隔离修复：快照内嵌 progress（ws 相关字段），缓存必须按 wsKey 分槽——
-// 否则工作区 A 先访问后，B 在 TTL 内命中同一份缓存，读到 A 的进度（跨项目污染）。
-// cycle-60 统一缓存层：graphCache → kgCache（domain=graph，键含 ws|root，TTL/LRU 由门面统一持有）。
-function graphSnapshot(wsRaw: any) {
-  const cacheDims = { domain: 'graph', ws: domains.store.wsKey(wsRaw), root: domains.root }
-  const hit = kgCache.get<any>(cacheDims)
-  if (hit) return hit
-  const banks = {
-    banks: Object.fromEntries(entries(REPOS).map(([k, v]) => [k, { desc: v, exists: exists(join(domains.root, k)) }])),
-    ...repoStats(domains.root),
-  }
-  const modules = { modules: Object.fromEntries(entries(XINGCE_MODULES).map(([name, dir]) => {
-    const p = join(domains.root, 'xingcezhenti', dir)
-    return [name, { dir, fileCount: exists(p) ? safeReadDir(p).filter(f => f.endsWith('.md')).length : 0 }]
-  })) }
-  const plan = domains.studyPlan('all')
-  delete plan.raw
-  const ge = buildGraph({ banks, modules, plan, capabilities: CAPABILITIES })
-  const metrics = graphMetrics(ge.nodes, ge.edges)
-  const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, BOOT_TS)
-  const p = domains.store.loadProgress(wsRaw || undefined)
-  // ── v1.8 追加：分析层（纯函数、确定性；每次缓存未命中重算，5s TTL）──
-  const deg = degreeAnalysis(ge.nodes, ge.edges)
-  const analytics = {
-    degree: deg.degree,
-    degreeStats: deg.stats,
-    communities: labelPropagation(ge.nodes, ge.edges),
-    clustering: clusteringCoefficient(ge.nodes, ge.edges),
-    betweenness: brandesBetweenness(ge.nodes, ge.edges),
-    layers: topoLayers(ge.nodes, ge.edges),
-  }
-  const data = {
-    generatedAt: new Date().toISOString(),
-    nodes: ge.nodes, edges: ge.edges,
-    /**
-     * cycle-76 BL-API-15：**显式挑选字段时必须带上口径标记**。
-     *
-     * 这里一直是「挑字段」而非整包透传（避免 rank 等大字段重复下发），
-     * 于是 `graphMetrics` 新增的 `orphanBasis`/`orphanCount` 若不补就**永远到不了前端**
-     * ——白盒面板看不到口径，也就无法分辨「孤儿 = 0」是「真的没人用」还是
-     * 「判据又没在工作」（本轮修的就是后者的老形态）。
-     * 同理 `health` 也会消费 `metrics.orphans`，口径必须一起可见。
-     */
-    metrics: {
-      V: metrics.V, E: metrics.E, density: metrics.density,
-      orphans: metrics.orphans, components: metrics.components,
-      orphanBasis: metrics.orphanBasis, orphanCount: metrics.orphanCount,
-    },
-    rank: entries(metrics.rank).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id, v]) => ({ id, pr: +v.toFixed(4) })),
-    health: healthScore({ metrics, telemetry: tel, banks }),
-    progress: { day: p.day, answered: p.answered, byModule: Object.keys(p.byModule || {}).length },
-    banks: { ready: banks.ready, total: banks.total },
-    // v1.8 追加字段（既有字段一个不动，仅追加，旧 UI 不受影响）
-    nodeMeta: NODE_META,
-    edgeMeta: EDGE_META,
-    analytics,
-    layout: layeredLayout(ge.nodes, ge.edges),
-  }
-  kgCache.set(cacheDims, data)
-  return data
-}
+configureGraphSnapshot({
+  getDomains: () => domains,
+  cache: kgCache,
+  telemetry,
+  bootTs: BOOT_TS,
+})
 
 // ══ v1.8 图查询端点（邻域/最短路/影响面）══
 /**

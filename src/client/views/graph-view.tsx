@@ -145,11 +145,30 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
             const d = degSrc[k]
             degMap[k] = (d && typeof d.total === 'number') ? d.total : (((d && d.in) || 0) + ((d && d.out) || 0))
           }
-          // 介数表：服务端只下发 top20，不足以全量着色 「中介」模式下本地 Brandes 补齐（确定性）
+          /**
+           * 介数表：服务端只下发 top20，不足以全量着色 ——「中介」模式下本地 Brandes 补齐（确定性）。
+           *
+           * ── MA-02 缺陷（2026-12-25）──
+           *   `graphLocalBetweenness` 返回的是 **`{[id]: score}` 映射对象**，而这里曾写成
+           *   `for (const it of graphLocalBetweenness(...))` —— 对普通对象 `for...of`
+           *   会抛 `TypeError: not iterable`，被 `catch { btMap = {} }` 吞掉。
+           *   后果：算法算了、导出接了、UI 也接了线，但**着色档恒空**
+           *   （`min=max=0` → 全节点同色），控制台零报错。
+           *   这是「空 catch 吞掉形状不匹配」的典型：错误不再可见，缺陷伪装成「没数据」。
+           *
+           *   修法：直接用映射对象（形状即契约）。同时把 catch 从「静默归空」改为
+           *   「如实记录一次告警」——**静默降级只能用于「可选增强缺失」，
+           *   不能用于「契约不匹配」**，否则下次再错还是看不见。
+           */
           let btMap: any = null
           if (colorMode === 'betweenness') {
-            btMap = {}
-            try { for (const it of graphLocalBetweenness(nodes, edges)) btMap[it.id] = it.score } catch { btMap = {} }
+            try {
+              btMap = graphLocalBetweenness(nodes, edges) || {}
+            } catch (e: any) {
+              // 不静默：中介着色是可选增强，失败可降级，但必须留下可查的痕迹
+              btMap = {}
+              try { console.warn('[kaogong] 介数着色降级（Brandes 计算失败）:', e && e.message ? e.message : e) } catch { /* 无控制台环境 */ }
+            }
           }
           const communities = Array.isArray(an.communities) ? an.communities : local.communities
           // cycle-21 W2 学习画像：mastery 模式把 stats.mastery（模块正确率）传进着色模型

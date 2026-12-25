@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupDomain } from '../_harness/server.mjs'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 let h = null
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
@@ -135,7 +136,7 @@ test('SMOKE-RP-05 静态守卫：数据根四级解析 + spawn 崩溃安全 + cl
 })
 
 test('SMOKE-RP-05 静态守卫：数据根变更重建域并失效缓存（paperIndex/naoku/graph/tuxing）', () => {
-  const httpSrc16 = readSrc('src/server/http.ts')
+  const httpSrc16 = readFamily('http')
   // cycle-60 统一缓存层：graph 走 kgCache.invalidate 域失效；tuxing 旧全局缓存纳入失效链（cycle-16 ⑬ 缺口）
   // v9：运行期不再持有 .naoku.db 连接（resetNaoku 已从换根链移除），改为重置数据门状态
   expect(httpSrc16.includes('resetPaperIndex()') && httpSrc16.includes('resetPoolDb()')).toBe(true)
@@ -146,7 +147,7 @@ test('SMOKE-RP-05 静态守卫：数据根变更重建域并失效缓存（paper
 
 test('SMOKE-RP-06 图谱缓存按 wsKey 分槽（跨项目隔离 · cycle-17 / 统一缓存层 cycle-60）', () => {
   const cacheSrc = readSrc('src/server/cache.ts')
-  const httpSrc16 = readSrc('src/server/http.ts')
+  const httpSrc16 = readFamily('http')
   // 键派生单一事实源必须含 domain|ws|root 三维度；graphSnapshot 调用传 wsKey+root
   expect(cacheSrc.includes('`${d.domain}|${ws}|${root}|${stableParams(d.params)}`')).toBe(true)
   expect(/domain: 'graph', ws: domains\.store\.wsKey\(wsRaw\), root: domains\.root/.test(httpSrc16)).toBe(true)

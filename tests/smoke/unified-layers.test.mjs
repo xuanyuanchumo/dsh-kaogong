@@ -26,7 +26,7 @@ const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
 test('C60-01 统一检索层：manifest 声明 + http 路由 + registry 从 manifest 派生', () => {
   const mf = readSrc('src/shared/manifest.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   const reg = readSrc('src/server/searchRegistry.ts')
   expect(mf.includes("path: '/api/search/unified'")).toBe(true)
   expect(mf.includes("path: '/api/search/providers'")).toBe(true)
@@ -50,7 +50,7 @@ test('C60-02 统一信封兼容：检索端点零删改 + 源特有字段进 met
 
 test('C60-03 统一缓存层：键四维度单一事实源 + graph 经门面带 ws/root + 裸 Map 不回归', () => {
   const cache = readSrc('src/server/cache.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(cache.includes('`${d.domain}|${ws}|${root}|${stableParams(d.params)}`')).toBe(true)
   expect(cache.includes('CACHE_DOMAINS')).toBe(true)
   expect(/domain: 'graph', ws: domains\.store\.wsKey\(wsRaw\), root: domains\.root/.test(http)).toBe(true)
@@ -59,7 +59,7 @@ test('C60-03 统一缓存层：键四维度单一事实源 + graph 经门面带 
 })
 
 test('C60-04 换根失效链补 tuxing 缺口（cycle-16 ⑬）+ resetTuxing 导出', () => {
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   const tx = readSrc('src/adapters/tuxing.ts')
   expect(http.includes("kgCache.invalidate({ domain: 'graph' })") && http.includes('resetTuxing()')).toBe(true)
   expect(tx.includes('export function resetTuxing')).toBe(true)
@@ -125,7 +125,7 @@ test('C60-07 真题卷摄入 wiring：单次 loadPaper + 独立 UPDATE + merge �
 test('C60-08 真题卷端点：单次 loadPaperSafe 收口 + 池读层（v9：无 md 回落）', () => {
   const api = readSrc('src/server/paperApi.ts')
   const reader = readSrc('src/server/poolPaper.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // 所有单卷读取经 loadPaperSafe（唯一读点）
   expect((api.match(/loadPaperSafe\(/g) || []).length).toBeGreaterThanOrEqual(6)
   // v9：唯一读路径 = 池；md(loadPaper) 只在适配层摄入期出现，运行期零 md 读
@@ -146,7 +146,7 @@ test('C60-08 真题卷端点：单次 loadPaperSafe 收口 + 池读层（v9：�
 test('C60-09 方法论参考：knowledge 表读 skill 文档（v9：无 md 回落）', () => {
   const data = readSrc('src/server/dataApi.ts')
   const pool = readSrc('src/server/poolPaper.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(pool.includes('export function poolGetMethodRef')).toBe(true)
   expect(pool.includes("knId = 'skill:' + String(fileName).replace(/\\.md$/, '')")).toBe(true)
   // v9：dataApi 直接从 knowledge 表读（不再走 md 兜底 getMethodRef）
@@ -161,7 +161,7 @@ test('C60-10 图形推理无损换源：source_extras 摄入 + 池唯一读路�
   const ingest = readSrc('src/adapters/poolSourceJson.ts')
   const api = readSrc('src/server/tuxingApi.ts')
   const reader = readSrc('src/server/poolTuxing.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // schema：通用 source_extras 末列（无索引）+ 幂等迁移；版本常量在 shared/storage（v9 单一事实源）
   expect(shape.includes('POOL_SCHEMA_VERSION = 9')).toBe(true)
   expect(pdb.includes('source_extras TEXT') && pdb.includes("['source_extras', 'TEXT']")).toBe(true)

@@ -12,7 +12,7 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -166,7 +166,22 @@ function upsertWrong(progress: any, q: any) {
     progress.wrongBook.push(item)
   }
   item.wrongCount++
-  item.box = Math.max(1, item.box - 1)   // 答错降箱：复习间隔缩短
+  /**
+   * 答错降箱：复习间隔缩短。
+   *
+   * ── MA-03 缺陷（2026-12-25）──
+   *   旧写法 `Math.max(1, item.box - 1)` 是**手写的箱位运算**，绕过了内核 `kgSrsBox`。
+   *   而 `item.box` 在存量数据/新入本条目上可能是 `undefined`/`null`/字符串：
+   *     `undefined - 1 → NaN`；`Math.max(1, NaN) → NaN`（Math.max 遇 NaN 返回 NaN！）
+   *   → 箱位写成 NaN → `kgSrsDueAt(NaN 箱位)` 走内核归一得 1 天（间隔侧侥幸正确），
+   *     但**落盘的 box 是 NaN → JSON 序列化成 null** → 下次读回仍是 null →
+   *     升箱 `Math.min(5, null + 1)` 得 1 → **永远到不了 box≥3，也永远 mastered 不了**。
+   *   这与 `kgSrsDueAtOf` 的「读侧自愈」纪律正好相反：间隔侧已收敛到内核、
+   *   箱位侧没收敛，形成典型的**半收敛**——一半正确比全错更难发现。
+   *
+   *   修法：降/升箱一律走内核 `kgSrsBox`（唯一事实源，非法输入落到 [1,5] 边界）。
+   */
+  item.box = kgSrsBox(kgSrsBox(item.box) - 1)
   item.consecutive = 0
   item.mastered = false
   item.lastAt = Date.now()
@@ -189,7 +204,8 @@ function resolveRetry(progress: any, q: any) {
   const item = findWrongItem(progress.wrongBook || [], q)
   if (!item) return null
   item.consecutive++
-  item.box = Math.min(5, item.box + 1)   // 答对升箱：间隔拉长
+  // 答对升箱：间隔拉长。同 MA-03：走内核归一，避免 NaN/null 传播（见上条注释）
+  item.box = kgSrsBox(kgSrsBox(item.box) + 1)
   if (item.box >= 3 && item.consecutive >= 2) item.mastered = true  // 掌握判定
   item.lastAt = Date.now()
   // cycle-72 BL-API-10：升箱后间隔按新箱位重算（1→2→3 天 → 7 → 15 天）

@@ -177,7 +177,7 @@ test('C61-RB-04 用户态写入不阻塞请求栈（写队列 + 生命周期内�
   expect(pdb.includes('export function writeQueueDepth'), '缺队列深度白盒').toBe(true)
   const ws = fs.readFileSync(new URL('../../src/server/ws.ts', import.meta.url), 'utf-8')
   expect(/enqueueUserWrite\(/.test(ws), 'progress 镜像未走写队列').toBe(true)
-  const http = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf-8')
+  const http = readFamily('http')
   // 生命周期日志不得在请求路径上同步读写整文件
   expect(/function flushLifecycle/.test(http) && /lifecycleMem/.test(http), '生命周期未改内存环形').toBe(true)
   expect(/readLifecycleEvents\([\s\S]{0,400}lifecycleMem\.length/.test(http), '生命周期读取未内存优先').toBe(true)

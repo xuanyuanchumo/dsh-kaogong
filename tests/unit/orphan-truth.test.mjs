@@ -192,7 +192,7 @@ test('ORPHAN-07 负向：produces 不得被当作消费证据', () => {
  * 真机实测抓到本缺陷：热重载后 `/api/graph` 返回 `orphanBasis=''`（空）。
  */
 test('ORPHAN-08 /api/graph 必须透出孤儿口径字段（防生产了没人消费）', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  const http = stripComments(readFamily('http'))
   const i = http.indexOf('metrics: {')
   expect(i, '找不到 /api/graph 的 metrics 构造').toBeGreaterThan(-1)
   const block = http.slice(i, i + 600)
