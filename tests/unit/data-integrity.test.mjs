@@ -24,6 +24,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBody } from '../../dist/server/http.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -63,7 +64,7 @@ test('DATA-02 readBody：上限按**字节**计（不是字符数）', async () 
 })
 
 test('DATA-03 负向：readBody 不得退回 `body += chunk` 形态', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   const fn = code.slice(code.indexOf('export function readBody'))
   const body = fn.slice(0, fn.indexOf('\n}\n') + 3)
   expect(/body\s*\+=\s*c\b/.test(body), '退回逐块隐式 toString（会切坏多字节字符）').toBe(false)
@@ -135,7 +136,7 @@ test('DATA-07 迁移状态机包含 skipped-same-path（可观测，不假装成
 /* ══ 有界性（BL-DATA-04 · 防 progress.json 无界膨胀）══ */
 
 test('DATA-09 label 必须有长度上限（900KB label 会让 progress.json 涨 12 倍）', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   // 两处写入口（/api/check 的首次标记 + /api/progress 的改名）都必须截断
   const writes = [...code.matchAll(/\.label = (.{0,80})/g)].map(m => m[1])
   expect(writes.length, '未找到 label 写入点').toBeGreaterThanOrEqual(2)

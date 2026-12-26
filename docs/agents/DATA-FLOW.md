@@ -200,4 +200,4 @@ POST /api/pool/rebuild（桌面端走宿主端点——外部进程 EPERM）
 
 - **体积分布**：huasheng13-view 68KB / graph-view 66KB / question-kit 62KB；注释占 ~9%（bundler 铁律不删中文注释；本地文件体积非运行时成本，宿主同源加载无 gzip 也 <1MB 一次性）
 - **render 热点**：papers-view 24 个 `.map` 渲染点、56 useState——但真题卷列表**服务端已截断 200 条**（listPapers `slice(0,200)` + total 全量口径，㊼ 纪律），渲染成本 ≤200 行 ≈ 4ms，无虚拟滚动必要
-- **池化状态**（更新 §2.2）：前端零直连不变；抽题主链路池化不变；本轮验证「保留直读面」四项收益/复杂度比后**维持现状**（理由已固化 CLAUDE.md cycle-45 段）
+- **池化状态**（更新 §2.2）：前端零直连不变；抽题主链路池化不变；本轮验证「保留直读面」四项收益/复杂度比后**维持现状**（理由已固化 INCIDENTS cycle-45 段）

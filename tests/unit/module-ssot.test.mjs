@@ -19,6 +19,7 @@
  * 运行：npx vitest run tests/unit/module-ssot.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -152,7 +153,7 @@ test('MODULE-SSOT-07 客户端与服务端模块顺序一致（修复「练习�
 })
 
 test('MODULE-SSOT-08 写入侧与读取侧共用同一个归一函数（消除双白名单）', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  const http = stripComments(readFamily('http'))
   const ws = stripComments(readSrc('src/server/ws.ts'))
   // 写入侧（/api/check）：必须调 normalizeModuleName，禁再用 adapter 表当白名单
   expect(http.includes('const qModule = normalizeModuleName(q.module)'),

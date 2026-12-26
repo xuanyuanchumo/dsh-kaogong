@@ -54,6 +54,9 @@ updated: 2026-11-26
 | **能力空转与截断透明化** | [32-能力空转与截断透明化.md](32-能力空转与截断透明化.md) | 空转机制识别（建成无消费方）+ 截断三件套（requested/capped/available）+ 中间层静默丢弃点 | `server/poolTopics.ts` `server/poolApi.ts` `adapters/repoData.ts` | ✅ 已落地 |
 | **全栈审计与四项闭环修复（v1.52）** | [39-全栈审计与四项闭环修复.md](39-全栈审计与四项闭环修复.md) | 机器化三方对账（83 端点）+ 同源主通道漏记错误码 + 三处能力空转接线 + 图推分页可达性 + **被测试推翻的三个假设** | `server/telemetry.ts` `client/views/obs-parts.tsx` `client/search-unified.ts` `server/poolTuxing.ts` `server/tuxingApi.ts` | ✅ 已落地 |
 | **阶段 A 闭环修复（v1.53）** | [40-阶段A闭环修复.md](40-阶段A闭环修复.md) | 三方对账接线（client:unused 3→1）+ 错误码可编程化（85→12，前端首次消费）+ 文档受管区渲染（数字不再手输）+ 元数据校准 | `client/views/pool-view.tsx` `client/components/primitives/KgState.tsx` `client/hooks/useApiData.ts` `shared/errors.ts` `scripts/docs/sync-readme-facts.mjs` | ✅ 已落地 |
+| **数模/算法闭环审计** | [41-数模算法闭环审计.md](41-数模算法闭环审计.md) | 43 项数学核验（33 正确 / 6 真缺陷）+ 14 条缺口（P0×2 P1×4 P2×8）+ 能力空转 3 处 + 撤回 2 条被并发修复的误报 + 9 项诚实边界 | `shared/graph-algorithms.ts` `client/graph/graph-analytics.ts` `client/views/graph-view.tsx` `server/srs.ts` `server/poolApi.ts` `server/cache.ts` | ✅ 已落地（只读审计，未改源码） |
+| **全栈闭环与 DSH 官方规范对齐（AUDIT-02）** | [42-AUDIT-02全栈对齐审计.md](42-AUDIT-02全栈对齐审计.md) | DSH 0.4 升级指南逐条核对（3 项 Cordis 变更零命中；tools.md exec.signal 真实缺口）+ 工具取消转发 82ms 收敛 + 4 个统一响应安全头 + UI-GUIDE 文档损伤修复 + 3 条恒真假绿守卫根治 | `src/host/index.ts` `src/server/httpTransport.ts` `src/shared/media.ts` `docs/agents/UI-GUIDE.md` | ✅ 已落地 |
+| **AUDIT-03 深度闭环与发布对齐** | [43-AUDIT-03深度闭环与发布对齐.md](43-AUDIT-03深度闭环与发布对齐.md) | BL-SPLIT-03 naoku.ts 死代码清理（260→24 有效行）+ poolApi.ts 职责拆分（576→297，外提 poolProjection/poolSample）+ CI/Release workflow Node 22→24 对齐 engines.node（EBADENGINE 根治） | `src/adapters/naoku.ts` `src/server/poolProjection.ts` `src/server/poolSample.ts` `.github/workflows/ci.yml` | ✅ 已落地 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

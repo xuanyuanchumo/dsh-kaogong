@@ -8,12 +8,13 @@
  *  补充：使用模型开关 + provider/model 切换入口
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
 
 test('SEARCHINT-01 图片搜题并入 pool-view，无独立视图入口', () => {
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('PoolImageSearch'), 'pool-view 未集成 PoolImageSearch').toBe(true)
   expect(pool.includes('图片搜题'), '检索区无图片搜题展开入口').toBe(true)
   expect(!fs.existsSync(new URL('../../src/client/views/imgsearch-view.tsx', import.meta.url)), '独立 imgsearch 视图未删除').toBe(true)
@@ -24,7 +25,7 @@ test('SEARCHINT-01 图片搜题并入 pool-view，无独立视图入口', () => 
 })
 
 test('SEARCHINT-02 使用模型开关 + provider/model 切换入口（一等控件）', () => {
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('使用模型'), '缺「使用模型」开关文案').toBe(true)
   expect(/type=\"checkbox\"/.test(pool), '缺 checkbox 开关').toBe(true)
   expect(pool.includes('选择 provider'), '缺 provider 切换入口').toBe(true)
@@ -33,7 +34,7 @@ test('SEARCHINT-02 使用模型开关 + provider/model 切换入口（一等控�
 })
 
 test('SEARCHINT-03 检索结果七段渲染（题干/选项/答案/题号/材料/解析/图片）', () => {
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   // 题干题干用 RichText（支持 kgimg:// 题图与选项图）
   expect(pool.includes('<RichText'), '未用 RichText 渲染（图片/富文本丢失）').toBe(true)
   // 选项渲染（Object.entries(options) 防御式归一）
@@ -59,7 +60,7 @@ test('SEARCHINT-04 加入错题本走真实写入（非假按钮）', () => {
    * 但判据改为「走 `POST /api/wrong` 主动标记通道」。
    * 反向断言（不得回退补录通道）由 `wrong-manual-mark.test.mjs` MARK-06 承担。
    */
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('PoolAddWrongBtn'), '缺加入错题本组件').toBe(true)
   expect(pool.includes("api('/wrong'"), '未走 /api/wrong 主动标记通道（真实写入）').toBe(true)
   expect(pool.includes("method: 'POST'"), '加入错题本未发 POST').toBe(true)
@@ -71,7 +72,7 @@ test('SEARCHINT-04 加入错题本走真实写入（非假按钮）', () => {
 test('SEARCHINT-05 match 命中补 canonicalId（复用 PoolDetail 完整详情）', () => {
   const api = readSrc('src/server/imageSearchApi.ts')
   expect(api.includes('canonicalId: h.canonicalId'), 'match 未补 canonicalId').toBe(true)
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('poolAggregateImageHits'), '图片命中未走 canonicalId 聚合').toBe(true)
 })
 
@@ -82,7 +83,7 @@ test('SEARCHINT-06 图片搜题关联所有高相关：放开单组 limit 硬截
   expect(!api.includes('rows.slice(0, limit)'), 'match 仍残留 slice(0, limit)').toBe(true)
   // meta.sources 提升为顶层 sources（出处不再丢失）
   expect(api.includes('h.sources || (h.meta && h.meta.sources)'), 'meta.sources 未提升为顶层 sources').toBe(true)
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   // 前端 limit 提到服务端上限 30
   expect(pool.includes('extraction: a.extraction, limit: 30'), '图片搜题 limit 未提到 30').toBe(true)
   // 聚合：canonicalId 去重 + sources 合并 + 可比 score 排序
@@ -91,7 +92,7 @@ test('SEARCHINT-06 图片搜题关联所有高相关：放开单组 limit 硬截
 })
 
 test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider/model，开关默认关且不持久化', () => {
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('kgStorage'), '未走 kgStorage 门面（直读 localStorage 违反 cycle-52）').toBe(true)
   expect(pool.includes('POOL_IMG_MODEL_MEM = \'kg-imgsearch-model\''), '缺模型记忆键').toBe(true)
   expect(pool.includes('useState(false)'), '使用模型开关未默认关闭').toBe(true)
@@ -105,7 +106,7 @@ test('SEARCHINT-07 模型选择本地记忆：kgStorage 单键持久化 provider
 })
 
 test('SEARCHINT-08 分层抽题融合为单一练习卡（非「列表 + 练习区」两块重复）', () => {
-  const pool = readSrc('src/client/views/pool-view.tsx')
+  const pool = readFamily('poolView')
   expect(pool.includes('QwPaperMode'), '抽题结果未复用练习容器').toBe(true)
   expect(pool.includes('mode="practice"'), '练习容器非 practice 判分态').toBe(true)
   expect(pool.includes("api('/check'"), '缺真实判分端点').toBe(true)

@@ -112,10 +112,36 @@ function kgMarkTail(version: any, up: boolean, ws?: string): string {
 
 function base() { return `http://127.0.0.1:${runtime.port || PREFERRED_PORT}` }
 
-async function callApi(path: any, ws?: any): Promise<any> {
+/**
+ * ── 工具取消协作（DSH 官方 tools.md 「异步工作必须 observe 或 forward exec.signal」）──
+ *
+ * 背景：宿主 execute 的第二参 `exec` 带 `signal: AbortSignal`（用户取消 / 回合中止）。
+ * 收敛前 6 个工具全部写成 `execute(args)`，既不接收 exec、也不转发 signal——
+ * 用户点了停止后，工具内部 `fetch` 仍要等到 8s/15s 的本地超时才返回，
+ * 违背「调用方取消后主体能观察到取消并尽快收敛」的契约（宿主可能长期挂着未结的调用）。
+ *
+ * 修法两条：
+ *   ① `kgSignal(exec, ms)` 把调用方信号与本条超时**合并**（`AbortSignal.any`）：任一触发即中止；
+ *      不依赖 exec 是否送达（老宿主/测试不传 exec 时退回纯超时，行为与旧版一致）。
+ *   ② 工具 catch 里用 `kgRethrowIfCancelled(exec, e)`：若是调用方取消则**原样抛出**，
+ *      让宿主把结果记成 `AbortError / ABORTED`——而不是把取消吞掉、装作「服务未就绪」。
+ */
+function kgSignal(exec: any, timeoutMs = 8000): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const callSignal = exec && exec.signal
+  if (callSignal && typeof AbortSignal.any === 'function') return AbortSignal.any([callSignal, timeout])
+  return timeout
+}
+
+/** 在工具 execute 的 catch 中调用：调用方已取消则原样抛出（让宿主记为 ABORTED，而非假的「服务未就绪」） */
+function kgRethrowIfCancelled(exec: any, e: any): void {
+  if (exec && exec.signal && exec.signal.aborted) throw e
+}
+
+async function callApi(path: any, ws?: any, exec?: any): Promise<any> {
   const url = new URL(base() + path)
   if (ws) url.searchParams.set('ws', ws)
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) })
+  const res = await fetch(url, { signal: kgSignal(exec) })
   return res.json()
 }
 
@@ -192,13 +218,13 @@ export function apply(ctx: any) {
     parameters: { type: 'object', properties: { workspace: { type: 'string', description: '可选：当前项目工作区绝对路径（用于隔离进度查询）' } } },
     output: textOutput,
     ...kgToolCard('考公学习平台 · 状态引导'),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       // cycle-17：消灭「工具输出陈旧显示」——视图/工具/端点/仓库/数据根全部来自
       // /api/capabilities + /api/status + /api/repos 实时数据，杜绝手写模板漂移
       let status: any = { app: 'down' }, caps: any = null, repos: any = null
-      try { status = await callApi('/api/status', args.workspace) } catch {}
-      try { caps = await callApi('/api/capabilities') } catch {}
-      try { repos = await callApi('/api/repos', args.workspace) } catch {}
+      try { status = await callApi('/api/status', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
+      try { caps = await callApi('/api/capabilities', undefined, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
+      try { repos = await callApi('/api/repos', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       const up = status.app === CAPABILITIES.plugin.name
       const views: string[] = ((caps && caps.views) || []).map((v: any) => v.label)
       const toolsN = ((caps && caps.tools) || []).length
@@ -216,10 +242,20 @@ export function apply(ctx: any) {
         '- 素材供模型加工模式；离线核心与模型解耦（无模型全部功能可用）',
       ]
       if (up && repos) {
-        const miss = (repos.summary && repos.summary.requiredMissing) || []
-        lines.push('', `### 题库数据：${repos.summary.present}/${repos.summary.total} 仓库就绪`)
-        if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
-        else lines.push('必选/推荐数据齐备')
+        /**
+         * 防御式读取（2026-12-26 审计）：`/api/repos` 在出错时可能返回 `{error}`（无 summary），
+         * 裸解引用 `repos.summary.present` 会让**工具调用抛 TypeError**（模型侧看到未处理异常）。
+         * 与 UI 侧 BIZ-05「不得裸解引用 st.repos」同一条纪律：可选字段一律先兜底。
+         */
+        const rs: any = (repos && typeof repos === 'object' && repos.summary) || null
+        if (rs) {
+          const miss = rs.requiredMissing || []
+          lines.push('', `### 题库数据：${rs.present ?? 0}/${rs.total ?? 0} 仓库就绪`)
+          if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
+          else lines.push('必选/推荐数据齐备')
+        } else {
+          lines.push('', '### 题库数据：状态不可用（/api/repos 未返回 summary；可到「题库管理」查看）')
+        }
       }
       if (up && status.progress) lines.push('', `**当前进度**：第${status.progress.day}天 · ${status.progress.answered}题 · 正确率${status.progress.rate}%`)
       // R-OUT-1 标记行：版本锚（单一事实源 CAPABILITIES）/服务态/隔离键三要素
@@ -243,10 +279,10 @@ export function apply(ctx: any) {
     },
     output: textOutput,
     ...kgToolCard((a: any) => 'AI 辅导 · ' + String((a && a.module) || '') + ((a && a.question_type) ? ' · ' + a.question_type : '')),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       let method: any = {}, search: any = { results: [] }
-      try { method = await callApi(`/api/method?topic=${encodeURIComponent('行测')}`, args.workspace) } catch {}
-      try { search = await callApi(`/api/search?q=${encodeURIComponent(args.question_type || args.module)}`, args.workspace) } catch {}
+      try { method = await callApi(`/api/method?topic=${encodeURIComponent('行测')}`, args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
+      try { search = await callApi(`/api/search?q=${encodeURIComponent(args.question_type || args.module)}`, args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       const lines = [
         `## AI辅导素材 — ${args.module}${args.question_type ? ' · ' + args.question_type : ''}\n`,
         '### 方法论参考', method.content ? method.content.slice(0, 3000) : '（服务未就绪）',
@@ -264,9 +300,9 @@ export function apply(ctx: any) {
     parameters: { type: 'object', properties: { workspace: { type: 'string', description: '工作区路径（隔离命名空间）' } } },
     output: textOutput,
     ...kgToolCard('学习进度 · 个性化建议素材'),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       let p: any = {}
-      try { p = await callApi('/api/progress', args.workspace) } catch {}
+      try { p = await callApi('/api/progress', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       const lines = ['## 学习进度素材', `第${p.day || 1}天 | 已答${p.answered || 0}题 | 正确率${p.rate || 0}%\n`]
       if (p.byModule && Object.keys(p.byModule).length) {
         const sorted = entries(p.byModule)
@@ -297,9 +333,9 @@ export function apply(ctx: any) {
     },
     output: textOutput,
     ...kgToolCard('申论批改素材'),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       let method: any = {}
-      try { method = await callApi('/api/method?topic=申论', args.workspace) } catch {}
+      try { method = await callApi('/api/method?topic=申论', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       const lines = [
         '## 申论批改请求', '### 题目', args.question, '\n### 作答', args.answer,
         '\n### 方法论参考', method.content ? method.content.slice(0, 4000) : '（服务未就绪）',
@@ -328,7 +364,7 @@ export function apply(ctx: any) {
     },
     output: textOutput,
     ...kgToolCard((a: any) => '申论深度点评' + ((a && a.mode === 'article') ? ' · 大作文' : ((a && a.paperId) ? ' · ' + a.paperId : ''))),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       const isArticle = args.mode === 'article'
       // 取离线基线分（POST 到本地规则引擎）
       let baseline: any = null
@@ -339,13 +375,13 @@ export function apply(ctx: any) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paperId: args.paperId, no: args.no, question: args.question, answer: args.answer }),
-          signal: AbortSignal.timeout(15000),
+          signal: kgSignal(exec, 15000),
         })
         baseline = await res.json()
-      } catch (e) { baseline = { error: (e as Error).message } }
+      } catch (e: any) { kgRethrowIfCancelled(exec, e); baseline = { error: (e as Error).message } }
 
       let method: any = {}
-      try { method = await callApi('/api/method?topic=申论', args.workspace) } catch {}
+      try { method = await callApi('/api/method?topic=申论', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
 
       const lines = [
         '## 申论深度点评请求（离线基线 + 方法论）\n',
@@ -391,13 +427,13 @@ export function apply(ctx: any) {
     },
     output: textOutput,
     ...kgToolCard((a: any) => (a && a.file) ? '方法论全文 · ' + a.file : '方法论检索 · ' + String((a && a.query) || '')),
-    async execute(args: any) {
+    async execute(args: any, exec?: any) {
       const limit = Math.min(20, Math.max(1, Math.floor(Number(args.limit) || 5)))
       const lines: string[] = ['## 花生十三体系方法论', '']
 
       // 目录与覆盖：让模型知道「体系里有什么、哪里是缺口」
       let cov: any = null
-      try { cov = await callApi('/api/huasheng13/coverage', args.workspace) } catch {}
+      try { cov = await callApi('/api/huasheng13/coverage', args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       if (cov && Array.isArray(cov.modules)) {
         const pct = (v: any) => Math.round((Number(v) || 0) * 100) + '%'
         lines.push(`### 六模块覆盖（总覆盖 ${pct(cov.overall)}）`)
@@ -410,7 +446,7 @@ export function apply(ctx: any) {
 
       if (args.file) {
         let doc: any = null
-        try { doc = await callApi('/api/huasheng13/doc?file=' + encodeURIComponent(args.file), args.workspace) } catch {}
+        try { doc = await callApi('/api/huasheng13/doc?file=' + encodeURIComponent(args.file), args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
         if (doc && !doc.error && doc.markdown) {
           lines.push(`### 全文：${doc.title || args.file}`, '', doc.markdown.slice(0, 8000))
         } else {
@@ -427,7 +463,7 @@ export function apply(ctx: any) {
       }
 
       let found: any = null
-      try { found = await callApi('/api/huasheng13/search?q=' + encodeURIComponent(q) + '&limit=' + limit, args.workspace) } catch {}
+      try { found = await callApi('/api/huasheng13/search?q=' + encodeURIComponent(q) + '&limit=' + limit, args.workspace, exec) } catch (e: any) { kgRethrowIfCancelled(exec, e) }
       const results = (found && found.results) || []
       if (!results.length) {
         lines.push(`未命中「${q}」。建议换用题型词（资料分析 / 判断推理 / 申论）或方法名（截位直除 / 415 份数 / 假设分配）。`)

@@ -1,0 +1,300 @@
+/**
+ * server/poolQuestions.ts — GET /api/pool/questions 的完整实现（BL-SPLIT-01，从 poolApi 拆出 268 行）
+ *
+ * ── 为什么单独成模块 ──
+ *   这是统一题库的**主查询面**：五种取题模式（顺序/随机/薄弱加权/SRS 回炉/整卷组）
+ *   共用同一套过滤与投影逻辑，268 行里绝大部分是「不同模式下 SQL 条件怎么拼」。
+ *
+ *   它与 poolApi 里其它路由的区别是**变化频率**：取题算法（尤其 SRS 与弱点加权）
+ *   迭代频繁，而 status/health/kadians 这类是稳定的事实查询。
+ *   混在一起时，改取题策略要在一堆稳定路由里找位置，review 也难聚焦。
+ *
+ * ── 依赖注入（不 import 上层）──
+ *   它需要 requireDb / loadProgress / getCachedStats / poolQuestionDetail 等闭包能力。
+ *   这些由 `handlePoolApi` 通过 ctx 注入，而不是本模块 import poolApi ——
+ *   否则 poolApi ↔ poolQuestions 成环（poolApi 也要调它）。
+ *   注入后本模块是**纯函数**：同 ctx + 同 query 必得同结果，可独立测试。
+ *
+ * ── 五种模式的可达集（改之前先读）──
+ *   可达集大小与分布决定用户「刷到的题够不够、偏不偏」——
+ *   本仓已知缺陷类型「抽题器只看能不能抽到，不看可达集多大」（issue #5）。
+ *   新增模式时必须在响应里透出 `available`（候选池大小），让可达性可观测。
+ */
+
+import { moduleWeakness, kgIsPlaceholderQuestion, kgLikeContains } from '../shared/kernel.js'
+
+export function handlePoolQuestions(ctx: any, query: any): any {
+  const { requireDb, loadProgress, getCachedStats, questionToLegacyRow, poolQuestionDetail, weaknessOf, weightedPick } = ctx
+  const { params, wsRaw } = query
+  const db = requireDb()
+  if (!db) return { questions: [], fallback: true, count: 0, hint: '统一池未就绪（先 POST /api/pool/rebuild）', code: 'POOL_NOT_READY', retryable: true }
+  const source = params.get('source') || 'all'
+  const moduleName = params.get('module') || ''
+  const kadian = params.get('kadian') || ''
+  /**
+   * `category` 精确过滤（cycle-65 修复：用户报「细分题型有问题」）。
+   *
+   * 行测频道的细分题型（逻辑判断/定义判断/片段阅读…）此前用 `pool/search?q=题型名`
+   * ——那是**全文检索**，不是按题型字段过滤：实测「定义判断」命中 5 条里只有 1 条
+   * 真属该题型（其余是解析里恰好提到这几个字）。用户点题型看到的是杂题。
+   *
+   * 正解 = 按 `question.category` **精确等值**过滤（该列有 2478/3319 等真实题量）。
+   * 与 `kadian`（考点，支持模糊）区分：category 是题型分类，等值即可。
+   */
+  const category = String(params.get('category') || '').trim()
+  /**
+   * `has` 过滤（cycle-62 收敛）：原 `/api/naoku/questions` 被 papers-view 的
+   * 「母题思维 / 易错点精选」用于 `random=0` 顺序取 20 题再按 mother/pitfalls 过滤。
+   * 池端点无此维度 → 补 `?has=mother|pitfalls|reasoning|fastest|analysis`
+   * （逗号分隔表示「任一非空」），语义 = `LENGTH(col) > 0`。
+   * ⚠️ SQL 列名白名单（防注入）：只认下表映射，未知值忽略。
+   */
+  const HAS_COLS: Record<string, string> = {
+    mother: 'mother', pitfalls: 'pitfalls', reasoning: 'reasoning',
+    fastest: 'fastest', analysis: 'analysis', kadian: 'kadian',
+  }
+  const hasRaw = String(params.get('has') || '').trim()
+  const count = Math.min(50, Math.max(1, parseInt(params.get('count') || params.get('limit') || '10')))
+  /**
+   * cycle-80 BL-UI-16：透明化三件套的**原始请求量**（截断前的值）。
+   *
+   * 这一行必须放在 `count` 的 `Math.min(50, …)` **之前语义上取值**——
+   * 即直接从 params 读原始量，不能从已经被夹紧的 `count` 反推
+   * （反推永远得 ≤50，`capped` 恒 false，等于判据失效）。
+   * 这是教训㊼「截断两侧各写一个数字」在服务端的形态：上限与请求量是两个量。
+   */
+  const requestedRaw0 = parseInt(params.get('count') || params.get('limit') || '10')
+  const requested = Number.isFinite(requestedRaw0) ? requestedRaw0 : 10
+  const capped = requested > 50
+  const where: string[] = []
+  const args: any[] = []
+  if (moduleName) { where.push('module = ?'); args.push(moduleName) }
+  /**
+   * category 过滤（cycle-65）：**`category` 或 `qtype` 任一等于该题型**。
+   *
+   * 数据事实（实测 87,434 题）：题型信息分散在两个列——
+   *   · `category`：片段阅读/逻辑判断/数学运算…（27,497 题有值，**59,937 题为空**）
+   *   · `qtype`   ：single/综合/数学运算/片段阅读…（覆盖面更广，含 gwy-zhenti 那批）
+   * 只查 `category` 会把 category 为空的 48k 题（gwy-zhenti 主力）整批排除，
+   * 用户点「逻辑判断」看到的题量远少于真实题量。故两列取并集。
+   */
+  if (category) { where.push('(category = ? OR qtype = ?)'); args.push(category, category) }
+  /**
+   * 考点模糊匹配：`kadian LIKE` 的模式串必须转义通配符（`kgLikeContains` 唯一事实源）。
+   * 未转义时用户输入 `%` 会让「按考点抽题」变成「抽全库」——不是注入（已参数化），
+   * 而是筛选条件静默失效，用户无从察觉。SQL 侧 `ESCAPE '\'` 与之成对。
+   */
+  if (kadian) { where.push("(kadian = ? OR kadian LIKE ? ESCAPE '\\')"); args.push(kadian, kgLikeContains(kadian)) }
+  if (source && source !== 'all') { where.push('source_id = ?'); args.push(source) }
+  if (hasRaw) {
+    const cols = hasRaw.split(',').map(s => HAS_COLS[s.trim()]).filter(Boolean)
+    if (cols.length) where.push('(' + cols.map(c => `LENGTH(${c}) > 0`).join(' OR ') + ')')
+  }
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
+  /**
+   * cycle-75 BL-DATA-06：占位题过滤（与 sampleQuestions 同一判据，`shared/kernel` 同源）。
+   *
+   * 本端点（`/api/pool/questions`，统一题库浏览/抽题）同样会把 250 道
+   * 「粉笔暂未收录本题（来源缺题，题位保留）」占位题当作正常题下发——
+   * 用户在统一题库里点进去只看到一行占位说明，既不能作答也没有解释。
+   * 判据必须与 sampleQuestions 完全一致（命中标记词 ∧ 无选项 ∧ 无答案），
+   * 否则两个入口对「什么叫占位题」口径不同 = 同一个缺陷只修一半。
+   */
+  const wSafe = w ? w + ' AND is_placeholder = 0 AND is_single_choice = 1' : 'WHERE is_placeholder = 0 AND is_single_choice = 1'
+  // 候选集上限：分层抽题不需要全表扫（性能守卫——研究 13 §4.4「检索响应 < 50ms」）。
+  //
+  // cycle-36 O3c（研究 17）：无过滤条件时 `ORDER BY RANDOM()` 需为全表 51211 行
+  // 生成随机键再排序 = 实测 **215ms**（questions 端点 p50 203ms 的主体）。
+  // 正解 = **随机 rowid 采样**：先取 id 区间，均匀撒 N 个随机点逐点取行
+  // （索引 seek，实测 22ms，10 倍）。分布近似均匀（id 空洞由三倍尝试兜底）。
+  // 带过滤条件（module/kadian/source）时结果集小，保留 RANDOM()（~23ms，简单可靠）。
+  // cycle-42 IMG-04 性能护栏：带图 id 缓存（has_image 无索引，全表 LIKE 450ms/次
+  // 会击穿 PERF-04 <300ms 基线）——首次全表扫建缓存（一次性 ~490ms，与 srcCount
+  // 同一失效钩子 invalidateStatsCache('rebuild')），后续随机取 O(1)（实测 <1ms）。
+  const imgPool = getCachedStats('imgPool', () => {
+    try {
+      // cycle-43（评审修复）：补 source_id/kadian——原只缓存 module，导致带图补足
+      // 忽略 source/kadian 过滤（实测 source=qiuzhao 10 条里 5 条主源是 xingce-app）。
+      // cycle-65：补 category/qtype——带图补足曾无视题型过滤，导致「点逻辑判断」
+      // 返回的 10 题里有一半是别题型（补足插队进来的）。
+      // cycle-75 BL-DATA-06：同时排除占位题——补足通道绕过候选集过滤，
+      // 若不清就会把占位题从「后门」塞回结果（同一缺陷修一半的典型形态）。
+      return db.prepare(`SELECT canonical_id, module, source_id, kadian, category, qtype FROM question WHERE has_image = 1 AND is_placeholder = 0 AND is_single_choice = 1`).all() as any[]
+    } catch { return [] as any[] }
+  }).data
+  /**
+   * 过滤谓词（SSOT）：module / source / kadian / **category** 四者都 honour
+   * ——候选层补足与结果层补足共用同一判据（cycle-65 补 category：
+   * 带图补足若不认题型，会把不匹配的题插进结果里，用户看到「点题型出杂题」）。
+   * category 的判据与主查询一致：`category` 或 `qtype` 任一等于该题型。
+   */
+  const imgPoolFilter = (r: any): boolean =>
+    (!moduleName || String(r.module) === moduleName) &&
+    (!source || source === 'all' || String(r.source_id) === source) &&
+    (!kadian || String(r.kadian) === kadian) &&
+    (!category || String(r.category) === category || String(r.qtype) === category)
+  let cand: any[]
+  if (where.length === 0) {
+    const span = db.prepare('SELECT COUNT(*) c, MIN(id) mn, MAX(id) mx FROM question').get() as any
+    const want = 500
+    const seen = new Set<number>()
+    const pick = db.prepare('SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question WHERE id >= ? LIMIT 1')
+    cand = []
+    let attempts = 0
+    while (cand.length < want && attempts < want * 3) {
+      attempts++
+      const rid = Math.floor(Number(span.mn) + Math.random() * (Number(span.mx) - Number(span.mn) + 1))
+      if (seen.has(rid)) continue
+      seen.add(rid)
+      const r = pick.get(rid)
+      // cycle-75 BL-DATA-06：rowid 采样分支拿不到 WHERE 过滤（按 id 单点取行），
+      // 故用 JS 侧同源判据 `kgIsPlaceholderQuestion` 剔除占位题——
+      // 与 SQL 片段共用同一组标记词（kernel 单一事实源），两侧语义等价。
+      if (r && !kgIsPlaceholderQuestion(r)) cand.push(r)
+    }
+  } else {
+    cand = db.prepare(`SELECT canonical_id, source_id, module, kadian, qid, paper, stem, LENGTH(reasoning) AS dim_len FROM question ${wSafe} ORDER BY RANDOM() LIMIT 500`).all(...args)
+  }
+  // cycle-42（IMG-04 同族根治 /api/pool/questions）：随机候选窗口内带图占比低
+  // （判断推理 15%）→ weightedPick 可能全无图题。与 sampleQuestions 同修：
+  // **带图定向补捞**——候选中带图行不足 count/4 时追加一批（候选域内多样性保留，
+  // 带图题以**候选资格**进入加权池而非硬配额——抽题策略语义不变）。
+  // cycle-42 确定性配额（与 sampleQuestions 同族）：候选窗口内带图题不足时，
+  // **定向补足到 ⌈count/2⌉**——带图层直接查（池内 1442 条判断推理带图 ≥ 配额必有），
+  // 以候选资格进加权池（抽题策略语义不变：弱点权重仍生效）。
+  const imgCount = cand.filter((r: any) => String(r.stem || '').includes('kgimg://')).length
+  const imgQuota = Math.ceil(count / 2)
+  if (imgCount < imgQuota && imgPool.length) {
+    // 从缓存随机取（honour module/source/kadian——防越界补足）
+    const pool = imgPool.filter(imgPoolFilter)
+    const ids = new Set(cand.map((r: any) => String(r.canonical_id)))
+    let added = 0
+    for (let i = 0; i < pool.length && added < imgQuota * 2; i++) {
+      const r = pool[Math.floor(Math.random() * pool.length)]
+      const cid = String(r.canonical_id)
+      if (!ids.has(cid)) { cand.push({ canonical_id: cid, module: r.module, stem: '' }); ids.add(cid); added++ }
+    }
+  }
+  if (!cand.length) return { questions: [], count: 0, fallback: false, hint: '统一池内无匹配题（放宽 module/kadian 过滤）' }
+
+  // 权重：按模块弱点（SRS 同源 1/(rate+0.15)）× 同题多出处加成（跨源聚合优先）
+  const prog = loadProgress(wsRaw)
+  const byModule = (prog && prog.byModule) || {}
+  /**
+   * v9：模块弱点权重走内核 `moduleWeakness`（与 SRS 模块选择同源）。
+   * 无数据先验 rate=0（新模块优先，与排程同）——这是**业务先验差异**，
+   * 由本处显式传入 0，内核不内置默认（cycle-50 纪律：公式单一事实源，语义差留调用侧）。
+   */
+  const modulesInCand = [...new Set(cand.map((r: any) => String(r.module || '')))]
+  const weaknessByModule = new Map<string, number>()
+  modulesInCand.forEach((m, i) => weaknessByModule.set(m, moduleWeakness([m], byModule, 0)[i]))
+  const moduleRate = (m: string): number => {
+    const s = byModule[m]
+    if (!s || !s.answered) return 0
+    return Math.max(0, Math.min(1, (s.correct || 0) / s.answered))
+  }
+  // cycle-36 O2：srcCount 预聚合走进程内缓存（原每请求 87ms 全表 GROUP BY → 命中 <0.1ms；
+  // 与 O1 同一失效钩子——rebuild 后首查重算）
+  const srcCount = getCachedStats('srcCount', () => {
+    const m = new Map<string, number>()
+    try {
+      for (const r of db.prepare('SELECT canonical_id, COUNT(DISTINCT source_id) c FROM question_source GROUP BY canonical_id').all() as any[]) {
+        m.set(String(r.canonical_id), Number(r.c))
+      }
+    } catch { /* 无出处表则不加成 */ }
+    return m
+  }).data
+  const weights = cand.map((r: any) => {
+    const m = String(r.module || '')
+    const w0 = weaknessByModule.get(m) ?? weaknessOf(moduleRate(m))
+    const multi = srcCount.get(String(r.canonical_id)) || 1
+    // cycle-43（真机测试发现）：同题多源时若无差别抽题，可能抽到无五维的贫源版本
+    // （实测同题 naoku 版有五维 598/116/165/144，xingce-app 版全空）→ 练习卡看不到
+    // 解题推理链。富源优先：带五维题权重 ×1.5（与 sampleQuestions 的 rich 优选同族语义）。
+    const dimBoost = Number(r.dim_len || 0) > 0 ? 1.5 : 1
+    return w0 * (1 + (multi - 1) * 0.25) * dimBoost
+  })
+  const picked = weightedPick(cand, weights, count)
+  const ids = picked.map((r: any) => String(r.canonical_id))
+  // cycle-46（用户确认项②·抽题器收敛）：poolQuestionDetail 形状是**池原生**（correctAnswer
+  // 缺失/id=canonicalId/source=paper 等）——practice 卡片与 /api/check 消费旧形状
+  // （correctAnswer/id/source/paperFile/number/kadian）。正解 = **出站映射为旧形状超集**
+  //（字段加法不改既有键——池独有字段 sources/dims 保留，兼容硬约束零删改）。
+  // ⚠️ POOL-04 教训：首版映射漏了 kadian 字段 → 守卫「考点多样性 ≥5」当场假红
+  //（kadian=0 空考点 60/60）——字段清单必须对照消费面逐个核对，不能凭印象裁剪。
+  const questions = ids.map((id: string) => {
+    const d = poolQuestionDetail(db, id)
+    return d ? questionToLegacyRow(d) : null
+  }).filter(Boolean)
+  // cycle-42 结果层确定性配额（IMG-04 根治第二步）：加权池稀释使带图行实际命中
+  // 不可控（补捞 10 行进 510 池期望命中 0.2）——**结果层补足**：带图题不足 ⌈count/2⌉
+  // 时从带图层直查 poolQuestionDetail 补入头部（与 sampleQuestions L1 同构；
+  // 加权抽题策略语义不变——补足只发生在结果层，抽题多样性完整保留）。
+  const imgInResult = questions.filter((q: any) => String(q.stem || '').includes('kgimg://')).length
+  let imgNeed = Math.ceil(count / 2) - imgInResult
+  if (imgNeed > 0 && imgPool.length) {
+    try {
+      const have = new Set(questions.map((q: any) => String(q.canonicalId || q.id || '')))
+      const pool = imgPool.filter(imgPoolFilter)
+      // 确定性保证（IMG-04 断言 ≥⌈count/2⌉）：**顺序扫池**而非随机——随机取样有
+      // 重复命中 have 集合的浪费，扫不满 imgNeed（实测 4/5 概率缺口）。带图池 1794
+      // 条顺序取前 N 条（池本身重建时行序固定 → 轮换语义用层内已去重的 have 过滤）。
+      // 每次调用从随机起点开始顺序扫（保持层内多样性的同时扫必达 imgNeed）。
+      if (pool.length) {
+        const start = Math.floor(Math.random() * pool.length)
+        for (let i = 0; i < pool.length && imgNeed > 0; i++) {
+          const er = pool[(start + i) % pool.length]
+          const cid = String(er.canonical_id)
+          if (have.has(cid)) continue
+          const d = poolQuestionDetail(db, cid)
+          // cycle-46：补足题也过同族映射（原生形状混入 = correctAnswer 缺失 → /check 报错）
+          // cycle-64：改调**唯一映射函数**（原为逐字段手抄第二份 → 与主路径必然漂移）
+          if (d && String(d.stem || '').includes('kgimg://')) {
+            questions.unshift(questionToLegacyRow(d) as any)
+            have.add(cid); imgNeed--
+          }
+        }
+      }
+      // 截断语义修正（R49）：带图补足 unshift 在头部，但截断「保前 count」会把
+      // 原 weightedPick 中位于尾部的带图题切掉（实测 5→4 缺口）。正解：**带图稳定分区**
+      // ——补足后先按 stem 含 kgimg 分区（带图在前、原相对序不变），再截 count。
+      if (questions.length > count) {
+        const withImg = questions.filter((q: any) => String(q.stem || '').includes('kgimg://'))
+        const without = questions.filter((q: any) => !String(q.stem || '').includes('kgimg://'))
+        const merged = [...withImg, ...without].slice(0, count)
+        questions.length = 0
+        questions.push(...merged)
+      }
+    } catch { /* 结果层补足失败 → 保留原结果 */ }
+  }
+  return {
+    questions, count: questions.length, source, module: moduleName, kadian,
+    strategy: '模块弱点（SRS 1/(rate+0.15)）× 多出处加成',
+    candidates: cand.length,
+    /**
+     * cycle-80 BL-UI-16：**补齐透明化三件套**（此前只有 `sampleQuestions` 那条路径有）。
+     *
+     * ── 缺陷 ──
+     *   BL-API-08 给抽题加了 `{requested, capped, available}` 让「被截断」与
+     *   「库里就这么多」不再同形（教训㊼）。但那只加在 `sampleQuestions`（GET
+     *   `/api/questions` 的供数路径）上；而**练习页实际走的是本端点**
+     *   `/api/pool/questions` —— 它一直只返回 `{questions, count, candidates}`，
+     *   三件套缺失。真机实测印证：`requested=` 全空。
+     *
+     *   于是「客户端接线」与「服务端在某条路径上根本没生产」叠加成双重缺口：
+     *   前端就算读了也永远拿到 undefined。
+     *
+     * ── 口径（与本文件 sampleQuestions 严格同源）──
+     *   requested = 用户原始请求量（未清洗）
+     *   capped    = 是否被单次上限（50）截断
+     *   available = 本次可用的候选总量（`cand` 候选窗口的真实规模，
+     *               **不是**返回条数——后者是 `count`）
+     * 三者关系可机器校验：`requested → min(50) → n → 受库存约束 → count ≤ available`。
+     */
+    requested,
+    capped,
+    available: cand.length,
+  }
+}
+
+/* ── GET /api/pool/search（跨源统一检索 + 去重聚合）── */

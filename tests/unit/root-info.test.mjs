@@ -24,6 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rootInfo } from '../../dist/server/http.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -73,7 +74,8 @@ test('ROOT-04 api 摘要必须与 manifest 同源（不写第二份数字）', (
 /* ══ B. 两条通道同源 ══ */
 
 test('ROOT-05 同源通道与独立端口都调用 rootInfo（防只改一处）', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：意图是「两条通道都调用 rootInfo」，与文件位置无关
+  const code = stripComments(readFamily('http'))
   const calls = (code.match(/rootInfo\(\)/g) || []).length
   expect(calls, 'rootInfo 被调用次数应 ≥2（同源 + 独立端口各一处）').toBeGreaterThanOrEqual(2)
   // 两处都必须以 200 + JSON 返回（不是 404 / text/html）
@@ -87,7 +89,8 @@ test('ROOT-05 同源通道与独立端口都调用 rootInfo（防只改一处）
 
 test('ROOT-06 负向：旧 SPA 目录、renderUI、text/html 根响应均不得复活', () => {
   expect(fs.existsSync(path.join(REPO, 'src', 'ui')), 'src/ui 目录被重新引入').toBe(false)
-  const code = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：负向守卫——旧 SPA / renderUI 不得在 HTTP 层任何文件复活
+  const code = stripComments(readFamily('http'))
   expect(/renderUI/.test(code), 'renderUI 函数复活').toBe(false)
   expect(/join\(PKG_ROOT, 'src', 'ui'/.test(code), '服务端重新读取旧 SPA 路径').toBe(false)
   // 根路径不得再吐 HTML（移除后应只有 JSON）

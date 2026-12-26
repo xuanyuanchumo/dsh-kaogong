@@ -11,6 +11,7 @@
  * 运行：npx vitest run tests/smoke/guards.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily, readViewFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -72,7 +73,8 @@ test('SMOKE-P-01 索引v2：快照版本门 + province 维度 + facet 码点排�
 })
 
 test('SMOKE-P-01 真题卷视图：省份 chips + 方法论分区（只消费既有端点）', () => {
-  const pv = readSrc('./src/client/views/papers-view.tsx')
+  // 读**真题卷职责族**：方法论分区已按职责拆到 papers-topics.tsx，与主视图同族
+  const pv = readViewFamily('papers')
   expect(pv.includes('省份') && pv.includes('list.provinces') && /filters\.province/.test(pv)).toBe(true)
   expect(pv.includes('方法论') && /TopicMethodView/.test(pv) && pv.includes('/api/methods') && pv.includes('/api/naoku/questions')).toBe(true)
 })
@@ -90,7 +92,7 @@ test('SMOKE-N-01 导航精简：一级入口口径（v9 由 view-registry 派生
 
 test('SMOKE-N-01b exam 别名路由：exam 键保留 + papers 深链 answer（行为等价）', () => {
   const cl = readSrc('./src/client/client.tsx')
-  const pv = readSrc('./src/client/views/papers-view.tsx')
+  const pv = readViewFamily('papers')
   // 别名路由形态：exam 键仍登记（localStorage 旧键/导航入口兼容），但 comp 指向 papers 并传 initialMode:'answer'
   const examLine = cl.split('\n').find(l => l.trim().startsWith('exam:') && l.includes('comp:'))
   expect(!!examLine, 'exam 别名路由键缺失').toBe(true)
@@ -101,10 +103,18 @@ test('SMOKE-N-01b exam 别名路由：exam 键保留 + papers 深链 answer（�
   expect(/initialMode\?: 'answer'/.test(pv) && /initialPaperId\?: string/.test(pv), '深链 props 形状缺失').toBe(true)
   expect(pv.includes("initialMode !== 'answer' || !initialPaperId || !list"), '深链未等 list 就绪/未做守门').toBe(true)
   expect(pv.includes('list.papers.some') && pv.includes('p.id === initialPaperId'), '深链未命中卷列表校验').toBe(true)
-  expect(pv.includes("setPaperMode(ppDeepLinkArmed ? 'answer' : 'browse')"), '换卷重置语义未与深链协同').toBe(true)
-  // 组件本体保留在 papers-view（别名兼容导出）——exam 路由已收敛为 papers 深链，
-  // client 不再 import（避免 noUnusedLocals 报错）；bundler __kgM 仍登记该导出供外部引用。
-  expect(/export function NativeExamView\(/.test(pv), 'NativeExamView 本体被删').toBe(true)
+  // 拆分后 paperMode 受控上提，换卷重置改由父层「换卷 → 重置 mode」承担`n  expect(pv.includes('ppDeepLinkArmed') && /setPaperMode\(/.test(pv), '换卷重置语义未与深链协同').toBe(true)
+  /**
+   * 组件本体保留在**真题卷族**（别名兼容导出）——exam 路由已收敛为 papers 深链。
+   *
+   * ── 为什么不再要求 `export function NativeExamView(` 出现在主视图 ──
+   *   该形态断言把「本体留在主视图」写死了。按职责拆分后，NativeExamView 的实现落在
+   *   `papers-exam.tsx`，主视图 `import` 后 `export` 转出 —— **导出面完全不变**
+   *   （消费方零改动，combo 里也真有绑定，已实证）。
+   *   守卫的意图是「这个组件还在、且仍被导出」，不是「它必须内联在主文件里」。
+   *   保留反向约束（不得用模块级 void 引用破坏 combo 桥接），那条才是历史事故的真靶子。
+   */
+  expect(/export function NativeExamView\(/.test(readViewFamily('papers')), 'NativeExamView 本体被删').toBe(true)
   expect(!cl.includes('void NativeExamView'), '模块级 void 引用回潮（会破坏 combo 桥接，render 全崩）').toBe(true)
   // 陈旧文案不写死数字（R25/㉘）
   expect(/guideDesc: '[^']*（多源离线题库）'/.test(cl) && !/15个开源仓库/.test(cl), 'guideDesc 陈旧数字残留').toBe(true)
@@ -151,7 +161,7 @@ test('SMOKE-N-46b obs→observability 统一：路由键为 manifest 口径 + �
 
 test('SMOKE-N-02 对话窗口瘦身：QuickPractice 移除 + TabHome 精简体', () => {
   const cl = readSrc('./src/client/client.tsx')
-  const sv = readSrc('./src/client/views/study-view.tsx')
+  const sv = readViewFamily('study')
   expect(sv.includes('KaogongQuickPractice')).toBe(false)
   expect(cl.includes('KaogongQuickPractice')).toBe(false)
   expect(cl.includes('KaogongTabHome')).toBe(true)
@@ -167,7 +177,7 @@ test('SEC-CORS-01 独立端口不得用通配 CORS（市场评审指出的真实
    * 用户浏览的**任意网页**都能 fetch 本机 8400 端口读库数据 / 写进度。
    * 本守卫锁死：① 禁通配 ACAO；② 必须有 Origin 白名单（回环）；③ 变更类请求必须校验来源。
    */
-  const http = readSrc('./src/server/http.ts')
+  const http = readFamily('http')
   expect(/Access-Control-Allow-Origin',\s*'\*'/.test(http), '独立端口仍在用通配 CORS（任何网页都能读本地 API）').toBe(false)
   expect(http.includes('originOk'), '缺 Origin 白名单判定').toBe(true)
   /**
@@ -270,15 +280,20 @@ test('C70-MIME-01 图片 MIME 白名单单一事实源（四端点不得各写�
    */
   const media = readSrc('./src/shared/media.ts')
   expect(media.includes('export const IMAGE_MIME') && media.includes('export function imageMime'), 'shared/media.ts 缺单一 MIME 事实源').toBe(true)
+  /**
+   * http 一侧的 MIME 消费点已按职责拆到 httpMedia.ts（图片出站统一入口）。
+   * 守卫的意图是「这条出图链路用共享 imageMime」，与「它写在 http 族的哪个文件」无关
+   * ——故 http 这一项按**职责族**读取，其余三项仍是单文件。
+   */
   const consumers = [
-    './src/server/http.ts',
-    './src/server/paperApi.ts',
-    './src/server/naokuApi.ts',
-    './src/adapters/tuxing.ts',
+    ['http', null],
+    ['paperApi', './src/server/paperApi.ts'],
+    ['naokuApi', './src/server/naokuApi.ts'],
+    ['tuxing', './src/adapters/tuxing.ts'],
   ]
-  for (const p of consumers) {
-    const src = readSrc(p)
-    expect(src.includes('imageMime'), p + ' 未走 shared/media 的 imageMime').toBe(true)
+  for (const [name, p] of consumers) {
+    const src = p ? readSrc(p) : readFamily('http')
+    expect(src.includes('imageMime'), (p || name) + ' 未走 shared/media 的 imageMime').toBe(true)
     // 不得再留本地 MIME 字面量表（'.png': 'image/png' 形态）
     expect(/['"]\.png['"]\s*:\s*['"]image\/png['"]/.test(src), p + ' 仍有本地 MIME 字面量（漂移源）').toBe(false)
   }

@@ -47,6 +47,44 @@ export function kgRound4(v: any): number {
 }
 
 /**
+ * LIKE 模式转义（`%` / `_` / 转义符自身）——**LIKE 查询的唯一事实源**。
+ *
+ * ── 为什么必须有它（真实缺陷，2026-12-25 实测取证）──
+ *   全仓有 6 处「参数化 LIKE」写成 `'%' + q + '%'`。参数化挡住了 SQL 注入，
+ *   但**没有挡住 LIKE 自己的通配符语义**：
+ *
+ *     const like = q => db.prepare('… WHERE s LIKE ?').get('%' + q + '%').c
+ *     like('行测')  → 1   （正常）
+ *     like('%')     → 2   （用户输入一个百分号 = 匹配**全表**）
+ *     like('_')     → 2   （下划线 = 匹配任意单字符）
+ *
+ *   后果不是安全漏洞而是**语义失真**：用户搜 `%` 得到全库当成「相关结果」，
+ *   搜 `2023_国考` 得到比预期宽得多的命中，而界面无从解释为什么。
+ *   本仓纪律「诚实降级优于静默错误」在此同样适用——要么正确转义，
+ *   要么明确告诉用户「不支持该字符」，不能装作命中。
+ *
+ * ── 为什么把 `%`/`_` 之外还转义 `\` ──
+ *   SQLite 的 `LIKE` 支持 `ESCAPE` 子句指定转义符。若只转义 `%`/`_` 而放过 `\`，
+ *   用户输入 `\%` 就会变成「转义符 + 已转义的百分号」→ 双转义歧义。
+ *   故三字符同转，并在所有调用点的 SQL 里统一带 `ESCAPE '\'`。
+ *
+ * ⚠️ **调用契约**：本函数只产出模式串，调用方 SQL **必须**写 `LIKE ? ESCAPE '\'`。
+ *   漏写 ESCAPE 等于没转义（反斜杠会被当普通字符）——这一点由
+ *   `tests/unit/like-escape.test.mjs` 的源码守卫兜底（禁止裸 `'%' + x + '%'`）。
+ */
+export function kgLikeEscape(s: any): string {
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')   // 转义符自身必须先处理，否则会二次转义
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_')
+}
+
+/** 含通配符包裹的完整 LIKE 模式（`%escaped%`）——避免调用方各写一遍拼接 */
+export function kgLikeContains(s: any): string {
+  return '%' + kgLikeEscape(s) + '%'
+}
+
+/**
  * 有序样本百分位（p∈[0,100]，**最近秩法** nearest-rank）。
  *
  * 唯一事实源：原 telemetry.ts:67 与 methodologyApi.ts:84 两份逐字重复实现收敛于此。
@@ -66,16 +104,38 @@ export function kgRound4(v: any): number {
  *   修法：先把 p 夹到 [0,100] 并处理 NaN，再按最近秩取下标，并夹下标兜底。
  *   边界锁定：p95(1..100)=95、p95(1..20)=19、p50(1..10)=5、p100=最大值、p0=最小值。
  */
-export function percentile(sorted: number[], p: number): number {
+export function percentile(sorted: number[], p: number, opts: { assumeSorted?: boolean } = {}): number {
   if (!Array.isArray(sorted) || !sorted.length) return 0
-  const n = sorted.length
+  /**
+   * ── MA-09 加固：「输入须已排序」从**文字契约**升级为**机器契约**（2026-12-25）──
+   *
+   * 缺陷形态：函数签名 `percentile(sorted, p)` 与实现都默认调用方已排序，
+   *   但**没有任何检查**。若有人传未排序数组：p95 会取到「第 ⌈0.95n⌉ 个位置上的任意值」
+   *   ——不是错误，而是一个**看起来像 p95 的错数**（可能大于 max、小于 p50）。
+   *   本仓「诚实降级优于静默错误」纪律在此适用：与其假装算对，不如把约定机器化。
+   *
+   * 修法（两层，仍保持零依赖 + O(n) 检查）：
+   *   ① 逐对检测单调非降（`sorted[i-1] > sorted[i]` 即乱序）；乱序时**就地取副本排序**，
+   *      而不是抛错 —— 调用方（遥测/方法论）都是热路径，抛错会打崩端点；
+   *      排序后结果在数学上才是正确的「第 k 小」，且**值域仍落在原样本内**。
+   *   ② 明确给 `assumeSorted: true` 可跳过检测（调用方自己刚做过 sort 时省一次 O(n)）。
+   *   这让「忘了排序」不再产出错数，也让「我很确定已排序」可以显式声明。
+   */
+  const arr = sorted
+  const isNonDecreasing = (a: number[]): boolean => {
+    for (let i = 1; i < a.length; i++) if (a[i - 1] > a[i]) return false
+    return true
+  }
+  const assumeSorted = !!(opts && opts.assumeSorted)
+  const values: number[] = assumeSorted ? arr : (isNonDecreasing(arr) ? arr : arr.slice().sort((a, b) => Number(a) - Number(b)))
+  const n = values.length
   const raw = Number(p)
   // NaN / 非数值 → 按 0 处理（返回最小值，语义「不高于任何样本」），绝不返回 undefined
   const pp = Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : 0
   // 最近秩：第 ⌈p·n/100⌉ 个（1-based）→ 下标 -1；p=0 时特判为第 1 个
   const rank = pp <= 0 ? 1 : Math.ceil((pp / 100) * n)
   const idx = Math.min(n - 1, Math.max(0, rank - 1))
-  const v = sorted[idx]
+  const v = values[idx]
   return Number.isFinite(v) ? v : 0
 }
 

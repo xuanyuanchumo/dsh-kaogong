@@ -111,7 +111,7 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
           adj[e.source].add(e.target); adj[e.target].add(e.source)
         }
         for (const id of Object.keys(degree)) degree[id].total = degree[id].in + degree[id].out
-        const V = list.length, E = es.length
+        const V = list.length
         // 连通分量
         const parent: any = {}
         for (const n of list) parent[n.id] = n.id
@@ -144,23 +144,54 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
         for (const n of list) { const l = label[n.id]; (groups[l] = groups[l] || []).push(n.id) }
         const communities = Object.keys(groups).sort().map(id => ({ id, size: groups[id].length, members: groups[id] }))
           .sort((a, b) => b.size - a.size || (a.id < b.id ? -1 : 1))
-        // 平均集聚系数（无向；度 <2 记 0）
+        /**
+         * 平均集聚系数（无向；Watts-Strogatz，**与服务端 `shared/graph-algorithms.ts` 同口径**）。
+         *
+         * ── MA-05 缺陷（2026-12-25）──
+         *   服务端 `avg = sum / cnt`（`cnt` 只数 **k≥2** 的节点），
+         *   客户端 `avg = sum / V`（分母是**全部**节点）。
+         *   两者在含孤立点/叶节点的图上会给出不同答案：
+         *   实测「一个三角 + 一个孤立点」→ 服务端 **1.0**、客户端 **0.75**。
+         *   同一个面板里本地兜底值与服务端值不一致，用户看到哪个取决于服务端字段是否缺席。
+         *
+         * ── 口径选择：为什么跟服务端（只对 k≥2 取平均）──
+         *   Watts-Strogatz 的定义域是「有邻居的节点」：k<2 时 `2·links/(k(k-1))` 的分母为 0
+         *   或负（k=1 → 0），数学上无定义。把无定义的点当 0 混入平均，
+         *   会让「图上有一堆孤立端点」本身变成「集聚度低」——那是把拓扑缺失误读成聚类性质。
+         *   服务端口径（`cnt`）是正确的，客户端据此对齐。
+         */
         let sum = 0
+        let cnt = 0
         for (const n of list) {
           const nb = Array.from(adj[n.id]) as any[]
           const k = nb.length
-          if (k < 2) continue
+          if (k < 2) continue          // k<2 无定义：不计入分子也不计入分母
           let links = 0
           for (let i = 0; i < k; i++) for (let j = i + 1; j < k; j++) if (adj[nb[i]].has(nb[j])) links++
           sum += (2 * links) / (k * (k - 1))
+          cnt++
         }
         return {
           degree,
-          density: V > 1 ? +(E / (V * (V - 1))).toFixed(4) : 0,
+          /**
+           * 密度口径（MA-06 加固）：与 `shared/graph-manifest.ts` 的 `graphDensity` **同口径** ——
+           * 「无序节点对」去重数 / `V(V-1)/2`。
+           *   本地 `adj` 是 `Set`（天然去重），故唯一无向对数 = 各节点邻接集大小之和 ÷ 2。
+           * 相比旧式 `E/(V(V-1))`（有向公式）：平行边/反向边不会再把密度推过 1，
+           * 值域恒 ∈[0,1]；对无平行边的图，结果是有向式旧值的 2 倍（口径更准确，非数值漂移）。
+           */
+          density: (() => {
+            if (V < 2) return 0
+            let adjSum = 0
+            for (const n of list) adjSum += adj[n.id] ? adj[n.id].size : 0
+            const pairs = adjSum / 2
+            const total = (V * (V - 1)) / 2
+            return total > 0 ? +Math.min(1, pairs / total).toFixed(4) : 0
+          })(),
           components: roots.size,
           orphans,
           communities,
-          clustering: { avg: V ? +(sum / V).toFixed(4) : 0 },
+          clustering: { avg: cnt ? +(sum / cnt).toFixed(4) : 0 },
           pagerank: graphLocalPageRank(list, es),
         }
       } catch { return empty }
@@ -289,7 +320,18 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
             if (w !== s) CB[w] += delta[w]
           }
         }
-        const norm = 1 / (((n - 1) * (n - 2)) / 2)
+        /**
+         * 归一化因子（MA-01 修正，与服务端 `shared/graph-algorithms.ts` **同口径**）。
+         *
+         * Brandes 无向版对每个源各跑一次 → `CB` 是双计数（两倍）。
+         * 无向归一化分母必须是 `(V-1)(V-2)`（= 双计数后的最大对数），
+         * 旧写法 `((V-1)(V-2))/2` 只除了单源分母 → 归一化后上限变成 2（注释却承诺 0..1）。
+         * 实测路径图 a-b-c：中间点旧值 2 / 新值 1。
+         *
+         * ⚠️ 两份实现必须同步改：客户端这份是「服务端只下发 top20，着色需要全量」的补齐，
+         * 口径不一致会让同一节点在面板与服务端排序里得到不同分数。
+         */
+        const norm = n > 2 ? 1 / ((n - 1) * (n - 2)) : 0
         for (let i = 0; i < n; i++) {
           const sc = CB[i] * norm
           out[list[i]] = isFinite(sc) ? +sc.toFixed(6) : 0
@@ -401,4 +443,4 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
         setPath() {}, setFocus() {}, fit() {}, reset() {}, focusNode() {}, resize() {},
         zoomBy() {}, panTo() {}, getViewport() { return null }, layoutMode() { return 'force' },
       }
-    }
+    }

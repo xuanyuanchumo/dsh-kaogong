@@ -15,6 +15,7 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -48,7 +49,9 @@ test('CLE-03 旧 SPA 已移除，不得复活（BL-UI-20）', () => {
    * 教训㊲：守卫的锚点对象被删除时必须同步改判据，否则会变成恒真的假绿。
    */
   expect(fs.existsSync(path.join(REPO, 'src', 'ui')), '旧 SPA 目录被重新引入（与原生面板双线维护）').toBe(false)
-  const http = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：负向守卫的意图是「HTTP 层不读旧 SPA、不残留 renderUI」，
+  // 与写在哪个文件无关 → 读职责族（否则拆分后守卫变成恒绿的橡皮章）。
+  const http = stripComments(readFamily('http'))
   expect(/join\(PKG_ROOT, 'src', 'ui'/.test(http), '服务端仍在读旧 SPA 路径').toBe(false)
   expect(/renderUI\(/.test(http), 'renderUI 残留（旧 SPA 渲染函数）').toBe(false)
 })
@@ -60,7 +63,7 @@ test('CLE-04 工具输出卡片/描述无 emoji（面向模型与用户呈现层
 })
 
 test('CLE-05 专题频道 icon 走 KgIcon 语义渲染（不直接拼 icon 字符串进 DOM）', () => {
-  const pv = readSrc('src/client/views/papers-view.tsx')
+  const pv = readFamily('papersView')
   expect(pv.includes('isKgIconName(c.icon)'), '频道 icon 未做语义 key 守卫').toBe(true)
   expect(pv.includes('<KgIcon name={c.icon}'), '频道 icon 未走 KgIcon 渲染').toBe(true)
   expect(/c\.icon\s*\+\s*' '/.test(pv), '仍直接拼接 c.icon 进 DOM').toBe(false)

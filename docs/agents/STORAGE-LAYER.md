@@ -57,7 +57,9 @@ L1 数据源层（Source）  16 个第三方仓库（只读，永不修改）
 | `src/adapters/poolSourceKnowledge.ts` | L2 | 知识层实现（方法论 / kadian 考点 / 文档资产） | ~230 |
 | `src/adapters/poolUpsert.ts` | L2 | 共享 UPSERT（只填空位合并语义单一事实源） | ~120 |
 | `src/adapters/poolIngest.ts` | L2 | **编排器**（重建/增量重建） | ~120 |
-| `src/server/poolApi.ts` | 服务端 | `/api/pool/*` 九端点 + 供数给练习链路 | ~470 |
+| `src/server/poolApi.ts` | 服务端 | `/api/pool/*` 域工厂+路由分发 + 再导出投影族 | ~297 有效行（原 576） |
+| `src/server/poolSample.ts` | 服务端 | 供数给练习链路的抽题器 `sampleQuestions`（四层配额/材料组索引） | ~142 有效行 |
+| `src/server/poolProjection.ts` | 服务端 | 池纯投影族（`poolRowToQuestion`/`poolQuestionDetail`/`mergeSources`/`questionToLegacyRow`） | ~147 有效行 |
 | `src/server/poolObservability.ts` | 服务端 | 白盒健康快照 + 摄入诊断 | ~190 |
 | `src/client/views/pool-view.tsx` | 客户端 | 「🗄️ 统一题库」视图 | ~400 |
 

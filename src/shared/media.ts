@@ -33,6 +33,71 @@ export function imageMime(ext: string): string | undefined {
   return IMAGE_MIME[ext.toLowerCase()]
 }
 
+/**
+ * 统一响应安全头（2026-12-26 审计 · AUDIT-02）——**跨端唯一事实源**。
+ *
+ * ── 为什么需要 ──
+ *   两条通道（同源 / 独立端口）此前响应只带 Content-Type / Encoding / Cache-Control，
+ *   没有任何基础防滥用头。本插件只绑 127.0.0.1、且独立端口已有 Origin/Host 校验，
+ *   但只依赖「唯一防线」是纵深不足：
+ *     · **MIME 嗅探**：图片端点允许用户控制扩展名的文件（png/webp/svg…），
+ *       浏览器若对 `application/json` 之外的内容做 sniff，可能把返回内容当 HTML/脚本执行；
+ *     · **被嵌入**：任何本地网页都可能用 `<iframe src=127.0.0.1:8400/...>` 嵌入我们的
+ *       只读响应做点击劫持/界面伪装；
+ *     · **Referer 泄露**：跨源跳转会把带 token 的 URL 经 Referer 带到别处。
+ *   三条都由标准加固头直接消除，**不改变任何业务语义**。
+ *
+ * ── 取值理由 ──
+ *   · `X-Content-Type-Options: nosniff` —— 强制按声明 Content-Type 处理（不嗅探）；
+ *   · `X-Frame-Options: DENY` —— 本服务只提供 API/图片，**没有任何需要被 iframe 嵌入的
+ *     页面**（旧 SPA 已移除）→ 一律拒绝被嵌入；
+ *   · `Referrer-Policy: no-referrer` —— API 响应无需回传 Referer；
+ *   · `Cross-Origin-Resource-Policy: same-origin` —— 本地 API 不应被跨源页面当资源加载。
+ *   不设 CSP：我们是 JSON API（无 HTML 文档），CSP 对 JSON/图片无意义且可能误伤宿主内联渲染。
+ */
+export const KG_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+})
+
+/**
+ * 图片 src 协议白名单（2026-12-26 · AUDIT-02 · BL-SEC-07）——**跨端唯一事实源**。
+ *
+ * ── 为什么需要 ──
+ *   客户端有两处 Markdown 渲染器会把 `![alt](src)` 的 src 原样放进 `<img src>`：
+ *   题目富文本 `RichText.tsx` 与方法论 `huasheng13-md.tsx`。React 不执行
+ *   `javascript:` 伪协议（不同于 innerHTML），所以不是 XSS；但**未受约束的 src
+ *   仍可加载任意外部 URL**（追踪像素 / 外部资源请求），违背「纯本地离线」的承诺。
+ *   与其各写一份判据，不如集中在这里——与 `IMAGE_MIME` / `KG_SECURITY_HEADERS`
+ *   同一条「单一事实源」纪律。
+ *
+ * ── 允许什么（按真实出站形态）──
+ *   · `kgimg://`        —— 题库图占位（RichText 会改写成 `/api/kg-img?p=…`）；
+ *   · `http:// https://` —— 上游 rewriteImages 明确保留的外链图（远端题源）；
+ *   · `data:image/…`     —— 内联位图（svg 在 `<img>` 上下文不执行脚本，与 IMAGE_MIME 同口径）；
+ *   · 相对路径 / 单斜杠同源路径（`/kaogong/api/paper-img?...` 等由服务端重写好的本地图）。
+ * ── 拒绝什么 ──
+ *   `javascript:` `vbscript:` `data:text/html` 等非图片伪协议、协议相对外链 `//evil`、
+ *   反斜杠伪装（`\\evil`，浏览器会把反斜杠归一成斜杠）。判据先**剥离空白与控制字符**
+ *   再取 scheme——防 `java\tscript:` / `java\nscript:` 这类浏览器会容忍的绕过写法。
+ */
+export function kgIsSafeImageSrc(raw: unknown): boolean {
+  const s = String(raw == null ? '' : raw)
+  // 去空白 + C0/C1 控制字符（浏览器在 scheme 解析时会忽略换行/制表符）
+  const norm = s.replace(/[\u0000-\u0020\u007f-\u009f]/g, '')
+  if (!norm) return false
+  // 协议相对外链与反斜杠伪装（浏览器把 \ 当作 /）
+  if (norm.startsWith('//') || norm.startsWith('\\\\') || norm.startsWith('/\\') || norm.startsWith('\\/')) return false
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(norm)
+  if (!scheme) return true                    // 无 scheme：相对/同源路径
+  const sc = scheme[1].toLowerCase()
+  if (sc === 'kgimg' || sc === 'http' || sc === 'https') return true
+  if (sc === 'data') return /^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i.test(norm)
+  return false                                // javascript / vbscript / blob / file / data:text/html …
+}
+
 /* ══ 附件入模白名单（cycle-74 · BL-API-14）══
  *
  * ── 为什么必须与 IMAGE_MIME 分开 ──
@@ -131,7 +196,8 @@ export function pipeFileToResponse(
   size: number,
   res: StreamableResponse,
 ): { stopped: boolean } {
-  try { res.writeHead && res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(size), 'Cache-Control': 'public, max-age=86400' }) }
+  // 图片响应同样带安全头（AUDIT-02）：nosniff 防止 svg/二进制被嗅探为可执行内容；DENY 防被 iframe 嵌入
+  try { res.writeHead && res.writeHead(200, { ...KG_SECURITY_HEADERS, 'Content-Type': mime, 'Content-Length': String(size), 'Cache-Control': 'public, max-age=86400' }) }
   catch { try { res.destroy && res.destroy() } catch { /* 已断开 */ } ; return { stopped: true } }
 
   let stopped = false

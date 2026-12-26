@@ -117,11 +117,36 @@ function topLevelDecls(src) {
 // 收集名用 lookahead 兼容 async：`export async function f` 与 `export function f` 同形。
 function collectExports(src) {
   const names = new Set()
-  for (const m of src.matchAll(/^[ \t]*export\s+(?:(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)|\{([^}]*)\})/gm)) {
+  /**
+   * cycle-80 BL-SPLIT-02：**再导出（re-export）必须能被正确剥离**。
+   *
+   * ── 缺陷（2026-12-25 实测）──
+   *   拆分 `papers-view.tsx` 时用了标准再导出形态以保证消费方零改动：
+   *
+   *     export { NativeExamView } from './papers-exam-view.js'
+   *
+   *   而旧的剥皮正则 `^[ \t]*export \{[^}]*\};?[ \t]*\n?` 只认「到 `}` 为止」，
+   *   于是 `from './papers-exam-view.js'` **残留**在合并产物里，变成一行孤立的
+   *   `from './papers-exam-view.js';` → 整个 combo 语法错误 / 组件 undefined
+   *   → React 报 `Element type is invalid: ... got: undefined`，9 个 render 用例全挂。
+   *
+   *   更隐蔽的是：**tsc 不报错、assert-combo 也不报错**（它只查行首 import/export 残留），
+   *   所以这个坑只有 render 测试能抓到。
+   *
+   * 修法：把剥皮锚点从 `\}` 扩展到可选的 `from '...'` 尾巴。
+   * 同时**不把再导出名计入 names**——名称由被 re-export 的模块自己导出，
+   * 这里再收一次会与 `__kgM` 的登记重复（虽然去重后无害，但语义上不对：
+   * 本模块不产出该绑定，它只是转发）。
+   */
+  // ① 再导出：`export { A, B } from '...'` —— 整行删除，且**不**收名字
+  const reexportRe = /^[ \t]*export\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?[ \t]*\r?\n?/gm
+  const withoutReexport = src.replace(reexportRe, '')
+  // ② 本地导出：声明式 + 本地 `export { A, B }`
+  for (const m of withoutReexport.matchAll(/^[ \t]*export\s+(?:(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)|\{([^}]*)\})/gm)) {
     if (m[1]) names.add(m[1])
     else for (const n of m[2].split(',').map(s => s.trim()).filter(Boolean)) names.add(n)
   }
-  const body = src
+  const body = withoutReexport
     .replace(/^[ \t]*export (?=(?:async\s+)?(?:function|class|const|let|var)\s+[A-Za-z_$][\w$]*)/gm, '')
     .replace(/^[ \t]*export \{[^}]*\};?[ \t]*\n?/gm, '')
   return { body, names: [...names] }

@@ -25,11 +25,13 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
-const poolApiSrc = readSrc('src/server/poolApi.ts')
+// poolApi 职责族（拆分后读族）
+const poolApiSrc = readFamily('poolApi')
 const kitSrc = readSrc('src/client/question/question-kit.tsx')
 
 /** 七段所需的服务端出站字段（单一事实源：与 question-kit 的七段组件一一对应） */

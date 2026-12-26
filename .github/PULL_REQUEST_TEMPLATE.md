@@ -29,7 +29,7 @@
 - [ ] ANIC 评估 16 维 PASS + G0-G3 + HITL（若适用）
 - [ ] 新端点已登记 `src/shared/manifest.ts`（method/path/label/consumers/desc 齐全）
 - [ ] 新增测试使用独立 `PROJ_*` 命名空间（防跨段污染）
-- [ ] 文档同步（API-REFERENCE / ROADMAP / CLAUDE.md / 研究文档）
+- [ ] 文档同步（API-REFERENCE / ROADMAP / AGENTS.md / 研究文档）
 - [ ] 提交信息符合 Conventional Commits（见 CONTRIBUTING.md）
 
 ## 破坏性变更 / 风险

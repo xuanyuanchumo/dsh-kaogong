@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupDomain } from '../_harness/server.mjs'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 let h = null
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -46,7 +47,8 @@ test('SMOKE-DX-03 迁移状态词表齐备（migration.status + reposRoot）', a
 })
 
 test('SMOKE-DX-04 http.ts 数据目录派生自 USER_DATA_ROOT（外置）', () => {
-  const httpSrc = readSrc('src/server/http.ts')
+  // BL-SPLIT-01 形态同步：意图是「数据目录派生自 USER_DATA_ROOT（外置）」，与文件位置无关
+  const httpSrc = readFamily('http')
   expect(httpSrc.includes('const DATA_DIR = USER_DATA_ROOT') && httpSrc.includes('const PROGRESS_DIR = PROGRESS_DIR_USER')).toBe(true)
 })
 

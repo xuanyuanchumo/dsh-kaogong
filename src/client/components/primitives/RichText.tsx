@@ -1,4 +1,6 @@
 // 从 ui-kit 原样迁移；QwZoomCtx 为 combo 共享的 React context
+// 图片 src 协议白名单（跨端唯一事实源，shared/media 在 client bundle 白名单内）
+import { kgIsSafeImageSrc } from '../../../shared/media.js'
 declare const React: any
 declare const h: any
 declare const QwZoomCtx: any
@@ -23,6 +25,13 @@ declare const MOUNT_PATH: string
       let last = 0, m, n = 0
       while ((m = re.exec(withImgs)) !== null) {
         if (m.index > last) parts.push({ t: 'text', k: 't' + (n++), v: withImgs.slice(last, m.index) })
+        // BL-SEC-07：非白名单协议（javascript:/data:text/html/协议相对外链…）不生成 <img>，
+        // 原样当文本保留——不静默丢弃也不放行外部资源加载。
+        if (!kgIsSafeImageSrc(m[2])) {
+          parts.push({ t: 'text', k: 't' + (n++), v: m[0] })
+          last = m.index + m[0].length
+          continue
+        }
         parts.push({ t: 'img', k: 'i' + (n++), alt: m[1], src: m[2] })
         last = m.index + m[0].length
       }

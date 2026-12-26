@@ -16,6 +16,7 @@
  * 运行：npx vitest run tests/smoke/pool-review.test.mjs
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -88,7 +89,7 @@ test('REVIEWAPI-05 客户端有真实入口（不再零消费）', async () => {
   const path = await import('node:path')
   const { fileURLToPath } = await import('node:url')
   const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
-  const view = fs.readFileSync(path.join(REPO, 'src/client/views/pool-view.tsx'), 'utf8')
+  const view = readFamily('poolView')
   expect(view.includes("api('/pool/review'"), '客户端未调用校验端点（仍零消费）').toBe(true)
   expect(view.includes('PoolReviewBtn'), '缺校验组件').toBe(true)
   expect(view.includes('校验答案'), '缺按钮文案').toBe(true)

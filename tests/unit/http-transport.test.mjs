@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 // 只 import 纯导出（不触发服务启动）：这些是模块级常量与纯函数
 import { sendBody, readBody, KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES } from '../../dist/server/http.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -124,7 +125,8 @@ test('TRANSPORT-09 readBody 上限是 1MB 量级（够判分/补录，挡得住�
 /* ══ C. 静态守卫（防回退）══ */
 
 test('TRANSPORT-10 负向：两个通道都不得退回无条件 no-store（缓存层会被重新关掉）', () => {
-  const src = readSrc('src/server/http.ts')
+  // BL-SPLIT-01 形态同步：意图是「两条通道共用同一缓存策略函数」，与文件位置无关
+  const src = readFamily('http')
   // 只允许出现在三元表达式里（GET → private, 其它 → no-store）
   // ⚠️ BL-SEC-04 起新增一处**合法**的裸 no-store：Host 白名单拒绝分支（403 早退），
   // 那是安全错误响应，不是「把 GET 缓存关掉」，不属于本守卫要拦的形态。
@@ -153,7 +155,8 @@ test('TRANSPORT-11 负向：客户端不得再用 `_=1` 伪参数破坏缓存', 
 })
 
 test('TRANSPORT-12 负向：两处 body 读取都不得退回无上限累积', () => {
-  const src = readSrc('src/server/http.ts')
+  // BL-SPLIT-01 形态同步：意图是「两处请求路径都走带上限的 readBody」
+  const src = readFamily('http')
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
   expect(/req\.on\('data',\s*\(?c:?\s*any\)?\s*=>\s*body\s*\+=/.test(code),
     '无上限 body 累积复辟（畸形请求可读到 OOM）').toBe(false)

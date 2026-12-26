@@ -29,7 +29,7 @@ test('KERNEL-SHARE 服务端/内核 pageRank 同图深相等（真共享，无�
 })
 
 test('NODE_META/EDGE_META 单一事实源覆盖全部节点/边类型', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const missingNodes = [...new Set(g.nodes.map(n => n.type))].filter(t => !(G.NODE_META[t] && G.NODE_META[t].color))
   expect(missingNodes, '缺色节点类型').toEqual([])
   const missingEdges = [...new Set(g.edges.map(e => e.rel))].filter(r => !G.EDGE_META[r])
@@ -37,7 +37,7 @@ test('NODE_META/EDGE_META 单一事实源覆盖全部节点/边类型', async ()
 })
 
 test('度分析守恒：入度和/出度和 == 边数，直方图计数和 == |V|', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const deg = G.degreeAnalysis(g.nodes, g.edges)
   const sumIn = Object.values(deg.degree).reduce((s, d) => s + d.in, 0)
   const sumOut = Object.values(deg.degree).reduce((s, d) => s + d.out, 0)
@@ -47,7 +47,7 @@ test('度分析守恒：入度和/出度和 == 边数，直方图计数和 == |V
 })
 
 test('标签传播：成员并集 == 全部节点、无重复、社区按规模降序', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const comms = G.labelPropagation(g.nodes, g.edges)
   const members = comms.flatMap(c => c.members)
   expect(members.length).toBe(g.nodes.length)
@@ -56,7 +56,7 @@ test('标签传播：成员并集 == 全部节点、无重复、社区按规模�
 })
 
 test('集聚系数 ∈ [0,1]；介数中心性非负且降序', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const cl = G.clusteringCoefficient(g.nodes, g.edges)
   expect(cl.avg).toBeGreaterThanOrEqual(0)
   expect(cl.avg).toBeLessThanOrEqual(1)
@@ -66,14 +66,14 @@ test('集聚系数 ∈ [0,1]；介数中心性非负且降序', async () => {
 })
 
 test('拓扑分层：覆盖全部节点、层号非负', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const tl = G.topoLayers(g.nodes, g.edges)
   expect(Object.keys(tl.layer).length).toBe(g.nodes.length)
   expect(Object.values(tl.layer).every(v => v >= 0)).toBe(true)
 })
 
 test('最短路：found/未找到两态正确', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const found = G.shortestPath(g.nodes, g.edges, 'lifecycle:load', 'lifecycle:serve')
   expect(found.found).toBe(true)
   expect(Array.isArray(found.path) && found.path.length >= 2).toBe(true)
@@ -85,7 +85,7 @@ test('最短路：found/未找到两态正确', async () => {
 })
 
 test('k 跳邻域与反向可达、分层布局', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   const n1 = G.neighborhood(g.nodes, g.edges, 'plugin:kaogong', 1)
   const n2 = G.neighborhood(g.nodes, g.edges, 'plugin:kaogong', 2)
   // 2 跳 ⊇ 1 跳
@@ -104,7 +104,7 @@ test('k 跳邻域与反向可达、分层布局', async () => {
 })
 
 test('确定性：分层布局与标签传播两次输出深相等', async () => {
-  const g = G.buildGraph({})
+  const g = G.buildGraph({ capabilities: G.CAPABILITIES })
   expect(JSON.stringify(G.layeredLayout(g.nodes, g.edges))).toBe(JSON.stringify(G.layeredLayout(g.nodes, g.edges)))
   expect(JSON.stringify(G.labelPropagation(g.nodes, g.edges))).toBe(JSON.stringify(G.labelPropagation(g.nodes, g.edges)))
 })

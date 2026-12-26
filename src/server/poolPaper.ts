@@ -15,6 +15,8 @@
  */
 import { poolDb } from '../adapters/poolDb.js'
 import { errFields } from '../shared/errors.js'
+// LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全部真题卷）
+import { kgLikeContains } from '../shared/kernel.js'
 
 /**
  * cycle-60 R9：方法论参考从 knowledge 表读（替代 getMethodRef 的 md 直读）。
@@ -42,7 +44,17 @@ export function poolListPapers(filters: any = {}): any {
   if (filters.exam) { where.push('exam = ?'); args.push(filters.exam) }
   if (filters.year) { where.push('year = ?'); args.push(Number(filters.year)) }
   if (filters.province) { where.push('province = ?'); args.push(filters.province) }
-  if (filters.q) { where.push('(paper_id LIKE ? OR subject LIKE ?)'); args.push('%' + filters.q + '%', '%' + filters.q + '%') }
+  /**
+   * 真题卷关键词搜索：模式串转义通配符（`kgLikeContains` 唯一事实源）。
+   * 未转义时用户输入 `%` 会命中**全部卷**（「搜索」退化成「列出全部」），
+   * 这是真题卷库的真实入口，失真直接表现为「搜什么都一样」。
+   * SQL 侧 `ESCAPE '\'` 与转义函数成对，缺一即失效。
+   */
+  if (filters.q) {
+    const qPat = kgLikeContains(filters.q)
+    where.push("(paper_id LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')")
+    args.push(qPat, qPat)
+  }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
   let papers: any[] = []
   /**

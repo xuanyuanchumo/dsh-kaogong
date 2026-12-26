@@ -10,9 +10,17 @@
  *     CacheKey = domain | wsKey | rootFp | stableParams
  *
  * ── v9 新增：快照（snapshot）与失效图（invalidation graph）──
- *   · **快照** = 昂贵计算结果的一次性物化（如「材料组索引」= Map<模块, Map<案文, ids[]>>），
+ *   · **快照** = 昂贵计算结果的一次性物化（按 domain 单槽 + 内容指纹复用 + 域失效即删），
  *     与「小对象 TTL 缓存」的区别是：它的构建成本高（全表扫）、失效时机明确（数据写入），
  *     不适合 TTL 驱动。收进同一门面后，白盒可以统一看到「哪些快照已建、何时建、多大」。
+ *     ⚠️ **当前无生产调用方**（MA-10 审计实证：`src/` 下 `.snapshot(` 零命中，仅测试规格调用）。
+ *     文档早先举的例子「材料组索引」实际住在 `adapters/poolStatsCache.ts`（按 key 的 Map +
+ *     按实体失效图 `STATS_CACHE_DEPS`），**与本门面的快照机制是两套东西**——两句都别混。
+ *     处置（已决策）：保留为可选能力（6 条测试规格在），不强行遷 `poolStatsCache` 过来
+ *     （两者的失效粒度语义不同：域级 vs 实体级）；白盒面板 `ObsCacheCard` 仍会显示
+ *     「· 快照」标记（读 `stats().domains[].snapshot`），该字段因此**不是死字段**。
+ *     将来若出现「按 domain 单槽 + 内容指纹复用」的真实昂贵计算，用本 `snapshot()` 即可，
+ *     不要再造第三套缓存。
  *   · **失效图** = domain → 依赖它的其它 domain。数据写入（rebuild / 按域摄入）后
  *     一经 `invalidateDomain('question')` 就自动级联清掉 graph/paper/topics 等派生域，
  *     杜绝「改了题但图还是旧的」这类漏配对（cycle-36 教训：失效钩子与写入点必须配对）。

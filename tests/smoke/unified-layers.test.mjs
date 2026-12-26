@@ -11,12 +11,22 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
 test('C60-01 统一检索层：manifest 声明 + http 路由 + registry 从 manifest 派生', () => {
   const mf = readSrc('src/shared/manifest.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   const reg = readSrc('src/server/searchRegistry.ts')
   expect(mf.includes("path: '/api/search/unified'")).toBe(true)
   expect(mf.includes("path: '/api/search/providers'")).toBe(true)
@@ -40,7 +50,7 @@ test('C60-02 统一信封兼容：检索端点零删改 + 源特有字段进 met
 
 test('C60-03 统一缓存层：键四维度单一事实源 + graph 经门面带 ws/root + 裸 Map 不回归', () => {
   const cache = readSrc('src/server/cache.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(cache.includes('`${d.domain}|${ws}|${root}|${stableParams(d.params)}`')).toBe(true)
   expect(cache.includes('CACHE_DOMAINS')).toBe(true)
   expect(/domain: 'graph', ws: domains\.store\.wsKey\(wsRaw\), root: domains\.root/.test(http)).toBe(true)
@@ -49,14 +59,14 @@ test('C60-03 统一缓存层：键四维度单一事实源 + graph 经门面带 
 })
 
 test('C60-04 换根失效链补 tuxing 缺口（cycle-16 ⑬）+ resetTuxing 导出', () => {
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   const tx = readSrc('src/adapters/tuxing.ts')
   expect(http.includes("kgCache.invalidate({ domain: 'graph' })") && http.includes('resetTuxing()')).toBe(true)
   expect(tx.includes('export function resetTuxing')).toBe(true)
 })
 
 test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用户态 + 双写边界', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   const ws = readSrc('src/server/ws.ts')
   // v9：schema 版本常量外提到 shared/storage（单一事实源，client 侧亦引用）
@@ -73,7 +83,7 @@ test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用�
 })
 
 test('C60-06 卷级元数据 schema（v7+）：paper/paper_material 派生表 + question 卷级列 + 独立 UPDATE 纪律', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   // 两张派生表 + 索引 + question 新列（追加在 content_fp 之后，不打偏 UPSERT 位置参数）
   expect(pdb.includes('CREATE TABLE IF NOT EXISTS paper (') && pdb.includes('CREATE TABLE IF NOT EXISTS paper_material (')).toBe(true)
@@ -115,7 +125,7 @@ test('C60-07 真题卷摄入 wiring：单次 loadPaper + 独立 UPDATE + merge �
 test('C60-08 真题卷端点：单次 loadPaperSafe 收口 + 池读层（v9：无 md 回落）', () => {
   const api = readSrc('src/server/paperApi.ts')
   const reader = readSrc('src/server/poolPaper.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // 所有单卷读取经 loadPaperSafe（唯一读点）
   expect((api.match(/loadPaperSafe\(/g) || []).length).toBeGreaterThanOrEqual(6)
   // v9：唯一读路径 = 池；md(loadPaper) 只在适配层摄入期出现，运行期零 md 读
@@ -136,7 +146,7 @@ test('C60-08 真题卷端点：单次 loadPaperSafe 收口 + 池读层（v9：�
 test('C60-09 方法论参考：knowledge 表读 skill 文档（v9：无 md 回落）', () => {
   const data = readSrc('src/server/dataApi.ts')
   const pool = readSrc('src/server/poolPaper.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(pool.includes('export function poolGetMethodRef')).toBe(true)
   expect(pool.includes("knId = 'skill:' + String(fileName).replace(/\\.md$/, '')")).toBe(true)
   // v9：dataApi 直接从 knowledge 表读（不再走 md 兜底 getMethodRef）
@@ -146,12 +156,12 @@ test('C60-09 方法论参考：knowledge 表读 skill 文档（v9：无 md 回�
 })
 
 test('C60-10 图形推理无损换源：source_extras 摄入 + 池唯一读路径 + shape 字段映射', () => {
-  const pdb = readSrc('src/adapters/poolDb.ts')
+  const pdb = readPdbFamily()
   const shape = readSrc('src/shared/storage.ts')
   const ingest = readSrc('src/adapters/poolSourceJson.ts')
   const api = readSrc('src/server/tuxingApi.ts')
   const reader = readSrc('src/server/poolTuxing.ts')
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // schema：通用 source_extras 末列（无索引）+ 幂等迁移；版本常量在 shared/storage（v9 单一事实源）
   expect(shape.includes('POOL_SCHEMA_VERSION = 9')).toBe(true)
   expect(pdb.includes('source_extras TEXT') && pdb.includes("['source_extras', 'TEXT']")).toBe(true)

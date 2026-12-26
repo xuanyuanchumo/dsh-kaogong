@@ -2,7 +2,7 @@
  * adapters/huasheng13-text.ts — 方法论语料的纯文本工具（cycle-18 复杂度拆分）
  *
  * 拆分动因：huasheng13.ts 单文件复杂度 211 > 预算 180（.cycles/config.yml complexity_budget）。
- * 拆法＝**只读纯函数外提**（本项目既定模式，见 CLAUDE.md cycle-13 教训①）：
+ * 拆法＝**只读纯函数外提**（本项目既定模式，见 INCIDENTS.md cycle-13 教训①）：
  * 这些函数不接触任何模块级可变状态、不读盘、不做 IO，逐字节搬移即可行为等价。
  *
  * 内容：分词（中文 bigram + 单字双粒度）、块计数、子串计数、片段截取、数值夹取。

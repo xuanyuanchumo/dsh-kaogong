@@ -24,6 +24,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '').replace(/^[ \t]*\*.*$/gm, '')
@@ -31,7 +41,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*
 /* ══ 静态：镜像必须是 UPSERT + 差集删除，不得先全删 ══ */
 
 test('MIRROR-01 镜像用 ON CONFLICT UPSERT（不是 DELETE 全删 + 全量 INSERT）', () => {
-  const src = stripComments(readSrc('src/adapters/poolDb.ts'))
+  const src = stripComments(readPdbFamily())
   const idx = src.indexOf('export function mirrorProgressToDb')
   expect(idx).toBeGreaterThan(-1)
   const body = src.slice(idx, idx + 6000)
@@ -43,7 +53,7 @@ test('MIRROR-01 镜像用 ON CONFLICT UPSERT（不是 DELETE 全删 + 全量 INS
 })
 
 test('MIRROR-02 UPSERT 必须用 COALESCE 保住库侧增强列', () => {
-  const src = stripComments(readSrc('src/adapters/poolDb.ts'))
+  const src = stripComments(readPdbFamily())
   const idx = src.indexOf('ON CONFLICT(ws, sig) DO UPDATE SET')
   const seg = src.slice(idx, idx + 1600)
   // 这些列只能来自库侧单条 upsert，JSON 没有 → 必须 COALESCE(新值, 旧值) 或保留旧值

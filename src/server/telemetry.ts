@@ -33,6 +33,40 @@ export const UNMATCHED_BUCKET = '__unmatched__'
 /** 延迟环形样本上限 */
 const LAT_RING = 100
 
+/**
+ * 告警阈值**唯一事实源**（MA-08 加固，2026-12-25）。
+ *
+ * 收敛前同一文件里散着四种阈值表达：`0.01`（比例）、文案里的「1%」、
+ * 错误码告警的 `20`（绝对次数）、以及 `errRate.toFixed(3)` 的第三种精度口径。
+ * 它们**当前彼此一致**（0.01 就是 1%）——没有功能缺陷；
+ * 但审计时我曾把 `> 0.01` 一眼误读成「0.01%」。可读性风险本身就是缺陷：
+ *   · 比例类阈值用**显式命名**的常量，文案由同一个常量插值生成（改一处文案自动跟）；
+ *   · 比例与绝对次数是**两种不同量纲**（低流量下比例会叫、高流量下次数才有意义），
+ *     这里分别命名并各自注释选型理由，而不是都裸写成数字。
+ */
+export const ALERT_THRESHOLDS = {
+  /** 端点延迟：p95 超过它 → warn（ms） */
+  p95WarnMs: 200,
+  /** 端点延迟：p95 超过它 → error（ms） */
+  p95ErrorMs: 500,
+  /**
+   * 错误率（0~1 的**比例**）：超过它 → warn。`0.01` 即 1%。
+   * 用比例而非「次数」：错误率是端点自身的质量，低流量下也应有意义。
+   */
+  errorRateWarn: 0.01,
+  /**
+   * 可重试错误码的**绝对次数**：超过它 → warn。
+   * 为什么不用比例：比例在低流量下会乱叫；而「同一种错撞了 20 次」
+   * 无论流量多少都值得看一眼（说明某个依赖长期不可用）。
+   */
+  retryableCodeWarnCount: 20,
+} as const
+
+/** 比例阈值 → 可读文案（`0.01` → `1%`）——文案与常量同源，不会各写一份 */
+export function alertPercentText(ratio: number): string {
+  return String(+(ratio * 100).toFixed(2)) + '%'
+}
+
 /** 遥测状态（进程内；由 createTelemetry 持有） */
 export interface TelemetryState {
   endpoints: Record<string, EpStat>
@@ -206,17 +240,17 @@ export function telemetrySnapshot(telemetry: TelemetryState, declaredCount: numb
     .sort((a, b) => b.p95 - a.p95 || b.count - a.count || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     .slice(0, 10)
 
-  // ── 告警（契约阈值 p95>200 warn / >500 error / errRate>1% warn）──
+  // ── 告警（阈值全部取自 ALERT_THRESHOLDS 单一事实源；文案由同源常量插值）──
   const alerts: any[] = []
   for (const [path, e] of entries(eps) as Array<[string, any]>) {
-    if (e.p95 > 500) alerts.push({ level: 'error', msg: `${path} p95 ${e.p95}ms 超过 500ms` })
-    else if (e.p95 > 200) alerts.push({ level: 'warn', msg: `${path} p95 ${e.p95}ms 超过 200ms` })
-    if (e.count > 0 && e.errors / e.count > 0.01) {
-      alerts.push({ level: 'warn', msg: `${path} 错误率 ${(e.errors / e.count * 100).toFixed(1)}% 超过 1%` })
+    if (e.p95 > ALERT_THRESHOLDS.p95ErrorMs) alerts.push({ level: 'error', msg: `${path} p95 ${e.p95}ms 超过 ${ALERT_THRESHOLDS.p95ErrorMs}ms` })
+    else if (e.p95 > ALERT_THRESHOLDS.p95WarnMs) alerts.push({ level: 'warn', msg: `${path} p95 ${e.p95}ms 超过 ${ALERT_THRESHOLDS.p95WarnMs}ms` })
+    if (e.count > 0 && e.errors / e.count > ALERT_THRESHOLDS.errorRateWarn) {
+      alerts.push({ level: 'warn', msg: `${path} 错误率 ${(e.errors / e.count * 100).toFixed(1)}% 超过 ${alertPercentText(ALERT_THRESHOLDS.errorRateWarn)}` })
     }
   }
-  if (totalReq > 0 && totalErr / totalReq > 0.01) {
-    alerts.push({ level: 'warn', msg: `全局错误率 ${(totalErr / totalReq * 100).toFixed(1)}% 超过 1%` })
+  if (totalReq > 0 && totalErr / totalReq > ALERT_THRESHOLDS.errorRateWarn) {
+    alerts.push({ level: 'warn', msg: `全局错误率 ${(totalErr / totalReq * 100).toFixed(1)}% 超过 ${alertPercentText(ALERT_THRESHOLDS.errorRateWarn)}` })
   }
   // 命中未声明端点的请求（拼错/扫描器/旧客户端）——有量就提示，但不进端点表
   if (unmatchedCount > 0) {
@@ -238,7 +272,7 @@ export function telemetrySnapshot(telemetry: TelemetryState, declaredCount: numb
     .map(([code, count]) => ({ code, count, retryable: isRetryable(code), layer: errorLayer(code) }))
     .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
   for (const e of errorTop) {
-    if (e.count > 20 && e.retryable) {
+    if (e.count > ALERT_THRESHOLDS.retryableCodeWarnCount && e.retryable) {
       alerts.push({ level: 'warn', msg: `错误码 ${e.code} 已出现 ${e.count} 次（可重试但持续发生，依赖可能长期不可用）` })
     }
   }

@@ -14,10 +14,21 @@ import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
 
-const pdbSrcP = readSrc('src/adapters/poolDb.ts')
-const poolApiSrcP = readSrc('src/server/poolApi.ts')
+const pdbSrcP = readPdbFamily()
+// poolApi 职责族（含 poolQuestions/poolSearch/poolRebuild）：拆分后读族，不读单文件
+const poolApiSrcP = readFamily('poolApi')
 const obsSrcP = readSrc('src/server/poolObservability.ts')
 
 test('SMOKE-PERF-01 统计快照缓存落地（getCachedStats + invalidateStatsCache + 双失效钩子）', () => {

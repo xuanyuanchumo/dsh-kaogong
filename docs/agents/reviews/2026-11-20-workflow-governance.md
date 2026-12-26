@@ -30,12 +30,12 @@ updated: 2026-11-20
 
 | # | 评审员 | 位置 | 问题 | 状态 |
 |---|---|---|---|---|
-| **假门禁1** | reviewer-code | `scripts/docs/check-facts.mjs:63-90` | 正则 `render\s+\d` 匹配不到 CLAUDE.md 真实格式 `render.test.mjs（**66 断言**）`（0 命中），篡改数字仍 exit 0 | ✅ 已修：统一提取器 `ASSERT_RE` 覆盖 `.test.mjs` + 标点 + 「断言」后缀；CLAUDE.md 66→99 篡改实测 exit=1，历史「321 全绿」自动豁免 |
-| **假门禁2** | reviewer-code | `scripts/git-hooks/pre-commit.mjs:37` | docTouched 不含 CLAUDE.md，该文件改动绕过文档门禁 | ✅ 已修：抽出 `scripts/docs/doc-files.mjs` 的 `DOC_FILES`/`WATCHED_DOCS` 单一常量，check-facts 与 pre-commit 同源 import；实测 CLAUDE.md 变更触发门禁 |
+| **假门禁1** | reviewer-code | `scripts/docs/check-facts.mjs:63-90` | 正则 `render\s+\d` 匹配不到 文档真实格式 `render.test.mjs（**66 断言**）`（0 命中），篡改数字仍 exit 0 | ✅ 已修：统一提取器 `ASSERT_RE` 覆盖 `.test.mjs` + 标点 + 「断言」后缀；AGENTS.md 66→99 篡改实测 exit=1，历史「321 全绿」自动豁免 |
+| **假门禁2** | reviewer-code | `scripts/git-hooks/pre-commit.mjs:37` | docTouched 不含 AGENTS.md，该文件改动绕过文档门禁 | ✅ 已修：抽出 `scripts/docs/doc-files.mjs` 的 `DOC_FILES`/`WATCHED_DOCS` 单一常量，check-facts 与 pre-commit 同源 import；实测 AGENTS.md 变更触发门禁 |
 | **假门禁3** | reviewer-code | `.github/workflows/ci.yml` | 断言基线门只遍历 smoke/render，漏掉 loader=17 | ✅ 已修：`['smoke','render','loader']` |
 | M1 | reviewer-git | 分支 | 全部改动在 main，违反 gitflow（feature→develop） | 🟡 待用户决策 |
 | M2 | reviewer-issues | `docs/agents/reviews/` | 评审制度写了但本轮无落盘实例 | ✅ 已修：本报告落盘 |
-| M3 | reviewer-release | CLAUDE.md/TESTING.md/README.md | 断言数陈旧（50/262/350/59）| ✅ 已修：全部更新为 66/437；新增 loader 17 到金字塔 |
+| M3 | reviewer-release | AGENTS.md/TESTING.md/README.md | 断言数陈旧（50/262/350/59）| ✅ 已修：全部更新为 66/437；新增 loader 17 到金字塔 |
 | M4 | reviewer-issues | `docs/agents/BACKLOG.md` | 完成记录「提交」列全写「待提交」却标 ✅，自相矛盾 | ✅ 已修：状态与记录对齐（提交列改「本轮工作区，待 feature 提交」） |
 | M5 | reviewer-git | 包卫生 | 治理脚本/内部事实文件误入 npm 包 | ✅ 已修：files 白名单精确化 + 负向排除（149→132 文件） |
 
@@ -58,7 +58,7 @@ loader.test.mjs   17/17 通过（真实 Cordis Loader + 三层隔离 + pid/port 
 smoke.test.mjs   437/437 通过
 render.test.mjs  66/66 通过
 check-docs.mjs    ✅ 48 篇，C1-C6 六检
-check-facts.mjs   ✅ 4 条规则（含 CLAUDE.md 真实格式，篡改实测变红）
+check-facts.mjs   ✅ 4 条规则（含 文档真实格式，篡改实测变红）
 gen-facts --check ✅ 事实源与源码一致
 npm pack         132 文件，治理脚本/内部 facts/loader.test 均未入包
 ```
@@ -68,7 +68,7 @@ npm pack         132 文件，治理脚本/内部 facts/loader.test 均未入包
 | 守卫 | 变异 | 结果 |
 |---|---|---|
 | Loader 入口 | 注入 `export default` | 17/17 → 5/17，精准报错 |
-| 数字同源 | 篡改 CLAUDE.md render 66→99 | exit=1 |
+| 数字同源 | 篡改 AGENTS.md render 66→99 | exit=1 |
 | 数字同源 | 篡改 README smoke 数字 | exit=1 |
 | 文档六检 | 制造坏链接 | exit=1 |
 | commit-msg | 提交 `bad message` | 被拒 exit=1 |

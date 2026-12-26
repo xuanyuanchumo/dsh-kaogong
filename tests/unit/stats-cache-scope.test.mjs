@@ -22,9 +22,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+
   getCachedStats, invalidateStatsCache, invalidateStatsCacheFor, statsCacheStatus, STATS_CACHE_DEPS,
   poolDbReady,
 } from '../../dist/adapters/poolDb.js'
+
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/** poolDb 职责族（BL-SPLIT-01 后已拆 8 文件；族定义见 src-scan.mjs 的 FAMILIES） */
+const readPdbFamily = () => readFamily('poolDb')
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -71,7 +77,8 @@ test('STATS-CACHE-04 invalidateStatsCacheFor("question")：题目变化必须清
 })
 
 test('STATS-CACHE-05 依赖表覆盖全部已知 key（新增 getCachedStats 必须登记）', () => {
-  const src = stripComments(readSrc('src/adapters/poolDb.ts')) + stripComments(readSrc('src/server/poolApi.ts'))
+  // BL-SPLIT-03（AUDIT-03）：getCachedStats 调用点已分散到 poolSample.ts → 读 poolApi 职责族
+  const src = stripComments(readPdbFamily()) + stripComments(readFamily('poolApi'))
     + stripComments(readSrc('src/server/dataApi.ts'))
   const used = new Set([...src.matchAll(/getCachedStats\(\s*'([^']+)'/g)].map(m => m[1]))
   expect(used.size, '未找到任何 getCachedStats 调用点（正则失效？）').toBeGreaterThan(0)
@@ -88,7 +95,8 @@ test('STATS-CACHE-06 未登记 key 被保守清掉（宁可多清，不可读脏
 })
 
 test('STATS-CACHE-07 负向静态守卫：http.ts 不得退回「无条件清全部」', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：订阅注册留在 http.ts 装配层，但判据问的是「HTTP 层有没有退回全清」
+  const http = stripComments(readFamily('http'))
   // 缺陷形态：clear: () => invalidateStatsCache('data-event')  —— 不看 entity 就清全部
   expect(/clear:\s*\(\)\s*=>\s*\{\s*invalidateStatsCache\(/.test(http),
     'poolDb.statsCache 订阅退回无条件全清（材料组索引会被判分反复重置）').toBe(false)

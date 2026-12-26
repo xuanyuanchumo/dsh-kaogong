@@ -15,6 +15,7 @@
  *   · **POST 规范**：`api()` 是 fetch 薄包装，body 必须 stringify + Content-Type。
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +26,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*
 
 /** 错题本视图段（从 NativeWrongbookView 定义到下一个 export function） */
 function wrongbookSrc() {
-  const src = stripComments(readSrc('src/client/views/study-view.tsx'))
+  const src = stripComments(readFamily('studyView'))
   const start = src.indexOf('export function NativeWrongbookView')
   const next = src.indexOf('export function', start + 10)
   return src.slice(start, next > 0 ? next : undefined)

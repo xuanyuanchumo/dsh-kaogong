@@ -14,6 +14,7 @@
 import { test, expect, beforeAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 import { spawnSync, execFileSync, execSync } from 'node:child_process'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
@@ -252,7 +253,7 @@ test('R28c 旧 SPA（src/ui）不得回到 npm 包（BL-UI-20 已移除）', () 
     expect(packNames.some(p => p.startsWith('src/ui/')), 'pack 产物仍含 src/ui/*').toBe(false)
   }
   // ③ 代码侧：服务端不得再读该路径
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(/join\(PKG_ROOT, 'src', 'ui'/.test(http), '服务端仍在读旧 SPA 路径').toBe(false)
 })
 
@@ -496,7 +497,7 @@ test('BRANCH-02 pre-push 识别分支删除（零 SHA 判据 + 长驻分支保�
  *   ④ 不得出现已移除的 API（requestRejection / admitConnection）作为"修复"。
  */
 test('AUTH-01 路由准入显式声明 required + 下界排除默认公开版本', () => {
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // ① 显式 auth
   expect(/webServer\.register\(\{[^}]*auth: 'required'/.test(http),
     'webServer.register 未显式声明 auth: required（旧宿主下路由默认公开）').toBe(true)
@@ -547,4 +548,33 @@ test('AUDIT-01 kaogong_ai_method 描述不声称内置语料（真实数据来�
   expect(/内置\s*\d*\s*篇/.test(chunk), '工具描述声称「内置语料」（违反 cycle-18 ㉔）').toBe(false)
   expect(/不依赖题库安装/.test(chunk), '工具描述声称「不依赖题库安装」（实际需 huasheng13 仓库）').toBe(false)
   expect(/题库管理/.test(chunk), '工具描述未给出「先安装 huasheng13」的正确去路').toBe(true)
+})
+
+
+/**
+ * ── AUDIT-03：CI/Release 的 Node 版本必须满足 package.json engines.node ──
+ *
+ * 缺陷（本轮实测）：两份 workflow 的 setup-node 写 `node-version: '22'`，
+ * 而 package.json 的 engines.node 已对齐宿主门槛 `^24.22.3 || >=26.13.1`。
+ * 最近一次 CI 日志实证：npm 在 Node v22.24.0 上反复 `warn EBADENGINE Unsupported engine`
+ * （dsh-kaogong@1.52.0 required node ^24.22.3 || >=26.13.1），且 `npm ci` 因 lock 失配
+ * 回退到 `npm install`；`node:sqlite` 在 Node 22 上的可用性也与 Node 24/26 不同——
+ * **测试跑在引擎范围之外**，即使当前侥幸通过，也不能证明「声明支持的环境可用」。
+ * 修法：两份 workflow 的 setup-node 改为 `'24'`（Node 24 LTS），与 engines 下界一致。
+ * 守卫：直接读两文件 → 版本整数字面量 ≥ engines.node 所述主版本下界（不写死 '24' 字面量，
+ * 锚意图：workflow 的 Node 必须满足引擎）。
+ */
+test('AUDIT-03 CI/Release workflow 的 Node 版本满足 engines.node', () => {
+  const eng = String(pkg.engines && pkg.engines.node || '')
+  expect(eng.length, 'package.json engines.node 缺失（每个支持声明都要可校验）').toBeGreaterThan(0)
+  // 从 engines 取第一个版本的主版本号（本项目形态 ^X.Y.Z || >=Z.W.V → 取首段）
+  const m = eng.match(/(\d+)\.\d+\.\d+/)
+  expect(m, 'engines.node 无法解析主版本: ' + eng).toBeTruthy()
+  const minMajor = Number(m[1])
+  for (const wf of ['ci.yml', 'release.yml']) {
+    const text = readSrc('.github/workflows/' + wf)
+    const v = text.match(/node-version:\s*'(\d+)'/)
+    expect(v, wf + ' 未找到 node-version 字面量').toBeTruthy()
+    expect(Number(v[1]), wf + ' 的 Node 主版本 ' + v[1] + ' < engines.node 首段主版本 ' + minMajor + '（EBADENGINE 源自此）').toBeGreaterThanOrEqual(minMajor)
+  }
 })

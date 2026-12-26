@@ -7,6 +7,7 @@
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -41,7 +42,7 @@ test('IMGSEARCH-02 Host 注入 AI bridge，server 层零宿主包 import（依�
   const bridgeSrc = readSrc('src/host/ai-bridge.ts')
   // server 域不得 import 宿主包（零 npm 运行时依赖）；桥接只在 host 半用 duck typing
   expect(/from\s+['"]@deepseek-ai\//.test(apiSrc) || /from\s+['"]@deepseek-ai\//.test(bridgeSrc), '不应 import 宿主包').toBe(false)
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(http.includes('makeImageSearchApi') && http.includes("name: 'imgsearch'"), 'server 未装配 imgsearch 域').toBe(true)
 })
 

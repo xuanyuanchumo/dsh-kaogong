@@ -29,7 +29,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
-import { kgSrsDueAt, kgTrimWrongBook } from '../shared/kernel.js'
+import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -112,11 +112,18 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
            WHERE question_fts MATCH ? ORDER BY bm25(question_fts) LIMIT ?`,
         ).all(kw, take) as any[])
       }
+      /**
+       * LIKE 模式串一次算好（`kgLikeContains` 唯一事实源）：L2/L3 共用。
+       * 未转义时用户输入 `%` 会让补录检索命中**全库**（实测 4/4 行），
+       * 界面表现为「随便输什么都有一堆结果」，比零命中更有误导性。
+       * SQL 侧 `ESCAPE '\'` 与转义函数成对，缺一即失效。
+       */
+      const likeKw = kgLikeContains(kw)
       // L2：题干单列（比双列快一个数量级）——仅在 L1 无命中时
       if (!rows.length) {
         pushRows(pdb.prepare(
-          'SELECT * FROM question WHERE stem LIKE ? LIMIT ?',
-        ).all('%' + kw + '%', take) as any[])
+          "SELECT * FROM question WHERE stem LIKE ? ESCAPE '\\' LIMIT ?",
+        ).all(likeKw, take) as any[])
       }
       /**
        * L3：解析列兜底（大字段，只在题干也没命中时付这个成本）。
@@ -134,8 +141,8 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
        */
       if (!rows.length && kw.length >= 3) {
         pushRows(pdb.prepare(
-          'SELECT * FROM question WHERE analysis LIKE ? LIMIT ?',
-        ).all('%' + kw + '%', take) as any[])
+          "SELECT * FROM question WHERE analysis LIKE ? ESCAPE '\\' LIMIT ?",
+        ).all(likeKw, take) as any[])
       }
     } catch { /* 单段失败不丢弃已得结果 */ }
 

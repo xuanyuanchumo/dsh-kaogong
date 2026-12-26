@@ -15,6 +15,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseSectionModules, parsePaperText, parseFrontmatter } from '../../dist/adapters/paperParse.js'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const ROOT = process.cwd()
 const REAL_ROOT = path.resolve(ROOT, '..', 'gwy-zhenti')
 
@@ -198,7 +208,7 @@ describe('MOD-02 错题签名：题干+选项，三代兜底', () => {
 })
 describe('MOD-01 迁移与端点契约', () => {
   it('backfillPaperModules 幂等且不臆造成绩（只在 module 仍是科目名时改写）', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/adapters/poolDb.ts'), 'utf8')
+    const src = readPdbFamily()
     const m = src.match(/export function backfillPaperModules[\s\S]*?\n\}/)
     expect(m).toBeTruthy()
     // 改写 SQL 必须带 module = '行测' 守卫（否则会把已正确的题覆盖成别的）

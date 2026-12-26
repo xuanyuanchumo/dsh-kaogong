@@ -34,7 +34,7 @@ if (process.env.SKIP_DOCS_CHECK === '1') {
 
 // 只看暂存区
 // ★ 假门禁修复：docTouched 必须与 check-facts 的 DOC_FILES 共用同一份常量，
-//   否则出现「check-facts 声明校验 CLAUDE.md，pre-commit 却跳过它」的绕过（reviewer-code 实测）。
+//   否则出现「check-facts 声明校验 AGENTS.md，pre-commit 却跳过它」的绕过（reviewer-code 实测）。
 import { WATCHED_DOCS } from '../docs/doc-files.mjs'
 
 const staged = git(['diff', '--cached', '--name-only', '--diff-filter=ACM'])

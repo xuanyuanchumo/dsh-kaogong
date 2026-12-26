@@ -45,7 +45,7 @@ export const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
  * 其中 client.tsx:95 初始化**无 try/catch**——隐私模式/禁用存储时会抛错击穿渲染。
  * 统一到此门面：所有读写静默降级（失败返回兜底值），调用方零分支。
  * 注意：仅收敛「UI 偏好/草稿」这类轻量本地态；用户学习数据仍走 progress（ws 命名空间隔离，
- * 见 CLAUDE.md cycle-15 决策），不要把 progress 也塞进 localStorage。
+ * 见 INCIDENTS.md cycle-15 决策），不要把 progress 也塞进 localStorage。
  */
 export const kgStorage = {
   get(key: string, fallback: string = ''): string {
