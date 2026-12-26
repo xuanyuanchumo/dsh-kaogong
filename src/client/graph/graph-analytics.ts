@@ -111,7 +111,7 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
           adj[e.source].add(e.target); adj[e.target].add(e.source)
         }
         for (const id of Object.keys(degree)) degree[id].total = degree[id].in + degree[id].out
-        const V = list.length, E = es.length
+        const V = list.length
         // 连通分量
         const parent: any = {}
         for (const n of list) parent[n.id] = n.id
@@ -173,7 +173,21 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
         }
         return {
           degree,
-          density: V > 1 ? +(E / (V * (V - 1))).toFixed(4) : 0,
+          /**
+           * 密度口径（MA-06 加固）：与 `shared/graph-manifest.ts` 的 `graphDensity` **同口径** ——
+           * 「无序节点对」去重数 / `V(V-1)/2`。
+           *   本地 `adj` 是 `Set`（天然去重），故唯一无向对数 = 各节点邻接集大小之和 ÷ 2。
+           * 相比旧式 `E/(V(V-1))`（有向公式）：平行边/反向边不会再把密度推过 1，
+           * 值域恒 ∈[0,1]；对无平行边的图，结果是有向式旧值的 2 倍（口径更准确，非数值漂移）。
+           */
+          density: (() => {
+            if (V < 2) return 0
+            let adjSum = 0
+            for (const n of list) adjSum += adj[n.id] ? adj[n.id].size : 0
+            const pairs = adjSum / 2
+            const total = (V * (V - 1)) / 2
+            return total > 0 ? +Math.min(1, pairs / total).toFixed(4) : 0
+          })(),
           components: roots.size,
           orphans,
           communities,

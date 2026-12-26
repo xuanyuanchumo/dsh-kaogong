@@ -20,8 +20,12 @@
  */
 import { test, expect } from 'vitest'
 import { brandesBetweenness, clusteringCoefficient, degreeAnalysis } from '../../dist/shared/graph-algorithms.js'
-// graphMetrics 在图语义层（manifest 族），不在算法族——两者是不同职责，勿混
-import { graphMetrics } from '../../dist/shared/manifest.js'
+// graphMetrics/graphDensity/healthScore 在图语义层（graph-manifest），不在算法族——两者是不同职责，勿混
+import { graphMetrics, graphDensity, healthScore } from '../../dist/shared/graph-manifest.js'
+// 客户端本地兜底必须与服务端**同口径**（MA-05/MA-06 都栽在「两份实现不一致」）
+import { graphLocalAnalytics } from '../../dist/client/graph/graph-analytics.js'
+// MA-09：percentile 的「输入须已排序」从文字契约升级为机器契约
+import { percentile } from '../../dist/shared/kernel.js'
 
 /** 造节点（id 决定确定性排序） */
 const mk = (ids) => ids.map(id => ({ id, type: 'view' }))
@@ -117,13 +121,16 @@ test('MA-05b 完全图 Kn 的集聚系数 = 1（每个节点邻居全互连）',
 
 test('MA-06 密度在平行边下不得 > 1（无向分母 V(V-1)/2）', () => {
   /**
-   * ── 缺陷 ──
-   *   `graphMetrics` 的 density 若用有向公式 `E/(V(V-1))`，在**平行边/双向边**场景
-   *   （本仓 `buildGraph` 会同时产出 produces 与 consumed-by 两条方向相反的边！）
-   *   E 可能超过 V(V-1)/2 → 无向密度 ρ > 1，而被 `healthScore` ×10 放大后截断
-   *   → 连通性项**饱和**，永远满分。
+   * ── 缺陷（MA-06，2026-12-25 加固）──
+   *   旧式 `density = E/(V(V-1))` 是**有向**公式；若平行边/双向边出现，
+   *   E 可能超过 V(V-1)/2 → ρ > 1 → 被 `healthScore` ×10 放大后 Math.min(1,…) 截断
+   *   → 连通性项**饱和**，健康分虚高、失去诊断意义。
    *
-   * 本条断言：密度在「每对节点都有正反两条边」的极端图上仍 ≤ 1。
+   * 实测（当前真实图谱 V=124/E=228）：无平行边/双向边 —— 尚未触发；但公式
+   * 在合法输入下不满足值域不变量，属于定义层缺口。
+   *
+   * 修法：改**无序节点对**口径（`graphDensity`）—— 任意平行边/反向边只计一次，
+   * 值域恒 ∈[0,1]；`healthScore` 的 activeRate 先 clamp 再放大。
    */
   const nodes = mk(['a', 'b', 'c'])
   const edges = [
@@ -134,6 +141,69 @@ test('MA-06 密度在平行边下不得 > 1（无向分母 V(V-1)/2）', () => {
   const m = graphMetrics(nodes, edges)
   expect(m.density, '双向边把 E 翻倍，密度不得越界 > 1').toBeLessThanOrEqual(1.0001)
   expect(m.density, '密度不得为负').toBeGreaterThanOrEqual(0)
+  // 解析解：三对无序对全连 → 无向密度恰为 1（不是 2，也不是 0.5）
+  expect(m.density, '双向三角形（6 条有向边 / 3 个无序对）无向密度解析解 = 1').toBeCloseTo(1, 4)
+  // 平行边不改变密度（同一对只计一次）
+  const parallel = []
+  for (let i = 0; i < 5; i++) parallel.push(edge('a', 'b'), edge('b', 'c'))
+  expect(graphDensity(nodes, parallel), '平行边 ×5 的密度应等于路径图 P3 的 2/3').toBeCloseTo(2 / 3, 6)
+  // 自环不计入（a!=b 才构成对）
+  expect(graphDensity(nodes, [edge('a', 'b'), edge('a', 'a'), edge('b', 'b')]), '自环不应虚增密度').toBeCloseTo(1 / 3, 6)
+  /**
+   * ── 变异探针（必须走 **graphMetrics** 而不是只调 graphDensity）──
+   *   第一版守卫只断言「≤1 / ≥0」与「双向三角形 = 1」，实测**旧有向公式给出的
+   *   双向三角形值恰好也是 1**（E=6/(3·2)=1）→ 变异根本没被抓到（守卫假绿）。
+   *   换成「旧式必不等于新口径」的两张图：
+   *     · P3（2 条边）：旧 2/6=0.3333 · 新 2/3=0.6667
+   *     · 4 条平行边：旧 4/6=0.6667 · 新 1/3=0.3333
+   *   只要 graphMetrics 退回有向式，这两条必红。
+   */
+  const p3 = graphMetrics(nodes, [edge('a', 'b'), edge('b', 'c')])
+  expect(p3.density, 'P3 无向密度解析解 2/3（旧有向式会得 0.3333 → 变异被抓）').toBeCloseTo(2 / 3, 4)
+  const fourParallel = [edge('a', 'b'), edge('a', 'b'), edge('a', 'b'), edge('a', 'b')]
+  expect(graphMetrics(nodes, fourParallel).density, '4 条平行边只算 1 个无序对 → 1/3（旧有向式会得 0.6667）').toBeCloseTo(1 / 3, 4)
+})
+
+test('MA-06b 密度两端同口径：服务端 graphDensity 与客户端 graphLocalAnalytics 一致', () => {
+  /**
+   * 「同一指标两份实现」是本仓反复栽跟头的地方（MA-05 集聚系数、MA-01 Brandes）。
+   * 两端都改完后必须锁死：对同一张图给出相同密度，否则 UI 兜底切换时数字会跳。
+   */
+  const cases = [
+    { name: '路径图 P3', nodes: mk(['a', 'b', 'c']), edges: [edge('a', 'b'), edge('b', 'c')], expect: 2 / 3 },
+    { name: '双向三角形', nodes: mk(['a', 'b']), edges: [edge('a', 'b'), edge('b', 'a')], expect: 1 },
+    { name: '空图', nodes: [], edges: [], expect: 0 },
+    { name: '单节点', nodes: mk(['a']), edges: [], expect: 0 },
+  ]
+  for (const c of cases) {
+    const srv = graphDensity(c.nodes, c.edges)
+    const cli = graphLocalAnalytics(c.nodes, c.edges).density
+    expect(srv, `${c.name}：服务端密度解析解`).toBeCloseTo(c.expect, 4)
+    expect(cli, `${c.name}：客户端密度应与服务端同值，实得 ${cli} vs ${srv}`).toBeCloseTo(srv, 4)
+  }
+})
+
+test('MA-06c 越界密度不得让健康分连通性项饱和（防旧快照/异常输入污染）', () => {
+  /**
+   * 即使调用方传入 density=5（旧有向快照 / 脏数据），healthScore 也必须先 clamp：
+   * 连通性项 = connectivity + activeRate = 0.9 + 1 → min(1,…)=1 会饱和。
+   * 本断言只要求「函数不抛错且 total ∈ [0,100]」+「factors 里的 connectivity 仍如实反映孤儿数」，
+   * 防止把异常输入变成 NaN 或负分。
+   */
+  const h = healthScore({
+    metrics: { V: 100, density: 5, orphans: new Array(10).fill('x') },
+    telemetry: { endpoints: {} }, banks: { ready: 1, total: 2 },
+  })
+  expect(Number.isFinite(h.total), '健康分必须有限（不得 NaN/Infinity）').toBe(true)
+  expect(h.total).toBeGreaterThanOrEqual(0)
+  expect(h.total).toBeLessThanOrEqual(100)
+  expect(h.factors.connectivity, '连通性因子应如实反映孤儿数（0.9），不被密度放大掩盖').toBeCloseTo(0.9, 3)
+  // 负密度 / NaN 也不得破坏值域
+  for (const bad of [-3, NaN, 'abc', undefined]) {
+    const hb = healthScore({ metrics: { V: 10, density: bad, orphans: [] }, telemetry: { endpoints: {} }, banks: { ready: 0, total: 0 } })
+    expect(Number.isFinite(hb.total), `density=${String(bad)} 时健康分不得非有限`).toBe(true)
+    expect(hb.total).toBeLessThanOrEqual(100)
+  }
 })
 
 test('MA-DIM-01 度分析：total = in + out，极值图解析解', () => {
@@ -149,4 +219,40 @@ test('MA-DIM-01 度分析：total = in + out，极值图解析解', () => {
   // 不变量：所有节点的 total 之和 = 2E（无向图握手定理）
   const sum = Object.values(deg.degree).reduce((s, d) => s + (d.total || 0), 0)
   expect(sum, '握手定理：Σdeg = 2E').toBe(2 * edges.length)
+})
+
+test('MA-09 percentile：乱序输入不再静默给出错数（乱序 = 已排序结果）', () => {
+  /**
+   * ── 缺陷 ──
+   *   `percentile(sorted, p)` 的「输入须已排序」只是**文字契约**——签名与实现都不检查。
+   *   传未排序数组时：p95 取到「第 ⌈0.95n⌉ 个**位置**上的值」，它可能大于 max、小于 p50，
+   *   但**看起来就是一个合法的 p95**。本仓「诚实降级优于静默错误」在此适用。
+   *
+   * 修法：加 O(n) 单调非降检测，乱序时取副本排序后再算（不抛错——热路径不能因脏入参崩）；
+   *       `assumeSorted: true` 可跳过检测。
+   */
+  const sorted = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  const shuffled = [10, 1, 9, 2, 8, 3, 7, 4, 6, 5]
+  for (const p of [0, 25, 50, 90, 95, 99, 100]) {
+    expect(percentile(shuffled, p), `乱序数组的 p${p} 必须等于已排序后的结果`).toBe(percentile(sorted, p))
+  }
+  // 正解对照：最近秩法 p95(1..100)=95、p50(1..10)=5
+  expect(percentile(sorted, 95)).toBe(10)   // n=10 → ceil(0.95*10)=10 → idx 9 → 10
+  expect(percentile(sorted, 50)).toBe(5)
+  // 不修改入参数组（纯函数契约）
+  expect(shuffled[0], '入参不得被就地排序改动').toBe(10)
+  // 乱序结果不得越出样本值域（旧缺陷会给出越界"分位"）
+  const valley = [100, -1, 50]
+  const p95 = percentile(valley, 95)
+  expect(p95).toBeGreaterThanOrEqual(Math.min(...valley))
+  expect(p95).toBeLessThanOrEqual(Math.max(...valley))
+  expect(p95, '排序后 p95 应取最大值 100（旧实现会取位置值 50）').toBe(100)
+  // assumeSorted 跳过检测：已排序输入下结果一致
+  expect(percentile(sorted, 95, { assumeSorted: true })).toBe(10)
+  // 边界：空/非数组/NaN p/越界 p 一律收敛，不返回 undefined（原 BL-KERNEL-01 契约不变）
+  expect(percentile([], 50)).toBe(0)
+  expect(percentile(null, 50)).toBe(0)
+  expect(percentile([3, 1, 2], NaN)).toBe(1)
+  expect(percentile([3, 1, 2], 999)).toBe(3)
+  expect(percentile([3, 1, 2], -5)).toBe(1)
 })

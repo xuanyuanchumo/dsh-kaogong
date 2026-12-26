@@ -279,10 +279,46 @@ export const KG_EDGE_REL = {
   consumption: ['consumed-by', 'consumes'],
 } as const
 
+/**
+ * 图密度 ρ 的**无向对口径**（MA-06 加固，2026-12-25）。
+ *
+ * ── 缺陷形态 ──
+ *   旧式 `density = E / (V(V-1))` 是**有向**密度公式（分母是全序有向对数）。
+ *   而本仓图谱 `consumed-by` 与 `consumes` 可以连向同一对节点（正向+反向），
+ *   `addEdge` 也不去重 —— 一旦出现平行边或双向边，`E` 会超过 `V(V-1)/2`，
+ *   于是**密度 > 1**；被 `healthScore` 的 `density * 10` 放大再 `Math.min(1, …)`
+ *   截断后反而**饱和成满分**，连通性项失去区分度（健康分虚高）。
+ *
+ * 实测（当前真实图谱 V=124 / E=228）：无平行边/双向边，
+ *   有向式 0.0149 · 无向对式 0.0299 —— 两个数都 ≤1。也就是说**当前未触发**，
+ *   缺口属于「指标在合法输入下不满足值域不变量」的定义层问题。
+ *
+ * ── 修法 ──
+ *   密度改按**无序节点对**去重后再除以 `V(V-1)/2`：任意多重边/反向边都不影响结果，
+ *   值域恒 ∈[0,1]（可由量纲断言机器验证）。
+ *   口径变化说明：对无平行边的图，无向密度恰好是有向式旧值的 **2 倍**（0.0149→0.0299）——
+ *   这不是「值错了」，而是把「一条边只占一个无序对」这件事说清楚。
+ *   健康分里的 `activeRate = density * 10` 在两种口径下都会饱和，它只作粗信号，
+ *   不承担区分度（见 `healthScore` 内注释）。
+ */
+export function graphDensity(nodes: any, edges: any): number {
+  const V = Array.isArray(nodes) ? nodes.length : 0
+  if (V < 2) return 0
+  const seen = new Set<string>()
+  for (const e of (Array.isArray(edges) ? edges : [])) {
+    const a = e && e.source, b = e && e.target
+    if (a == null || b == null || a === b) continue
+    seen.add(a < b ? a + '\u0000' + b : b + '\u0000' + a)   // 无序对去重（反向边/平行边只计一次）
+  }
+  const undirectedPairs = (V * (V - 1)) / 2
+  return undirectedPairs > 0 ? Math.min(1, seen.size / undirectedPairs) : 0
+}
+
 // ── 图指标 + 健康度评分 ──
 export function graphMetrics(nodes: any, edges: any) {
   const V = nodes.length, E = edges.length
-  const density = V > 1 ? (E / (V * (V - 1))) : 0
+  // MA-06：无向对口径（任意平行边/反向边不影响；值域恒 ∈[0,1]）
+  const density = graphDensity(nodes, edges)
   const degree: any = {}
   for (const x of nodes) degree[x.id] = { in: 0, out: 0 }
   /**
@@ -339,7 +375,15 @@ export function graphMetrics(nodes: any, edges: any) {
 // H = w1·连通性 + w2·消费活跃度 + w3·延迟达标率 + w4·(1-错误率) + w5·数据就绪率
 export function healthScore({ metrics, telemetry, banks, endpointsCount }: any = {}) {
   const connectivity = metrics.V > 0 ? Math.max(0, 1 - metrics.orphans.length / Math.max(1, metrics.V)) : 0
-  const activeRate = metrics.V > 0 ? metrics.density * 10 : 0 // 密度小，放大
+  /**
+   * MA-06：密度小，放大 10 倍作为活跃度粗信号。**先 clamp 再放大**并整体限幅 ——
+   * 密度本身已保证 ∈[0,1]，但调用方可能传入旧快照（有向式算出的值）或未来新指标；
+   * 不 clamp 的话越界值会在 `Math.min(1, connectivity + activeRate)` 里把连通性项**饱和**，
+   * 让「有孤儿端点」的图也拿满分（健康分虚高，失去诊断意义）。
+   */
+  const rawDensity = Number(metrics.density)
+  const densitySafe = Number.isFinite(rawDensity) ? Math.min(1, Math.max(0, rawDensity)) : 0
+  const activeRate = metrics.V > 0 ? densitySafe * 10 : 0 // 密度小，放大
   const eps: any = telemetry?.endpoints || {}
   const totalReq = (Object.values(eps) as any[]).reduce((s: number, e: any) => s + (e.count || 0), 0)
   const totalErr = (Object.values(eps) as any[]).reduce((s: number, e: any) => s + (e.errors || 0), 0)

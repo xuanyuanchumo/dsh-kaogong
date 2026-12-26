@@ -104,16 +104,38 @@ export function kgLikeContains(s: any): string {
  *   修法：先把 p 夹到 [0,100] 并处理 NaN，再按最近秩取下标，并夹下标兜底。
  *   边界锁定：p95(1..100)=95、p95(1..20)=19、p50(1..10)=5、p100=最大值、p0=最小值。
  */
-export function percentile(sorted: number[], p: number): number {
+export function percentile(sorted: number[], p: number, opts: { assumeSorted?: boolean } = {}): number {
   if (!Array.isArray(sorted) || !sorted.length) return 0
-  const n = sorted.length
+  /**
+   * ── MA-09 加固：「输入须已排序」从**文字契约**升级为**机器契约**（2026-12-25）──
+   *
+   * 缺陷形态：函数签名 `percentile(sorted, p)` 与实现都默认调用方已排序，
+   *   但**没有任何检查**。若有人传未排序数组：p95 会取到「第 ⌈0.95n⌉ 个位置上的任意值」
+   *   ——不是错误，而是一个**看起来像 p95 的错数**（可能大于 max、小于 p50）。
+   *   本仓「诚实降级优于静默错误」纪律在此适用：与其假装算对，不如把约定机器化。
+   *
+   * 修法（两层，仍保持零依赖 + O(n) 检查）：
+   *   ① 逐对检测单调非降（`sorted[i-1] > sorted[i]` 即乱序）；乱序时**就地取副本排序**，
+   *      而不是抛错 —— 调用方（遥测/方法论）都是热路径，抛错会打崩端点；
+   *      排序后结果在数学上才是正确的「第 k 小」，且**值域仍落在原样本内**。
+   *   ② 明确给 `assumeSorted: true` 可跳过检测（调用方自己刚做过 sort 时省一次 O(n)）。
+   *   这让「忘了排序」不再产出错数，也让「我很确定已排序」可以显式声明。
+   */
+  const arr = sorted
+  const isNonDecreasing = (a: number[]): boolean => {
+    for (let i = 1; i < a.length; i++) if (a[i - 1] > a[i]) return false
+    return true
+  }
+  const assumeSorted = !!(opts && opts.assumeSorted)
+  const values: number[] = assumeSorted ? arr : (isNonDecreasing(arr) ? arr : arr.slice().sort((a, b) => Number(a) - Number(b)))
+  const n = values.length
   const raw = Number(p)
   // NaN / 非数值 → 按 0 处理（返回最小值，语义「不高于任何样本」），绝不返回 undefined
   const pp = Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : 0
   // 最近秩：第 ⌈p·n/100⌉ 个（1-based）→ 下标 -1；p=0 时特判为第 1 个
   const rank = pp <= 0 ? 1 : Math.ceil((pp / 100) * n)
   const idx = Math.min(n - 1, Math.max(0, rank - 1))
-  const v = sorted[idx]
+  const v = values[idx]
   return Number.isFinite(v) ? v : 0
 }
 
