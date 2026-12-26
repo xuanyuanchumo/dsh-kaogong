@@ -40,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       # ── 门禁 A：tag 与 package.json / manifest 版本必须一致 ──
       # 三锚点纪律（AGENTS.md）：package.json + manifest CAPABILITIES.plugin.version
