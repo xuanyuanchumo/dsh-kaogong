@@ -73,7 +73,8 @@ test('CONSVOC-03 分层词表是机器可读常量（不是只有注释）', () 
 })
 
 test('CONSVOC-04 /api/capabilities 对账透出 unknownConsumers + shellConsumers', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：/api/capabilities 对账已迁到 httpCoreApi.ts（同职责族）
+  const http = stripComments(readFamily('http'))
   expect(http.includes('unknownConsumers'), '对账未透出 unknownConsumers（无漂移维度）').toBe(true)
   expect(http.includes('shellConsumers'), '对账未透出 shellConsumers（口径不透明）').toBe(true)
   expect(http.includes('consumerLayer(', viewIds), '对账未使用统一分层函数（仍在按前缀猜）').toBe(true)

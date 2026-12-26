@@ -27,6 +27,7 @@
  * 运行：npx vitest run tests/unit/biz-closure.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,7 +37,7 @@ const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 /** 剥注释：解释性注释里会提到被禁的旧写法，不剥会假红（AUTH-01 同款纪律） */
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/^[ \t]*\/\/.*$/gm, '')
 
-const study = () => stripComments(readSrc('src/client/views/study-view.tsx'))
+const study = () => stripComments(readFamily('studyView'))
 
 /* ══ A. 图推统计闭环 ══ */
 

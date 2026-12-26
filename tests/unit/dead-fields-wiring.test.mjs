@@ -17,6 +17,7 @@
  *   3. 缺失时优雅降级（不臆造 0、不崩）
  */
 import { test, expect } from 'vitest'
+import { readViewFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +28,7 @@ const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
 
 test('DEADFIELD-01 SRS 调度口径字段被 UI 渲染（不再服务端空转）', () => {
-  const study = stripComments(readSrc('src/client/views/study-view.tsx'))
+  const study = stripComments(readViewFamily('study'))
   // ① 必须读取三个字段（此前 client grep = 0）
   expect(study.includes('data.srsDueBased'), '未读 srsDueBased').toBe(true)
   expect(study.includes('data.srsDueCount'), '未读 srsDueCount').toBe(true)
@@ -44,7 +45,7 @@ test('DEADFIELD-01 SRS 调度口径字段被 UI 渲染（不再服务端空转�
 })
 
 test('DEADFIELD-02 配额三件套被 UI 渲染（分辨「库存不足」vs「上限截断」）', () => {
-  const study = stripComments(readSrc('src/client/views/study-view.tsx'))
+  const study = stripComments(readViewFamily('study'))
   expect(study.includes('data.requested'), '未读 requested').toBe(true)
   expect(study.includes('data.capped'), '未读 capped').toBe(true)
   expect(study.includes('data.available'), '未读 available').toBe(true)
@@ -57,7 +58,7 @@ test('DEADFIELD-02 配额三件套被 UI 渲染（分辨「库存不足」vs「�
 })
 
 test('DEADFIELD-03 真题卷未就绪保留 hint/ready/ingesting 并给去路', () => {
-  const papers = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const papers = stripComments(readViewFamily('papers'))
   // ① fallback 必须保留字段（缺陷形态是只给 papers/total）
   // BL-PERF-08 形态更新：`?_=1` 缓存破坏参数已删除，锚点跟随新形态（意图不变）。
   const i = papers.indexOf("useApiData(api, '/papers' + listQs")
@@ -79,8 +80,8 @@ test('DEADFIELD-03 真题卷未就绪保留 hint/ready/ingesting 并给去路', 
 })
 
 test('DEADFIELD-04 负向：字段空转形态不得复辟', () => {
-  const study = stripComments(readSrc('src/client/views/study-view.tsx'))
-  const papers = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const study = stripComments(readViewFamily('study'))
+  const papers = stripComments(readViewFamily('papers'))
   // ① 只赋值不渲染（state 设了但没用）
   expect(/const \[srsInfo[^]*?\n/.test(study) && study.includes('data-kg-srs-due'), 'srsInfo 只赋值未渲染').toBe(true)
   // ② fallback 退化回「只给空数组」
@@ -90,8 +91,8 @@ test('DEADFIELD-04 负向：字段空转形态不得复辟', () => {
 })
 
 test('DEADFIELD-05 三处提示都禁用 role=alert（面板降级纪律）', () => {
-  const study = stripComments(readSrc('src/client/views/study-view.tsx'))
-  const papers = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const study = stripComments(readViewFamily('study'))
+  const papers = stripComments(readViewFamily('papers'))
   // 只检查新增锚点附近，避免误伤既有代码
   for (const [name, src, anchor] of [
     ['study/srs', study, 'data-kg-srs-due'],

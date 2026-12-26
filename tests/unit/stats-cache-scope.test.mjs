@@ -94,7 +94,8 @@ test('STATS-CACHE-06 未登记 key 被保守清掉（宁可多清，不可读脏
 })
 
 test('STATS-CACHE-07 负向静态守卫：http.ts 不得退回「无条件清全部」', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  // BL-SPLIT-01 形态同步：订阅注册留在 http.ts 装配层，但判据问的是「HTTP 层有没有退回全清」
+  const http = stripComments(readFamily('http'))
   // 缺陷形态：clear: () => invalidateStatsCache('data-event')  —— 不看 entity 就清全部
   expect(/clear:\s*\(\)\s*=>\s*\{\s*invalidateStatsCache\(/.test(http),
     'poolDb.statsCache 订阅退回无条件全清（材料组索引会被判分反复重置）').toBe(false)

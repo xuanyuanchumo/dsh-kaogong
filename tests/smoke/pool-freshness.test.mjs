@@ -8,6 +8,7 @@
  */
 import { test, expect } from 'vitest'
 import { setupDomain } from '../_harness/server.mjs'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 test('C60-FRESH-01 freshness 门形态：三指标 + ready + hint + sources 判据', async () => {
   const h = await setupDomain({ ws: 'PROJ_FRESH_C60' })
@@ -42,7 +43,8 @@ test('C60-FRESH-03 naoku 域收敛（cycle-62）：6 端点退役 只剩图片�
   const naoku = fs.readFileSync('src/server/naokuApi.ts', 'utf8')
   const poolApiSrc = fs.readFileSync('src/server/poolApi.ts', 'utf8')
   const reader = fs.readFileSync('src/server/poolNaoku.ts', 'utf8')
-  const http = fs.readFileSync('src/server/http.ts', 'utf8')
+  // BL-SPLIT-01 形态同步：意图是「http 层怎么装配 naoku/pool 域」，与文件位置无关
+  const http = readFamily('http')
   /**
    * cycle-62 端点收敛后，naoku 域只剩图片服务（/api/naoku-img）。
    * 原断言（ensureDomain 门 / sourceTier 计数 / 域工厂注入签名）随 handler 退役失去意义，
@@ -69,7 +71,8 @@ test('C60-FRESH-04 补录搜索（v9）：唯一通道 = 统一池，外源直�
   const histRaw = fs.readFileSync('src/server/historyApi.ts', 'utf8')
   // 去注释后判定（注释里会引用「已删除的旧通道」作为历史说明，不能当复辟证据）
   const hist = histRaw.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
-  const http = fs.readFileSync('src/server/http.ts', 'utf8')
+  // BL-SPLIT-01 形态同步：同上——装配点已拆到职责族的多个文件里
+  const http = readFamily('http')
   // v9：naoku 直读与真题卷目录扫描两条通道**物理删除**（不是 Gate 跳过）
   expect(/naokuReady|searchQuestionsByStem/.test(hist), 'naoku 直读通道复辟').toBe(false)
   expect(/buildPaperIndex|loadPaper\(/.test(hist), '真题卷目录扫描通道复辟').toBe(false)

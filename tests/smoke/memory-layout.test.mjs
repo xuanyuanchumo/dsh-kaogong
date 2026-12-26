@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupDomain } from '../_harness/server.mjs'
+import { readViewFamily } from '../_harness/src-scan.mjs'
 
 let h = null
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -62,7 +63,12 @@ test('SMOKE-MEM-06 manifest 声明 /api/memory 且消费者=两专项视图（cy
 test('SMOKE-GR15-01 环形布局（语义层序圆周 + 引擎分支 + 三态轮换序列）', () => {
   const transSrc = readSrc('src/client/graph/graph-transition.ts')
   const engineSrc = readSrc('src/client/graph/graph-engine.ts')
-  const graphViewSrc = readSrc('src/client/views/graph-view.tsx')
+    /**
+   * 流动粒子的引擎接线已收敛到 graph/use-graph-engine-sync.ts（引擎字段级同步的清单式入口），
+   * 不再写在视图里。读「视图族 + 同步 hook」两处——要测的是「开关有没有真的传到引擎」，
+   * 与它写在哪个文件无关。
+   */
+  const graphViewSrc = readViewFamily('graph') + '\n' + readSrc('src/client/graph/use-graph-engine-sync.ts')
   expect(/export function graphCircularLayout/.test(transSrc) && transSrc.includes('labelGap') && transSrc.includes('2 * Math.PI * i) / V')).toBe(true)
   expect(engineSrc.includes("mode === 'circular' ? 'circular'") && engineSrc.includes('graphCircularLayout(simNodes, nodeMeta, W, H)')).toBe(true)
   expect(graphViewSrc.includes("const KG_LAYOUTS = ['force', 'layered', 'circular']") && (graphViewSrc.match(/kgNextLayout/g) || []).length >= 2).toBe(true)
@@ -71,13 +77,24 @@ test('SMOKE-GR15-01 环形布局（语义层序圆周 + 引擎分支 + 三态轮
 test('SMOKE-GR15-02 流动粒子语义边集 + 确定性相位 + opt-in 开关', () => {
   const physicsSrc = readSrc('src/client/graph/graph-physics.ts')
   const engineSrc = readSrc('src/client/graph/graph-engine.ts')
-  const graphViewSrc = readSrc('src/client/views/graph-view.tsx')
+    /**
+   * 流动粒子的引擎接线已收敛到 graph/use-graph-engine-sync.ts（引擎字段级同步的清单式入口），
+   * 不再写在视图里。读「视图族 + 同步 hook」两处——要测的是「开关有没有真的传到引擎」，
+   * 与它写在哪个文件无关。
+   */
+  const graphViewSrc = readViewFamily('graph') + '\n' + readSrc('src/client/graph/use-graph-engine-sync.ts')
   expect(physicsSrc.includes('const KG_FLOW_RELS') && physicsSrc.includes('graphHash(String(e.a)') && engineSrc.includes('flow: { on: flowOn, t: now / 1700 }')).toBe(true)
   expect(engineSrc.includes('|| flowOn) schedule()') && graphViewSrc.includes('flowParticles: flowOn')).toBe(true)
 })
 
 test('SMOKE-OBS15-01/02 白盒三件套（分位阶梯 + 完成度环 + 四象限）', () => {
-  const obsSrc = readSrc('src/client/views/obs-view.tsx')
+  /**
+   * 读**白盒视图职责族**而不是单个 obs-view.tsx：三个纯展示块已按职责外提到
+   * obs-charts.tsx（分位阶梯/完成度环）与 obs-analysis.tsx（四象限散点）。
+   * 守卫的意图是「白盒三件套存在且形态正确」，与「它写在哪个文件」无关。
+   */
+  const obsSrc = ['obs-view.tsx', 'obs-charts.tsx', 'obs-analysis.tsx', 'obs-hs13.tsx', 'obs-parts.tsx', 'obs-shared.tsx']
+    .map(f => readSrc('src/client/views/' + f)).join('\n')
   expect(obsSrc.includes('function ObsQuantLadder') && obsSrc.includes("'SLO 200ms'") && obsSrc.includes("'500ms'")).toBe(true)
   expect(obsSrc.includes('function ObsLifeRing') && obsSrc.includes('strokeDasharray') && obsSrc.includes("state === 'done'")).toBe(true)
   expect(obsSrc.includes('function ObsScatter') && obsSrc.includes('Math.log10(1 +') && obsSrc.includes('中位吞吐')).toBe(true)

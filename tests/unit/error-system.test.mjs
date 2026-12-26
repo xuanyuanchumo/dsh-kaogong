@@ -12,6 +12,7 @@
  *   ④ 状态码映射必须读码而非文案匹配
  */
 import { describe, it, expect } from 'vitest'
+import { readFamily, readFiles, FAMILIES } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -119,13 +120,13 @@ describe('BL-ERR-01 响应增量不破坏契约', () => {
 
 describe('BL-ERR-01 服务端接线', () => {
   it('方法守卫与未知 API 必须带错误码', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
+    const src = readFamily('http')
     expect(src).toMatch(/errFields\('METHOD_NOT_ALLOWED'/)
     expect(src).toMatch(/errFields\('UNKNOWN_API'/)
   })
 
   it('状态码映射必须读机器码（不得只靠文案匹配）', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
+    const src = readFamily('http')
     // cycle-76：映射已外提到 httpSupport.ts（纯函数，可单测）
     const support = fs.readFileSync(path.join(ROOT, 'src/server/httpSupport.ts'), 'utf8')
     const fn = support.match(/export function statusForPayload\(p: any\): number \{[\s\S]*?\n\}/)
@@ -154,7 +155,22 @@ describe('BL-ERR-01 服务端接线', () => {
   })
 
   it('http.ts 必须把错误码传给 recordRequest（否则聚合永远空）', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
+    /**
+     * ⚠️ BL-SPLIT-01 形态同步（第三次）：`readFamily('http')` 把 `telemetry.ts` 也纳入了
+     * （它是本族成员——recordFinished/recordRequest 的定义处）。于是下面两条**负向**断言
+     * 会撞上 `recordRequest` 的**定义本体与其唯一调用点**（那是合法实现，不是「手写第二份记账」）。
+     *
+     * 负向守卫要排除的从来不是「recordRequest 这个符号存在」，而是
+     * **两条路由通道各自手写一份记账**。故扫描面剔除 telemetry.ts（定义处），只看路由层——
+     * 这不是放宽，是让判据回到它本来要拦的形态（教训㊲：锚点对象搬家，判据要跟着走）。
+     */
+    /**
+     * 扫描面剔除**解析点本身**的两个文件：
+     *   · `telemetry.ts`  —— `recordRequest` / `readErrorCode` 的定义处
+     *   · `httpSupport.ts` —— `statusForPayload` 里 `readErrorCode(p)` 的唯一合法消费点
+     * 这两处「出现 readErrorCode」是设计，不是分叉；路由/引导层出现才是分叉。
+     */
+    const src = readFiles(FAMILIES.http.filter((f) => !/(telemetry|httpSupport)\.ts$/.test(f)))
     /**
      * ── BL-ERR-02（本守卫的第二形态）──
      *
@@ -177,7 +193,17 @@ describe('BL-ERR-01 服务端接线', () => {
      * 现在按**通道**分别断言完整调用形态：每个通道必须同时给出
      * 「响应体」「t0」「declared 维度」三样，缺一即红。
      */
-    const callRe = /recordFinished\(telemetry,\s*(\w+),\s*status,\s*body,\s*t0,\s*isDeclaredEndpoint\(\1,\s*DECLARED_ENDPOINT_SET\)\)/g
+    /**
+     * 锚**语义**（「declared 维度有传，且与被记的路径是同一个变量」），
+     * 不锚**变量名**。
+     *
+     * 旧正则把第三个实参写死成 `DECLARED_ENDPOINT_SET`——那是 http.ts 里的模块级常量名。
+     * 把引导逻辑拆到 `httpBootstrap.ts` 后，那里通过 `needDeps()` 解构拿到同名的
+     * 局部变量 `declaredEndpointSet`（小驼峰）。**语义完全一致**（同一个 Set、
+     * 同一条路径变量），但字面量变了 → 假红。
+     * AGENTS.md 明确：「锚意图不锚文本形态。变量改名就假红」正是此例。
+     */
+    const callRe = /recordFinished\(telemetry,\s*(\w+),\s*status,\s*body,\s*t0,\s*isDeclaredEndpoint\(\1,\s*[A-Za-z_$][\w$]*\)\)/g
     const full = (src.match(callRe) || []).length
     expect(full, '两条通道都必须传完整 6 参（含 declared 维度）—— 同源 + 独立端口').toBeGreaterThanOrEqual(2)
     // 通道级判定：同源用 rel、独立端口用 path，两个变量名各出现一次
@@ -186,8 +212,9 @@ describe('BL-ERR-01 服务端接线', () => {
     // 反向：不得再有裸 recordRequest 记账（否则又是第二份实现）
     expect(src, '出现裸 recordRequest 记账 = 第二份实现，会再次漂移').not.toMatch(/\brecordRequest\(telemetry/)
     expect(src, 'import 了 recordRequest 就说明有人想再手写一份').not.toMatch(/import[^\n]*\brecordRequest\b/)
-    // 不得在 http.ts 里自己解析错误码（解析点唯一在 telemetry.errorCodeOf）
-    expect(src, 'http.ts 自行解析错误码 = 解析点分叉').not.toMatch(/readErrorCode\(/)
+    // 不得在路由层自己解析错误码（解析点唯一在 telemetry.errorCodeOf）
+    // 同上：telemetry.ts 是定义处（已从扫描面剔除），这里判的是**路由层**有没有另写一份解析。
+    expect(src, '路由层自行解析错误码 = 解析点分叉').not.toMatch(/readErrorCode\(/)
   })
 
   /**

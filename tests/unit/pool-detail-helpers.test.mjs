@@ -15,11 +15,12 @@
  *   行为级用等价纯函数复算（数值/集合运算），源码级锁住关键分支存在。
  */
 import { describe, it, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
 const ROOT = process.cwd()
-const SRC = fs.readFileSync(path.join(ROOT, 'src/client/views/pool-view.tsx'), 'utf8')
+const SRC = readFamily('poolView')
 
 /** 取出两个组件函数体（顶层 function 声明行号为切点，禁止括号平衡推断——教训㉙） */
 function componentBody(name) {

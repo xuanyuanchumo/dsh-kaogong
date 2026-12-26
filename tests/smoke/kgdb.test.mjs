@@ -96,7 +96,14 @@ test('SMOKE-KGDB-09 复杂度预算：关键大文件分支+函数 ≤ 180（防
     const functions = (src.match(/\bfunction\b/g) || []).length
     return { branches, functions, score: branches + functions }
   }
-  const bigFiles = ['src/server/http.ts', 'src/shared/manifest.ts', 'src/client/views/graph-view.tsx',
+  /**
+   * BL-SPLIT-01 形态同步：http.ts 按职责拆成 httpCoreApi/httpBootstrap/httpMedia/httpTransport 后，
+   * 若名单里仍只写 http.ts，被拆出去的那些代码就**整体逃出复杂度预算**——预算守卫变成
+   * 「只要不在名单里就随便长」。故把拆分产物逐个列进来（原 http.ts 的一整块现在分散在此）。
+   * 实测：httpCoreApi 52 / httpBootstrap 41 / httpMedia 22 / httpTransport 12 / http 19，均 < 180。
+   */
+  const bigFiles = ['src/server/http.ts', 'src/server/httpCoreApi.ts', 'src/server/httpBootstrap.ts',
+    'src/server/httpMedia.ts', 'src/server/httpTransport.ts', 'src/shared/manifest.ts', 'src/client/views/graph-view.tsx',
     'src/server/methodologyApi.ts', 'src/adapters/huasheng13.ts', 'src/server/repoManager.ts',
     'src/client/graph/graph-physics.ts', 'src/client/graph/graph-engine.ts']
   const overBudget = bigFiles.map(f => ({ f, ...approxComplexity(f) })).filter(x => x.score > BUDGET)

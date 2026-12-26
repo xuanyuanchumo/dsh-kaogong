@@ -6,17 +6,22 @@
  * 空态/加载骨架 + 视觉现代化（精灵渐变/脉冲环/弧线/玻璃拟态）。
  */
 
-import { h, React, entries, Stat, Bar, Card, G_BTN, G_BTN_ON, G_TAG, MOUNT_PATH, KgChips } from '../ui-kit.js'
-import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
+import { h, React, entries, Stat, Bar, Card, MOUNT_PATH } from '../ui-kit.js'
+import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
-import { createGraphEngine } from '../graph/graph-engine.js'
-import { graphKeyCommand } from '../graph/graph-transition.js'
 import { graphFetchSubgraph, graphNormalizeNeighborhood, graphDeriveImpact } from '../graph/graph-subgraph.js'
-import { graphEngineStub, graphFuzzyIndex, graphLocalAnalytics, graphReadPresetLayout, graphReadLayers, GRAPH_NODE_META, GRAPH_EDGE_META, graphPaintModel, graphLocalBetweenness, graphDegreeHistogram, GRAPH_COLOR_MODES, GRAPH_SEQ_STOPS, graphSeqColor } from '../graph/graph-analytics.js'
+import { graphLocalAnalytics, graphLocalBetweenness, GRAPH_NODE_META, GRAPH_EDGE_META } from '../graph/graph-analytics.js'
 // cycle-60 R13：四个只读查询原语外提（复杂度治理，cycle-13 固定拆法）
-import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows, graphSearchKeyPlan, graphLegendFmt, graphColorModeLabel } from '../graph/graph-lookup.js'
+import { graphDegreeOf, graphPrOf, graphCommunityOf, graphNeighborRows } from '../graph/graph-lookup.js'
 // 债务清理：双源取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
 import { useApiMany, useAutoRetry } from '../hooks/index.js'
+import { GraphDetailDrawer } from './graph-drawer.js'
+import { GraphToolbar, GraphLegendCard } from './graph-panel.js'
+import { graphViewPaint, graphViewHist, graphViewSearchMatches, graphViewMetrics } from '../graph/graph-view-derive.js'
+import { useGraphEngineSync } from '../graph/use-graph-engine-sync.js'
+import { useGraphEngineMount } from '../graph/use-graph-engine-mount.js'
+import { GraphCanvasOverlays, GraphPathStatus } from './graph-status.js'
+import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
 
     /* ── cycle-15：布局三态序列 + 文案（工具条按钮与键盘 l 键共用同一序列，单一事实源）──
        force=FR 力导向 · layered=Kahn 拓扑分层 · circular=语义环形（NODE_META.layer 层序圆周）。 */
@@ -36,6 +41,8 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
       statsApi?: ViewApi
       onGo?: (v: string, params?: Record<string, unknown>) => void
     }
+
+
     export function NativeGraphView(props: GraphViewProps) {
       const liveRef = React.useRef({})
       liveRef.current = { api: props && props.api, wsKey: props && props.wsKey }   // 每次渲染刷新最新 props（供异步回调用）
@@ -134,90 +141,17 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
         for (const e of edges) if (e && e.rel) m[String(e.rel)] = (m[String(e.rel)] || 0) + 1
         return m
       }, [edges])
-      // W2b：着色模型（useMemo 一次 O(V)；引擎每帧只查表，避免 render 函数内重计算）
-      const paint: any = React.useMemo(() => {
-        try {
-          const an = raw.analytics || {}
-          // 度数表：服务端 analytics.degree 优先，缺失用本地降级
-          const degSrc = (an.degree && typeof an.degree === 'object') ? an.degree : local.degree
-          const degMap: any = {}
-          for (const k of Object.keys(degSrc || {})) {
-            const d = degSrc[k]
-            degMap[k] = (d && typeof d.total === 'number') ? d.total : (((d && d.in) || 0) + ((d && d.out) || 0))
-          }
-          /**
-           * 介数表：服务端只下发 top20，不足以全量着色 ——「中介」模式下本地 Brandes 补齐（确定性）。
-           *
-           * ── MA-02 缺陷（2026-12-25）──
-           *   `graphLocalBetweenness` 返回的是 **`{[id]: score}` 映射对象**，而这里曾写成
-           *   `for (const it of graphLocalBetweenness(...))` —— 对普通对象 `for...of`
-           *   会抛 `TypeError: not iterable`，被 `catch { btMap = {} }` 吞掉。
-           *   后果：算法算了、导出接了、UI 也接了线，但**着色档恒空**
-           *   （`min=max=0` → 全节点同色），控制台零报错。
-           *   这是「空 catch 吞掉形状不匹配」的典型：错误不再可见，缺陷伪装成「没数据」。
-           *
-           *   修法：直接用映射对象（形状即契约）。同时把 catch 从「静默归空」改为
-           *   「如实记录一次告警」——**静默降级只能用于「可选增强缺失」，
-           *   不能用于「契约不匹配」**，否则下次再错还是看不见。
-           */
-          let btMap: any = null
-          if (colorMode === 'betweenness') {
-            try {
-              btMap = graphLocalBetweenness(nodes, edges) || {}
-            } catch (e: any) {
-              // 不静默：中介着色是可选增强，失败可降级，但必须留下可查的痕迹
-              btMap = {}
-              try { console.warn('[kaogong] 介数着色降级（Brandes 计算失败）:', e && e.message ? e.message : e) } catch { /* 无控制台环境 */ }
-            }
-          }
-          const communities = Array.isArray(an.communities) ? an.communities : local.communities
-          // cycle-21 W2 学习画像：mastery 模式把 stats.mastery（模块正确率）传进着色模型
-          const masteryMap = colorMode === 'mastery' ? ((stats && stats.mastery) || {}) : {}
-          return graphPaintModel(nodes, colorMode, { communities, prMap: local.pagerank, btMap, degMap, boost: radiusBoost, masteryMap })
-        } catch { return null }
-      }, [raw, nodes, edges, local, colorMode, radiusBoost])
-      // W2b：度分布直方图 bins（服务端 degreeStats.histogram 优先，本地兜底；展示前 26 桶）
-      const hist: any[] = React.useMemo(() => {
-        try {
-          const an = raw.analytics
-          if (an && an.degreeStats && Array.isArray(an.degreeStats.histogram) && an.degreeStats.histogram.length) {
-            return an.degreeStats.histogram.slice(0, 26)
-          }
-          return graphDegreeHistogram(local.degree).slice(0, 26)
-        } catch { return [] }
-      }, [raw, local])
-      const searchMatches: any[] = React.useMemo(() => {
-        const q = String(searchQ || '').trim().toLowerCase()
-        if (!q) return []
-        const out: any[] = []
-        for (const n of nodes) {
-          if (!n) continue
-          const label = String(n.label == null ? n.id : n.label)
-          const hay = (label + ' ' + String(n.id == null ? '' : n.id)).toLowerCase()
-          const score = graphFuzzyIndex(hay, q)
-          if (score < 0) continue
-          out.push({ id: String(n.id), label, score })
-        }
-        out.sort((a, b) => a.score - b.score || (a.label < b.label ? -1 : 1))
-        return out.slice(0, 8)
-      }, [searchQ, nodes])
-      const metrics: any = React.useMemo(() => {
-        try {
-          const gm = raw.metrics || {}
-          const an = raw.analytics || {}
-          const num = (v: any, d: any) => (typeof v === 'number' && isFinite(v)) ? v : d
-          return {
-            V: num(gm.V, nodes.length),
-            E: num(gm.E, edges.length),
-            density: num(gm.density, local.density),
-            components: num(gm.components, local.components),
-            orphans: Array.isArray(gm.orphans) ? gm.orphans.length : local.orphans.length,
-            health: (raw.health && typeof raw.health.total === 'number') ? raw.health.total : null,
-            communities: Array.isArray(an.communities) ? an.communities.length : local.communities.length,
-            clustering: (an.clustering && typeof an.clustering.avg === 'number') ? an.clustering.avg : local.clustering.avg,
-          }
-        } catch { return { V: nodes.length, E: edges.length, density: 0, components: 0, orphans: 0, health: null, communities: 0, clustering: 0 } }
-      }, [raw, nodes, edges, local])
+      /* ── 派生计算已下沉 graph/graph-view-derive.ts（纯函数，可单测；此处只接线） ── */
+      const paint: any = React.useMemo(
+        () => graphViewPaint(raw, nodes, edges, local, colorMode, radiusBoost, stats),
+        [raw, nodes, edges, local, colorMode, radiusBoost],
+      )
+      const hist: any[] = React.useMemo(() => graphViewHist(raw, local), [raw, local])
+      const searchMatches: any[] = React.useMemo(() => graphViewSearchMatches(nodes, searchQ), [searchQ, nodes])
+      const metrics: any = React.useMemo(
+        () => graphViewMetrics(raw, nodes, edges, local),
+        [raw, nodes, edges, local],
+      )
 
       /* ── 异步回调（组件卸载后不再 setState） ── */
       const requestPath = React.useCallback(async (from: any, to: any) => {
@@ -273,236 +207,33 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
           if (aliveRef.current) { setSubErr(String((e && e.message) || e)); setSubLoading(false) }
         }
       }, [nodes, edges, nodeIndex])
+      /* ── 引擎装配/拆卸已收进 useGraphEngineMount（graph/use-graph-engine-mount.ts） ── */
+      const { activeNodes, activeEdges } = useGraphEngineMount(
+        { canvasRef, wrapRef, miniRef, engineRef, aliveRef, pathRequestRef },
+        { raw, subData, nodes, edges, nodeMeta, edgeMeta, setSelected, setCanvasOk },
+      )
 
-      /* ── 引擎装配（数据变化即重建；canvas/wrap 缺失时静默降级） ──
-         cycle-29 P1：子图模式优先——subData 非空时引擎装配子图（nodes/edges 换源，
-         其余配置同构）；返回全图 = subData 置空 → effect 依 [activeNodes, activeEdges] 自动重建。 */
-      const activeNodes: any[] = (subData && Array.isArray(subData.nodes) && subData.nodes.length) ? subData.nodes : nodes
-      const activeEdges: any[] = (subData && Array.isArray(subData.edges)) ? subData.edges : edges
-      React.useEffect(() => {
-        aliveRef.current = true
-        const canvas = canvasRef.current
-        const wrap = wrapRef.current
-        if (!canvas || !wrap) return
-        let eng: any = null
-        try {
-          eng = createGraphEngine({
-            canvas, wrap, nodes: activeNodes, edges: activeEdges,
-            presetLayout: graphReadPresetLayout(raw),
-            layers: graphReadLayers(raw),
-            nodeMeta, edgeMeta,
-            miniCanvas: miniRef.current,   // W2b：小地图 canvas（可能为 null，引擎自行降级）
-            onSelect: (id: any) => { try { setSelected(id == null ? null : String(id)) } catch {} },
-            onRequestPath: (from: any, to: any) => { try { pathRequestRef.current && pathRequestRef.current(from, to) } catch {} },
-          })
-        } catch (e) {
-          try { console.warn('[kaogong] 图谱引擎初始化失败（已降级为统计视图）:', e) } catch {}
-          eng = graphEngineStub()
-        }
-        engineRef.current = eng
-        setCanvasOk(!!(eng && eng.ok))
-        return () => {
-          aliveRef.current = false
-          try { if (eng && eng.destroy) eng.destroy() } catch {}
-          engineRef.current = null
-        }
-      }, [raw, activeNodes, activeEdges])
+      /* ── 引擎字段级同步收拢为 useGraphEngineSync（七条独立 effect 的清单式入口，见 graph/use-graph-engine-sync.ts） ── */
+      useGraphEngineSync(engineRef, {
+        layout, hiddenTypes, hiddenEdges, showOrphans, showLabels, selected, paint, radiusBoost,
+        statsData, flowOn, pathState, focusId,
+      })
 
-      // 布局模式同步
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setLayout(layout) } catch {}
-      }, [layout])
-
-      // 过滤/标签/选中同步
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setView({ hiddenTypes, hiddenEdges, showOrphans, showLabels, selected }) } catch {}
-      }, [hiddenTypes, hiddenEdges, showOrphans, showLabels, selected])
-
-      // W2b：着色模型 / 半径微调同步（引擎按字段级合并语义消费，不踩其他字段）
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setView({ colorModel: paint, radiusBoost }) } catch {}
-      }, [paint, radiusBoost])
-
-      // cycle-22 P1：掌握率表同步（tooltip 第三行；与「掌握度」着色模式同口径同数据源）
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        const mm = (stats && stats.mastery) || null
-        try { e.setView({ masteryMap: mm }) } catch {}
-      }, [statsData])
-
-      // cycle-15：流动粒子开关同步（字段级合并语义；关闭即恢复省电停帧）
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setView({ flowParticles: flowOn }) } catch {}
-      }, [flowOn])
-
-      // 路径高亮同步
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setPath(pathState.path || null) } catch {}
-      }, [pathState.path])
-
-      // 聚焦（1 跳邻域子图）同步
-      React.useEffect(() => {
-        const e = engineRef.current
-        if (!e || !e.ok) return
-        try { e.setFocus(focusId || null) } catch {}
-      }, [focusId])
-
-      // 窄屏检测（<520px：详情抽屉改底部面板，容器高度降到 320）
-      React.useEffect(() => {
-        const wrap = wrapRef.current
-        if (!wrap) return
-        let ro: any = null
-        const measure = () => {
-          try {
-            const w = wrap.getBoundingClientRect ? wrap.getBoundingClientRect().width : (wrap.clientWidth || 0)
-            if (w > 0) setNarrow(w < 520)
-          } catch {}
-        }
-        try {
-          if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(measure); ro.observe(wrap) }
-          else if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', measure)
-          measure()
-        } catch {}
-        return () => {
-          try { if (ro && ro.disconnect) ro.disconnect() } catch {}
-          try { if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', measure) } catch {}
-        }
-      }, [])
-
-      /* ── 交互处理器（普通函数，非组件，无 hook） ── */
-      function toggleType(type: any) {
-        setHiddenTypes((prev: any) => { const next = new Set(prev); if (next.has(type)) next.delete(type); else next.add(type); return next })
-      }
-      function toggleEdge(rel: any) {
-        setHiddenEdges((prev: any) => { const next = new Set(prev); if (next.has(rel)) next.delete(rel); else next.add(rel); return next })
-      }
-      function pickSearchResult(id: any, keepQuery?: boolean) {
-        // cycle-19 R-GRAPH-1：keepQuery=true 时保留搜索词——「回车循环」体验：
-        // 连按 Enter 逐个命中循环定位（searchHit 推进），Esc 或点结果项才收起面板。
-        if (!keepQuery) { setSearchQ(''); setSearchHit(0) }
-        locate(id)
-      }
-      function onSearchKey(ev: any) {
-        // cycle-60 R13：决策外提到 graphSearchKeyPlan（纯函数），此处只执行副作用。
-        const plan = graphSearchKeyPlan(ev && ev.key, searchHit, searchMatches.length)
-        if (plan.kind === 'none') return
-        if (ev && ev.preventDefault) ev.preventDefault()
-        if (plan.kind === 'locate') {
-          setSearchHit(plan.nextIdx)
-          pickSearchResult(searchMatches[plan.nextIdx!].id, true)
-        } else if (plan.kind === 'down' || plan.kind === 'up') {
-          setSearchHit(plan.nextIdx)
-        } else if (plan.kind === 'clear') {
-          setSearchQ('')
-          setSearchHit(0)
-        }
-      }
-      /* ── W2b：导出 PNG（主 canvas 原生分辨率 + 已含白底 → 直接 toBlob；
-            失败静默降级：不抛错、不 role=alert） ── */
-      function exportPNG() {
-        try {
-          const cv = canvasRef.current
-          if (!cv || typeof cv.toBlob !== 'function') return
-          cv.toBlob((blob: any) => {
-            try {
-              if (!blob || typeof document === 'undefined') return
-              const url = URL.createObjectURL(blob)
-              const a = document.createElement('a')
-              a.href = url
-              a.download = 'kaogong-graph-' + metrics.V + 'x' + metrics.E + '.png'
-              document.body.appendChild(a)
-              a.click()
-              a.remove()
-              setTimeout(() => { try { URL.revokeObjectURL(url) } catch {} }, 3000)
-            } catch {}
-          }, 'image/png')
-        } catch {}
-      }
-      /* ── W2b：键盘快捷键（容器 tabIndex=0；目标不是输入控件时才生效）──
-         +/= 放大 · − 缩小 · 0/f 适配画布 · l 切换布局 · Esc 清除选中/退出聚焦。
-         key→命令判定已外提为 graph-transition.ts 的纯表 graphKeyCommand；本函数只执行命令。 */
-      function onCanvasKey(ev: any) {
-        try {
-          const t = ev && ev.target
-          const tag = t && t.tagName ? String(t.tagName).toLowerCase() : ''
-          if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return
-          const cmd = graphKeyCommand(ev && ev.key)
-          if (!cmd) return
-          const e = engineRef.current
-          if (cmd === 'zoom-in') {
-            if (e && e.ok) { e.zoomBy(1.25); if (ev.preventDefault) ev.preventDefault() }
-          } else if (cmd === 'zoom-out') {
-            if (e && e.ok) { e.zoomBy(1 / 1.25); if (ev.preventDefault) ev.preventDefault() }
-          } else if (cmd === 'fit') {
-            if (e && e.ok) { e.fit(); if (ev.preventDefault) ev.preventDefault() }
-          } else if (cmd === 'toggle-layout') {
-            // cycle-15：l 键在 力导向→分层→环形 三态间轮换（与工具条按钮同一序列）
-            setLayout((v: any) => kgNextLayout(v))
-            if (ev.preventDefault) ev.preventDefault()
-          } else if (cmd === 'clear') {
-            setSelected(null)
-            setFocusId(null)
-          }
-        } catch {}
-      }
-      /* ── W2b：着色模式图例（随模式联动；连续=渐变条+min/max，离散=色块+社区计数）── */
-      function renderColorLegend() {
-        const lg = paint && paint.legend
-        if (!lg) return null
-        const fmt = graphLegendFmt
-        if (lg.kind === 'seq') {
-          const modeLabel = graphColorModeLabel(GRAPH_COLOR_MODES as any[], colorMode)
-          return h('div', { key: 'g-legend-seq', style: { marginTop: 8, fontSize: 10, color: 'var(--text-muted)' } },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-              h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmt(lg.min)),
-              h('i', { style: { flex: 1, height: 8, borderRadius: 4, display: 'inline-block', border: '1px solid rgba(148,163,184,.25)', background: 'linear-gradient(90deg,' + GRAPH_SEQ_STOPS.join(',') + ')' } }),
-              h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmt(lg.max))),
-            h('div', { style: { marginTop: 3, color: 'var(--text-faint)' } },
-              modeLabel + ' 低 高（min-max 归一化着色' + (radiusBoost ? '，半径 +10%~30%' : '') + '）'))
-        }
-        if (lg.kind === 'community') {
-          return h('div', { key: 'g-legend-com', style: { marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, fontSize: 10 } },
-            lg.items.map((it: any) => h('span', {
-              key: it.idx,
-              title: '社区 ' + (it.idx + 1) + '：' + it.count + ' 个节点',
-              style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 7px', borderRadius: 9, background: it.color + '1a', color: it.color, fontWeight: 700 },
-            },
-              h('i', { style: { width: 7, height: 7, borderRadius: '50%', background: it.color, display: 'inline-block' } }),
-              '社区' + (it.idx + 1) + ' · ' + it.count)),
-            lg.rest > 0 ? h('span', { style: { color: 'var(--text-faint)', alignSelf: 'center' } }, '其余 ' + lg.rest + ' 个社区（色板循环）') : null)
-        }
-        // cycle-21 W2 学习画像图例：模块掌握率 chips（红=弱区→绿=强区，与 graphSeqColor 反向语义一致）
-        if (lg.kind === 'mastery') {
-          return h('div', { key: 'g-legend-mastery', style: { marginTop: 8, fontSize: 10, color: 'var(--text-muted)' } },
-            h('div', { style: { marginBottom: 4 } }, '学习画像 · 我的模块掌握率（' + (lg.covered || 0) + ' 个模块有数据）· 红色=弱区'),
-            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
-              (lg.items || []).slice().sort((a: any, b: any) => a.rate - b.rate).map((it: any) => h('span', {
-                key: it.name,
-                title: it.name + ' 正确率 ' + it.rate + '%',
-                style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 7px', borderRadius: 9, background: graphSeqColor(1 - it.rate / 100) + '1a', color: graphSeqColor(1 - it.rate / 100), fontWeight: 700 },
-              },
-                h('i', { style: { width: 7, height: 7, borderRadius: '50%', background: graphSeqColor(1 - it.rate / 100), display: 'inline-block' } }),
-                it.name + ' ' + it.rate + '%'))))
-        }
-        return null
-      }
+      /* ── 窄屏测量 + 交互处理器已外提 graph-interactions.ts（命令式逻辑与渲染结构分离） ── */
+      useGraphNarrow(wrapRef, setNarrow)
+      const handlers = graphViewHandlers({
+        setHiddenTypes, setHiddenEdges, setSearchQ, setSearchHit, locate, searchHit, searchMatches,
+        canvasRef, metrics, engineRef, setLayout, setSelected, setFocusId, paint, colorMode, radiusBoost,
+        kgNextLayout,
+      })
+      const { toggleType, toggleEdge, pickSearchResult, onSearchKey, exportPNG, onCanvasKey, renderColorLegend } = handlers
       // cycle-60 R13：四个只读查询原语外提到 graph-lookup.ts（复杂度 208→预算内）；
       // 闭包值按同义形参传入，读取语义逐字等价（cycle-13 固定拆法）。
       function degreeOf(id: any) { return graphDegreeOf(id, raw, local) }
       function prOf(id: any) { return graphPrOf(id, raw, local) }
       function communityOf(id: any) { return graphCommunityOf(id, raw, local) }
       function neighborRows(id: any) { return graphNeighborRows(id, edges, nodeIndex, edgeMeta) }
+
 
       // 考点掌握（既有 T-020 卡片，移到图谱下方；逻辑保持不变）
       const mastery: any = (stats && stats.mastery) || {}
@@ -532,108 +263,18 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
       const wide = typeof window !== 'undefined' && (window as any).innerWidth >= 1100
       const graphH = narrow ? 320 : (wide ? 600 : 520)
       const selectedNode: any = selected ? nodeIndex[selected] : null
-      const gbtn = (label: string, on: boolean, fn: any) => h('button', { key: label, style: Object.assign({}, G_BTN, on ? G_BTN_ON : {}), onClick: fn }, label)
       const shortId = (id: any) => {
         const s = String(id == null ? '' : id)
         return s.length > 22 ? '…' + s.slice(-21) : s
       }
-
-      /** 详情抽屉（宽屏右栏 / 窄屏底部面板同一份内容） */
-      function renderDrawer() {
-        const n = selectedNode
-        if (!n) return null
-        const m = nodeMeta[n.type] || GRAPH_NODE_META[n.type] || { label: String(n.type || '未知'), color: 'var(--text-faint)', icon: '•' }
-        const deg = degreeOf(String(n.id))
-        const rows = neighborRows(String(n.id))
-        // cycle-22 P1（图谱直达业务）：节点 id 形如 `type:id`——view:/module:/method: 三类
-        // 可映射到具体业务视图（view→setView(id)；module→practice?module=；method→专题方法论分区）。
-        // 无 onGo（右栏引导页等父层未接线）或类型不可跳 → 按钮不渲染（不臆造入口）。
-        const rawId = String(n.id || '')
-        const sepAt = rawId.indexOf(':')
-        const nType = sepAt > 0 ? rawId.slice(0, sepAt) : String(n.type || '')
-        const nKey = sepAt > 0 ? rawId.slice(sepAt + 1) : rawId
-        const goItems: any[] = []
-        if (typeof (props && props.onGo) === 'function') {
-          if (nType === 'view' && nKey) goItems.push({ label: '打开该视图', v: nKey, p: {} })
-          else if (nType === 'module' && nKey) goItems.push({ label: '去刷该模块', v: 'practice', p: { module: nKey } })
-          // cycle-49 修复（B3 死链）：method 节点的 key 来自 CAPABILITIES.methodTopics
-          // （行测/申论/职测… 见 manifest.ts:396），语义对应 /api/method?topic=<key>，
-          // 而不是 huasheng13 的 section（overview/catalog/search/practice/trace）。
-          // 旧实现把 topic 当 section 传给 huasheng13 → sec 落在不存在的分区 → 全部
-          // display:none → 空白页（用户可见缺陷）。改跳 method 视图并带 initialTopic。
-          else if (nType === 'method' && nKey) goItems.push({ label: '读方法论', v: 'method', p: { topic: nKey } })
-        }
-        return h('div', {
-          key: 'g-drawer',
-          style: {
-            width: narrow ? '100%' : 292, flexShrink: 0, boxSizing: 'border-box',
-            background: 'var(--surface-card,#fff)', border: '1px solid rgba(148,163,184,.25)',
-            borderRadius: 12, padding: 12, fontSize: 12,
-            maxHeight: narrow ? 260 : graphH, overflowY: 'auto',
-          },
-        },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 } },
-            h('i', { style: { width: 10, height: 10, borderRadius: '50%', background: m.color, display: 'inline-block', flexShrink: 0 } }),
-            h('span', { style: { fontWeight: 700, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(n.label == null ? n.id : n.label)),
-            h('button', { style: Object.assign({}, G_BTN, { padding: '0 6px', fontSize: 14, lineHeight: 1.2 }), onClick: () => setSelected(null), 'aria-label': '关闭详情抽屉' }, '')),
-          h('div', { style: { fontFamily: 'monospace', fontSize: 10, color: 'var(--text-faint)', wordBreak: 'break-all', marginBottom: 8 } }, String(n.id)),
-          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
-            h('span', { style: Object.assign({}, G_TAG, { background: m.color + '1a', color: m.color }) }, (m.icon || '•') + ' ' + (m.label || n.type)),
-            h('span', { style: G_TAG }, '入 ' + deg.in + ' · 出 ' + deg.out),
-            h('span', { style: G_TAG }, 'PageRank ' + prOf(String(n.id))),
-            h('span', { style: G_TAG }, '社区 ' + communityOf(String(n.id)))),
-          h('div', { style: { fontWeight: 700, fontSize: 11.5, margin: '4px 0 4px' } }, '邻接关系（' + rows.length + (rows.length >= 16 ? '+' : '') + '）'),
-          rows.length
-            ? rows.map(r => h('div', {
-                key: r.key,
-                style: { display: 'flex', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,.12)', cursor: 'pointer', alignItems: 'baseline' },
-                onClick: () => locate(r.other),
-                title: r.other,
-              },
-                h('span', { style: { color: 'var(--text-faint)', fontSize: 10, width: 30, flexShrink: 0 } }, r.dir),
-                h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.label),
-                h('span', { style: { fontSize: 10, color: 'var(--text-faint)', flexShrink: 0 } }, r.relLabel)))
-            : h('div', { style: { fontSize: 11, color: 'var(--text-faint)' } }, '无邻接边（可能是孤儿节点）'),
-          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 } },
-            // cycle-22 P1：直达业务按钮（图谱节点 → 业务视图的连通性闭环）
-            goItems.length ? goItems.map(it => h('button', {
-              key: it.label,
-              style: Object.assign({}, G_BTN, { background: 'rgba(99,102,241,.1)', borderColor: 'rgba(99,102,241,.4)', color: '#4f46e5', fontWeight: 700 }),
-              onClick: () => { try { (props as any).onGo(it.v, it.p) } catch {} },
-            }, it.label)) : null,
-            h('button', { style: G_BTN, onClick: () => setPathState({ from: String(n.id), to: pathState.to || null, path: null, loading: false, error: null }) }, '设为起点'),
-            h('button', {
-              style: G_BTN,
-              onClick: () => {
-                if (pathState.from && pathState.from !== String(n.id)) requestPath(pathState.from, String(n.id))
-                else setPathState((s: any) => Object.assign({}, s, { to: String(n.id), path: null, error: null }))
-              },
-            }, pathState.from ? '设为终点并分析' : '设为终点'),
-            h('button', { style: G_BTN, onClick: () => locate(String(n.id)) }, '居中'),
-            h('button', { style: G_BTN, onClick: () => setFocusId(focusId ? null : String(n.id)) }, focusId ? '退出聚焦' : '聚焦 1 跳'),
-            // cycle-29 P1：子图按需加载（neighborhood k跳邻域 / impact 影响面——服务端已声明端点的 UI 消费闭环）
-            h('button', {
-              style: Object.assign({}, G_BTN, { background: 'rgba(16,185,129,.1)', borderColor: 'rgba(16,185,129,.4)', color: '#059669', fontWeight: 700 }),
-              disabled: subLoading,
-              title: '只渲染该节点 k 跳邻域子图（按需加载，大图提速）',
-              onClick: () => { try { loadSubgraph('neighborhood', n.id, 1) } catch {} },
-            }, subLoading ? '⏳ 子图加载中' : '1跳邻域'),
-            h('button', {
-              style: Object.assign({}, G_BTN, { background: 'rgba(16,185,129,.1)', borderColor: 'rgba(16,185,129,.4)', color: '#059669', fontWeight: 700 }),
-              disabled: subLoading,
-              title: '只渲染该节点 2 跳邻域子图',
-              onClick: () => { try { loadSubgraph('neighborhood', n.id, 2) } catch {} },
-            }, '2跳邻域'),
-            h('button', {
-              style: Object.assign({}, G_BTN, { background: 'rgba(245,158,11,.1)', borderColor: 'rgba(245,158,11,.4)', color: C_AMBER, fontWeight: 700 }),
-              disabled: subLoading,
-              title: '反向可达：谁会因该节点变化受影响（影响面量化）',
-              onClick: () => { try { loadSubgraph('impact', n.id, null) } catch {} },
-            }, '影响面')),
-          h('div', { style: { fontSize: 10.5, color: 'var(--text-faint)', marginTop: 8, lineHeight: 1.6 } },
-            '提示：Shift+点击另一节点可直接做路径分析'))
+      /* ── 详情抽屉已外提 graph-drawer.tsx（零 hook 纯展示）：闭包值按同名形参注入 ── */
+      const drawerProps: any = {
+        selectedNode, nodeMeta, locate, prOf, communityOf, degreeOf, neighborRows,
+        narrow, graphH, setSelected, pathState, setPathState, requestPath, focusId, setFocusId,
+        subLoading, loadSubgraph, onGo: props && (props as any).onGo,
       }
 
+      /** 详情抽屉（宽屏右栏 / 窄屏底部面板同一份内容） */
       return h('div', {},
         // ⓪ 骨架动画 keyframes（零依赖；加载中给脉冲条，绝不 role="alert"）
         h('style', { key: 'g-style' },
@@ -648,65 +289,12 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
               animation: 'kgGraphSk 1.2s ease-in-out ' + (i * 0.15) + 's infinite',
             },
           }))) : null,
-        // ① 工具条（玻璃拟态：半透明底 + backdrop blur + 圆角细边；深浅色随 CSS 变量自适应）
-        h('div', {
-          style: {
-            display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8,
-            padding: '6px 10px', borderRadius: 12,
-            // 玻璃拟态：先给不透明度兜底色（旧 WebView 不识别 color-mix 时仍可读），
-            // 支持时由 backgroundColor 覆盖为「表面色 72% 透明」实现深浅色自适应
-            background: 'rgba(255,255,255,.72)',
-            backgroundColor: 'color-mix(in srgb, var(--surface-card,#fff) 72%, transparent)',
-            backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
-            border: '1px solid rgba(148,163,184,.28)', boxShadow: '0 2px 10px rgba(15,23,42,.06)',
-          },
-        },
-          h('span', { style: { fontSize: 12.5, fontWeight: 800, marginRight: 2 } }, '交互图谱'),
-          gbtn('重置视图', false, () => { setFocusId(null); try { if (engineRef.current && engineRef.current.ok) engineRef.current.reset() } catch {} }),
-          gbtn('适配画布', false, () => { try { if (engineRef.current && engineRef.current.ok) engineRef.current.fit() } catch {} }),
-          gbtn(KG_LAYOUT_LABEL[layout] || '布局：力导向', true, () => setLayout((v: any) => kgNextLayout(v))),
-          gbtn(flowOn ? '流动粒子：开' : '流动粒子：关', !!flowOn, () => setFlowOn((v: any) => !v)),
-          gbtn(showLabels ? '标签：开' : '标签：关', !!showLabels, () => setShowLabels((v: any) => !v)),
-          gbtn(focusId ? '退出聚焦' : '聚焦选中', !!focusId, () => { if (selected) setFocusId(focusId ? null : selected) }),
-          // W2b：着色模式胶囊组（type 默认 / community / pagerank / betweenness / degree）
-          h('span', {
-            title: '着色模式：连续指标走五停渐变，社区走 12 色定性循环',
-            style: { display: 'inline-flex', gap: 2, alignItems: 'center', background: 'rgba(148,163,184,.14)', borderRadius: 10, padding: 2 },
-          },
-            GRAPH_COLOR_MODES.map((m: any) => h('button', {
-              key: m.id,
-              onClick: () => setColorMode(m.id),
-              title: m.tip,
-              style: Object.assign({}, G_BTN, { border: 'none', padding: '3px 8px', borderRadius: 8 }, colorMode === m.id ? G_BTN_ON : {}),
-            }, m.label))),
-          // W2b：连续模式下的半径微调开关（+10%~30%，纯视觉）
-          isContinuous
-            ? gbtn('半径：随指标', !!radiusBoost, () => setRadiusBoost((v: any) => !v))
-            : null,
-          // W2b：导出 PNG（主 canvas 原生分辨率；失败静默）
-          gbtn('导出 PNG', false, exportPNG),
-          h('span', { style: { marginLeft: 'auto', fontSize: 10.5, color: 'var(--text-faint)' } },
-            '滚轮缩放 · 拖空白平移 · 拖节点钉住 · 双击聚焦 · Shift+点击路径 · 快捷键 +/−/0/f/l/Esc')),
-        // cycle-29 P1：子图模式面包屑（engine 装配的是 activeNodes/activeEdges；此处仅状态提示与返回全图）
-        subData ? h('div', {
-          key: 'g-sub-crumb',
-          style: {
-            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8,
-            padding: '6px 10px', borderRadius: 10, fontSize: 11.5,
-            background: 'rgba(16,185,129,.08)', border: '1px solid rgba(16,185,129,.35)',
-          },
-        },
-          h('span', { style: { fontWeight: 800, color: '#059669' } }, '子图模式'),
-          h('span', { style: { color: 'var(--text-secondary)' } },
-            subData.label + ' · ' + subData.nodes.length + ' 节点 / ' + subData.edges.length + ' 边' +
-            (subData.kind === 'impact' ? '（反向可达 · 含自身）' : '')),
-          h('span', { style: { fontSize: 10, color: 'var(--text-faint)' } }, '统计面板/图例仍按全图口径；分析完成后回到全图继续探索'),
-          h('button', {
-            style: Object.assign({}, G_BTN, { marginLeft: 'auto', background: 'rgba(16,185,129,.12)', borderColor: 'rgba(16,185,129,.5)', color: '#059669', fontWeight: 700 }),
-            onClick: () => { setSubData(null); setSubErr(null) },
-          }, '返回全图'))
-          : null,
-        subErr ? h('div', { key: 'g-sub-err', style: { marginBottom: 8, fontSize: 10.5, color: C_AMBER } }, '子图加载失败（已静默降级，可返回全图继续）：' + subErr) : null,
+        /* ── ① 工具条已外提 graph-panel.tsx（受控，状态经 props 注入） ── */
+        h(GraphToolbar, {
+          KG_LAYOUT_LABEL, kgNextLayout, layout, setLayout, flowOn, setFlowOn, showLabels, setShowLabels,
+          selected, focusId, setFocusId, colorMode, setColorMode, isContinuous, radiusBoost, setRadiusBoost,
+          exportPNG, engineRef, subData, setSubData, setSubErr, subErr,
+        }),
         // ② 搜索
         h('div', { style: { position: 'relative', marginBottom: 8, maxWidth: 420 } },
           h('input', {
@@ -734,85 +322,11 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
                       '回车循环定位 ' + (searchHit + 1) + '/' + searchMatches.length + ' · Esc 收起')
                   : null)
             : searchQ ? h('div', { style: { fontSize: 11, color: 'var(--text-faint)', marginTop: 4 } }, '无匹配节点') : null),
-        // ③ W2b 图例卡（可折叠）：节点类型（色点+图标+label+计数+点击显隐）+
-        //    边类型过滤（色点+label+计数+点击显隐）+ 孤儿开关 + 着色模式图例联动
-        h('div', {
-          style: {
-            marginBottom: 8, borderRadius: 12, padding: legendOpen ? '8px 10px' : '6px 10px',
-            background: 'rgba(255,255,255,.72)',
-            backgroundColor: 'color-mix(in srgb, var(--surface-card,#fff) 72%, transparent)',
-            backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
-            border: '1px solid rgba(148,163,184,.28)', boxShadow: '0 2px 10px rgba(15,23,42,.06)',
-          },
-        },
-          h('div', {
-            style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' },
-            onClick: () => setLegendOpen((v: any) => !v),
-            title: '点击折叠/展开图例与过滤',
-          },
-            h('span', { style: { fontSize: 11.5, fontWeight: 800 } }, '图例与过滤'),
-            h('span', { style: { fontSize: 10, color: 'var(--text-faint)' } },
-              typeChips.length + ' 类节点 · ' + edgeChips.length + ' 类边' + (allTypesHidden ? ' · 全部节点类型已被过滤' : '')),
-            h('button', {
-              'aria-label': '折叠或展开图例',
-              style: Object.assign({}, G_BTN, { marginLeft: 'auto', padding: '1px 8px' }),
-              onClick: (ev: any) => { try { ev.stopPropagation() } catch {}; setLegendOpen((v: any) => !v) },
-            }, legendOpen ? '收起' : '展开')),
-          legendOpen ? h('div', { style: { marginTop: 7 } },
-            // 节点类型行（保留 button 形态：点击显隐 = 过滤；计数与色点增强）
-            // cycle-44b：chips 走 ui-kit 基建 KgChips（icon=色点 ReactNode；显隐态由调用方 style 声明）
-            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginBottom: 4 } }, '节点类型（点击显隐）'),
-            h(KgChips, {
-              gap: 4,
-              items: typeChips.map((c: any) => {
-                const hid = hiddenTypes.has(c.type)
-                return {
-                  key: c.type,
-                  text: (c.meta.icon || '•') + ' ' + (c.meta.label || c.type) + ' ' + (typeCounts[c.type] || 0),
-                  icon: h('i', { style: { width: 8, height: 8, borderRadius: '50%', background: c.meta.color, display: 'inline-block', flexShrink: 0 } }),
-                  title: '点击显示/隐藏「' + (c.meta.label || c.type) + '」节点（' + (typeCounts[c.type] || 0) + ' 个）',
-                  style: {
-                    display: 'inline-flex', alignItems: 'center', gap: 4,
-                    borderColor: c.meta.color + '66',
-                    background: hid ? 'transparent' : c.meta.color + '1f',
-                    color: hid ? 'var(--text-faint)' : c.meta.color,
-                    opacity: hid ? 0.55 : 1,
-                    textDecoration: hid ? 'line-through' : 'none',
-                  },
-                }
-              }),
-              onPick: (k: any) => toggleType(k),
-            }),
-            h(KgChips, {
-              gap: 4,
-              items: [{ key: '__orphans__', text: '孤儿：' + (showOrphans ? '显示' : '隐藏'),
-                title: '孤儿 = 度数为 0 的节点', style: { opacity: showOrphans ? 1 : 0.55 } }],
-              onPick: () => setShowOrphans((v: any) => !v),
-            }),
-            // 边类型过滤行（engine setView 的 hiddenEdges 消费端）
-            h('div', { style: { fontSize: 10, color: 'var(--text-faint)', margin: '8px 0 4px' } }, '边类型（点击显隐）'),
-            h(KgChips, {
-              gap: 4,
-              items: edgeChips.map((ec: any) => {
-                const hid = hiddenEdges.has(ec.rel)
-                return {
-                  key: ec.rel,
-                  text: (ec.meta.label || ec.rel) + ' ' + (edgeCounts[ec.rel] || 0),
-                  icon: h('i', { style: { width: 12, height: 2, background: ec.meta.color, display: 'inline-block', borderRadius: 2, flexShrink: 0 } }),
-                  title: '点击显示/隐藏「' + (ec.meta.label || ec.rel) + '」边（' + (edgeCounts[ec.rel] || 0) + ' 条）',
-                  style: {
-                    display: 'inline-flex', alignItems: 'center', gap: 4,
-                    borderColor: (ec.meta.color || 'var(--text-faint)') + '55',
-                    opacity: hid ? 0.45 : 1,
-                    textDecoration: hid ? 'line-through' : 'none',
-                  },
-                }
-              }),
-              onPick: (k: any) => toggleEdge(k),
-            }),
-            // 着色模式图例（连续模式=渐变条+min/max；社区模式=色块+计数）
-            renderColorLegend())
-            : null),
+        /* ── ③ 图例与过滤卡已外提 graph-panel.tsx（受控） ── */
+        h(GraphLegendCard, {
+          legendOpen, setLegendOpen, typeChips, edgeChips, typeCounts, edgeCounts, hiddenTypes, hiddenEdges,
+          showOrphans, setShowOrphans, allTypesHidden, toggleType, toggleEdge, renderColorLegend,
+        }),
         // ⑤ 画布 + 小地图 + 详情抽屉（画布容器 tabIndex=0 承接键盘快捷键）
         h('div', { style: { display: 'flex', gap: 10, flexDirection: 'row', alignItems: 'stretch' } },
           h('div', {
@@ -842,53 +356,34 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
                 },
                   h('canvas', { ref: miniRef, style: { width: '100%', height: '100%', display: 'block', touchAction: 'none' } }))
               : null,
-            !hasNodes
-              ? h('div', { style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 12.5, textAlign: 'center', padding: 16, pointerEvents: 'none' } },
-                  h('div', { style: { fontSize: 26 } }, loading ? '⏳' : ''),
-                  h('div', { style: { fontWeight: 700 } }, loading ? '图谱数据加载中…' : '图谱数据为空'),
-                  h('div', { style: { fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.7 } },
-                    loading
-                      ? '正在从 /api/graph 拉取图谱快照（骨架条仅过渡展示）'
-                    : banksNotReady
-                      ? '成因提示：仓库未就绪（banks.ready=false），数据层就绪后自动恢复'
-                      : '成因提示：/api/graph 未返回 nodes（数据层降级，非渲染错误，其他视图不受影响）'),
-                  // cycle-36：让自动恢复可见（重试次数 + 倒计时 + 立即重取），不做无法验证的承诺
-                  loading ? null : h('div', { 'data-kg-graph-retry': '1', style: { fontSize: 10.5, color: 'var(--text-faint)', marginTop: 2 } },
-                    '已自动重试 ' + graphAuto.retries + ' 次' + (graphAuto.nextInSec > 0 ? '，约 ' + graphAuto.nextInSec + ' 秒后再试' : '')),
-                  loading ? null : h('button', { style: Object.assign({}, G_BTN, { pointerEvents: 'auto', marginTop: 2 }), onClick: graphAuto.retryNow }, '立即重取'))
-              : allTypesHidden
-                ? h('div', { style: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', zIndex: 5 } },
-                    h('div', { style: { fontSize: 11.5, color: 'var(--text-muted)', background: 'rgba(248,250,252,.9)', border: '1px solid rgba(148,163,184,.35)', borderRadius: 10, padding: '8px 14px' } },
-                      '当前所有节点类型都被过滤 —— 点击图例中的节点类型可恢复显示'))
-                : null,
-            !canvasOk && hasNodes
-              ? h('div', { style: { position: 'absolute', left: 10, top: 10, fontSize: 10.5, color: C_AMBER, background: 'rgba(255,255,255,.92)', padding: '3px 8px', borderRadius: 8, zIndex: 6 } },
-                  'Canvas 2D 不可用 · 已降级为只读统计')
-              : null),
+            /* ⑨ 空态 / 全类型过滤 / Canvas 降级三块叠加提示已外提 graph-status.tsx */
+            h(GraphCanvasOverlays, { hasNodes, loading, banksNotReady, allTypesHidden, canvasOk, graphAuto }),
           !narrow && selectedNode
-            ? h('div', { style: { flex: '0 0 auto' } }, renderDrawer())
+            ? h('div', { style: { flex: '0 0 auto' } }, h(GraphDetailDrawer, drawerProps))
             : null),
         // ⑥ 窄屏底部抽屉（<520px）
-        narrow && selectedNode ? h('div', { style: { marginTop: 8 } }, renderDrawer()) : null,
+        narrow && selectedNode ? h('div', { style: { marginTop: 8 } }, h(GraphDetailDrawer, drawerProps)) : null,
         // ⑦ 路径分析状态行（失败只给灰字，不 role=alert）
-        pathState.path
-          ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 11, color: C_AMBER } },
-              h('span', null, '路径 ' + shortId(pathState.from) + ' ' + shortId(pathState.to) + ' · ' + Math.max(0, pathState.path.length - 1) + ' 跳：' + pathState.path.map((x: any) => shortId(x)).join(' ')),
-              h('button', { style: G_BTN, onClick: () => setPathState({ from: null, to: null, path: null, loading: false, error: null }) }, '清除路径'))
-          : pathState.loading
-            ? h('div', { style: { marginTop: 8, fontSize: 11, color: 'var(--text-muted)' } }, '路径分析中…')
-            : pathState.error
-              ? h('div', { style: { marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)' } }, '' + pathState.error)
-              : pathState.from
-                ? h('div', { style: { marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)' } }, '路径起点：' + shortId(pathState.from) + ' —— 按住 Shift 点击终点节点，或到详情抽屉点「设为终点并分析」')
-                : null,
+        /* ── ⑦ 路径分析状态行已外提 graph-status.tsx ── */
+        h(GraphPathStatus, { pathState, setPathState, shortId }),
         // ⑧ 指标条（现代卡片风格统一由 Stat 承担；直方图卡片紧随其后）
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(104px,1fr))', gap: 8, marginTop: 12, marginBottom: 12 } },
           h(Stat, { v: metrics.V, l: '节点 |V|', color: C_BRAND }),
           h(Stat, { v: metrics.E, l: '边 |E|', color: '#8b5cf6' }),
           h(Stat, { v: metrics.density, l: '密度 ρ' }),
           h(Stat, { v: metrics.components, l: '连通分量' }),
-          h(Stat, { v: metrics.orphans, l: '孤儿', color: metrics.orphans ? C_DANGER : C_SUCCESS }),
+          /**
+           * MA-12：孤儿数旁透出**判据口径**（hover 可见）。
+           * 「孤儿 = 0」若是判据没在工作会静默伪装成健康；口径可见才能分辨真假。
+           */
+          h(Stat, {
+            v: metrics.orphans,
+            l: '孤儿',
+            color: metrics.orphans ? C_DANGER : C_SUCCESS,
+            ...(metrics.orphanBasis && metrics.orphanBasis !== 'unknown'
+              ? { title: '判据口径：' + metrics.orphanBasis + '（按节点角色分方向的消费证据；0 = 无任何消费方）' }
+              : { title: '判据口径未知（服务端未下发 orphanBasis）——「0」不代表真没人用' }),
+          }),
           h(Stat, { v: metrics.health == null ? '—' : metrics.health, l: '健康度', color: metrics.health == null ? 'var(--text-muted)' : (metrics.health >= 80 ? C_SUCCESS : C_WARN) }),
           h(Stat, { v: metrics.communities, l: '社区数', color: '#8b5cf6' }),
           h(Stat, { v: metrics.clustering, l: '平均集聚系数' })),
@@ -923,6 +418,34 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
                   h('span', { style: { width: 62, textAlign: 'right', color: 'var(--text-muted)' } }, Number(r.pr || 0).toFixed(4))))
               : h('div', { style: { fontSize: 11.5, color: 'var(--text-muted)' } }, '暂无中心性数据')
           })()),
+        /**
+         * ⑨b 中介中心性 top8（MA-11 闭环：**服务端 `analytics.betweenness` 的消费者**）。
+         *
+         * 背景：服务端每次 `/api/graph` 缓存未命中都算一遍全量 Brandes（O(V·E) ~20ms），
+         * 结果 `analytics.betweenness` 以 top20 数组下发 —— 但客户端此前**零读取**（能力空转）。
+         * 客户端「中介」着色必须用全量分数（top20 不足），故本地 `graphLocalBetweenness`
+         * 仍需保留；服务端这份 top20 恰好是**排行榜**的最佳数据源（已按 score 降序）。
+         * 这里把它渲染成「中介中心性 top8」卡：服务端值优先、缺失时用本地全量取前 8 兜底。
+         */
+        h(Card, { title: '中介中心性 top8（Brandes 无向归一 0..1）' },
+          (() => {
+            const srvBt: any[] = Array.isArray(raw.analytics && raw.analytics.betweenness) ? raw.analytics.betweenness : []
+            const btRows: any[] = srvBt.length
+              ? srvBt.slice(0, 8)
+              : (() => {
+                  try {
+                    const localBt = entries(graphLocalBetweenness(nodes, edges)).map(([id, v]: any) => ({ id, score: Number(v) || 0 }))
+                    return localBt.sort((a: any, b: any) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, 8)
+                  } catch { return [] }
+                })()
+            const maxBt = btRows.reduce((mx: number, r: any) => Math.max(mx, Number(r.score) || 0), 0) || 1
+            return btRows.length
+              ? btRows.map((r: any) => h('div', { key: r.id, style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, fontSize: 12 } },
+                  h('span', { title: String(r.id), style: { width: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: 10.5, cursor: 'pointer' }, onClick: () => locate(String(r.id)) }, String(r.id)),
+                  h('div', { style: { flex: 1 } }, h(Bar, { pct: Math.min(100, (Number(r.score) || 0) / maxBt * 100), color: 'linear-gradient(135deg,#f59e0b,#f97316)' })),
+                  h('span', { style: { width: 62, textAlign: 'right', color: 'var(--text-muted)' } }, Number(r.score || 0).toFixed(4))))
+              : h('div', { style: { fontSize: 11.5, color: 'var(--text-muted)' } }, '暂无中介中心性数据')
+          })()),
         // ⑩ 既有「我的考点掌握」卡片（数据来自自治 statsData.mastery，逻辑保持原样）
         h(Card, { title: '我的考点掌握（弱 强）' },
           mRows.length === 0
@@ -932,4 +455,5 @@ import { useApiMany, useAutoRetry } from '../hooks/index.js'
                   h('span', null, r.m),
                   h('span', { style: { color: 'var(--text-muted)' } }, r.correct + '/' + r.answered + ' · ' + r.rate + '%')),
                 h(Bar, { pct: r.rate, color: r.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : r.rate >= 50 ? undefined : 'linear-gradient(135deg,#ef4444,#f87171)' })))))
-    }
+  )
+}

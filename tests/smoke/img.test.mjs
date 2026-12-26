@@ -12,6 +12,7 @@
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily, extractFunction } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -107,9 +108,26 @@ test('SMOKE-IMG-01/02/03 题图占位链路静态守卫（repoData 占位化 + R
   const bundlePath = new URL('../../dist/client/client.js', import.meta.url)
   const ukSrc = fs.readFileSync(bundlePath, 'utf-8')
   expect(ukSrc.includes('/api/kg-img?p=') && ukSrc.includes('kgimg://')).toBe(true)
-  // 双通道分流：同源 attachWebRoute + 独立端口 buildHttpServer 两处
-  const httpSrc = readSrc('src/server/http.ts')
-  expect(httpSrc.split("'/api/kg-img'").length >= 3).toBe(true)
+  /**
+   * 双通道分流：同源 attachWebRoute + 独立端口 buildHttpServer 两处都要能服务 kg-img。
+   *
+   * ── 从「数出现次数」改为「查接线形态」（BL-SPLIT-04，2026-12-25）──
+   *   旧断言 split("'/api/kg-img'").length >= 3 锁的是**字面量出现次数**。
+   *   媒体分发按职责收敛到 httpMedia.ts 的单一入口后，两条通道都改为调用
+   *   dispatchMediaEndpoint(...)，字面量从 3 处降到 1 处 —— 但**两条通道仍都覆盖**，
+   *   语义没变。数出现次数的写法把「代码去重」误判成「通道丢失」。
+   *
+   *   正解：分别断言两个通道函数体内都调用了媒体分发入口。
+   */
+  const httpSrc = readFamily('http')
+  expect(httpSrc.includes("'/api/kg-img'"), '缺 kg-img 端点常量').toBe(true)
+  // 媒体分发入口存在且接管 kg-img
+  expect(/function dispatchMediaEndpoint/.test(httpSrc), '缺媒体分发统一入口').toBe(true)
+  // 两条通道都调用它（同源 attachWebRoute / 独立端口 buildHttpServer）
+  const attachBody = extractFunction(httpSrc, 'export function attachWebRoute(') || ''
+  const buildBody = extractFunction(httpSrc, 'function buildHttpServer(') || ''
+  expect(/dispatchMediaEndpoint\(/.test(attachBody), '同源通道未接媒体分发').toBe(true)
+  expect(/dispatchMediaEndpoint\(/.test(buildBody), '独立端口未接媒体分发').toBe(true)
 })
 
 test('SMOKE-IMG-04 存储层供数带图能力：池抽题带图 ≥ 配额下限（确定性 L1 配额 ⌈10/2⌉=5）', async () => {

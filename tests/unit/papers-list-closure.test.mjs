@@ -21,6 +21,7 @@
  * 运行：npx vitest run tests/unit/papers-list-closure.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily, readViewFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +41,7 @@ test('PAPERS-01 服务端 papers() 必须返回 paperId 字段（显式 null 而
 })
 
 test('PAPERS-02 前端按考点看卷的行必须可点（onClick + 键盘可达）', () => {
-  const code = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const code = stripComments(readViewFamily('papers'))
   const idx = code.indexOf('catPapers.map')
   expect(idx, '未找到 catPapers 渲染').toBeGreaterThan(-1)
   const seg = code.slice(idx, idx + 2600)
@@ -74,7 +75,7 @@ test('PAPERS-02 前端按考点看卷的行必须可点（onClick + 键盘可达
 })
 
 test('PAPERS-03 两种分支都有去路：有 id 打开该卷、无 id 去统一题库检索', () => {
-  const code = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const code = stripComments(readViewFamily('papers'))
   const idx = code.indexOf('catPapers.map')
   const seg = code.slice(idx, idx + 2600)
   expect(/setOpenId\(/.test(seg), '有 paperId 时未打开该卷').toBe(true)
@@ -82,7 +83,7 @@ test('PAPERS-03 两种分支都有去路：有 id 打开该卷、无 id 去统�
 })
 
 test('PAPERS-04 负向：不得退回「纯 div 死行」', () => {
-  const code = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const code = stripComments(readViewFamily('papers'))
   const idx = code.indexOf('catPapers.map')
   const seg = code.slice(idx, idx + 2600)
   // 必须同时有 onClick 与分流，缺任一即为旧缺陷形态

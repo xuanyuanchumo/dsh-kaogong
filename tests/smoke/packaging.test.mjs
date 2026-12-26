@@ -14,6 +14,7 @@
 import { test, expect, beforeAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 import { spawnSync, execFileSync, execSync } from 'node:child_process'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
@@ -252,7 +253,7 @@ test('R28c 旧 SPA（src/ui）不得回到 npm 包（BL-UI-20 已移除）', () 
     expect(packNames.some(p => p.startsWith('src/ui/')), 'pack 产物仍含 src/ui/*').toBe(false)
   }
   // ③ 代码侧：服务端不得再读该路径
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   expect(/join\(PKG_ROOT, 'src', 'ui'/.test(http), '服务端仍在读旧 SPA 路径').toBe(false)
 })
 
@@ -496,7 +497,7 @@ test('BRANCH-02 pre-push 识别分支删除（零 SHA 判据 + 长驻分支保�
  *   ④ 不得出现已移除的 API（requestRejection / admitConnection）作为"修复"。
  */
 test('AUTH-01 路由准入显式声明 required + 下界排除默认公开版本', () => {
-  const http = readSrc('src/server/http.ts')
+  const http = readFamily('http')
   // ① 显式 auth
   expect(/webServer\.register\(\{[^}]*auth: 'required'/.test(http),
     'webServer.register 未显式声明 auth: required（旧宿主下路由默认公开）').toBe(true)

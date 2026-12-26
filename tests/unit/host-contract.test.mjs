@@ -23,6 +23,7 @@
  *   D. dshReleases 元数据跟得上真机版本
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -79,7 +80,7 @@ test('HOSTC-03 入模校验点必须用 ADMISSION 而非 IMAGE（负向：svg �
 })
 
 test('HOSTC-04 前端上传控件与服务端同源（禁内联正则 + 禁静默假报 png）', () => {
-  const view = stripComments(readSrc('src/client/views/pool-view.tsx'))
+  const view = stripComments(readFamily('poolView'))
   expect(view.includes('isAdmissibleImageMime('), '上传控件未用共享入模白名单').toBe(true)
   // 负向：内联正则白名单复辟
   expect(/\/\^image\\\/\(png\|jpe\?g\|webp\|gif\)\$?\//.test(view), '上传控件又手写了 MIME 正则').toBe(false)

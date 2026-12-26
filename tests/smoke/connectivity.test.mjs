@@ -12,6 +12,7 @@
 import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily, readViewFamily } from '../_harness/src-scan.mjs'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
 const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, ''), import.meta.url), 'utf8')
@@ -20,7 +21,7 @@ const readBundle = () => fs.readFileSync(new URL('../../dist/client/client.js', 
 /* ── A. 确定性 bug 修复守卫 ── */
 
 test('C49-A1: 图谱 method 节点跳 method 视图带 topic（不再把 topic 当 hs13 section 造成死链）', () => {
-  const g = readSrc('src/client/views/graph-view.tsx')
+  const g = readViewFamily('graph')
   expect(g.includes("nType === 'method' && nKey"), 'method 节点分支缺失').toBe(true)
   expect(g.includes("v: 'method', p: { topic: nKey }"), 'method 节点必须跳 method 视图并带 topic').toBe(true)
   // 负向守卫：旧死链形态不得回归（topic 传给 huasheng13 的 section → 空白页）
@@ -30,7 +31,7 @@ test('C49-A1: 图谱 method 节点跳 method 视图带 topic（不再把 topic �
 test('C49-A2: wrongbook {srs:1} 深链被 practice 真实消费（死参根治）', () => {
   const client = readBundle()
   expect(client.includes('initialSrs: viewParams.srs === undefined ? undefined : !!viewParams.srs'), 'client 未传 initialSrs').toBe(true)
-  const study = readSrc('src/client/views/study-view.tsx')
+  const study = readViewFamily('study')
   expect(study.includes('initialSrs === undefined ? true : !!initialSrs'), 'practice 未以 initialSrs 覆盖默认 SRS').toBe(true)
 })
 
@@ -45,7 +46,7 @@ test('C49-A3: manifest 消费声明对齐运行态（pool/questions 含 ui:pract
 
 test('C59-B0: exampapers answer 深链别名路由（17 路由含 exam，papers 具备双深链 props）', () => {
   const client = readSrc('src/client/client.tsx')
-  const papers = readSrc('src/client/views/papers-view.tsx')
+  const papers = readViewFamily('papers')
   // API 视图契约：exam 仍在统一 onGo 出口的 17 项路由内（别名路由形态）
   const routes = ['dashboard', 'wrongbook', 'graph', 'observability', 'papers', 'exam',
     'practice', 'tuxing', 'repos', 'pool', 'huasheng13', 'topics', 'essay',
@@ -74,26 +75,26 @@ test('C49-B1: 所有视图统一 onGo 出口（死胡同视图消灭）', () => 
 })
 
 test('C49-B2: 仪表盘薄弱模块/空态一键开练 + 计划日跳计划', () => {
-  const s = readSrc('src/client/views/study-view.tsx')
+  const s = readViewFamily('study')
   expect(s.includes("onGo && onGo('practice', { module: m })"), '薄弱模块「去练」出口缺失').toBe(true)
   expect(s.includes("onGo('plan')"), '计划进度日跳转缺失').toBe(true)
   expect(s.includes("onGo('practice')"), '空态「去刷题」按钮缺失').toBe(true)
 })
 
 test('C49-B3: 统一库数据链打通（未就绪题库管理，单题练知识点/模块）', () => {
-  const p = readSrc('src/client/views/pool-view.tsx')
+  const p = readViewFamily('pool')
   expect(p.includes("onGo('repos')"), '库未就绪「去题库管理」出口缺失').toBe(true)
   expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 深链改 practice）').toBe(true)
   expect(p.includes("onGo('practice', { module: d.module })"), '单题「练此模块」出口缺失').toBe(true)
   // practice 消费 initialKadian 深链（cycle-63：原 deepbank 能力下沉）
-  const s = readSrc('src/client/views/study-view.tsx')
+  const s = readViewFamily('study')
   expect(s.includes('initialKadian'), 'practice 未消费 kadian 深链').toBe(true)
 })
 
 test('C49-B4: 方法页与专题枢纽方法论主区连通（initialTab 深链）', () => {
   const plan = readSrc('src/client/views/plan-view.tsx')
   expect(plan.includes("onGo('topics', { tab: 'method' })"), '方法参考「去专题方法论主区」出口缺失').toBe(true)
-  const topics = readSrc('src/client/views/papers-view.tsx')
+  const topics = readViewFamily('papers')
   expect(topics.includes('initialTab'), '专题枢纽未支持 initialTab 深链').toBe(true)
   expect(topics.includes("t.id === initialTab"), 'initialTab 未参与分区种子校验').toBe(true)
 })
@@ -158,7 +159,7 @@ test('C52-01: localStorage 唯一门面 kgStorage（客户端零直读，除门�
 
 test('C52-02: 视图偏好初始化有隐私模式防御（原 client.tsx:95 无 try/catch 崩溃点已修）', () => {
   const client = readSrc('src/client/client.tsx')
-  const papers = readSrc('src/client/views/papers-view.tsx')
+  const papers = readViewFamily('papers')
   expect(client.includes("kgStorage.get('kg-native-view', 'dashboard')"), '视图偏好未走门面 get').toBe(true)
   expect(client.includes("kgStorage.set('kg-native-view', v)"), 'setView 未走门面 set').toBe(true)
   expect(papers.includes('kgStorage.get(essayDraftKey(q))'), '申论草稿读取未走门面').toBe(true)
@@ -168,11 +169,23 @@ test('C52-02: 视图偏好初始化有隐私模式防御（原 client.tsx:95 无
 /* ── F. cycle-52 续·三态组件复用（C44 守卫盲区：非 kg-load 类手写态）── */
 
 test('C52-03: papers-view 手写加载/错误/空态收拢到 ui-kit 三态基建', () => {
-  const p = readSrc('src/client/views/papers-view.tsx')
-  // 已改用 KgLoad/KgErr/KgEmpty
-  expect(p.includes('KgLoad label="加载卷库…"') && p.includes('KgLoad label="加载考点…"'), '加载态未走 KgLoad').toBe(true)
-  expect(p.includes('KgErr msg={detail.error}'), '试卷错误态未走 KgErr').toBe(true)
-  expect(p.includes('KgEmpty text="本题卷无题目"') && p.includes('KgEmpty text="题目索引异常"'), '空态/异常未走 KgEmpty').toBe(true)
+  const p = readViewFamily('papers')
+  /**
+   * ── 锚**组件用法**，不锚**文案字面量**（2026-12-25 修正）──
+   *   旧断言把文案写死成 `加载卷库…` / `加载考点…`，而实现里早已是
+   *   `加载试卷…`（文案随交互改写过）。更要紧的是：本守卫的**意图**是
+   *   「手写三态收拢到 ui-kit 的三态组件」，而**文案不属于这个意图**——
+   *   把文案写进守卫，任何一次文案调整都会假红，且假红会把人的注意力
+   *   从「有没有用三态组件」引到「字对不对」。
+   *
+   *   改为：断言三态组件**确实被使用**（存在带 label/text/msg 的调用），
+   *   并用负向断言守住「不得退回手写三态」这一真正要防的形态。
+   */
+  expect(/<KgLoad\s+label="/.test(p), '加载态未走 KgLoad').toBe(true)
+  expect(/<KgErr\s+msg=/.test(p), '试卷错误态未走 KgErr').toBe(true)
+  expect(/<KgEmpty\s+text="/.test(p), '空态/异常未走 KgEmpty').toBe(true)
+  // 三态组件至少要覆盖到「试卷详情 + 题目索引」两个层级（不是只换了一处）
+  expect((p.match(/<KgEmpty\s+text="/g) || []).length >= 2, 'KgEmpty 覆盖不足（应含题目索引异常与本题卷无题目）').toBe(true)
   // 负向：不得残留「灰色小字手写加载/空态」形态（C44 旧守卫只禁 className kg-load，此为盲区补齐）
   const residual = /<div style=\{\{ fontSize: 12, color: 'var\(--text-muted\)' \}\}>\{'(加载|加载中|题目索引异常|题目加载异常|本题卷无题目)/.test(p)
   expect(residual, 'papers-view 仍有手写三态文本').toBe(false)
@@ -225,7 +238,8 @@ test('PERF-TOPICS-01 专题树走缓存（键含 root · 无 cache 退化 · 走
   // ⑤ server 层必须真的把 cache 注入（否则能力空转）
   const api = readSrc('src/server/paperApi.ts')
   expect(/topicTree = \(\) => poolBuildTopicTreeCached\(cache/.test(api), 'paperApi 未接入缓存入口').toBe(true)
-  const http = readSrc('src/server/http.ts')
+  // BL-SPLIT-01 形态同步：判据意图是「http 层注入了 kgCache」，与写在哪个文件无关 → 读职责族
+  const http = readFamily('http')
   expect(/makePaperApi\(\{[^}]*cache: kgCache/.test(http), 'http 层未注入 kgCache').toBe(true)
 })
 /**

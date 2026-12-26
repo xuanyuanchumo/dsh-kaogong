@@ -19,6 +19,7 @@
  * 运行：npx vitest run tests/unit/write-queue.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -125,7 +126,7 @@ test('WRITEQ-05 非函数入队被忽略且不破坏记账', async () => {
 })
 
 test('WRITEQ-06 /api/status 真的透出 writeQueue（不是生产了没人看）', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  const http = stripComments(readFamily('http'))
   expect(http.includes('writeQueue: writeQueueSnapshot()'), '/api/status 未透出 writeQueue').toBe(true)
   expect(http.includes('writeQueueSnapshot'), 'http.ts 未导入 writeQueueSnapshot').toBe(true)
   // 类型契约同步（曾发生「类型声明必填而实现不返回」的漂移）

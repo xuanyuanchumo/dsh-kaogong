@@ -17,6 +17,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { TEST_WS_PREFIXES, isTestNamespace, resolveTestDataRoot, pruneTestNamespaces } from '../_harness/sandbox.mjs'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const ROOT = process.cwd()
 
@@ -101,12 +102,21 @@ describe('BL-HOST-03 adopt 必须校验数据根（跨 profile 串库防线）',
      *   在沙箱里做任何写操作都落在用户数据上。这是「隔离被静默击穿」的形态：
      *   所有隔离配置都对，唯独 adopt 那一行判据不足。
      */
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/http.ts'), 'utf8')
+    // BL-SPLIT-01 形态同步：probePort 已迁到 httpBootstrap.ts（同职责族），
+    // 意图是「adopt 判据必须校验数据根」，与它写在哪个文件无关
+    const src = readFamily('http')
     const fn = src.match(/function probePort\(port: any\) \{[\s\S]*?\n\}/)
     expect(fn, 'probePort 未找到').toBeTruthy()
-    // ① 必须比较数据根（resolve(dirname(dbPath)) === resolve(DATA_DIR)）
+    /**
+     * ① 必须比较数据根（`resolve(dirname(dbPath)) === resolve(<本进程数据根>)`）。
+     *
+     * ⚠️ 锚**语义**不锚变量名：拆分后 probePort 通过 `needDeps()` 解构拿到
+     * `dataDir`（小驼峰），而 http.ts 里的模块级常量叫 `DATA_DIR`。
+     * 两者是同一个值、同一条判据——把断言钉死成字面量 `DATA_DIR` 就是假红。
+     * 故判据为「dirname(dbPath) 与某个本进程数据根标识符一起参与 resolve 比较」。
+     */
     expect(fn[0]).toMatch(/dirname\(dbp\)/)
-    expect(fn[0]).toMatch(/DATA_DIR/)
+    expect(fn[0], 'adopt 未校验数据根（缺本进程数据根标识）').toMatch(/\bDATA_DIR\b|\bdataDir\b/)
     expect(fn[0]).toMatch(/resolve\(/)
     // ② 必须比版本（跨版本 adopt = 装了新版却跑旧代码）
     expect(fn[0]).toMatch(/CAPABILITIES\.plugin\.version/)

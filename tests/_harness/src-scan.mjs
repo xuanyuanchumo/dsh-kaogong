@@ -85,6 +85,10 @@ export const FAMILIES = {
   http: [
     'src/server/http.ts',
     'src/server/httpSupport.ts',
+    'src/server/httpBootstrap.ts',
+    'src/server/httpTransport.ts',
+    'src/server/httpMedia.ts',
+    'src/server/httpCoreApi.ts',
     'src/server/lifecycleLog.ts',
     'src/server/graphSnapshot.ts',
     'src/server/graphQuery.ts',
@@ -112,6 +116,82 @@ export const FAMILIES = {
     'src/server/methodologyCoverage.ts',
     'src/server/methodologyPractice.ts',
     'src/server/methodologyTrace.ts',
+  ],
+  /**
+   * 知识图谱族视图（原 graph-view.tsx 单一文件，已按子域拆分）。
+   */
+  graphView: [
+    'src/client/views/graph-view.tsx',
+    'src/client/views/graph-panel.tsx',
+    'src/client/views/graph-drawer.tsx',
+    'src/client/views/graph-stats.tsx',
+    'src/client/views/graph-overlays.tsx',
+  ],
+  /**
+   * 花生十三族视图（原 huasheng13-view.tsx 单一文件，已按 tab 职责拆分）。
+   */
+  huasheng13View: [
+    'src/client/views/huasheng13-view.tsx',
+    'src/client/views/huasheng13-catalog.tsx',
+    'src/client/views/huasheng13-practice.tsx',
+    'src/client/views/huasheng13-shared.tsx',
+    'src/client/views/huasheng13-md.tsx',
+  ],
+  /**
+   * 统一题库族视图（原 pool-view.tsx 单一文件，已按子域拆分）。
+   *
+   * 拆出的 detail（单题详情）/ search（跨源检索）/ image（图片搜题）
+   * / practice（抽样练习）/ status（库状态卡）/ shared（纯辅助）与主视图同族。
+   * 守卫问的是「统一题库链路有没有做 X」，与「它写在哪个文件」无关。
+   */
+  poolView: [
+    'src/client/views/pool-view.tsx',
+    'src/client/views/pool-detail.tsx',
+    'src/client/views/pool-search.tsx',
+    'src/client/views/pool-image.tsx',
+    'src/client/views/pool-practice.tsx',
+    'src/client/views/pool-status.tsx',
+    'src/client/views/pool-shared.tsx',
+  ],
+  /**
+   * 真题卷族视图（原 papers-view.tsx 单一文件，已按子域拆分）。
+   *
+   * 拆出的 exam（整卷模考）/ topics（专题枢纽）/ essay（申论评改）与主视图
+   * 是**同一职责族**：都是「真题卷」这一业务领域的可见面。
+   * 守卫问的是「真题卷链路有没有做 X」，与「它写在哪个文件」无关。
+   */
+  papersView: [
+    'src/client/views/papers-view.tsx',
+    'src/client/views/papers-exam.tsx',
+    'src/client/views/papers-topics.tsx',
+    'src/client/views/papers-essay.tsx',
+  ],
+  /**
+   * 练习与记忆族视图（原 study-view.tsx 单一文件，已按子域拆分）。
+   *
+   * 拆出的 tuxing（图形推理）/ wrongbook（错题本）/ memory（记忆横幅）与主视图
+   * 是同一职责族。守卫问的是「练习链路有没有做 X」，与文件边界无关。
+   */
+  studyView: [
+    'src/client/views/study-view.tsx',
+    'src/client/views/study-dashboard.tsx',
+    'src/client/views/study-tuxing.tsx',
+    'src/client/views/study-wrongbook.tsx',
+    'src/client/views/study-memory.tsx',
+  ],
+  /**
+   * 白盒观测族视图（原 obs-view.tsx 单一文件，已按展示块拆分）。
+   *
+   * charts（图表）/ hs13（方法论卡）/ analysis（四象限散点）/ shared（纯格式化）
+   * / parts（卡壳）与主视图同族。
+   */
+  obsView: [
+    'src/client/views/obs-view.tsx',
+    'src/client/views/obs-parts.tsx',
+    'src/client/views/obs-charts.tsx',
+    'src/client/views/obs-hs13.tsx',
+    'src/client/views/obs-analysis.tsx',
+    'src/client/views/obs-shared.tsx',
   ],
   /**
    * 花生十三方法论语料适配层（原 huasheng13.ts 单一文件，已按职责拆分）。
@@ -157,9 +237,55 @@ export function readFamily(name) {
   return readFiles(files)
 }
 
+/**
+ * 按**前缀**动态读取视图族：扫描 `src/client/views/` 下所有匹配 `prefix*` 的文件并合并。
+ *
+ * ── 为什么需要它（2026-12-25 实证）──
+ *   硬编码的族成员清单有一个必然失败模式：**拆分出新文件时忘登记**。
+ *   本轮 `papersView` 就漏登记了 `papers-detail.tsx` / `papers-library.tsx`，
+ *   于是「NativePapersView 的换卷取数」等断言在族里找不到代码 → 7 条假红。
+ *   而假红会被读成「重构搞坏了功能」。
+ *
+ *   前缀扫描把「登记」这件事从人工改成结构：文件名以 `papers-` 开头就在族里。
+ *   代价是要求命名纪律（视图拆分文件必须 `<family>-<role>.tsx`），
+ *   而这条纪律本身也是可读性收益（一眼看出属于哪个视图族）。
+ *
+ * @param {string} prefix 文件名前缀，如 `papers`
+ * @returns {string} 该前缀下全部 .tsx 合并后的源码（按路径排序，顺序稳定）
+ */
+export function readViewFamily(prefix) {
+  const dir = path.join(REPO_ROOT, 'src', 'client', 'views')
+  const files = fs.readdirSync(dir)
+    .filter(f => f.endsWith('.tsx') && (f === prefix + '-view.tsx' || f.startsWith(prefix + '-')))
+    .map(f => 'src/client/views/' + f)
+  if (!files.length) throw new Error('未找到视图族：' + prefix + '（检查命名是否为 ' + prefix + '-*.tsx）')
+  return readFiles(files)
+}
+
 /** 读取一组文件并合并（显式列成员时用） */
 export function readFiles(list) {
   return [...list].sort().map(f => readSrc(f)).join('\n')
+}
+
+/**
+ * 读取职责族但**排除某些成员**——用于「外提」这类需要区分「出发地」与「落点」的守卫。
+ *
+ * ── 为什么需要它 ──
+ *   「符号 X 已从主视图外提」这个语义包含两件事：
+ *     ① 落点文件里**有** X 的定义；
+ *     ② 出发地（主视图及其同族兄弟）**不再**有 X 的定义。
+ *   若两条都对着同一个「族全量」断言，②必然失败——因为族里就含落点。
+ *   这不是守卫写错了方向，而是「外提」天然需要两个作用域的对比。
+ *
+ * @param {keyof typeof FAMILIES} name 族名
+ * @param {...string} exclude 要排除的成员路径（相对仓库根）
+ * @returns {string} 剩余成员合并后的源码
+ */
+export function readFamilyOfViewExcept(name, ...exclude) {
+  const skip = new Set(exclude)
+  const files = FAMILIES[name]
+  if (!files) throw new Error('未知职责族：' + name)
+  return readFiles(files.filter(f => !skip.has(f)))
 }
 
 /**

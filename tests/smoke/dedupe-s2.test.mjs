@@ -68,7 +68,7 @@ test('SMOKE-S2-01/02 五维贯通（池供数 SELECT 含五维字段链）', () 
 })
 
 test('SMOKE-S2-03/05 判分双写静态守卫（saveProgress 权威 + putStudyEvent 接线 + 双写语义声明）', () => {
-  const httpSrc = readSrc('src/server/http.ts')
+  const httpSrc = readFamily('http')
   const pdbSrc = readPdbFamily()
   expect(httpSrc.includes('putStudyEvent(poolDb()') && httpSrc.includes('domains.store.saveProgress(wsRaw, progress)')).toBe(true)
   expect(pdbSrc.includes('progress json 仍是统计/错题本') && pdbSrc.includes('只写表，不改读路径')).toBe(true)
