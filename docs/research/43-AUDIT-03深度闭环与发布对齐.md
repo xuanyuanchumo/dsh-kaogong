@@ -64,7 +64,23 @@ updated: 2026-12-26
 | `isConcurrencySafe` | 未声明（默认独占、保守安全），非缺口 |
 | 宿主 0.4.0-alpha.1 Cordis 变更 | 上轮核对零命中；本轮无新 API 消费 |
 
-## 4. 文档同步
+## 4. 沙箱与真机验证（2026-12-26）
+
+- **沙箱**：`node _dshcli/.../bin.js --profile sb-kaogong --port 3181 --no-open` 启动成功（pid 18080），日志 `[dsh-kaogong] Host 插件已加载 (1.53.0)` / `宿主同源路由已挂载: /kaogong/*` / `学习平台就绪: http://127.0.0.1:8400`；测试后已停止，3181/8400 端口释放。
+- **独立端口 8400 端点实测**（全部 200，响应头带 nosniff）：
+  · `/api/status` → app=dsh-kaogong version=1.53.0
+  · `/api/pool/questions?module=判断推理&count=3` → questions/count/source/module/kadian/strategy/candidates/requested…
+  · `/api/questions?module=判断推理&count=2`（sampleQuestions → poolSample）→ **file/count/questions/source/requested/capped/available**（形状与拆分前一致）
+  · `/api/pool/search?q=图形推理` → query/results/count/tookMs/engine/sources/rotation
+  · `/api/pool/question?id=not-exist` → {error, code, retryable, hint}（错误码可编程字段仍完整）
+  · `/api/pool/kadians?q=图形推理` → keyword/list/total/sourceTier；`/api/pool/status` ready=true；`/api/capabilities` 正常
+- **Playwright 真机 GUI**（headless Chromium，1440×900，token URL）：
+  · 点击「考公学习」→ 仪表盘渲染正常（16/16 资源仓库、121 累计答题、模块掌握度、资源总览），截图 `_tmp/verify-audit03/gui-dashboard.png`
+  · 点击「统一题库」→ 统一库状态渲染正常（**86,668 题 / 571,434 关系边 / 229,312 出处 / 27,497 知识点覆盖 / 1.41 GB**；身份唯一 86,655、配图覆盖 5960、跨界融合 35028、出处完整 86668；11 种关系类型分布），截图 `_tmp/verify-audit03/gui-pool.png`
+  · **0 个 console error / pageerror**
+- **门禁复核**：全量 vitest 121 文件 / 1022 测试绿；build 0 error TS（combo 72 模块 OK）；docs:check（86 篇）/ facts:check / docs:api:check（83 端点）/ facts:sync:check 全绿。
+
+## 5. 文档同步
 
 - `docs/agents/ARCH-LAYOUT.md`：pool 域目录更新（poolApi / poolProjection / poolSample / poolQuestions / poolSearch / poolRebuild / poolObservability）。
 - `docs/agents/STORAGE-LAYER.md`：存储层职责表新增 `poolSample.ts` / `poolProjection.ts` 行，poolApi 行更新为「域工厂+路由分发（~297 有效行，原 576）」。
