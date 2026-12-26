@@ -31,7 +31,7 @@ import { resolve, dirname } from 'node:path'
 import { CAPABILITIES } from '../shared/manifest.js'
 import { isDeclaredEndpoint, recordFinished } from './telemetry.js'
 import { statusForPayload } from './httpSupport.js'
-import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES } from './httpTransport.js'
+import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, applySecurityHeaders } from './httpTransport.js'
 import { dispatchMediaEndpoint } from './httpMedia.js'
 import { prewarmPaperIndex } from '../adapters/paperData.js'
 
@@ -179,9 +179,11 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
 export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: any = {}) {
   const { setAiBridge, getDomains, telemetry, declaredEndpointSet, rootInfo, handleApi } = needDeps()
   setAiBridge(options.aiBridge)
-  const handler = (req: any, res: any) => {
-    const t0 = Date.now()
-    const url = new URL(req.url, 'http://host-root')
+    const handler = (req: any, res: any) => {
+      const t0 = Date.now()
+      // AUDIT-02：统一安全头（nosniff / DENY / no-referrer / same-origin）——覆盖含早期 4xx/204 在内的全部出口
+      applySecurityHeaders(res)
+      const url = new URL(req.url, 'http://host-root')
     const rel = url.pathname.slice(mountPath.length) || '/'
     const params = url.searchParams
     const wsRaw = params.get('ws') || undefined
@@ -283,6 +285,8 @@ export function buildHttpServer(port: any) {
     // 未捕获异常会直接击杀宿主进程（cycle-0 同族）。
     try {
       const t0 = Date.now()
+      // AUDIT-02：独立端口同样在入口写统一安全头（与同源通道共用 applySecurityHeaders）
+      applySecurityHeaders(res)
       const url = new URL(req.url || '/', `http://127.0.0.1:${port}`)
       // 独立端口也接受带挂载前缀（/kaogong/...）的路径：同源改写的图片 URL 在两种通道下通用
       const rawPath = url.pathname

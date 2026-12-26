@@ -33,6 +33,35 @@ export function imageMime(ext: string): string | undefined {
   return IMAGE_MIME[ext.toLowerCase()]
 }
 
+/**
+ * 统一响应安全头（2026-12-26 审计 · AUDIT-02）——**跨端唯一事实源**。
+ *
+ * ── 为什么需要 ──
+ *   两条通道（同源 / 独立端口）此前响应只带 Content-Type / Encoding / Cache-Control，
+ *   没有任何基础防滥用头。本插件只绑 127.0.0.1、且独立端口已有 Origin/Host 校验，
+ *   但只依赖「唯一防线」是纵深不足：
+ *     · **MIME 嗅探**：图片端点允许用户控制扩展名的文件（png/webp/svg…），
+ *       浏览器若对 `application/json` 之外的内容做 sniff，可能把返回内容当 HTML/脚本执行；
+ *     · **被嵌入**：任何本地网页都可能用 `<iframe src=127.0.0.1:8400/...>` 嵌入我们的
+ *       只读响应做点击劫持/界面伪装；
+ *     · **Referer 泄露**：跨源跳转会把带 token 的 URL 经 Referer 带到别处。
+ *   三条都由标准加固头直接消除，**不改变任何业务语义**。
+ *
+ * ── 取值理由 ──
+ *   · `X-Content-Type-Options: nosniff` —— 强制按声明 Content-Type 处理（不嗅探）；
+ *   · `X-Frame-Options: DENY` —— 本服务只提供 API/图片，**没有任何需要被 iframe 嵌入的
+ *     页面**（旧 SPA 已移除）→ 一律拒绝被嵌入；
+ *   · `Referrer-Policy: no-referrer` —— API 响应无需回传 Referer；
+ *   · `Cross-Origin-Resource-Policy: same-origin` —— 本地 API 不应被跨源页面当资源加载。
+ *   不设 CSP：我们是 JSON API（无 HTML 文档），CSP 对 JSON/图片无意义且可能误伤宿主内联渲染。
+ */
+export const KG_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+})
+
 /* ══ 附件入模白名单（cycle-74 · BL-API-14）══
  *
  * ── 为什么必须与 IMAGE_MIME 分开 ──
@@ -131,7 +160,8 @@ export function pipeFileToResponse(
   size: number,
   res: StreamableResponse,
 ): { stopped: boolean } {
-  try { res.writeHead && res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(size), 'Cache-Control': 'public, max-age=86400' }) }
+  // 图片响应同样带安全头（AUDIT-02）：nosniff 防止 svg/二进制被嗅探为可执行内容；DENY 防被 iframe 嵌入
+  try { res.writeHead && res.writeHead(200, { ...KG_SECURITY_HEADERS, 'Content-Type': mime, 'Content-Length': String(size), 'Cache-Control': 'public, max-age=86400' }) }
   catch { try { res.destroy && res.destroy() } catch { /* 已断开 */ } ; return { stopped: true } }
 
   let stopped = false

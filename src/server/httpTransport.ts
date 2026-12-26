@@ -18,6 +18,22 @@
  *   与 BL-HOST-06 的信标被缓存都是这条纪律的反例。
  */
 import { gzipSync } from 'node:zlib'
+// 统一响应安全头（跨端唯一事实源；与 shared/media.ts 同源，避免两份定义）
+import { KG_SECURITY_HEADERS } from '../shared/media.js'
+export { KG_SECURITY_HEADERS }
+
+/**
+ * 把统一安全头写到响应上（**每条响应**，含早期 4xx/204 分支）。
+ * 为什么在 handler 入口调一次而不是只依赖 sendBody：早期 403/400/204 分支走的是
+ * 直接 `res.writeHead(...)`，不经过 sendBody；setHeader 会随之后的 writeHead 一并发出，
+ * 所以入口一次调用即可覆盖包括媒体流在内的全部出口。对没有 setHeader 的测试替身安全跳过。
+ */
+export function applySecurityHeaders(res: any): void {
+  try {
+    if (!res || typeof res.setHeader !== 'function') return
+    for (const [k, v] of Object.entries(KG_SECURITY_HEADERS)) res.setHeader(k, v)
+  } catch { /* 响应已发出或替身不支持 → 不阻断 */ }
+}
 
 /**
  * gzip 压缩阈值（字节）。低于此值压缩反而增大字节量（gzip 头 18B + 膨胀），得不偿失。
@@ -143,6 +159,7 @@ export function sendBody(res: any, status: any, type: any, body: any, req?: any)
     if (acceptsGzip && isJson && Buffer.byteLength(s) > KG_GZIP_MIN_BYTES) {
       const buf = gzipSync(Buffer.from(s, 'utf-8'))
       res.writeHead(status, {
+        ...KG_SECURITY_HEADERS,
         'Content-Type': type,
         'Content-Encoding': 'gzip',
         'Content-Length': buf.length,
@@ -151,7 +168,7 @@ export function sendBody(res: any, status: any, type: any, body: any, req?: any)
       res.end(buf)
       return
     }
-    res.writeHead(status, { 'Content-Type': type })
+    res.writeHead(status, { ...KG_SECURITY_HEADERS, 'Content-Type': type })
     res.end(s)
   } catch {
     // 头已发出 / 压缩失败 → 受控放弃（绝不因压缩失败拖垮请求链）
