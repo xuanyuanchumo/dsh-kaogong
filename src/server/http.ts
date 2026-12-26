@@ -62,7 +62,7 @@ import { configureHttpBootstrap, attachWebRoute, startServer } from './httpBoots
 import {
   KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES, cacheControlFor, readBody, sendBody,
 } from './httpTransport.js'
-import { configureHttpMedia } from './httpMedia.js'
+import { configureHttpMedia, normalizeKgImageRel } from './httpMedia.js'
 // cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；error 文案保持不变）
 import { errFields } from '../shared/errors.js'
 
@@ -416,3 +416,5 @@ async function handleApi(path: any, params: any, post: any, method: any, wsRaw: 
 // ══ 对外 API 再导出（拆分不改对外面：消费方 40+ 处零改动）══
 export { KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES, cacheControlFor, readBody, sendBody }
 export { startServer, attachWebRoute }
+// AUDIT-03：kg-img 路径归一纯函数（跨平台守卫直测；跨端同源）
+export { normalizeKgImageRel }

@@ -10,7 +10,7 @@
  * ── 安全模型（与 naokuImage.safeImagePath 同族，四条判据缺一不可）──
  *   ① 占位协议只认相对路径：`^https?:` 拒绝外链（防 SSRF/信息外带）；
  *   ② `..` 段拒绝（防越级读取）；
- *   ③ `resolve(rel) === rel` 拒绝绝对路径；
+ *   ③ 显式拒绝外链/`..`/盘符/反斜杠形态，前导 `/` 归一为相对路径（见 normalizeKgImageRel — 2026-12-26 AUDIT-03）；
  *   ④ 归一后再过 `safeImagePath`（必须仍在 xingcezhenti 内）+ 扩展名 MIME 白名单。
  *   任一不符就回 4xx，**绝不「尽力而为」地输出任意文件**。
  *
@@ -19,7 +19,7 @@
  *   直接 import http.ts 会形成循环依赖并绑死旧代闭包，故由装配点注入。
  */
 import { createReadStream, statSync } from 'node:fs'
-import { extname, resolve } from 'node:path'
+import { extname } from 'node:path'
 import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
 // 图片 MIME 白名单统一走 shared/media（四个出图端点同口径，杜绝 415 判据漂移）
 import { imageMime, pipeFileToResponse } from '../shared/media.js'
@@ -58,10 +58,12 @@ export function serveKgImage(params: any, res: any) {
   if (!deps) throw new Error('serveKgImage 未配置依赖（configureHttpMedia 未调用）')
   const repoRoot = deps.getRepoRoot()
   const dec = (v: any) => { try { return decodeURIComponent(v || '') } catch { return v || '' } }
-  const rel = dec(params.get('p'))
-  if (!rel) { try { res.writeHead(400); res.end('bad request') } catch {} ; return }
+  const rawRel = dec(params.get('p'))
+  if (!rawRel) { try { res.writeHead(400); res.end('bad request') } catch {} ; return }
   // 占位协议：kgimg://<相对 xingcezhenti 的路径>；防御 http(s)/越级引用/绝对路径
-  if (/^https?:/i.test(rel) || rel.includes('..') || resolve(rel) === rel) { try { res.writeHead(403); res.end('forbidden') } catch {} ; return }
+  const norm = normalizeKgImageRel(rawRel)
+  if (norm === null) { try { res.writeHead(403); res.end('forbidden') } catch {} ; return }
+  const rel = norm
   // cycle-22：深度题库（naoku）内联图占位引用的扩展名与磁盘不符（DB 记 .webp，磁盘 39051 个全是 .png）
   // → 先原样探测（练习链路占位路径与磁盘一致），未命中再按 basename 换扩展名兜底（与 naoku-img 端点同族语义）。
   let target = safeImagePath(repoRoot, rel)
@@ -75,6 +77,34 @@ export function serveKgImage(params: any, res: any) {
   let size = 0
   try { size = statSync(target).size } catch { try { res.writeHead(500); res.end('stat error') } catch {} ; return }
   streamFile(target, mime, size, res)
+}
+
+/**
+ * 归一 `/api/kg-img` 的 `p` 参数（**纯函数**，导出供跨平台守卫直测）。
+ *
+ * ── 为什么需要它（2026-12-26 · 审计 CI 暴露的 POSIX 真缺陷）──
+ *   池库里 naoku 的内联图占位存的是 `【图:kgimg:///90-图片/公式图/x.webp】`（相对路径带前导 `/`，
+ *   摄入层只剥 `../` 前缀，未剥 `/`）。旧判据 `resolve(rel) === rel` 用来「拒绝绝对路径」，
+ *   但 `path.resolve('/90-图片/…')` 在 **Linux/macOS 上等于自身** → 被判绝对路径 → **403**；
+ *   在 Windows 上 `resolve` 会补盘符所以不等 → 放行 → 「本地全绿、CI 红」的跨平台假象。
+ *   实测池库受影响面：stem 3548 / options 1406 / analysis 8289 / group_material 4068 行（全为 naoku 源）。
+ *
+ * ── 判据（越级防线不降级）──
+ *   ① 剥掉 **所有前导 `/`**（上游占位风格，先归一成相对路径）；剥完为空 → 拒绝；
+ *   ② `http(s):` 外链、任何位置含 `..` 段、Windows 盘符（`C:`）或 UNC 前导 `\\` → 拒绝（null）；
+ *   ③ 真正的越界防线仍是 `safeImagePath(repoRoot, rel)` 的 resolve 包含性校验（必须仍在
+ *      `xingcezhenti` 根内 + 扩展名白名单）——本函数只做「形态归一 + 显式拒绝」，不替代包含性校验。
+ */
+export function normalizeKgImageRel(raw: any): string | null {
+  const s = String(raw == null ? '' : raw)
+  if (!s) return null
+  if (/^https?:/i.test(s)) return null
+  if (/^[a-zA-Z]:/.test(s)) return null            // Windows 盘符绝对路径
+  if (s.startsWith('\\\\') || s.includes('\\')) return null  // 反斜杠/UNC：本端点只接受 posix 风格相对路径
+  if (s.includes('..')) return null                // 任何 .. 段（含 `a/../b`）一律拒绝
+  const rel = s.replace(/^\/+/, '')                // 剥前导斜杠（kgimg:///90-图片 形态）
+  if (!rel) return null
+  return rel
 }
 
 /**
