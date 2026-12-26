@@ -77,7 +77,8 @@ test('STATS-CACHE-04 invalidateStatsCacheFor("question")：题目变化必须清
 })
 
 test('STATS-CACHE-05 依赖表覆盖全部已知 key（新增 getCachedStats 必须登记）', () => {
-  const src = stripComments(readPdbFamily()) + stripComments(readSrc('src/server/poolApi.ts'))
+  // BL-SPLIT-03（AUDIT-03）：getCachedStats 调用点已分散到 poolSample.ts → 读 poolApi 职责族
+  const src = stripComments(readPdbFamily()) + stripComments(readFamily('poolApi'))
     + stripComments(readSrc('src/server/dataApi.ts'))
   const used = new Set([...src.matchAll(/getCachedStats\(\s*'([^']+)'/g)].map(m => m[1]))
   expect(used.size, '未找到任何 getCachedStats 调用点（正则失效？）').toBeGreaterThan(0)

@@ -70,6 +70,8 @@ export const FAMILIES = {
    */
   poolApi: [
     'src/server/poolApi.ts',
+    'src/server/poolProjection.ts',
+    'src/server/poolSample.ts',
     'src/server/poolQuestions.ts',
     'src/server/poolSearch.ts',
     'src/server/poolRebuild.ts',

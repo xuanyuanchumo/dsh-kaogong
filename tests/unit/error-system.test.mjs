@@ -137,11 +137,12 @@ describe('BL-ERR-01 服务端接线', () => {
     expect(fn[0]).toMatch(/code === 'UNKNOWN_API'/)
   })
 
-  it('高频业务错误（池未就绪）必须带码', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/poolApi.ts'), 'utf8')
-    const hits = (src.match(/POOL_NOT_READY/g) || []).length
-    expect(hits, '池未就绪未带错误码（至少 5 处）').toBeGreaterThanOrEqual(5)
-  })
+it('高频业务错误（池未就绪）必须带码', () => {
+  // BL-SPLIT-03（AUDIT-03）：POOL_NOT_READY 分散在 poolApi 职责族（路由池 + poolSample 抽题器）
+  const src = readFamily('poolApi')
+  const hits = (src.match(/POOL_NOT_READY/g) || []).length
+  expect(hits, '池未就绪未带错误码（至少 5 处）').toBeGreaterThanOrEqual(5)
+})
 
   it('遥测必须按错误码聚合并能告警', () => {
     const tel = fs.readFileSync(path.join(ROOT, 'src/server/telemetry.ts'), 'utf8')

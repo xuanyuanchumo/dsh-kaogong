@@ -27,9 +27,26 @@ afterAll(async () => {
   if (h) await h.close()
 })
 
+/**
+ * ── AUDIT-03 · BL-SPLIT-03：这三条静态守卫的锚点随死代码清理迁移 ──
+ * 收敛前它们读 `src/adapters/naoku.ts` 的 `stripHtmlKeepImg/neutralizeImages` 与
+ * `material,material_ref` / `material: materialText` / `stem: stemText`——那些是
+ * 已退役的 `/api/naoku/*` 查询面（cycle-62 端点退役后零调用）。
+ * 现在运行期真实路径是：
+ *   · 摄入（.naoku.db → .kaogong.db）：`adapters/poolSourceImpls.ts` 的 `ingestNaokuSource`
+ *     —— `stripHtmlKeepImg` 把 `<img>` 转为 `【图:kgimg://…】` 占位；`r.material` 占位化后进
+ *     `group_material`（列 `material_ref` 保留身份键）；stem 与材料分离写入。
+ *   · 出站映射：`server/poolNaoku.ts` 的 `poolRowToNaoku` —— `stem: r.stem` /
+ *     `material: r.group_material` / `materialRef: r.material_ref` 各自独立。
+ * 守卫意图（占位保留图 / 材料字段链 / 材料与题干不拼接）不变，只换到**活的实现**上。
+ */
 test('SMOKE-IMG22-01 naoku 适配器占位化：stripHtmlKeepImg 覆盖 stem/options/analysis', () => {
-  const nkSrc = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc.includes('stripHtmlKeepImg') && nkSrc.includes('neutralizeImages') && nkSrc.includes('kgimg://')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  // 摄入层：stripHtmlKeepImg 把内联 <img> 转 kgimg:// 占位，且 stem / options / analysis 都经它
+  expect(ingest.includes('stripHtmlKeepImg') && ingest.includes('kgimg://') && ingest.includes('export function stripHtmlKeepImg')).toBe(true)
+  expect(ingest.includes('const stem = stripHtmlKeepImg(r.stem)'), 'stem 未经占位化').toBe(true)
+  expect(ingest.includes('stripHtmlKeepImg(o && o.html)'), 'options 未经占位化').toBe(true)
+  expect(/putAnalysis\(db, mergeTarget, 'naoku', qid, stripHtmlKeepImg\(r\.analysis\)/.test(ingest), 'analysis 未经占位化').toBe(true)
 })
 
 test('SMOKE-IMG22-02 manifest 补登记 /api/kg-img（能力对账闭环）', () => {
@@ -37,14 +54,23 @@ test('SMOKE-IMG22-02 manifest 补登记 /api/kg-img（能力对账闭环）', ()
 })
 
 test('SMOKE-C23-01/02 naoku material 字段链路 + img_refs 追加移除（静态）', () => {
-  const nkSrc23 = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc23.includes('material,material_ref') && nkSrc23.includes('material: materialText')).toBe(true)
-  expect(!nkSrc23.includes('imageMarkdown') && !nkSrc23.includes('+ imageMarkdown') && !nkSrc23.includes('imgMarkdown')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  const reader = readSrc('src/server/poolNaoku.ts')
+  // 摄入：material 正文占位化进 group_material；material_ref 保留身份键（不再混进正文）
+  expect(ingest.includes("stripHtmlKeepImg(r.material ?? '')") && ingest.includes("String(r.material_ref ?? '').trim()")).toBe(true)
+  // 出站映射：material 取自 group_material（与摄入同源字段名）
+  expect(reader.includes('material: r.group_material') && reader.includes('materialRef: r.material_ref')).toBe(true)
+  // 负向：不得复活 imageMarkdown 追加（历史上造成题图双份渲染）
+  expect(!ingest.includes('imageMarkdown') && !reader.includes('imageMarkdown')).toBe(true)
 })
 
 test('SMOKE-C23-04 material 与 stem 字段分离（服务端不拼接，UI 组装）', () => {
-  const nkSrc23 = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc23.includes('stem: stemText') && !nkSrc23.includes('materialText + NL + stemText')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  const reader = readSrc('src/server/poolNaoku.ts')
+  // 出站映射：stem 与 material 各自独立字段
+  expect(reader.includes("stem: r.stem || ''") && reader.includes('material: r.group_material ||')).toBe(true)
+  // 摄入侧不得把材料拼进题干（历史回归：materialText + NL + stemText）
+  expect(!ingest.includes('materialText + NL + stemText') && !ingest.includes('matText + stem')).toBe(true)
 })
 
 /**

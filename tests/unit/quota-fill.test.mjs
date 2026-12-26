@@ -22,6 +22,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { quotaPlan } from '../../dist/shared/kernel.js'
+// BL-SPLIT-03（AUDIT-03）：抽题器 sampleQuestions 已外提 poolSample.ts → 读 poolApi 职责族而非单文件
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -46,7 +48,7 @@ test('QUOTA-02 quotaPlan 对脏输入是全函数（NaN/负数/缺 cap）', () =
 /* ══ B. 消费侧：兜底层必须能补足（本次修复的核心）══ */
 
 test('QUOTA-03 负向：needOf 不得把兜底层限制在 plan[i]（缺口永远补不满）', () => {
-  const src = stripComments(readSrc('src/server/poolApi.ts'))
+  const src = stripComments(readFamily('poolApi'))
   const idx = src.indexOf('const needOf')
   expect(idx, '未找到 needOf 定义').toBeGreaterThan(-1)
   // 取 needOf 定义后的一段（实现可能是单行也可能是多行，取足够窗口）

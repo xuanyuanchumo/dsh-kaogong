@@ -261,7 +261,8 @@ test('PERF-TOPICS-01 专题树走缓存（键含 root · 无 cache 退化 · 走
  *      （本轮实测踩到：poolApi 加了字段，响应里没有，因为 repoData 逐字段重建对象）。
  */
 test('TRANSPARENT-01 抽题截断三件套（requested/capped/available）且中间层透传', () => {
-  const pdb = readSrc('src/server/poolApi.ts')
+  // BL-SPLIT-03（AUDIT-03）：抽题器 sampleQuestions 已外提 poolSample.ts → 读 poolApi 职责族（含投影/抽题器）
+  const pdb = readFamily('poolApi')
   const rd = readSrc('src/adapters/repoData.ts')
   // ① 三字段都在返回体
   for (const f of ['requested', 'capped', 'available']) {
