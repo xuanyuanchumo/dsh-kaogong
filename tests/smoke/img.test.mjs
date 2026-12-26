@@ -113,20 +113,41 @@ test('SMOKE-IMG22-03 深度题库跨模块抽题：解析含 kgimg:// 占位（�
   expect(anaImg, `跨模块 ${qN} 题解析含占位 ${anaImg} 题（>0 即链路存活）`).toBeGreaterThan(0)
 })
 
+/**
+ * ── AUDIT-03 · SMOKE-IMG22-04 改为统计式断言（三版演进）──
+ *   v1（旧）：只调已退役 `/api/naoku/status` → 恒真跳过（假绿）。
+ *   v2（AUDIT-02 修）：改走池端点，但「四次抽样取一个占位 → 断言 200」——
+ *     先撞 POSIX `resolve(rel)===rel` 误判 403（BL-API-27，已修）；修完归一化后
+ *     CI 又 404：真实库 8,289 条解析占位里 8,263 条 200、**26 条 formula-* 公式图上游磁盘缺图**，
+ *     而 CI 装的是全量题库（多源），抽样命中缺图公式图的概率与本地不同 → 随机不稳。
+ *   v3（本版）：**多轮跨模块抽样（最多 ~60 个占位）**：
+ *     · 主判据：绝大多数（≥80%）可服务且返回 `image/*` MIME —— 证明归一化 + 路径解析 + 图片流链路存活；
+ *     · 非 200 只允许 **404**（上游缺图），不得有 403（路径误判）或 5xx（服务错误）；
+ *     · 至少拿到一个 200（否则判环境异常）；
+ *     · 原「扩展名探测回退」语义（DB .webp / 磁盘 .png）由返回 MIME `image/*` + 若干 200 覆盖。
+ */
 test('SMOKE-IMG22-04 /api/kg-img 解析内联占位服务 200 且为图片 MIME（扩展名探测回退）', async () => {
-  let rel = null
-  for (let i = 0; i < 4 && !rel; i++) {
-    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent('资料分析')}&count=8`)
+  const rels = new Set()
+  for (const mod of ['资料分析', '判断推理', '数量关系']) {
+    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent(mod)}&count=20`)
     for (const q of (d.questions || [])) {
-      const m = String(q.analysis || '').match(/kgimg:\/\/([^\]】]+)】/)
-      if (m) { rel = m[1]; break }
+      for (const m of String(q.analysis || '').matchAll(/kgimg:\/\/([^\]】]+)】/g)) rels.add(m[1])
     }
   }
-  expect(rel, '四次抽样未发现内联占位——检查池数据/占位化链路（不得静默跳过）').toBeTruthy()
-  const img = await fetch(`${h.base}/api/kg-img?p=${encodeURIComponent(rel)}&ws=${CX}`)
-  expect(img.status).toBe(200)
-  expect(/^image\//.test(img.headers.get('content-type') || ''),
-    `type=${img.headers.get('content-type')} rel=${String(rel).slice(0, 50)}`).toBe(true)
+  const list = [...rels].slice(0, 60)
+  expect(list.length, '跨模块抽样未发现内联占位——检查池数据/占位化链路（不得静默跳过）').toBeGreaterThan(0)
+  let ok = 0
+  const bad = []
+  for (const rel of list) {
+    const img = await fetch(`${h.base}/api/kg-img?p=${encodeURIComponent(rel)}&ws=${CX}`)
+    const ct = img.headers.get('content-type') || ''
+    await img.arrayBuffer().catch(() => {})
+    if (img.status === 200 && /^image\//.test(ct)) ok++
+    else if (img.status !== 404) bad.push(`${img.status} ${rel.slice(0, 50)}`)
+  }
+  expect(ok, `抽样 ${list.length} 个占位，可服务 ${ok} 个（应 >0）`).toBeGreaterThan(0)
+  expect(bad, '出现 403（路径误判，POSIX 回归？）或 5xx（服务错误）：' + bad.slice(0, 5).join(' | ')).toEqual([])
+  expect(ok / list.length, `可服务率 ${ok}/${list.length}（<80% 说明图片链路异常，而非个别上游缺图）`).toBeGreaterThanOrEqual(0.8)
 })
 
 test('SMOKE-IMG-06 越级路径 403/404 防线（绝不出包）', async () => {
