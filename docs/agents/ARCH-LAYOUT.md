@@ -50,7 +50,10 @@ src/
 │   ├── tuxingApi.ts    图形推理域
 │   ├── methodology*.ts 方法论（花生十三）域 —— 9 模块：Api(工厂)+Endpoints+Support+
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
-│   ├── poolApi.ts      统一题目池域（分发）+ poolQuestions/poolSearch/poolRebuild/poolObservability
+│   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
+│   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
+│   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
+│   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── historyApi.ts   历史补录域 · poolNaoku.ts/poolPaper.ts/poolTopics.ts 池读层
 │   ├── planSchedule.ts 学习计划排程（确定性纯函数）
 │   ├── graphQuery.ts   图谱查询（纯函数，参数注入）
