@@ -2,7 +2,7 @@
  * client/huasheng13-md.ts — 方法论视图的零依赖 Markdown 渲染链（cycle-18 复杂度拆分）
  *
  * 拆分动因：huasheng13-view.ts 单文件复杂度 218 > 预算 180（.cycles/config.yml complexity_budget）。
- * 拆法＝**只读纯函数外提**（本项目既定模式，见 CLAUDE.md cycle-13 教训①）：
+ * 拆法＝**只读纯函数外提**（本项目既定模式，见 INCIDENTS.md cycle-13 教训①）：
  * 本模块只做「Markdown 文本 → React 节点」的纯变换，不持有可变状态、不发请求、不读盘。
  *
  * 覆盖：标题 / 段落 / 无序·有序列表 / 表格 / 代码围栏 / 引用 / 分隔线；检索命中高亮。
@@ -15,6 +15,8 @@
  * 且重构前先确认可恢复路径（本次靠 dist/ 上一版产物无损恢复）。
  */
 import { h } from '../ui-kit.js'
+// 图片 src 协议白名单（BL-SEC-07，与 RichText 共用 shared/media 唯一事实源）
+import { kgIsSafeImageSrc } from '../../shared/media.js'
 
 /** 命中高亮底色（检索命中与模块强调共用，克制使用） */
 const HS13_HIT_BG = 'rgba(245,158,11,.32)';
@@ -236,6 +238,12 @@ function hs13Inline(text: any, keyBase: any) {
         if (m.index > last)
             out.push(h('span', { key: keyBase + '-t' + (n++) }, src.slice(last, m.index)));
         if (m[2] !== undefined) {
+            // BL-SEC-07：非白名单协议不放行 <img>（外部资源加载/伪协议），原样当文本保留
+            if (!kgIsSafeImageSrc(m[2])) {
+                out.push(h('span', { key: keyBase + '-t' + (n++) }, m[0]));
+                last = m.index + m[0].length;
+                continue;
+            }
             out.push(h('img', {
                 key: keyBase + '-i' + (n++), src: m[2], alt: m[1] || '配图', loading: 'lazy',
                 style: { maxWidth: '100%', maxHeight: 300, display: 'block', margin: '8px 0', borderRadius: 8, border: '1px solid rgba(148,163,184,.25)' },

@@ -31,6 +31,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildGraph, graphMetrics, KG_EDGE_REL, CAPABILITIES } from '../../dist/shared/manifest.js'
+import { readFamily, readViewFamily } from '../_harness/src-scan.mjs'
+import { graphViewMetrics } from '../../dist/client/graph/graph-view-derive.js'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -91,7 +93,7 @@ test('ORPHAN-03 合成图：视图只有被指向才不算孤儿', () => {
 /* ══ B. 真实 manifest 结果可信 + 口径可自证 ══ */
 
 test('ORPHAN-04 真实 manifest：孤儿数可信且口径可自证', () => {
-  const g = buildGraph({})
+  const g = buildGraph({ capabilities: CAPABILITIES })
   const met = graphMetrics(g.nodes, g.edges)
   // 口径标记必须存在（否则「0 个孤儿」无法分辨真假）
   expect(met.orphanBasis, '孤儿口径未自证').toBe('consumption-by-role-direction')
@@ -150,7 +152,13 @@ test('ORPHAN-05 生产类边词表里不得出现消费类边（口径不可混�
 /* ══ C. 负向守卫 ══ */
 
 test('ORPHAN-06 负向：孤儿判据不得退回「总入度为 0」（被 produces 污染）', () => {
-  const src = stripComments(readSrc('src/shared/manifest.ts'))
+  /**
+   * ⚠️ BL-SPLIT-01 形态同步：`graphMetrics` 已从 `manifest.ts` 拆到 `graph-manifest.ts`。
+   *   守卫意图是「孤儿判据用按角色分方向的消费边」，与函数写在哪个文件无关——
+   *   故改读 **manifest 职责族**（族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.manifest），
+   *   以后再细分也不会假红。
+   */
+  const src = stripComments(readFamily('manifest'))
   const fn = src.slice(src.indexOf('export function graphMetrics'))
   const body = fn.slice(0, fn.indexOf('\n}') + 2)
   // 缺陷本体形态：用 degree.in 判孤儿
@@ -185,7 +193,7 @@ test('ORPHAN-07 负向：produces 不得被当作消费证据', () => {
  * 真机实测抓到本缺陷：热重载后 `/api/graph` 返回 `orphanBasis=''`（空）。
  */
 test('ORPHAN-08 /api/graph 必须透出孤儿口径字段（防生产了没人消费）', () => {
-  const http = stripComments(readSrc('src/server/http.ts'))
+  const http = stripComments(readFamily('http'))
   const i = http.indexOf('metrics: {')
   expect(i, '找不到 /api/graph 的 metrics 构造').toBeGreaterThan(-1)
   const block = http.slice(i, i + 600)
@@ -193,4 +201,56 @@ test('ORPHAN-08 /api/graph 必须透出孤儿口径字段（防生产了没人�
   expect(block.includes('orphanCount'), '/api/graph 未透出 orphanCount').toBe(true)
   // 保留既有字段（不得为了加口径而丢 orphans 本体）
   expect(block.includes('orphans: metrics.orphans'), 'metrics.orphans 本体被丢弃').toBe(true)
+})
+
+/**
+ * ORPHAN-09（**闭环防线 · MA-12**）：下发了还不够，**客户端必须真的读**。
+ *
+ * ORPHAN-08 只验证了服务端 `/api/graph` 把 `orphanBasis` 透出到响应里；
+ * 但 2026-12-25 审计实测：`src/client/**` 对 `orphanBasis` **零读取** ——
+ * 字段到了前端却没有任何代码消费，白盒仍然看不出「孤儿 = 0」是真没人用还是判据没工作。
+ * 这正是本仓反复出现的「生产端加了字段，消费端没接线 = 等于没加」（BL-API-08 同族）。
+ */
+test('ORPHAN-09 客户端必须消费孤儿口径字段（MA-12：生产了没人读 = 等于没加）', () => {
+  const derive = readSrc('src/client/graph/graph-view-derive.ts')
+  expect(/orphanBasis/.test(derive), '客户端派生层未读取 orphanBasis').toBe(true)
+  // 缺字段时不得臆造一个看起来像真口径的值：必须如实标 unknown
+  expect(/'unknown'/.test(derive), '缺字段时未如实降级为 unknown').toBe(true)
+  // 真实行为：服务端下发的值能被读出来
+  const raw = {
+    metrics: { V: 3, E: 2, density: 0.6667, components: 1, orphans: [], orphanBasis: 'consumption-by-role-direction', orphanCount: 0 },
+    analytics: { communities: [], clustering: { avg: 1 } }, health: { total: 80 },
+  }
+  const m = graphViewMetrics(raw, [{ id: 'a' }, { id: 'b' }, { id: 'c' }], [{ source: 'a', target: 'b' }],
+    { density: 0, components: 1, orphans: [], communities: [], clustering: { avg: 0 } })
+  expect(m.orphanBasis, '服务端的 orphanBasis 必须被客户端读出').toBe('consumption-by-role-direction')
+  // 服务端缺字段 → unknown（不臆造）
+  const m2 = graphViewMetrics({ metrics: { V: 1, E: 0 }, analytics: {} }, [{ id: 'a' }], [],
+    { density: 0, components: 1, orphans: [], communities: [], clustering: { avg: 0 } })
+  expect(m2.orphanBasis, '缺字段应如实 unknown').toBe('unknown')
+  // 视图层必须把口径透出到指标卡（Stat 的 title/aria）
+  const graphView = readViewFamily('graph')
+  expect(/orphanBasis/.test(graphView), 'graph-view 未把 orphanBasis 透出到指标卡').toBe(true)
+})
+
+/**
+ * MA-11（**能力空转防线**）：服务端 `analytics.betweenness` 算了没人读。
+ *
+ * 背景：`src/server/graphSnapshot.ts` 每次缓存未命中都跑一遍全量 Brandes（O(V·E) ~20ms），
+ * 产出以 `analytics.betweenness`（top20 数组）下发 —— 2026-12-25 审计实测客户端**零读取**。
+ * 修法：在 graph-view 新增「中介中心性 top8」卡，服务端 top20 优先、缺失时用本地全量兜底。
+ * 客户端「中介」着色仍需本地全量分数（top20 不足以给全节点着色），故本地函数保留。
+ */
+test('MA-11 客户端必须消费服务端 analytics.betweenness（避免 O(V·E) 白算）', () => {
+  const graphView = readViewFamily('graph')
+  expect(/analytics[^\n]*betweenness|betweenness[^\n]*analytics|srvBt/.test(graphView),
+    'graph-view 未读取服务端 analytics.betweenness（服务端 O(V·E) 白算）').toBe(true)
+  // 必须走「服务端优先、本地兜底」两级，而不是只用本地
+  expect(/raw\.analytics\s*&&\s*raw\.analytics\.betweenness|an\.betweenness/.test(graphView),
+    '未从 /api/graph 响应读取 betweenness').toBe(true)
+  // 产出的卡片要有可见标题锚点（防「读取了但没渲染」的空转第二层）
+  expect(/中介中心性/.test(graphView), '缺中介中心性展示卡').toBe(true)
+  // 本地兜底仍应保留（top20 不足全量着色）
+  expect(/graphLocalBetweenness\(/.test(readSrc('src/client/graph/graph-view-derive.ts')) || /graphLocalBetweenness\(/.test(graphView),
+    '本地 Brandes 兜底被误删（top20 不足给全节点着色）').toBe(true)
 })

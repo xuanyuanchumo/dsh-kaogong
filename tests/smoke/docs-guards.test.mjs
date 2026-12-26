@@ -16,6 +16,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -27,8 +37,8 @@ test('RDOC-01 研究文档 23 篇 + 索引全部存在（声明实体零断链�
 })
 
 test('RDOC-01b 研究 11-15 落地闭环：关键断言在已实现代码中可查（≥8/9）', () => {
-  const poolDbSrc = readSrc('src/adapters/poolDb.ts')
-  const httpSrc34 = readSrc('src/server/http.ts')
+  const poolDbSrc = readPdbFamily()
+  const httpSrc34 = readFamily('http')
   const manifestSrc34 = readSrc('src/shared/manifest.ts')
   const poolRegSrc = readSrc('src/adapters/poolSources.ts')
   const poolObsSrc = readSrc('src/server/poolObservability.ts')
@@ -58,10 +68,16 @@ test('RDOC-01b 研究 11-15 落地闭环：关键断言在已实现代码中可�
 
 test('RDOC-02 文档引用代码符号抽验 ≥5/6 真实存在（R14 事实基座）', () => {
   const graphAnalytics = readSrc('src/client/graph/graph-analytics.ts')
-  const huasheng13 = readSrc('src/adapters/huasheng13.ts')
+  /**
+   * BL-SPLIT-01：原 huasheng13.ts 已按职责拆成 6 个文件（barrel + model/parse/index/search/practice
+   * + 更早外提的 text）。本守卫的意图是「文档引用的检索参数真实存在」，与「参数写在哪个文件」
+   * 无关——写死单一路径会在拆分后假红，而假红会训练人忽略门禁。
+   * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.huasheng13（单一事实源）。
+   */
+  const huasheng13 = readFamily('huasheng13')
   const srsSrc = readSrc('src/server/srs.ts')
   const physicsSrc = readSrc('src/client/graph/graph-physics.ts')
-  const httpSrc19 = readSrc('src/server/http.ts')
+  const httpSrc19 = readFamily('http')
   const factChecks = [
     ['graphLocalPageRank', graphAnalytics.includes('export function graphLocalPageRank')],
     ['BM25_K1=1.2', huasheng13.includes('BM25_K1 = 1.2')],
@@ -86,7 +102,7 @@ test('R-OUT-01..03 六工具标记行接线 + 三要素 + 写死数字不复活'
 })
 
 test('R-OBS-01..03 生命周期量化 + 对账消费集排除壳路径', () => {
-  const httpSrc19 = readSrc('src/server/http.ts')
+  const httpSrc19 = readFamily('http')
   const physicsSrc = readSrc('src/client/graph/graph-physics.ts')
   const obsView = readSrc('src/client/views/obs-view.tsx')
   const clientSrc = readSrc('src/client/client.tsx')

@@ -12,6 +12,7 @@
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { readFamily, extractFunction } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -26,9 +27,26 @@ afterAll(async () => {
   if (h) await h.close()
 })
 
+/**
+ * ── AUDIT-03 · BL-SPLIT-03：这三条静态守卫的锚点随死代码清理迁移 ──
+ * 收敛前它们读 `src/adapters/naoku.ts` 的 `stripHtmlKeepImg/neutralizeImages` 与
+ * `material,material_ref` / `material: materialText` / `stem: stemText`——那些是
+ * 已退役的 `/api/naoku/*` 查询面（cycle-62 端点退役后零调用）。
+ * 现在运行期真实路径是：
+ *   · 摄入（.naoku.db → .kaogong.db）：`adapters/poolSourceImpls.ts` 的 `ingestNaokuSource`
+ *     —— `stripHtmlKeepImg` 把 `<img>` 转为 `【图:kgimg://…】` 占位；`r.material` 占位化后进
+ *     `group_material`（列 `material_ref` 保留身份键）；stem 与材料分离写入。
+ *   · 出站映射：`server/poolNaoku.ts` 的 `poolRowToNaoku` —— `stem: r.stem` /
+ *     `material: r.group_material` / `materialRef: r.material_ref` 各自独立。
+ * 守卫意图（占位保留图 / 材料字段链 / 材料与题干不拼接）不变，只换到**活的实现**上。
+ */
 test('SMOKE-IMG22-01 naoku 适配器占位化：stripHtmlKeepImg 覆盖 stem/options/analysis', () => {
-  const nkSrc = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc.includes('stripHtmlKeepImg') && nkSrc.includes('neutralizeImages') && nkSrc.includes('kgimg://')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  // 摄入层：stripHtmlKeepImg 把内联 <img> 转 kgimg:// 占位，且 stem / options / analysis 都经它
+  expect(ingest.includes('stripHtmlKeepImg') && ingest.includes('kgimg://') && ingest.includes('export function stripHtmlKeepImg')).toBe(true)
+  expect(ingest.includes('const stem = stripHtmlKeepImg(r.stem)'), 'stem 未经占位化').toBe(true)
+  expect(ingest.includes('stripHtmlKeepImg(o && o.html)'), 'options 未经占位化').toBe(true)
+  expect(/putAnalysis\(db, mergeTarget, 'naoku', qid, stripHtmlKeepImg\(r\.analysis\)/.test(ingest), 'analysis 未经占位化').toBe(true)
 })
 
 test('SMOKE-IMG22-02 manifest 补登记 /api/kg-img（能力对账闭环）', () => {
@@ -36,59 +54,75 @@ test('SMOKE-IMG22-02 manifest 补登记 /api/kg-img（能力对账闭环）', ()
 })
 
 test('SMOKE-C23-01/02 naoku material 字段链路 + img_refs 追加移除（静态）', () => {
-  const nkSrc23 = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc23.includes('material,material_ref') && nkSrc23.includes('material: materialText')).toBe(true)
-  expect(!nkSrc23.includes('imageMarkdown') && !nkSrc23.includes('+ imageMarkdown') && !nkSrc23.includes('imgMarkdown')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  const reader = readSrc('src/server/poolNaoku.ts')
+  // 摄入：material 正文占位化进 group_material；material_ref 保留身份键（不再混进正文）
+  expect(ingest.includes("stripHtmlKeepImg(r.material ?? '')") && ingest.includes("String(r.material_ref ?? '').trim()")).toBe(true)
+  // 出站映射：material 取自 group_material（与摄入同源字段名）
+  expect(reader.includes('material: r.group_material') && reader.includes('materialRef: r.material_ref')).toBe(true)
+  // 负向：不得复活 imageMarkdown 追加（历史上造成题图双份渲染）
+  expect(!ingest.includes('imageMarkdown') && !reader.includes('imageMarkdown')).toBe(true)
 })
 
 test('SMOKE-C23-04 material 与 stem 字段分离（服务端不拼接，UI 组装）', () => {
-  const nkSrc23 = readSrc('src/adapters/naoku.ts')
-  expect(nkSrc23.includes('stem: stemText') && !nkSrc23.includes('materialText + NL + stemText')).toBe(true)
+  const ingest = readSrc('src/adapters/poolSourceImpls.ts')
+  const reader = readSrc('src/server/poolNaoku.ts')
+  // 出站映射：stem 与 material 各自独立字段
+  expect(reader.includes("stem: r.stem || ''") && reader.includes('material: r.group_material ||')).toBe(true)
+  // 摄入侧不得把材料拼进题干（历史回归：materialText + NL + stemText）
+  expect(!ingest.includes('materialText + NL + stemText') && !ingest.includes('matText + stem')).toBe(true)
 })
 
+/**
+ * ── AUDIT-02（2026-12-26）：三条「诚实跳过」型假绿守卫的根治 ──
+ *
+ * 收敛前这三条都先调 **已退役的 `/api/naoku/status`**（cycle-62 六端点退役，实际返回
+ * 404 `{error:'Unknown API…', code:'UNKNOWN_API'}`），再写：
+ *   `const nk22 = await h.J('/api/naoku/status'); if (!nk22.ready) return expect(true).toBe(true)`
+ * —— `nk22.ready` 恒为 `undefined` → **三条永远在打一个恒真断言**，
+ * 从未真正覆盖「材料覆盖率 / kgimg 占位 / 图片 200」任何一条业务。
+ * （本仓纪律原文：「诚实跳过」是假绿的温床——跳过判据必须取真实响应字段。）
+ *
+ * 修法：全部改走**真实在役的统一池端点** `/api/pool/questions?source=naoku&module=…`；
+ * 跳过判据取池响应的真实字段（`questions` 非空）；字段名按池出站形状：
+ *   · 材料 → `groupMaterial`（池映射自 naoku material，不再叫 `material`）
+ *   · 占位 → `stem/analysis` 里的 `kgimg://`
+ * 真环境缺数据时**显式 fail-fast 给出原因**，而不是恒真跳过（池未就绪须修环境，不掩盖）。
+ */
 test('SMOKE-C23-03 深度题库资料分析抽题带材料字段（覆盖率 ≥80%）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)  // 环境降级三态（旧文件同语义）
-  let matN = 0, zlTotal = 0
-  for (const mod of ['资料分析', '言语理解与表达']) {
-    const d23 = await h.J(`/api/naoku/questions?module=${encodeURIComponent(mod)}&count=6&ws=${CX}`)
-    for (const q of (d23.questions || [])) {
-      if (mod === '资料分析') { zlTotal++; if (q.material) matN++ }
-    }
-  }
-  expect(zlTotal).toBeGreaterThan(0)
-  expect(matN / zlTotal, `资料分析 ${matN}/${zlTotal} 带材料`).toBeGreaterThanOrEqual(0.8)
+  const d23 = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent('资料分析')}&count=12`)
+  const qs = d23.questions || []
+  // 真实跳过判据：池未就绪会返回 error/空 → 明确报错原因（不再恒真跳过）
+  expect(qs.length, '统一池未就绪或资料分析无源：' + JSON.stringify(d23).slice(0, 120)).toBeGreaterThan(0)
+  let matN = 0
+  for (const q of qs) if (q.groupMaterial) matN++
+  expect(matN / qs.length, `资料分析 ${matN}/${qs.length} 带材料`).toBeGreaterThanOrEqual(0.8)
 })
 
 test('SMOKE-IMG22-03 深度题库跨模块抽题：解析含 kgimg:// 占位（公式图/题图不再丢失）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)
   let anaImg = 0, qN = 0
   for (const mod of ['资料分析', '数量关系', '判断推理']) {
-    const d = await h.J(`/api/naoku/questions?module=${encodeURIComponent(mod)}&count=8&ws=${CX}`)
+    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent(mod)}&count=8`)
     for (const q of (d.questions || [])) {
       qN++
-      if (String(q.analysis || '').includes('kgimg://')) anaImg++
-      // stem/options 占位链路同守卫（旧文件同段语义）
+      if (String(q.analysis || '').includes('kgimg://') || String(q.stem || '').includes('kgimg://')) anaImg++
       expect(typeof q.stem).toBe('string')
     }
   }
-  expect(qN).toBeGreaterThan(0)
+  expect(qN, '三模块合并抽题必须 >0（池未就绪须报错而非跳过）').toBeGreaterThan(0)
   expect(anaImg, `跨模块 ${qN} 题解析含占位 ${anaImg} 题（>0 即链路存活）`).toBeGreaterThan(0)
 })
 
 test('SMOKE-IMG22-04 /api/kg-img 解析内联占位服务 200 且为图片 MIME（扩展名探测回退）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)
   let rel = null
   for (let i = 0; i < 4 && !rel; i++) {
-    const d = await h.J(`/api/naoku/questions?module=资料分析&count=8&ws=${CX}`)
+    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent('资料分析')}&count=8`)
     for (const q of (d.questions || [])) {
       const m = String(q.analysis || '').match(/kgimg:\/\/([^\]】]+)】/)
       if (m) { rel = m[1]; break }
     }
   }
-  if (!rel) return expect(true).toBe(true)  // 本轮抽样未命中含图解析（旧文件同语义跳过）
+  expect(rel, '四次抽样未发现内联占位——检查池数据/占位化链路（不得静默跳过）').toBeTruthy()
   const img = await fetch(`${h.base}/api/kg-img?p=${encodeURIComponent(rel)}&ws=${CX}`)
   expect(img.status).toBe(200)
   expect(/^image\//.test(img.headers.get('content-type') || ''),
@@ -107,9 +141,26 @@ test('SMOKE-IMG-01/02/03 题图占位链路静态守卫（repoData 占位化 + R
   const bundlePath = new URL('../../dist/client/client.js', import.meta.url)
   const ukSrc = fs.readFileSync(bundlePath, 'utf-8')
   expect(ukSrc.includes('/api/kg-img?p=') && ukSrc.includes('kgimg://')).toBe(true)
-  // 双通道分流：同源 attachWebRoute + 独立端口 buildHttpServer 两处
-  const httpSrc = readSrc('src/server/http.ts')
-  expect(httpSrc.split("'/api/kg-img'").length >= 3).toBe(true)
+  /**
+   * 双通道分流：同源 attachWebRoute + 独立端口 buildHttpServer 两处都要能服务 kg-img。
+   *
+   * ── 从「数出现次数」改为「查接线形态」（BL-SPLIT-04，2026-12-25）──
+   *   旧断言 split("'/api/kg-img'").length >= 3 锁的是**字面量出现次数**。
+   *   媒体分发按职责收敛到 httpMedia.ts 的单一入口后，两条通道都改为调用
+   *   dispatchMediaEndpoint(...)，字面量从 3 处降到 1 处 —— 但**两条通道仍都覆盖**，
+   *   语义没变。数出现次数的写法把「代码去重」误判成「通道丢失」。
+   *
+   *   正解：分别断言两个通道函数体内都调用了媒体分发入口。
+   */
+  const httpSrc = readFamily('http')
+  expect(httpSrc.includes("'/api/kg-img'"), '缺 kg-img 端点常量').toBe(true)
+  // 媒体分发入口存在且接管 kg-img
+  expect(/function dispatchMediaEndpoint/.test(httpSrc), '缺媒体分发统一入口').toBe(true)
+  // 两条通道都调用它（同源 attachWebRoute / 独立端口 buildHttpServer）
+  const attachBody = extractFunction(httpSrc, 'export function attachWebRoute(') || ''
+  const buildBody = extractFunction(httpSrc, 'function buildHttpServer(') || ''
+  expect(/dispatchMediaEndpoint\(/.test(attachBody), '同源通道未接媒体分发').toBe(true)
+  expect(/dispatchMediaEndpoint\(/.test(buildBody), '独立端口未接媒体分发').toBe(true)
 })
 
 test('SMOKE-IMG-04 存储层供数带图能力：池抽题带图 ≥ 配额下限（确定性 L1 配额 ⌈10/2⌉=5）', async () => {

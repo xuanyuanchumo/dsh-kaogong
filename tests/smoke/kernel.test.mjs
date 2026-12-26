@@ -15,6 +15,16 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { readFamily } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 
@@ -55,7 +65,7 @@ test('SMOKE-KERNEL-03 内核文件禁第三方目录名字面量（I2）', () =>
 })
 
 test('SMOKE-KERNEL-04 媒体端点四路齐备且均走 safeImagePath 解析（I3）', () => {
-  const httpSrc34 = readSrc('src/server/http.ts')
+  const httpSrc34 = readFamily('http')
   const mediaEndpoints = ['/api/kg-img', '/api/naoku-img', '/api/tuxing-img', '/api/paper-img']
   expect(mediaEndpoints.every(p => httpSrc34.includes(p))).toBe(true)
   expect(readSrc('src/adapters/naokuImage.ts').includes('safeImagePath')).toBe(true)
@@ -73,7 +83,8 @@ test('SMOKE-KERNEL-05 抽题唯一走存储层（v9：目录回落分支已物�
 })
 
 test('SMOKE-KERNEL-05b 存储层供数路径零 fs 读（解析在摄入期完成）', () => {
-  const poolApiSrc34 = readSrc('src/server/poolApi.ts')
+  // poolApi 职责族（拆分后读族）：断言对象是「这条链路有没有做 X」，与文件边界无关
+const poolApiSrc34 = readFamily('poolApi')
   const sampleFn = poolApiSrc34.slice(poolApiSrc34.indexOf('function sampleQuestions'))
   const sampleBody = sampleFn.slice(0, sampleFn.indexOf('\n  }\n'))
   expect(!/readFileSync|readdirSync|createReadStream/.test(sampleBody), '池供数路径含文件读').toBe(true)
@@ -81,7 +92,7 @@ test('SMOKE-KERNEL-05b 存储层供数路径零 fs 读（解析在摄入期完�
 
 test('SMOKE-KERNEL-06 摄入链路只写用户数据根、不写上游（I5 只读整合）', () => {
   const implSrcK = readSrc('src/adapters/poolSourceImpls.ts')
-  const pdbSrcK = readSrc('src/adapters/poolDb.ts')
+  const pdbSrcK = readPdbFamily()
   const writesOnlyDataDir = !/writeFileSync|appendFileSync|rmSync|renameSync|copyFileSync/.test(implSrcK) &&
     pdbSrcK.includes('mkdirSync(dataDir, { recursive: true })') &&
     !/join\(repoRoot[^)]*\)/.test(pdbSrcK.replace(/poolDbPath\(dataDir\)/g, ''))
@@ -148,10 +159,18 @@ test('SMOKE-KERNEL-07 PageRank 全端真共享 kernel（cycle-60 R5：镜像算�
 
 test('SMOKE-KERNEL-08 percentile 单一事实源（遥测/方法论不再各写一份）', () => {
   const telemetry = readSrc('src/server/telemetry.ts')
-  const methodology = readSrc('src/server/methodologyApi.ts')
+  /**
+   * 按**职责族**读取（BL-SPLIT-01 第二轮）：methodologyApi.ts 已按端点职责拆成 9 个文件，
+   * 分位计算随之落在 methodologyCounters.ts。守卫的意图是「方法论域用了 kernel 的分位实现」，
+   * 与「它写在这个族的哪个文件」无关——写死单一路径会让每次拆分都假红。
+   * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.methodology（单一事实源）。
+   */
+  const methodology = readFamily('methodology')
   // cycle-60：import 增加 ringPush，锚定「percentile 从 kernel 导入」而非整行字面量（教训④形态锚点）
   expect(/import \{[^}]*percentile[^}]*\} from '\.\.\/shared\/kernel\.js'/.test(telemetry), '遥测未用共享分位').toBe(true)
-  expect(methodology.includes('percentile,') && methodology.includes("from '../shared/kernel.js'"), '方法论未用共享分位').toBe(true)
+  // 正向：族内某处从 kernel 导入 percentile，并真的调用它（不是只在 import 里挂着）
+  expect(/import \{[^}]*\bpercentile\b[^}]*\} from '\.\.\/shared\/kernel\.js'/.test(methodology), '方法论未用共享分位').toBe(true)
+  expect(/percentile\(\s*sorted\s*,\s*\d+\s*\)/.test(methodology), '方法论未调用 kernel.percentile（导入但没用）').toBe(true)
   // 负向：本地 function percentile 定义不得回归
   expect(/function percentile\(sorted: number\[\], p: number\): number \{/.test(methodology), '方法论本地 percentile 复辟').toBe(false)
 })
@@ -161,7 +180,7 @@ test('SMOKE-KERNEL-09 弱点公式收敛到 kernel，业务先验差异保留在
   const kernel = readSrc('src/shared/kernel.ts')
   const srs = readSrc('src/server/srs.ts')
   const plan = readSrc('src/server/planSchedule.ts')
-  const pool = readSrc('src/server/poolApi.ts')
+  const pool = readFamily('poolApi')
   // 公式单一事实源：内核导出 weaknessWeight + moduleWeakness（向量版，v9 新增）
   expect(kernel.includes('export function weaknessWeight')).toBe(true)
   expect(kernel.includes('export function moduleWeakness')).toBe(true)
@@ -199,10 +218,23 @@ test('SMOKE-KERNEL-10 增量重建指纹口径统一（v9-b：逐源指纹；写
 test('SMOKE-KERNEL-11 环形缓冲统一走 kernel.ringPush（telemetry/methodology 不再各写裁剪）', () => {
   const kernel = readSrc('src/shared/kernel.ts')
   const tel = readSrc('src/server/telemetry.ts')
-  const meth = readSrc('src/server/methodologyApi.ts')
+  // 职责族读取（拆分后）：环形缓冲的收口点可能在族内任一文件（现为 methodologyCounters.ts），
+  // 守卫问的是「方法论域还自己 shift/splice 裁剪吗」，与文件边界无关。
+  const meth = readFamily('methodology')
   expect(kernel.includes('export function ringPush') && kernel.includes('export function ringTrim')).toBe(true)
   expect(tel.includes('ringPush(t.lat, Math.round(ms), LAT_RING)') && tel.includes('ringPush(telemetry.requests, t.lastTs, 1000)')).toBe(true)
-  expect(meth.includes('ringPush(c.recent,') && meth.includes('ringPush(ep.lat, ms, LAT_RING)')).toBe(true)
+  /**
+   * 锚**意图**而不是文本形态：两处环形（recent 事件环 + 端点延迟环）都必须经 kernel.ringPush，
+   * 而不是绑定「变量叫 c/ep」——拆分后延迟环在 methodologyCounters.recordLatin 里叫 ep，
+   * 但若将来改名，断言不该跟着红。故判「两处 ringPush 调用 + 目标是 .recent / .lat」。
+   */
+  const ringCalls = (meth.match(/ringPush\([^)]*\)/g) || [])
+  const pushesRecent = ringCalls.some(s => /\.recent\b/.test(s))
+  const pushesLat = ringCalls.some(s => /\.lat\b/.test(s))
+  expect(pushesRecent, 'recent 事件环未走 kernel.ringPush').toBe(true)
+  expect(pushesLat, '端点延迟环未走 kernel.ringPush').toBe(true)
   // 负向：旧的 shift/splice 手写裁剪不得复辟
-  expect(/t\.lat\.shift\(\)/.test(tel) && /c\.recent\.splice\(/.test(meth)).toBe(false)
+  expect(/t\.lat\.shift\(\)/.test(tel), '遥测延迟环手写 shift 复辟').toBe(false)
+  expect(/\.recent\.splice\(/.test(meth), '方法论 recent 环手写 splice 复辟').toBe(false)
+  expect(/\.lat\.(shift|splice)\(/.test(meth), '方法论延迟环手写 shift/splice 复辟').toBe(false)
 })

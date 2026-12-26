@@ -20,7 +20,7 @@ CI **不能**验证的事，恰恰是最容易出事的地方：
 
 | CI 抓不到 | 真实事故 |
 |---|---|
-| 该改的文档改了吗 | 测试断言数在 4 处不一致（README/ROADMAP/CLAUDE.md） |
+| 该改的文档改了吗 | 测试断言数在 4 处不一致（README/ROADMAP/AGENTS.md） |
 | 版本号三锚点同步了吗 | release 前发现 `manifest.ts` 版本与 `package.json` 不同 |
 | 有没有把本机文件提交上去 | `.cycles/*` 工件 384 个被跟踪；`cordis.local.yml` 含绝对路径 |
 | 目标 issue 真的解决了吗 | issue #3 两条搜索通道在真实用户环境双双失效，测试全绿 |

@@ -10,6 +10,16 @@ import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { setupDomain } from '../_harness/server.mjs'
 
+import { readFamily, stripComments } from '../_harness/src-scan.mjs'
+
+/**
+ * poolDb 职责族源码（BL-SPLIT-01 后原 poolDb.ts 已按职责拆成 8 个文件）。
+ * 静态守卫的意图是「这个存储层里有没有某段实现」，与「它写在哪个文件」无关——
+ * 写死单一路径会在每次拆分后假红，而假红会训练人忽略门禁。
+ * 族定义见 tests/_harness/src-scan.mjs 的 FAMILIES.poolDb（单一事实源）。
+ */
+const readPdbFamily = () => readFamily('poolDb')
+
 let h = null
 beforeAll(async () => { h = await setupDomain({ ws: 'PROJ_USEARCH_C60' }) })
 afterAll(async () => { if (h) await h.close() })
@@ -126,11 +136,17 @@ test('C61-RT-04 空结果不缓存（装好题库后不该还要等缓存过期�
 
 /* ══ cycle-61 v9-b：重建不阻塞宿主（运行时契约） ══ */
 
+/**
+ * poolApi 职责族的**去注释源码**（拆分后取族，不取单文件）。
+ * `runRebuildInWorker` / `setRebuilding` / 进度透出已随重建职责迁到 poolRebuild.ts，
+ * 而这些断言问的是「重建这条链路有没有做 X」——与文件边界无关。
+ */
+const poolApiCode = () => stripComments(readFamily('poolApi'))
+
 test('C61-RB-01 重建在 worker 线程执行（主线程不持有 rebuildPool 调用）', () => {
-  const raw = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
   // ⚠️ 去注释后判定：文件注释里会**引用**旧的 `await rebuildPool(...)` 作为反例说明，
   // 直接 grep 会把历史注解当成违规证据（cycle-61 教训㊹ 同族）。
-  const poolApi = raw.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  const poolApi = poolApiCode()
   expect(/runRebuildInWorker\(/.test(poolApi), '重建未经 worker').toBe(true)
   expect(/await rebuildPool\(/.test(poolApi), '主线程仍直接 await rebuildPool（会冻结事件循环）').toBe(false)
   expect(/await incrementalRebuild\(/.test(poolApi), '主线程仍直接 await incrementalRebuild').toBe(false)
@@ -141,27 +157,27 @@ test('C61-RB-01 重建在 worker 线程执行（主线程不持有 rebuildPool �
 })
 
 test('C61-RB-02 重建状态透出进度（phase/source/index/total 可观测）', () => {
-  const poolApi = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
+  const poolApi = poolApiCode()
   expect(/progress: running\.progress/.test(poolApi), '进度未透出到 /api/pool/rebuild/status').toBe(true)
   expect(/job\.progress = \{ \.\.\.p, at: Date\.now\(\) \}/.test(poolApi), 'worker 进度未写入作业').toBe(true)
 })
 
 test('C61-RB-03 重建期读走只读连接（写锁不阻塞读）', () => {
-  const pdb = fs.readFileSync(new URL('../../src/adapters/poolDb.ts', import.meta.url), 'utf-8')
+  const pdb = readPdbFamily()
   expect(pdb.includes('export async function withReadConnAsync'), '缺只读连接读函数').toBe(true)
   expect(pdb.includes("readOnly: true") && pdb.includes('setRebuilding'), '缺只读连接/重建标记').toBe(true)
-  const poolApi = fs.readFileSync(new URL('../../src/server/poolApi.ts', import.meta.url), 'utf-8')
+  const poolApi = poolApiCode()
   expect(/withReadConnAsync\(/.test(poolApi), '检索未走只读连接').toBe(true)
   expect(/setRebuilding\(true\)/.test(poolApi) && /setRebuilding\(false\)/.test(poolApi), '重建标记未成对设置').toBe(true)
 })
 
 test('C61-RB-04 用户态写入不阻塞请求栈（写队列 + 生命周期内存环形）', () => {
-  const pdb = fs.readFileSync(new URL('../../src/adapters/poolDb.ts', import.meta.url), 'utf-8')
+  const pdb = readPdbFamily()
   expect(pdb.includes('export function enqueueUserWrite'), '缺用户态写队列').toBe(true)
   expect(pdb.includes('export function writeQueueDepth'), '缺队列深度白盒').toBe(true)
   const ws = fs.readFileSync(new URL('../../src/server/ws.ts', import.meta.url), 'utf-8')
   expect(/enqueueUserWrite\(/.test(ws), 'progress 镜像未走写队列').toBe(true)
-  const http = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf-8')
+  const http = readFamily('http')
   // 生命周期日志不得在请求路径上同步读写整文件
   expect(/function flushLifecycle/.test(http) && /lifecycleMem/.test(http), '生命周期未改内存环形').toBe(true)
   expect(/readLifecycleEvents\([\s\S]{0,400}lifecycleMem\.length/.test(http), '生命周期读取未内存优先').toBe(true)

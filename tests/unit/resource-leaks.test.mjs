@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { pipeFileToResponse } from '../../dist/shared/media.js'
+import { readFamily, extractFunction, FAMILIES } from '../_harness/src-scan.mjs'
 
 const ROOT = process.cwd()
 
@@ -67,11 +68,25 @@ describe('BL-RES-01 文件流式响应：断连必须停止读盘（行为级实
 describe('BL-RES-01 形态守卫：四个图片端点不得再手写 pipe', () => {
   it('全部图片端点必须走 shared 的 pipeFileToResponse', () => {
     const targets = [
-      'src/server/http.ts',
       'src/server/naokuApi.ts',
       'src/adapters/tuxing.ts',
       'src/server/paperApi.ts',
     ]
+    /**
+     * BL-SPLIT-01 形态同步：题库配图（/api/kg-img）的实现已从 http.ts 迁到
+     * httpMedia.ts（同职责族）。判据是「**承载图片端点的那些文件**都走统一实现」，
+     * 与它写在族内哪个文件无关——故按「是否声明了图片端点路径」挑出族内相关文件，
+     * 而不是钉死 http.ts（实现搬走后那会变成恒绿的橡皮章），
+     * 也不是无脑扫全族（httpSupport/httpTransport 本就不出图，扫进去是假红）。
+     */
+    for (const f of FAMILIES.http) {
+      if (targets.includes(f)) continue
+      const src = fs.readFileSync(path.join(ROOT, f), 'utf8')
+      // 「出图文件」的判据 = 真的声明了图片端点路径（`'/api/xxx-img'` 字面量），
+      // 不是「提到过 -img」——telemetry.ts 里 `!path.includes('-img')`（二进制流不计入
+      // 慢端点排名）是遥测口径，把它扫进来就是假红。
+      if (/['"]\/api\/[\w-]*-img['"]/.test(src)) targets.push(f)
+    }
     const bad = []
     for (const t of targets) {
       const src = fs.readFileSync(path.join(ROOT, t), 'utf8')
@@ -102,10 +117,19 @@ describe('BL-RES-01 形态守卫：四个图片端点不得再手写 pipe', () =
 
 describe('BL-RES-02 Worker：所有终止路径必须 terminate', () => {
   it('重建 worker 的 settle() 必须调用 terminate，且覆盖 done/failed/error/exit', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/server/poolApi.ts'), 'utf8')
-    const fn = src.match(/function runRebuildInWorker\([\s\S]*?\n    \}\)/m)
-    expect(fn, 'runRebuildInWorker 未找到').toBeTruthy()
-    const b = fn[0]
+    /**
+     * 按**职责族**读取而不是写死单一路径：`runRebuildInWorker` 已随重建职责
+     * 迁到 `src/server/poolRebuild.ts`。守卫的意图是「重建 worker 的终止路径必须
+     * 调用 terminate」，与它写在哪个文件无关——写死路径会让每次职责搬迁都假红。
+     */
+    const src = readFamily('poolApi')
+    /**
+     * 按**花括号配平**提取，不用非贪婪正则：`runRebuildInWorker` 体内有 Promise
+     * executor + try/catch + 三个事件回调，非贪婪模式会停在第一个 `\n    }` 上，
+     * 让「竞态分支必须自我回收」这条断言在**被截断的**片段上判定（假红/假绿都可能）。
+     */
+    const b = extractFunction(src, 'function runRebuildInWorker(')
+    expect(b, 'runRebuildInWorker 未找到').toBeTruthy()
     // settle 必须是唯一出口且调用 terminate
     expect(b).toMatch(/const settle = \(v: any\)/)
     // 必须剥掉注释再断言（否则注释里的 `.terminate()` 会让变异守卫假绿——本轮实证踩到）

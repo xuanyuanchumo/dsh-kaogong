@@ -143,6 +143,6 @@ R9 纪律：本视图是**真组件**（经 `h(NativeGraphView, props)` 挂载�
 | ui-graph | `src/client/client.ts`（图谱视图区 + 其辅助函数） |
 | ui-obs | `src/client/client.ts`（可观测视图区 + 其辅助函数）— **在 ui-graph 完成并提交后开工** |
 | spa-ui | `src/ui/index.html`, `src/ui/app.css` |
-| verify-tests | `smoke.test.mjs`, `render.test.mjs`, `README.md`, `CLAUDE.md`, `docs/**`（除本文件） |
+| verify-tests | `smoke.test.mjs`, `render.test.mjs`, `README.md`, `AGENTS.md`, `docs/**`（除本文件） |
 
 其他文件（`package.json` 版本号、`.cycles/**`）由 Lead 统一修改。禁止 `git commit`，Lead 统一提交。

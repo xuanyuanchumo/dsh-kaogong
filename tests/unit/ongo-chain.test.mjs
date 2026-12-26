@@ -20,6 +20,7 @@
  * 运行：npx vitest run tests/unit/ongo-chain.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readFamily, readViewFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,7 +45,7 @@ test('ONGO-01 调用 props.onGo 的组件，Props 接口必须声明 onGo', () =
 })
 
 test('ONGO-02 专题枢纽的每个分区挂载点必须透传 onGo', () => {
-  const pv = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const pv = stripComments(readViewFamily('papers'))
   const mounts = [...pv.matchAll(/wrap\('(\w+)',\s*<(Native\w+|TopicMethodHub)[^>]*>/g)]
   expect(mounts.length, '未找到枢纽分区挂载点（正则失效？）').toBeGreaterThanOrEqual(4)
   const missing = mounts.filter(m => !/onGo=/.test(m[0])).map(m => m[1] + ' → ' + m[2])
@@ -52,7 +53,7 @@ test('ONGO-02 专题枢纽的每个分区挂载点必须透传 onGo', () => {
 })
 
 test('ONGO-03 图形推理降级卡必须给可点去路（不得只有灰字）', () => {
-  const sv = stripComments(readSrc('src/client/views/study-view.tsx'))
+  const sv = stripComments(readViewFamily('study'))
   // 定位 `if (!cats.ready)` 到下一个 `// ──` 分节注释之间的降级分支
   const start = sv.indexOf('if (!cats.ready)')
   expect(start, '未找到图形推理降级分支').toBeGreaterThan(-1)
@@ -64,7 +65,7 @@ test('ONGO-03 图形推理降级卡必须给可点去路（不得只有灰字）
 })
 
 test('ONGO-04 模考报告的 collected 必须被客户端消费（服务端已生产）', () => {
-  const pv = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const pv = stripComments(readViewFamily('papers'))
   expect(/answerReport\.collected/.test(pv), 'collected 零消费（用户看不到「已入错题本」）').toBe(true)
   expect(/data-kg-exam-collected=/.test(pv), '缺可观测锚点').toBe(true)
   expect(/data-kg-exam-go=/.test(pv), '缺「去错题本」去路').toBe(true)
@@ -83,7 +84,7 @@ test('ONGO-05 画像卡读的字段必须在服务端 profile 形状内（禁读
 })
 
 test('ONGO-06 负向：TopicMethodHub 必须把 onGo 传给 NativeHuasheng13View', () => {
-  const pv = stripComments(readSrc('src/client/views/papers-view.tsx'))
+  const pv = stripComments(readViewFamily('papers'))
   const hub = pv.slice(pv.indexOf('function TopicMethodHub'))
   expect(hub.length).toBeGreaterThan(0)
   const mount = hub.match(/<NativeHuasheng13View[^>]*>/)

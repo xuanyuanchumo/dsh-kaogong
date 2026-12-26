@@ -22,6 +22,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeclaredEndpoint, recordRequest, createTelemetry, telemetrySnapshot } from '../../dist/server/telemetry.js'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -30,7 +31,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*
 /* ══ ① Host 白名单（防 DNS rebinding）══ */
 
 test('SEC-HOST-01 源码含 Host 白名单校验且拒绝非回环 Host', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   expect(/req\.headers\.host/.test(code), '未读取 Host 头').toBe(true)
   expect(/hostOk/.test(code), '缺 hostOk 判定').toBe(true)
   // 必须是「本机回环 + 本端口」形态，不能是任意 host
@@ -47,12 +48,19 @@ test('SEC-HOST-01 源码含 Host 白名单校验且拒绝非回环 Host', () => 
 /* ══ ② Origin 端口收紧 ══ */
 
 test('SEC-ORIGIN-01 Origin 只放行本服务端口（禁任意 localhost 端口）', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
-  const m = code.match(/const loopbackRe = new RegExp\(([\s\S]{0,300}?)\)\n/)
-  expect(m, '未找到 loopbackRe').toBeTruthy()
+  const code = stripComments(readFamily('http'))
+  /**
+   * 用**定界**提取而不是 `\)\n` 结尾的非贪婪正则：族读取会把多个文件拼在一起，
+   * 行尾形态随文件拼接而变（`)\n` / `)\r\n` / 紧跟下一行都不稀奇）。
+   * 取 `const loopbackRe = new RegExp(` 起 300 字符——意图是「看这条正则的构造表达式」，
+   * 与它的行尾无关。
+   */
+  const idx = code.indexOf('const loopbackRe = new RegExp(')
+  expect(idx, '未找到 loopbackRe').toBeGreaterThan(-1)
+  const snippet = code.slice(idx, idx + 400)
   // 关键：必须把 selfPort 拼进正则，而不是 `(:\d+)?`
-  expect(/selfPort/.test(m[1]), 'Origin 正则未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
-  expect(/\\d\+/.test(m[1]), 'Origin 正则仍用通配端口 `\\d+`').toBe(false)
+  expect(/selfPort/.test(snippet), 'Origin 正则未绑定自身端口（任意 localhost 端口都会放行）').toBe(true)
+  expect(/\\d\+/.test(snippet), 'Origin 正则仍用通配端口 `\\d+`').toBe(false)
 })
 
 /* ══ ③ 遥测不污染对账 ══ */
@@ -88,14 +96,15 @@ test('SEC-TELEM-03 未声明的 /api/ 路径仍落 __unmatched__（影子端点�
 /* ══ ④ 方法守卫 ══ */
 
 test('SEC-METHOD-01 handleApi 有声明式方法守卫，且以 manifest 为唯一事实源', () => {
-  const code = stripComments(readSrc('src/server/http.ts'))
+  const code = stripComments(readFamily('http'))
   expect(/DECLARED_METHOD/.test(code), '缺 DECLARED_METHOD 表').toBe(true)
   expect(/方法不允许/.test(code), '缺 405 语义错误文案').toBe(true)
   // 唯一事实源：必须从 CAPABILITIES.endpoints 派生，不得手写第二份
-  const decl = code.match(/const DECLARED_METHOD = new Map<string, string>\(([\s\S]{0,400}?)\)\n/)
-  expect(decl, '未找到 DECLARED_METHOD 定义').toBeTruthy()
-  expect(/CAPABILITIES\.endpoints/.test(decl[1]), 'DECLARED_METHOD 未从 manifest 派生（会形成第二事实源）').toBe(true)
-  expect(/e\.method/.test(decl[1]), '未按 method 字段过滤').toBe(true)
+  const idx = code.indexOf('const DECLARED_METHOD = new Map<string, string>(')
+  expect(idx, '未找到 DECLARED_METHOD 定义').toBeGreaterThan(-1)
+  const decl = code.slice(idx, idx + 500)
+  expect(/CAPABILITIES\.endpoints/.test(decl), 'DECLARED_METHOD 未从 manifest 派生（会形成第二事实源）').toBe(true)
+  expect(/e\.method/.test(decl), '未按 method 字段过滤').toBe(true)
 })
 
 test('SEC-METHOD-02 方法守卫对「声明 GET 收到 POST」判定拒绝', () => {
@@ -138,7 +147,72 @@ test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404）�
   // 业务错误默认 200（不得一刀切 5xx）
   expect(fn[0], '默认分支必须是 200（业务错误不能被改成 5xx）').toMatch(/return 200/)
   // http.ts 必须调用它，且响应构造不得硬编码 200
-  const src = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf8')
+  const src = readFamily('http')
   expect(src, 'http.ts 未调用 statusForPayload').toMatch(/statusForPayload\(payload\)/)
   expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
+})
+
+/* ══ AUDIT-02：统一响应安全头 ══ */
+
+test('SEC-HEADER-01 响应安全头单一事实源（KG_SECURITY_HEADERS）且四值齐备', async () => {
+  /**
+   * 审计：两条通道此前响应只带 Content-Type/Encoding/Cache-Control，无基础防滥用头。
+   * 加固：nosniff（防 MIME 嗅探执行）/ DENY（防被 iframe 嵌入）/ no-referrer（防 Referer 泄露）/
+   *       same-origin（防被跨源页面当资源加载）。
+   * 单一事实源在 shared/media.ts；httpTransport 再导出给服务端。
+   */
+  const { KG_SECURITY_HEADERS } = await import('../../dist/shared/media.js')
+  expect(KG_SECURITY_HEADERS['X-Content-Type-Options'], '缺 nosniff').toBe('nosniff')
+  expect(KG_SECURITY_HEADERS['X-Frame-Options'], '缺 X-Frame-Options').toBe('DENY')
+  expect(KG_SECURITY_HEADERS['Referrer-Policy'], '缺 Referrer-Policy').toBe('no-referrer')
+  expect(KG_SECURITY_HEADERS['Cross-Origin-Resource-Policy'], '缺 CORP').toBe('same-origin')
+  // 两条通道入口都必须调用 applySecurityHeaders（覆盖早期 4xx/204 分支）
+  const boot = readFamily('http')
+  const calls = (boot.match(/applySecurityHeaders\(res\)/g) || []).length
+  expect(calls, '两条通道入口都应调 applySecurityHeaders').toBeGreaterThanOrEqual(2)
+  // 媒体流也要带安全头（svg 被嗅探为可执行内容的防线）
+  const media = readSrc('src/shared/media.ts')
+  expect(media, '图片流未带安全头').toMatch(/writeHead\(200, \{ \.\.\.KG_SECURITY_HEADERS/)
+})
+
+test('SEC-HEADER-02 sendBody 的 JSON(压缩/未压缩) 与文本响应都带安全头', async () => {
+  const { sendBody } = await import('../../dist/server/http.js')
+  const mk = () => { const r = { headers: {}, ended: false }; r.writeHead = (s, h) => { Object.assign(r.headers, h || {}) }; r.end = () => { r.ended = true }; return r }
+  // 未压缩 JSON
+  let res = mk(); sendBody(res, 200, 'application/json; charset=utf-8', '{"ok":true}', { headers: {} })
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+  expect(res.headers['X-Frame-Options']).toBe('DENY')
+  // gzip JSON（>1KB）
+  const big = JSON.stringify({ data: 'x'.repeat(2000) })
+  res = mk(); sendBody(res, 200, 'application/json; charset=utf-8', big, { headers: { 'accept-encoding': 'gzip' } })
+  expect(res.headers['Content-Encoding']).toBe('gzip')
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+  // 文本错误（404）
+  res = mk(); sendBody(res, 404, 'text/plain; charset=utf-8', 'Not found', { headers: {} })
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+})
+
+test('SEC-HEADER-03 真实 HTTP 响应实测带安全头（200 JSON 与 404 文本都带）', async () => {
+  /**
+   * 行为级：起真实独立端口服务（隔离端口/数据根），实测响应头。
+   * 选端口 19891 + 隔离数据根，不 adopt 主力。
+   */
+  const prevPort = process.env.KG_PORT
+  process.env.KG_PORT = '19891'
+  let srv = null
+  try {
+    const http = await import('../../dist/server/http.js')
+    srv = await http.startServer(19891, { publishRuntime: false, prewarm: false })
+    const base = 'http://127.0.0.1:' + srv.port
+    const r1 = await fetch(base + '/api/status')
+    expect(r1.status).toBe(200)
+    expect(r1.headers.get('x-content-type-options'), '真实 JSON 响应缺 nosniff').toBe('nosniff')
+    expect(r1.headers.get('x-frame-options'), '真实响应缺 DENY').toBe('DENY')
+    const r2 = await fetch(base + '/definitely-not-a-route')
+    expect(r2.status).toBe(404)
+    expect(r2.headers.get('x-content-type-options'), '404 响应缺 nosniff').toBe('nosniff')
+  } finally {
+    try { if (srv && srv.server) await new Promise((res) => srv.server.close(res)) } catch { /* ignore */ }
+    if (prevPort === undefined) delete process.env.KG_PORT; else process.env.KG_PORT = prevPort
+  }
 })

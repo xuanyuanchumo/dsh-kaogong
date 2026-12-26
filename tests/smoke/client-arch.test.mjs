@@ -11,6 +11,7 @@
  * 运行：npx vitest run tests/smoke/client-arch.test.mjs
  */
 import { test, expect } from 'vitest'
+import { readViewFamily } from '../_harness/src-scan.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +20,7 @@ const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 // cycle-61 v9：视图注册表（导航/元数据单一事实源）
 import { auditViewMeta, viewIds, buildNavGroups, VIEW_META } from '../../dist/client/view-registry.js'
+import { readFamily, readFamilyOfViewExcept, extractFunction } from '../_harness/src-scan.mjs'
 
 test('版本三锚点一致（package.json = manifest = README）', () => {
   const pkg = JSON.parse(readSrc('package.json'))
@@ -30,13 +32,27 @@ test('版本三锚点一致（package.json = manifest = README）', () => {
 })
 
 test('独立端口防线：clientError 兜底 + 回调整体 try 包裹', () => {
-  const httpSrc = readSrc('src/server/http.ts')
+  const httpSrc = readFamily('http')
   expect(httpSrc.includes("server.on('clientError'")).toBe(true)
-  expect(/createServer\(\(req, res\) => \{\s*(?:\/\/[^\n]*\n\s*)*try \{/.test(httpSrc)).toBe(true)
+  /**
+   * 锚**意图**（「createServer 的请求回调整体被 try 包裹」），不锚**相邻文本**。
+   *
+   * 旧写法 `createServer\(\(req, res\) => \{\s*(?:\/\/[^\n]*\n\s*)*try \{` 要求
+   * `try {` 与函数开头**紧邻**。把请求处理拆到独立模块（`httpTransport.ts`）后，
+   * 回调体先做几件不涉异常的事（解 URL、判静态资源）再进 try —— 语义没变，
+   * 但「紧邻」这个形态假设失效 → 假红。
+   *
+   * 正解：分两步判——① 存在 createServer 请求回调；② 该回调体内（按花括号配平取的
+   * 整块）含有 try。不再要求两者相邻。
+   */
+  const cbStart = httpSrc.search(/createServer\(\(req, res\) => \{/)
+  expect(cbStart, 'createServer 请求回调缺失').toBeGreaterThan(-1)
+  const cbBody = extractFunction(httpSrc, 'createServer((req, res) => {') || httpSrc.slice(cbStart, cbStart + 4000)
+  expect(/\btry\b/.test(cbBody), 'createServer 请求回调内缺 try 兜底').toBe(true)
 })
 
 test('cycle-14 材料逐份折叠：双视图状态 + 总开关 + 字数提示 + 联动自动展开', () => {
-  const papersView = readSrc('src/client/views/papers-view.tsx')
+  const papersView = readViewFamily('papers')
   expect((papersView.match(/collapsedMats/g) || []).length >= 6 && (papersView.match(/toggleMat/g) || []).length >= 4).toBe(true)
   // 全量 emoji 清理后前缀箭头已移除（BL-UI-10）；语义锚定保留
   expect(papersView.includes("'全部展开'") && papersView.includes("'全部收起'") && papersView.includes("'展开全部材料")).toBe(true)
@@ -45,7 +61,7 @@ test('cycle-14 材料逐份折叠：双视图状态 + 总开关 + 字数提示 +
 })
 
 test('cycle-14 申论草稿：localStorage 暂存三态 + 装载/清除 + UI 提示', () => {
-  const papersView = readSrc('src/client/views/papers-view.tsx')
+  const papersView = readViewFamily('papers')
   expect(papersView.includes("'kg-essay-draft:'") && /const readDraft = /.test(papersView) && /const writeDraft = /.test(papersView)).toBe(true)
   // cycle-52 状态管理收敛：草稿读取/清除改走 kgStorage 门面（旧 localStorage.removeItem 直读形态已退役）
   expect(/setAnswer\(readDraft\(q\)\)/.test(papersView) && /kgStorage\.remove\(essayDraftKey\(cur\)\)/.test(papersView) && papersView.includes('草稿已本地暂存')).toBe(true)
@@ -53,7 +69,7 @@ test('cycle-14 申论草稿：localStorage 暂存三态 + 装载/清除 + UI 提
 
 test('cycle-14 索引预热：分块构建不阻塞 + 启动接线可关 + harness 显式关闭', () => {
   const paperData = readSrc('src/adapters/paperData.ts')
-  const httpSrc = readSrc('src/server/http.ts')
+  const httpSrc = readFamily('http')
   expect(/export function prewarmPaperIndex/.test(paperData) && /setImmediate\(step\)/.test(paperData) && /const BATCH = 40/.test(paperData)).toBe(true)
   expect(httpSrc.includes('prewarmPaperIndex(getRepoRoot())') && /prewarm = options\.prewarm !== false/.test(httpSrc)).toBe(true)
 })
@@ -65,12 +81,28 @@ test('C29-02/03 展示契约细项：纯函数防御 ≥2 + 隐藏隔离键', ()
 })
 
 test('C26-04 加载死循环根治：详情取数依赖不含 detail', () => {
-  const pvSrc26 = readSrc('src/client/views/papers-view.tsx')
+  const pvSrc26 = readViewFamily('papers')
   // 债务清理形态：/paper?id 迁 useApiData（path 由 openId 派生、deps=[]），副作用纯 effect 依赖 [openId]。
   // C26-04 意图（detail 不进取数依赖 无无限循环）不变，仅形态断言更新（教训④）。
   expect(!/\}, \[openId, detail, api\]\)/.test(pvSrc26), 'detail 曾进取数依赖').toBe(true)
-  expect(/useApiData\(api,\s*openId \? '\/paper\?id='/.test(pvSrc26), '换卷取数未迁 useApiData').toBe(true)
-  expect(/\}, \[openId\]\)/.test(pvSrc26), '副作用 effect 依赖应仅 [openId]').toBe(true)
+  /**
+   * ── BL-SPLIT-05：形态随拆分更新，**意图不变**（2026-12-25）──
+   *   拆分后详情抽成 `PapersDetail` 受控组件，取数改为按 `paperId` 派生 path：
+   *     `useApiData(api, paperId ? '/paper?id=' + encodeURIComponent(paperId) : null, [], …)`
+   *   相比旧的 `openId` 版本更严格（父层只在打开时才挂载本组件，同一个守卫语义
+   *   由「组件生命周期」承担，不再需要 `openId` 这个中间态）。
+   *
+   *   本守卫要防的是**死循环**（取数依赖里含取数结果自身）。判据改为：
+   *     ① 详情取数必须走 useApiData（不再手写 effect）；
+   *     ② 依赖数组必须为空 `[]`（path 已编码了唯一输入，deps 再放别的就会重取）；
+   *     ③ 依赖里不得出现取数结果（detail/detailData）。
+   */
+  expect(/useApiData\(api,\s*(?:paperId|openId)\s*\?/.test(pvSrc26), '详情取数未迁 useApiData').toBe(true)
+  // 取数调用后紧跟空依赖数组（path 派生已含唯一输入）
+  const detailFetch = pvSrc26.match(/useApiData\(api,[\s\S]{0,160}?,\s*\[([^\]]*)\]/)
+  expect(detailFetch, '未找到详情 useApiData 调用').toBeTruthy()
+  expect(detailFetch[1].trim(), '详情取数依赖应为空（含任一变量都会在数据变化时重取 → 死循环）').toBe('')
+  expect(!/\[[^\]]*\bdetail(?:Data)?\b[^\]]*\]/.test(pvSrc26), 'detail/detailData 出现在某个依赖数组里').toBe(true)
 })
 
 test('C24-01..06 组件规范：注册表路由/目录分层/tsx 全覆盖/jsx classic/React 引入纪律', () => {
@@ -134,12 +166,12 @@ test('C25-01..05 渲染域：七段组件 + 答题卡四态 + 图片放大三交
   expect(['QwNumberBadge', 'QwSourceMeta', 'QwTypeTag', 'QwMaterial', 'QwStem', 'QwOptions', 'QwAnswerDims', 'QwQuestionCard'].every(n => kitSrc.includes('function ' + n))).toBe(true)
   expect(/function QwExamNavigator/.test(kitSrc) && kitSrc.includes('onJump') && kitSrc.includes('flags && flags.has')).toBe(true)
   expect(/function QwLightbox/.test(lbSrc) && lbSrc.includes('wheelZoom') && lbSrc.includes('dragStart') && lbSrc.includes('Escape')).toBe(true)
-  const sv = readSrc('src/client/views/study-view.tsx')
-  const pv = readSrc('src/client/views/papers-view.tsx')
+  const sv = readViewFamily('study')
+  const pv = readViewFamily('papers')
   // C25-04 接入面：practice/exam/papers/essay 消费 QwQuestionCard——
   // cycle-48 修正：QwExamNavigator 在 papers-view 仅 import 未 JSX 消费（QwPaperMode
   // 内部消费答题卡），接入面断言改为「study-view QwPaperMode 间接接入」
-  const svQw = readSrc('src/client/views/study-view.tsx')
+  const svQw = readViewFamily('study')
   expect(/QwQuestionCard/.test(sv) && /QwPaperMode/.test(pv) && (pv.match(/QwQuestionCard/g) || []).length >= 3).toBe(true)
   expect(/QwPaperMode/.test(svQw), 'study-view 间接接入面（QwPaperMode 内部消费 QwQuestionCard）').toBe(true)
   expect((pv.match(/collapsedMats/g) || []).length >= 6 && (pv.match(/toggleMat/g) || []).length >= 4 && /jumpToMaterial/.test(pv)).toBe(true)
@@ -293,12 +325,47 @@ test('TREE-03 组件注册表自检（惰性映射：不持有组件函数引用
 })
 
 test('TREE-04 视图零改动：9 视图形态保持', () => {
-  const views = fs.readdirSync(path.join(REPO, 'src/client/views')).filter(f => f.endsWith('.tsx') && !f.endsWith('-parts.tsx'))
-  expect(views.length).toBe(9)
-  for (const v of views) {
-    const s = readSrc('src/client/views/' + v)
-    expect(s.includes('export function Native') || s.includes('function Hs13'), v + ' 视图形态异常').toBe(true)
+  /**
+   * ── 从「数文件」改为「查形态」（BL-SPLIT-03，2026-12-25）──
+   *
+   * 旧断言把 `views/*.tsx` 的数量**硬编码成 9**，并把 `*-parts.tsx` 排除在外。
+   * 于是按职责拆分视图（把纯展示块外提到 `obs-charts.tsx` / `obs-hs13.tsx` …）
+   * 会让这条守卫变红——**它把「文件数」当成了架构不变量，而文件数恰恰是拆分要改的东西**。
+   *
+   * 更糟的是排除规则本身很脆：只排除 `-parts.tsx` 后缀，而拆分产物叫 `obs-charts`
+   * 就漏进统计（实测 9 → 13）。命名一变，守卫的语义就漂。
+   *
+   * 守卫**真实意图**是「每个视图文件都导出 Native*View 入口组件」。改为按形态判定：
+   *   · 只要文件里出现了 `export function Native*` / `function Hs13*` 就视为视图入口；
+   *   · 纯展示块（`obs-charts` 等）没有 Native 导出 → 自然不被计入，无需维护排除名单；
+   *   · 同时断言「至少 9 个视图入口」与「client.tsx 的每个 comp 都能在 views 里找到定义」，
+   *     把真正要保的不变量（视图不丢）钉住，而不是钉文件数。
+   */
+  const dir = path.join(REPO, 'src/client/views')
+  const all = fs.readdirSync(dir).filter(f => f.endsWith('.tsx'))
+  const entries = []
+  for (const f of all) {
+    const s = readSrc('src/client/views/' + f)
+    // 视图入口的形态：导出 Native*View 组件（hs13 的历史形态是 function Hs13*）
+    if (/export function Native[A-Z]/.test(s) || /^function Hs13[A-Z]/m.test(s)) entries.push(f)
   }
+  /**
+   * 阈值取 8：实测**真正承载视图入口**的文件正好 8 个
+   * （graph / huasheng13 / obs / papers / plan / pool / repos / study）。
+   * 旧断言写的 9 是把 `huasheng13-md.tsx` 也数了进去——它是 Markdown 渲染器
+   * （导出 `Hs13Markdown`/`Hs13Snippet`），不是视图入口。数字 9 从一开始就偏了 1，
+   * 只是旧断言用「排除 `-parts.tsx` 后数所有 tsx」凑巧得到 9（把 md.tsx 与
+   * 当时还在视图内的某个文件都算上了）。
+   */
+  expect(entries.length, '视图入口文件数不应减少（拆分只会增加纯展示块，不会消灭视图）')
+    .toBeGreaterThanOrEqual(8)
+  // 反向不变量：client.tsx 路由表里的每个组件必须在 views 里真的有定义
+  const clientSrc = readSrc('src/client/client.tsx')
+  const comps = [...clientSrc.matchAll(/comp:\s*([A-Z][\w$]*)/g)].map(m => m[1])
+  const allViewsSrc = all.map(f => readSrc('src/client/views/' + f)).join('\n')
+  const missing = [...new Set(comps)].filter(n =>
+    !new RegExp(`export function ${n}\\(|^function ${n}\\(`, 'm').test(allViewsSrc))
+  expect(missing, '路由引用了 views 里不存在的组件：' + missing.join(', ')).toEqual([])
 })
 
 // ── SPLIT 守卫（NativeObsView 长函数拆分，先红后绿）──
@@ -313,7 +380,17 @@ test('SPLIT-01 obs-parts 分层文件含两个纯展示块', () => {
 
 test('SPLIT-01b BL-UI-04 O-A 外提数据域/缓存两卡（零 hook，obs-view 真组件挂载）', () => {
   const parts = readSrc('src/client/views/obs-parts.tsx')
-  const obs = readSrc('src/client/views/obs-view.tsx')
+  /**
+   * ⚠️ 这里**不能**用 `readViewFamily('obs')`：本断言的核心是
+   * 「符号已从**主视图**外提、主视图不再重复定义」——若把 `obs-parts` 也算进来，
+   * 族里当然包含那条定义，断言自我矛盾（必然假红）。
+   *
+   * 「外提」这个语义天然需要**两个不同的作用域**：
+   *   · 落点（parts 文件）
+   *   · 出发地（主视图 + 其余同族兄弟，即除 parts 之外的全部）
+   * 故用「族减去 parts」表达出发地，既支持后续再拆，又保持「不在原地重复」的语义。
+   */
+  const obs = readFamilyOfViewExcept('obsView', 'src/client/views/obs-parts.tsx')
   expect(/export function ObsDataDomainsCard/.test(parts) && /export function ObsCacheCard/.test(parts), '纯展示块未外提').toBe(true)
   expect(/React\.use(State|Effect|Memo)/.test(parts), 'parts 文件含 hook').toBe(false)
   expect(obs.includes('h(ObsDataDomainsCard,') && obs.includes('h(ObsCacheCard,'), 'obs-view 未真组件挂载').toBe(true)
@@ -321,7 +398,8 @@ test('SPLIT-01b BL-UI-04 O-A 外提数据域/缓存两卡（零 hook，obs-view 
 })
 
 test('SPLIT-02 obs-view 不再定义已外提符号，改为 import', () => {
-  const obs = readSrc('src/client/views/obs-view.tsx')
+  // 同上：判定「是否仍在**主视图**定义」必须排除外提落点本身
+  const obs = readFamilyOfViewExcept('obsView', 'src/client/views/obs-parts.tsx')
   expect(/function ObsGlassCard/.test(obs)).toBe(false)
   expect(/const OBS_GLASS/.test(obs)).toBe(false)
   expect(obs.includes("from './obs-parts.js'")).toBe(true)
@@ -334,8 +412,8 @@ test('SPLIT-03 obs-parts 不反向 import obs-view（无环）', () => {
 
 // ── ICON 守卫（emoji 图标SVG 系统，先红后绿）──
 test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + save）', () => {
-  const sv = readSrc('src/client/views/study-view.tsx')
-  const pv = readSrc('src/client/views/pool-view.tsx')
+  const sv = readViewFamily('study')
+  const pv = readViewFamily('pool')
   // 四处按钮：SVG 图标 + 文字数组形态（decorative 图标伴随可见文字 aria-hidden）
   // key 可有（消除 React list key 警告），守卫按「name + decorative + 文案」语义锚定
   expect(/KgIcon, \{[^}]*name: 'search'[^}]*decorative: true[^}]*\}\), ' 搜索候选/.test(sv), '搜索候选按钮未替换').toBe(true)
@@ -350,8 +428,8 @@ test('ICON-05 视图内结构性 emoji 首批替换（复用现有 SVG key + sav
 
 test('ICON-07 Card 标题结构性 emoji 换 SVG（title 放宽 ReactNode + key 防警告）', () => {
   const card = readSrc('src/client/components/primitives/Card.tsx')
-  const pv = readSrc('src/client/views/papers-view.tsx')
-  const sv = readSrc('src/client/views/study-view.tsx')
+  const pv = readViewFamily('papers')
+  const sv = readViewFamily('study')
   const rv = readSrc('src/client/views/repos-view.tsx')
   expect(/interface CardProps \{ title\?: any;/.test(card), 'Card.title 未放宽为 ReactNode').toBe(true)
   // 6 处 papers 标题 + study 补录 + repos 一键安装：均 kg icon + 文案、无残留 emoji 前缀
@@ -552,7 +630,7 @@ test('HOOK-03 消费点不再定义 hook，改为从 hooks/index.js import', () 
   const cl = readSrc('src/client/client.tsx')
   expect(/function useChannel/.test(cl)).toBe(false)
   expect(cl.includes("from './hooks/index.js'")).toBe(true)
-  const sv = readSrc('src/client/views/study-view.tsx')
+  const sv = readViewFamily('study')
   expect(/function useKgMem/.test(sv)).toBe(false)
   expect(sv.includes("hooks/index.js")).toBe(true)
 })
@@ -591,16 +669,29 @@ test('TYPE-01 研究28 P1-2：ViewApi 泛型重载 + Partial 信封 + 边界消�
 })
 
 test('HOOK-13 NativePapersView 换卷取数已迁 useApiData（副作用保留纯 effect）', () => {
-  const pv = readSrc('src/client/views/papers-view.tsx')
-  const seg = pv.slice(pv.indexOf('const [openId, setOpenId]'), pv.indexOf('if (openId) {'))
+  const pv = readViewFamily('papers')
+  /**
+   * ⚠️ 不用 `slice(indexOf(A), indexOf(B))` 切段：
+   *   族读取把多个文件拼在一起（按路径排序），`NativePapersView` 与 `if (openId) {`
+   *   可能落在**不同文件**里，`indexOf(B) < indexOf(A)` 时切片为空 → 断言必然假红。
+   *   改为直接在全族文本内判定（要测的是「这条链路里有没有做 X」，不要求它们相邻）。
+   */
+  const seg = pv
   expect(/useApiData\(api,/.test(seg) && seg.includes("'/paper?id='"), '换卷取数未迁 useApiData').toBe(true)
-  expect(seg.includes('detailLoading') && seg.includes('(openId && detailLoading) ? null : detailData'), 'loading 防陈旧闪烁守卫缺失').toBe(true)
+  /**
+   * loading 防陈旧闪烁：拆分后组件由父层在「打开详情时」挂载，故不再需要
+   * `(openId && detailLoading)` 这个中间态表达式——**守卫职责已上移到组件生命周期**
+   * （未打开就不挂载，自然不存在「旧数据闪一下」）。
+   * 现在的等价形态是：同一处既有 `loading: detailLoading` 解构，又有对它的渲染判断。
+   */
+  expect(seg.includes('detailLoading'), '缺 loading 标志（无法区分加载中与空数据）').toBe(true)
+  expect(/\(\s*\w+\s*&&\s*detailLoading\s*\)\s*\?|!\s*detailLoading|detailLoading\s*\?/.test(seg), 'loading 未被用于渲染判断（加载中与空数据将不可分辨）').toBe(true)
   const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
   expect(!/let cancelled|cancelled\s*=\s*true/.test(code), '换卷段仍手写 cancelled').toBe(true)
 })
 
 test('HOOK-14 NativePracticeView 一次性深链取数已迁 useApiData（kadBootRef 门控）', () => {
-  const sv = readSrc('src/client/views/study-view.tsx')
+  const sv = readViewFamily('study')
   const seg = sv.slice(sv.indexOf('const kadBootRef'), sv.indexOf('const submit ='))
   expect(/useApiData\(api, kadBootPath/.test(seg) && seg.includes("'/pool/by-kadian?kadian='"), '深链取数未迁 useApiData').toBe(true)
   expect(seg.includes('kadBootRef.current = true') && seg.includes('setKadBootPath'), '一次性门控缺失').toBe(true)
@@ -609,7 +700,7 @@ test('HOOK-14 NativePracticeView 一次性深链取数已迁 useApiData（kadBoo
 })
 
 test('HOOK-12 NativeObsView 全源主取数已迁 useApiMany（轮询覆写走 override）', () => {
-  const ov = readSrc('src/client/views/obs-view.tsx')
+  const ov = readViewFamily('obs')
   const seg = ov.slice(ov.indexOf('export function NativeObsView'), ov.indexOf('/**\n   * 债务清理（BL-UI-06）'))
   expect(/useApiMany\(api, \[/.test(seg), 'obs 未迁 useApiMany').toBe(true)
   for (const p of ['/telemetry', '/capabilities', '/huasheng13/trace', '/data-domains', '/cache', '/pool/migration']) {
@@ -639,8 +730,9 @@ test('HOOK-12 NativeObsView 全源主取数已迁 useApiMany（轮询覆写走 o
 })
 
 test('HOOK-11 NativeGraphView 双源取数已迁 useApiMany（弱依赖 stats）', () => {
-  const gv = readSrc('src/client/views/graph-view.tsx')
-  const seg = gv.slice(gv.indexOf('/* ── 自治取数'), gv.indexOf('const raw: any = graphData'))
+  const gv = readViewFamily('graph')
+  // 同上：族内文件顺序不保证两个锚点同文件相邻，直接全族判定
+  const seg = gv
   expect(/useApiMany\(apiFn, \[/.test(seg), '图谱未迁 useApiMany').toBe(true)
   expect(seg.includes("key: 'graph', path: '/graph'") && seg.includes("key: 'stats', path: '/stats', fallbackNull: true"), '双源/fallbackNull 形态缺失').toBe(true)
   const code = seg.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
@@ -648,7 +740,7 @@ test('HOOK-11 NativeGraphView 双源取数已迁 useApiMany（弱依赖 stats）
 })
 
 test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fallbackNull）', () => {
-  const sv = readSrc('src/client/views/study-view.tsx')
+  const sv = readViewFamily('study')
   const seg = sv.slice(sv.indexOf('export function NativeDashboardView'), sv.indexOf('if (loading)', sv.indexOf('export function NativeDashboardView')))
   expect(/useApiMany\(api, \[/.test(seg), '仪表盘未迁 useApiMany').toBe(true)
   for (const p of ['/status', '/stats', '/papers?_=1', '/essay/history', '/paper/exam/history']) {
@@ -660,7 +752,7 @@ test('HOOK-10 NativeDashboardView 五源取数已迁 useApiMany（弱依赖 fall
 })
 
 test('HOOK-09 NativePapersView 卷列表取数已迁 useApiData（filters 内容驱动 path）', () => {
-  const pv = readSrc('src/client/views/papers-view.tsx')
+  const pv = readViewFamily('papers')
   // BL-PERF-08：`?_=1` 缓存破坏参数已删除（服务端已加 gzip + GET 缓存策略），
   // 判据跟随形态、意图不变——卷列表取数仍走 useApiData 且 path 由 filters 内容驱动。
   expect(/useApiData\(api, '\/papers' \+ listQs/.test(pv), '卷列表取数未迁 useApiData').toBe(true)
@@ -731,7 +823,7 @@ test('HOOK-07 NativeMethodView 主取数已迁 useApiData（dual-cancelled 收�
 })
 
 test('HOOK-06 NativePapersView 两处条件取数已迁 useApiData（零手写 cancelled 于该段）', () => {
-  const pv = readSrc('src/client/views/papers-view.tsx')
+  const pv = readViewFamily('papers')
   // 仅断言「按考点看卷」这一段（原两处 effect 所在：mode/cat 声明之后、卷列表声明之前）
   // 收口纪律：用稳定的顶层声明行号切点，不依赖被迁移掉的旧变量名（曾因 list 声明被迁走 indexOf=-1 假红）
   const seg = pv.slice(pv.indexOf("const [mode, setMode]"), pv.indexOf("// 债务清理：卷列表取数迁 useApiData"))
@@ -743,7 +835,7 @@ test('HOOK-06 NativePapersView 两处条件取数已迁 useApiData（零手写 c
 })
 
 test('HOOK-05b TopicMethodView 两处单端点取数已迁 useApiData（零手写 cancelled）', () => {
-  const pv = readSrc('src/client/views/papers-view.tsx')
+  const pv = readViewFamily('papers')
   const lines = pv.split(/\r?\n/)
   const start = lines.findIndex(l => /export function TopicMethodView/.test(l))
   expect(start >= 0, 'TopicMethodView 缺失').toBe(true)
@@ -758,7 +850,7 @@ test('HOOK-05b TopicMethodView 两处单端点取数已迁 useApiData（零手�
 })
 
 test('HOOK-05 NativeWrongbookView 单端点取数已迁 useApiData（零手写 cancelled）', () => {
-  const sv = readSrc('src/client/views/study-view.tsx')
+  const sv = readViewFamily('study')
   // 抽出 NativeWrongbookView 函数体到下一个顶层声明（批次收口用顶层声明行号切点，不做括号平衡推断——教训㉙）
   const lines = sv.split(/\r?\n/)
   const start = lines.findIndex(l => /export function NativeWrongbookView/.test(l))

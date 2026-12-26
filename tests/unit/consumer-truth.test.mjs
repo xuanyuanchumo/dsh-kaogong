@@ -28,6 +28,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CAPABILITIES, consumerLayer, MEDIA_CONSUMER_PREFIX } from '../../dist/shared/manifest.js'
+import { FAMILIES } from '../_harness/src-scan.mjs'
+
+/** 视图 id 集合（consumerLayer 的第 2 参：BL-SPLIT-01 后必须显式传入，模块保持零依赖） */
+const viewIds = new Set(CAPABILITIES.views.map(v => v.id))
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -90,8 +94,13 @@ test('CONSTRUTH-03 depends 里的每个端点都必须真实被调用（防「�
 
 test('CONSTRUTH-04 media: 声明的端点必须有服务端 URL 拼接点', () => {
   // 收集服务端拼接点（'/api/xxx-img?p=' 或 mountPath + '/api/xxx'）
+  /**
+   * BL-SPLIT-01 形态同步：媒体端点实现已按职责拆进 http 职责族
+   * （httpMedia.ts 的 dispatchMediaEndpoint + serveKgImage）。判据是「服务端有该端点的
+   * URL 拼接点」，与它写在哪个文件无关——故把整个 http 族纳入扫描面，而不是钉死单文件。
+   */
   const serverFiles = ['src/adapters/tuxing.ts', 'src/adapters/naokuImage.ts', 'src/adapters/repoData.ts',
-    'src/adapters/naoku.ts', 'src/server/poolTuxing.ts', 'src/server/http.ts']
+    'src/adapters/naoku.ts', 'src/server/poolTuxing.ts', ...FAMILIES.http]
   const serverSrc = serverFiles.map(f => readSrc(f)).join('\n')
   const clientSrc = readSrc('src/client/components/primitives/RichText.tsx') + readSrc('src/client/views/study-view.tsx')
 
@@ -123,12 +132,12 @@ test('CONSTRUTH-05 旧 SPA 专属端点必须标 client:legacy-spa（不得继�
 })
 
 test('CONSTRUTH-06 consumerLayer 能识别 media: 层（扩展了词表）', () => {
-  expect(consumerLayer('media:practice')).toBe('media')
-  expect(consumerLayer('media:richtext')).toBe('media')
+  expect(consumerLayer('media:practice', viewIds)).toBe('media')
+  expect(consumerLayer('media:richtext', viewIds)).toBe('media')
   // 既有层不受影响
-  expect(consumerLayer('ui:pool')).toBe('view')
-  expect(consumerLayer('tool:kaogong_launch')).toBe('tool')
-  expect(consumerLayer('client:discovery')).toBe('client')
+  expect(consumerLayer('ui:pool', viewIds)).toBe('view')
+  expect(consumerLayer('tool:kaogong_launch', viewIds)).toBe('tool')
+  expect(consumerLayer('client:discovery', viewIds)).toBe('client')
   // 未知层仍然是 unknown（对账信号）
-  expect(consumerLayer('bogus:whatever')).toBe('unknown')
+  expect(consumerLayer('bogus:whatever', viewIds)).toBe('unknown')
 })

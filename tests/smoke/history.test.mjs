@@ -11,6 +11,7 @@
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs'
 import { getTestServer, closeTestServer, J, P, clearProgressNamespace } from '../_harness/server.mjs'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 let base = ''
 let portDiag = 0
@@ -94,7 +95,8 @@ test('SMOKE-HIST-09..10 manifest 声明 + http 域链接入（静态守卫）', 
   const mfSrc = fs.readFileSync(new URL('../../src/shared/manifest.ts', import.meta.url), 'utf-8')
   expect(['/api/history/search', '/api/history/entries', '/api/history/undo', '/api/history/batches']
     .every(p => mfSrc.includes("path: '" + p + "'"))).toBe(true)
-  const httpSrc = fs.readFileSync(new URL('../../src/server/http.ts', import.meta.url), 'utf-8')
+  // BL-SPLIT-01 形态同步：意图是「history 域装配并前置在域链里」，与文件位置无关
+  const httpSrc = readFamily('http')
   expect(httpSrc.includes('makeHistoryApi') && httpSrc.includes('domains.historyApi.handle')).toBe(true)
 })
 
@@ -135,14 +137,14 @@ test('SMOKE-HIST-13 补录搜索通道 2 走统一池真搜索（随机假搜索
   expect(src.includes("from '../adapters/poolDb.js'") && src.includes('putImportBatch'), '未接入统一池').toBe(true)
   expect(src.includes('question_fts MATCH'), '池 FTS5 检索分支缺失').toBe(true)
   expect(src.includes("matchSource: 'pool'"), '池来源标注缺失').toBe(true)
-  // 负向：不得再用 getRandomQuestions 随机抽题当搜索兜底（CLAUDE.md C33 教训）
+  // 负向：不得再用 getRandomQuestions 随机抽题当搜索兜底（INCIDENTS.md C33 教训）
   const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')  // 去注释后判定
   expect(/getRandomQuestions\s*\(/.test(code), '随机假搜索复辟').toBe(false)
 })
 
 test('SMOKE-HIST-14 补录空结果三态可解释性（研究 R-C：服务端 hint + 客户端消费）', () => {
   const apiSrc = fs.readFileSync(new URL('../../src/server/historyApi.ts', import.meta.url), 'utf-8')
-  const uiSrc = fs.readFileSync(new URL('../../src/client/views/study-view.tsx', import.meta.url), 'utf-8')
+  const uiSrc = readFamily('studyView')
   // 服务端：三态字段齐备（未就绪/入库中/无命中各有 hint）
   expect(apiSrc.includes("hint: '输入题干关键词（≥2 字）'"), '缺空关键词提示').toBe(true)
   expect(apiSrc.includes('ready: false, fallback: true, ingesting:'), '缺未就绪/入库中状态字段').toBe(true)

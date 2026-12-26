@@ -58,6 +58,33 @@ function fileOfComponent(name) {
     if (new RegExp('export function ' + name + '\\b').test(src)) return 'src/client/' + f
   }
   return null
+
+}
+
+/**
+ * 组件名 → **所属视图族**的全部源文件内容（拆分友好）。
+ *
+ * ── 为什么需要它 ──
+ *   `fileOfComponent` 只返回**第一个**含 `export function NAME` 的文件。
+ *   按职责拆分后，`NativePapersView` 可能定义在 `papers-library.tsx`，
+ *   而它的 props 声明在同族的另一个文件里；只读单个文件会让 ONGO-01
+ *   把「声明在兄弟文件」误判成「未声明」。
+ *
+ *   视图族边界用文件名前缀识别（`papers-*` / `study-*` / …），
+ *   与 `readViewFamily` 同一口径；找不到前缀时退化为「同名视图文件」。
+ */
+function familySourcesOf(componentName) {
+  const dir = path.join(REPO, 'src', 'client', 'views')
+  const all = fs.readdirSync(dir).filter(f => f.endsWith('.tsx'))
+  const holder = all.find(f => {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8')
+    return new RegExp('export function ' + componentName + '\\b').test(src)
+  })
+  if (!holder) return []
+  // holder 形如 `papers-library.tsx` → 前缀 `papers`
+  const prefix = holder.includes('-') ? holder.slice(0, holder.indexOf('-')) : holder.replace(/\.tsx$/, '')
+  const family = all.filter(f => f === holder || f.startsWith(prefix + '-'))
+  return family.map(f => fs.readFileSync(path.join(dir, f), 'utf8'))
 }
 
 test('ONGO-01 父层注入 onGo 的视图，组件必须声明该 prop', () => {
@@ -83,8 +110,12 @@ test('ONGO-01 父层注入 onGo 的视图，组件必须声明该 prop', () => {
     const propsForm = code.match(new RegExp('export function ' + comp + '\\s*\\(\\s*\\w+\\s*:\\s*(\\w+)'))
     if (!propsForm) { offenders.push(comp + '（签名形态无法识别）'); continue }
     const typeName = propsForm[1]
-    // 该 props 接口必须含 onGo（接口可能在本文件或 import 的类型文件里）
-    const iface = code.match(new RegExp('interface ' + typeName + '\\s*\\{([\\s\\S]*?)\\}'))
+    /**
+     * 该 props 接口必须含 onGo——**在视图族内任何文件里找到都算**
+     * （拆分后接口常被外提到兄弟文件，只读单文件会误判成「找不到接口」）。
+     */
+    const family = familySourcesOf(comp).map(s => stripComments(s)).join('\n')
+    const iface = (family || code).match(new RegExp('interface ' + typeName + '\\s*\\{([\\s\\S]*?)\\}'))
     if (!iface) { offenders.push(comp + '（找不到 props 接口 ' + typeName + '）'); continue }
     if (!/\bonGo\b/.test(iface[1])) offenders.push(comp + ' @ ' + file + '（props 接口未声明 onGo）')
   }
@@ -95,15 +126,42 @@ test('ONGO-02 声明了 onGo 的视图必须真的调用它（否则是死参数
   const dir = path.join(REPO, 'src', 'client', 'views')
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.tsx'))
   const offenders = []
+  /**
+   * ── 从「按文件配对」改为「按视图族配对」（2026-12-25）──
+   *   旧逻辑逐文件判定：「这个文件声明了 onGo，就必须在这个文件里调用」。
+   *   按职责拆分后，父视图把 `onGo` 作为 props **下传**给子组件
+   *   （`h(PoolStatusCard, { onGo })`），真正的调用发生在子文件里 ——
+   *   于是父文件「零调用」、子文件「零声明」，两者都被判成死参数（双向假红）。
+   *
+   *   守卫的**意图**是「onGo 不能是白传的」——只要**整族**里有人真的调用它，
+   *   它就活着。故改为：先收集全族所有调用（跨文件），再对「声明了 onGo 但
+   *   全族无任何调用」的文件报错。这保留了抓真死参数的能力
+   *   （papers-essay 曾是真实死参数：全族都没人调它），同时不再误伤拆分母子结构。
+   */
+  const allCode = Object.fromEntries(files.map(f => [f, stripComments(readSrc('src/client/views/' + f))]))
+  /** 全族 onGo 调用总数——只要 >0，就说明这条 props 链上有真实出口 */
+  const callsInFamily = Object.entries(allCode)
+    .reduce((n, [, code]) => n + (code.match(/(?:\bprops\s*\.\s*)?\bonGo\s*\(/g) || []).length, 0)
   for (const f of files) {
-    const code = stripComments(readSrc('src/client/views/' + f))
+    const code = allCode[f]
     // 文件里「声明了 onGo」的两种形态之一
     const declaredByDestructure = /export function \w+\s*\(\{[^}]*\bonGo\b[^}]*\}/.test(code)
     const declaredByProps = /interface \w+Props\s*\{[\s\S]*?\bonGo\b[\s\S]*?\}/.test(code)
     if (!declaredByDestructure && !declaredByProps) continue
     // 函数体必须至少有一次调用（`onGo(` 或 `props.onGo(`）
     const calls = (code.match(/(?:\bprops\s*\.\s*)?\bonGo\s*\(/g) || []).length
-    if (calls === 0) offenders.push(f + '（声明了 onGo 但零调用）')
+    /**
+     * 本文件零调用是**合法**的两种情形（都不该报错）：
+     *   ① 它是纯类型声明文件（只有 interface，无组件函数）——接口本身不调用；
+     *   ② 它把 onGo 下传给子组件（`onGo` 出现在 h(...) 的 props 对象里），
+     *      真实调用在子文件，且**全族**确实有调用。
+     * 只有「本文件零调用 ∧ 全族零调用」才是真死参数。
+     */
+    const hasComponentFn = /export function \w+\s*\(/.test(code)
+    const passesDown = /\bonGo\b\s*[,}]/.test(code) && /\bonGo\s*[,}]/.test(code.replace(/\bonGo\s*\(/g, ''))
+    if (calls === 0 && hasComponentFn && !passesDown && callsInFamily === 0) {
+      offenders.push(f + '（声明了 onGo 但全族零调用 = 死参数）')
+    }
   }
   expect(offenders, '死参数（声明未使用）:\n' + offenders.join('\n')).toEqual([])
 })

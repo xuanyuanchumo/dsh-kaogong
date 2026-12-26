@@ -396,7 +396,7 @@ export interface SearchProvider {
 }
 
 /* ══ 研究 28 P1-2：高频端点 Partial 信封（类型精度经济路径）══
- * 纪律：服务端字段全部可选降级是白盒面板的**有意设计**（CLAUDE.md §8），
+ * 纪律：服务端字段全部可选降级是白盒面板的**有意设计**（AGENTS.md §2.4），
  * 故信封一律 Partial——只描出站字段形状，不臆造「必有」。字段逐一对齐真实实现：
  *   StatsEnvelope  ← srs.ts statsSnapshot
  *   StatusEnvelope ← http.ts /api/status（信标）

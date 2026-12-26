@@ -20,6 +20,8 @@ import { REPOS, XINGCE_MODULES, METHOD_MAP, safeReadFile, parsePlanStructure } f
 import { poolDb, getCachedStats } from '../adapters/poolDb.js'
 import { ensureDomain } from './dataGate.js'
 import { errFields } from '../shared/errors.js'
+// LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
+import { kgLikeContains } from '../shared/kernel.js'
 
 /** 学习计划（结构化 + 单日聚焦）——模板文件是**随包资产**（package.json files 声明），
  *  不属于「题库数据」，故仍从数据根读取（它是静态模板，非外源题库）。 */
@@ -76,10 +78,15 @@ export function makeDataApi({ repoRoot, planFile, dataCtx }: any) {
         ).all(q, Math.max(1, Math.min(60, limit))) as any[]
       }
       if (!rows.length) {
+        /**
+         * LIKE 降级分支：模式串必须转义通配符（`kgLikeContains` 唯一事实源），
+         * 且 SQL 侧 `ESCAPE '\'` 与之成对。未转义时用户输入 `%` 会命中全部知识条目。
+         */
+        const likePat = kgLikeContains(q)
         rows = db.prepare(
           `SELECT kn_id, kind, module, title, path, SUBSTR(body, 1, 200) snip
-           FROM knowledge WHERE title LIKE ? OR body LIKE ? LIMIT ?`,
-        ).all('%' + q + '%', '%' + q + '%', Math.max(1, Math.min(60, limit))) as any[]
+           FROM knowledge WHERE title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' LIMIT ?`,
+        ).all(likePat, likePat, Math.max(1, Math.min(60, limit))) as any[]
       }
       for (const r of rows) {
         out.push({

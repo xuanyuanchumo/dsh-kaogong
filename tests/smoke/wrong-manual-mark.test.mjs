@@ -18,6 +18,7 @@
  * 运行：npx vitest run tests/smoke/wrong-manual-mark.test.mjs
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
+import { readFamily } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -109,7 +110,7 @@ test('MARK-06 客户端不再走补录通道（负向：禁止语义错配复辟
   const path = await import('node:path')
   const { fileURLToPath } = await import('node:url')
   const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
-  const src = fs.readFileSync(path.join(REPO, 'src/client/views/pool-view.tsx'), 'utf8')
+  const src = readFamily('poolView')
   // 找 PoolAddWrongBtn 段
   const i = src.indexOf('function PoolAddWrongBtn')
   const seg = src.slice(i, src.indexOf('function PoolDetail', i))

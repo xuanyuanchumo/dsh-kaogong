@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.52.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.53.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -368,7 +368,7 @@ npm run test:all     # 单命令全链：build（tsc+bundler+combo 守卫）→ 
 版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 → 归档；L4 全自主 + 人类门禁授权）。
-工程纪律与事故簿见 [CLAUDE.md](./CLAUDE.md)，Agent 开发文档见 [docs/agents/](./docs/agents/)（含 [METHODOLOGY.md](./docs/agents/METHODOLOGY.md) 适配库规范）。
+工程纪律见 [AGENTS.md](./AGENTS.md)（当前生效事实基线），事故簿见 [docs/agents/INCIDENTS.md](./docs/agents/INCIDENTS.md)，Agent 开发文档见 [docs/agents/](./docs/agents/)（含 [METHODOLOGY.md](./docs/agents/METHODOLOGY.md) 适配库规范）。
 
 ## 🔎 收录与搜索（市场 / npm / GitHub）
 

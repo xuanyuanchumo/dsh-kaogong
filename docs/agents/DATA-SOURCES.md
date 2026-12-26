@@ -43,7 +43,7 @@ updated: 2026-11-26
 | `adapters/huasheng13.ts` | huasheng13（数据根） | 磁盘快照 `data/.huasheng13-index.json`（`{v,buildAt,fixtureHash}`，原子写）+ 进程内按 fixtureHash 复用 | 语料缺失 → `degraded:true`、`missing[]` 列全 25 条；6 端点诚实引导，绝不伪造 |
 | `adapters/paperData.ts` | gwy-zhenti | **磁盘快照** `data/.paper-index.json`（首建 16s → 61ms） | 无快照则现场重建 |
 | `adapters/paperParse.ts` | 试卷文本 | 无（纯函数） | — |
-| `adapters/naoku.ts` | GongkaoNaoku 分片 | 合并为 `data/.naoku.db` + 只读连接 | `node:sqlite` 不可用 → `{ready:false, hint}` |
+| `adapters/naoku.ts` | GongkaoNaoku 分片（**仅摄入前置**） | 合并为 `data/.naoku.db`（`ensureNaokuDb`，幂等复用已存在产物）；读取由摄入层 `poolSourceImpls.ingestNaokuSource` 负责（动态 `node:sqlite` 只读） | 分片不存在/合并失败 → `null` → 摄入 `skipped:true` 并如实说明 |
 | `adapters/naokuImage.ts` | xingcezhenti/90-图片 | 目录列表缓存（39051 文件只列一次） | 找不到图 → 跳过该图 |
 
 ## 三、关键字段映射
