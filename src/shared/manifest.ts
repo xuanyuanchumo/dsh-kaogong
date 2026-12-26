@@ -46,7 +46,7 @@ export const pageRank: typeof kernelPageRank = kernelPageRank
 export { CONSUMER_LAYERS, SHELL_CONSUMERS, MEDIA_CONSUMER_PREFIX, consumerLayer } from './consumer-vocab.js'
 
 export const CAPABILITIES = {
-  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.52.0', mode: 'offline-first' },
+  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.53.0', mode: 'offline-first' },
 
   // 宿主 UI 双入口（client 半注册；图谱与可观测面板消费此声明）
   entries: [
