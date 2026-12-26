@@ -151,3 +151,68 @@ test('SEC-STATUS-01 路由级错误必须映射传输层状态码（405/404）�
   expect(src, 'http.ts 未调用 statusForPayload').toMatch(/statusForPayload\(payload\)/)
   expect(src).toMatch(/finish\(status, 'application\/json; charset=utf-8'/)
 })
+
+/* ══ AUDIT-02：统一响应安全头 ══ */
+
+test('SEC-HEADER-01 响应安全头单一事实源（KG_SECURITY_HEADERS）且四值齐备', async () => {
+  /**
+   * 审计：两条通道此前响应只带 Content-Type/Encoding/Cache-Control，无基础防滥用头。
+   * 加固：nosniff（防 MIME 嗅探执行）/ DENY（防被 iframe 嵌入）/ no-referrer（防 Referer 泄露）/
+   *       same-origin（防被跨源页面当资源加载）。
+   * 单一事实源在 shared/media.ts；httpTransport 再导出给服务端。
+   */
+  const { KG_SECURITY_HEADERS } = await import('../../dist/shared/media.js')
+  expect(KG_SECURITY_HEADERS['X-Content-Type-Options'], '缺 nosniff').toBe('nosniff')
+  expect(KG_SECURITY_HEADERS['X-Frame-Options'], '缺 X-Frame-Options').toBe('DENY')
+  expect(KG_SECURITY_HEADERS['Referrer-Policy'], '缺 Referrer-Policy').toBe('no-referrer')
+  expect(KG_SECURITY_HEADERS['Cross-Origin-Resource-Policy'], '缺 CORP').toBe('same-origin')
+  // 两条通道入口都必须调用 applySecurityHeaders（覆盖早期 4xx/204 分支）
+  const boot = readFamily('http')
+  const calls = (boot.match(/applySecurityHeaders\(res\)/g) || []).length
+  expect(calls, '两条通道入口都应调 applySecurityHeaders').toBeGreaterThanOrEqual(2)
+  // 媒体流也要带安全头（svg 被嗅探为可执行内容的防线）
+  const media = readSrc('src/shared/media.ts')
+  expect(media, '图片流未带安全头').toMatch(/writeHead\(200, \{ \.\.\.KG_SECURITY_HEADERS/)
+})
+
+test('SEC-HEADER-02 sendBody 的 JSON(压缩/未压缩) 与文本响应都带安全头', async () => {
+  const { sendBody } = await import('../../dist/server/http.js')
+  const mk = () => { const r = { headers: {}, ended: false }; r.writeHead = (s, h) => { Object.assign(r.headers, h || {}) }; r.end = () => { r.ended = true }; return r }
+  // 未压缩 JSON
+  let res = mk(); sendBody(res, 200, 'application/json; charset=utf-8', '{"ok":true}', { headers: {} })
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+  expect(res.headers['X-Frame-Options']).toBe('DENY')
+  // gzip JSON（>1KB）
+  const big = JSON.stringify({ data: 'x'.repeat(2000) })
+  res = mk(); sendBody(res, 200, 'application/json; charset=utf-8', big, { headers: { 'accept-encoding': 'gzip' } })
+  expect(res.headers['Content-Encoding']).toBe('gzip')
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+  // 文本错误（404）
+  res = mk(); sendBody(res, 404, 'text/plain; charset=utf-8', 'Not found', { headers: {} })
+  expect(res.headers['X-Content-Type-Options']).toBe('nosniff')
+})
+
+test('SEC-HEADER-03 真实 HTTP 响应实测带安全头（200 JSON 与 404 文本都带）', async () => {
+  /**
+   * 行为级：起真实独立端口服务（隔离端口/数据根），实测响应头。
+   * 选端口 19891 + 隔离数据根，不 adopt 主力。
+   */
+  const prevPort = process.env.KG_PORT
+  process.env.KG_PORT = '19891'
+  let srv = null
+  try {
+    const http = await import('../../dist/server/http.js')
+    srv = await http.startServer(19891, { publishRuntime: false, prewarm: false })
+    const base = 'http://127.0.0.1:' + srv.port
+    const r1 = await fetch(base + '/api/status')
+    expect(r1.status).toBe(200)
+    expect(r1.headers.get('x-content-type-options'), '真实 JSON 响应缺 nosniff').toBe('nosniff')
+    expect(r1.headers.get('x-frame-options'), '真实响应缺 DENY').toBe('DENY')
+    const r2 = await fetch(base + '/definitely-not-a-route')
+    expect(r2.status).toBe(404)
+    expect(r2.headers.get('x-content-type-options'), '404 响应缺 nosniff').toBe('nosniff')
+  } finally {
+    try { if (srv && srv.server) await new Promise((res) => srv.server.close(res)) } catch { /* ignore */ }
+    if (prevPort === undefined) delete process.env.KG_PORT; else process.env.KG_PORT = prevPort
+  }
+})

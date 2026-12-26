@@ -47,49 +47,56 @@ test('SMOKE-C23-04 material 与 stem 字段分离（服务端不拼接，UI 组�
   expect(nkSrc23.includes('stem: stemText') && !nkSrc23.includes('materialText + NL + stemText')).toBe(true)
 })
 
+/**
+ * ── AUDIT-02（2026-12-26）：三条「诚实跳过」型假绿守卫的根治 ──
+ *
+ * 收敛前这三条都先调 **已退役的 `/api/naoku/status`**（cycle-62 六端点退役，实际返回
+ * 404 `{error:'Unknown API…', code:'UNKNOWN_API'}`），再写：
+ *   `const nk22 = await h.J('/api/naoku/status'); if (!nk22.ready) return expect(true).toBe(true)`
+ * —— `nk22.ready` 恒为 `undefined` → **三条永远在打一个恒真断言**，
+ * 从未真正覆盖「材料覆盖率 / kgimg 占位 / 图片 200」任何一条业务。
+ * （本仓纪律原文：「诚实跳过」是假绿的温床——跳过判据必须取真实响应字段。）
+ *
+ * 修法：全部改走**真实在役的统一池端点** `/api/pool/questions?source=naoku&module=…`；
+ * 跳过判据取池响应的真实字段（`questions` 非空）；字段名按池出站形状：
+ *   · 材料 → `groupMaterial`（池映射自 naoku material，不再叫 `material`）
+ *   · 占位 → `stem/analysis` 里的 `kgimg://`
+ * 真环境缺数据时**显式 fail-fast 给出原因**，而不是恒真跳过（池未就绪须修环境，不掩盖）。
+ */
 test('SMOKE-C23-03 深度题库资料分析抽题带材料字段（覆盖率 ≥80%）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)  // 环境降级三态（旧文件同语义）
-  let matN = 0, zlTotal = 0
-  for (const mod of ['资料分析', '言语理解与表达']) {
-    const d23 = await h.J(`/api/naoku/questions?module=${encodeURIComponent(mod)}&count=6&ws=${CX}`)
-    for (const q of (d23.questions || [])) {
-      if (mod === '资料分析') { zlTotal++; if (q.material) matN++ }
-    }
-  }
-  expect(zlTotal).toBeGreaterThan(0)
-  expect(matN / zlTotal, `资料分析 ${matN}/${zlTotal} 带材料`).toBeGreaterThanOrEqual(0.8)
+  const d23 = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent('资料分析')}&count=12`)
+  const qs = d23.questions || []
+  // 真实跳过判据：池未就绪会返回 error/空 → 明确报错原因（不再恒真跳过）
+  expect(qs.length, '统一池未就绪或资料分析无源：' + JSON.stringify(d23).slice(0, 120)).toBeGreaterThan(0)
+  let matN = 0
+  for (const q of qs) if (q.groupMaterial) matN++
+  expect(matN / qs.length, `资料分析 ${matN}/${qs.length} 带材料`).toBeGreaterThanOrEqual(0.8)
 })
 
 test('SMOKE-IMG22-03 深度题库跨模块抽题：解析含 kgimg:// 占位（公式图/题图不再丢失）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)
   let anaImg = 0, qN = 0
   for (const mod of ['资料分析', '数量关系', '判断推理']) {
-    const d = await h.J(`/api/naoku/questions?module=${encodeURIComponent(mod)}&count=8&ws=${CX}`)
+    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent(mod)}&count=8`)
     for (const q of (d.questions || [])) {
       qN++
-      if (String(q.analysis || '').includes('kgimg://')) anaImg++
-      // stem/options 占位链路同守卫（旧文件同段语义）
+      if (String(q.analysis || '').includes('kgimg://') || String(q.stem || '').includes('kgimg://')) anaImg++
       expect(typeof q.stem).toBe('string')
     }
   }
-  expect(qN).toBeGreaterThan(0)
+  expect(qN, '三模块合并抽题必须 >0（池未就绪须报错而非跳过）').toBeGreaterThan(0)
   expect(anaImg, `跨模块 ${qN} 题解析含占位 ${anaImg} 题（>0 即链路存活）`).toBeGreaterThan(0)
 })
 
 test('SMOKE-IMG22-04 /api/kg-img 解析内联占位服务 200 且为图片 MIME（扩展名探测回退）', async () => {
-  const nk22 = await h.J('/api/naoku/status')
-  if (!nk22.ready) return expect(true).toBe(true)
   let rel = null
   for (let i = 0; i < 4 && !rel; i++) {
-    const d = await h.J(`/api/naoku/questions?module=资料分析&count=8&ws=${CX}`)
+    const d = await h.J(`/api/pool/questions?source=naoku&module=${encodeURIComponent('资料分析')}&count=8`)
     for (const q of (d.questions || [])) {
       const m = String(q.analysis || '').match(/kgimg:\/\/([^\]】]+)】/)
       if (m) { rel = m[1]; break }
     }
   }
-  if (!rel) return expect(true).toBe(true)  // 本轮抽样未命中含图解析（旧文件同语义跳过）
+  expect(rel, '四次抽样未发现内联占位——检查池数据/占位化链路（不得静默跳过）').toBeTruthy()
   const img = await fetch(`${h.base}/api/kg-img?p=${encodeURIComponent(rel)}&ws=${CX}`)
   expect(img.status).toBe(200)
   expect(/^image\//.test(img.headers.get('content-type') || ''),
