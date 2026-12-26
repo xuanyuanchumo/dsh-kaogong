@@ -75,6 +75,12 @@ updated: 2026-12-26
 - **验证**：`npx vitest run tests/smoke/img.test.mjs` 11/11 通过，三条真实执行（不再走跳过分支）。
 - **全量毒化复核**：把全仓 11 个测试文件的 `expect(true).toBe(true)` 临时替换为必失败断言后跑 smoke → **97/97 通过**，说明其余跳过分支在当前有数据环境下**一次未触发**（属 CI 无数据时的诚实降级，非假绿）；已恢复原文件。
 
+### 3.5 BL-SEC-07 · 图片 src 协议白名单（顺手闭环）
+
+- **现状**：`RichText.tsx`（题目富文本）与 `huasheng13-md.tsx:hs13Inline`（方法论 Markdown）把 `![alt](src)` 的 src 原样放进 `<img src>`（只对 `kgimg://` 改写）。React 不做 innerHTML 故无 XSS，但可加载任意外部 URL（追踪像素/外链资源），与「纯本地离线」不符。
+- **修法**：`src/shared/media.ts` 新增 `kgIsSafeImageSrc(raw)`（**跨端唯一事实源**，与 `IMAGE_MIME`/`KG_SECURITY_HEADERS` 同处）：先剥空白与 C0/C1 控制字符（防 `java\tscript:` 绕过）→ 拒协议相对 `//evil`、反斜杠伪装 → 有 scheme 只放行 `kgimg` / `http` / `https` / `data:image/<png|jpeg|gif|webp|avif|svg+xml>`；无 scheme 视为相对·同源路径放行。两处渲染器对拒绝的 src **不生成 `<img>`**，原样当文本保留（不丢内容、不放行外部资源）。
+- **验证**：`tests/unit/img-src-whitelist.test.mjs` 3 条（放行 11 种真实形态 / 拒绝 16 种伪协议与外链 / 两处渲染器消费唯一事实源且定义只有一处）。**变异验证**：把 scheme 分支放宽为「任何 scheme 都放行」→ `SEC-IMGSRC-02` 红（`javascript:` 被放行）；恢复 → 3 绿（注：首版变异写成恒 return true 导致 TS 不可达报错、dist 未更新 → 测试读旧产物假绿；已改编译通过的变异复验）。受影响 render/smoke 97 条 + 全量 **121 文件 / 1021 测试** 绿。
+
 ## 4. 核实后「已决策不做 / 记录」的项
 
 | 项 | 结论 |
@@ -88,7 +94,7 @@ updated: 2026-12-26
 ## 5. 本轮未做 / 后续候选（登记到 BACKLOG）
 
 - **naoku.ts 退役查询面死代码**：`/api/naoku/*` 退役后 `naokuReady/naokuStatus/naokuStats/naokuQuestions/searchKadian/searchQuestionsByStem/questionsByKadian/papersByCategory/categoryList/open/initNaoku` 在 `src/` 中零调用；同文件内 `ensureDb` 与 `ensureNaokuDb` 逐字重复。仍被使用的是 `ensureNaokuDb`（poolSourceImpls 摄入）与 `resetNaoku`（host cleanup）。→ 登记 **BL-SPLIT-03**（下轮按守卫同波次删除/收敛，避免一次删太多牵动 img 静态断言）。
-- **客户端 `RichText` 图片 src 无协议白名单**：`![](src)` 的 src 原样进 `<img src>`（React 不执行 javascript: 但仍可加载外部 URL）。→ 登记 **BL-SEC-07**（下一轮加 http(s)/kgimg 白名单 + 守卫）。
+- **客户端 `RichText` / `hs13Inline` 图片 src 无协议白名单**（**已在本轮顺手闭环 → BL-SEC-07 ✅**）：`![](src)` 原样进 `<img src>`（React 不执行 javascript: 但仍可加载外部 URL）→ `shared/media.ts:kgIsSafeImageSrc` 唯一事实源（放行 kgimg/http(s)/data:image/相对·同源；拒伪协议/协议相对/反斜杠伪装；先剥空白控制字符），两处渲染器对拒绝 src 不生成 `<img>`；守卫 `tests/unit/img-src-whitelist.test.mjs` 3 条 + 变异验证（scheme 放宽 → 红）；受影响 render/smoke 97 条 + 全量 **121 文件 / 1021 测试** 绿。
 - **`BL-UI-04` / `BL-UI-13` / `BL-DATA-02` / `BL-REL-03`**：状态未变（P2 增强/外部依赖），不在本轮范围。
 
 ## 6. 沙箱与真机验证记录（2026-12-26）
@@ -104,4 +110,4 @@ updated: 2026-12-26
 
 - DSH 官方 KB 为 master 快照（0.4.0-alpha.1）；桌面实装为 0.3.0-rc.5。工具 `exec.signal` 的转发在 vitest 行为级（fake exec + 真实 abort 信号）与 loader e2e 通过；宿主 0.3.0-rc.5 实际把 exec 第二参传入的行为由宿主调度器负责（官方 tools.md 契约），本级未能直接驱动宿主模型回合。
 - 全量 vitest 毒化实验只覆盖 `tests/smoke` 的 11 个文件（97 测试）；其余测试目录无 `expect(true).toBe(true)` 跳过形态。
-- `isConcurrencySafe` 未声明（默认独占）；naoku.ts 死代码与 RichText src 白名单只登记不修（BL-SPLIT-03 / BL-SEC-07）。
+- `isConcurrencySafe` 未声明（默认独占）；naoku.ts 死代码只登记不修（BL-SPLIT-03）。RichText/hs13Inline src 白名单已闭环（BL-SEC-07 ✅）。
