@@ -358,6 +358,7 @@ import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
               : null,
             /* ⑨ 空态 / 全类型过滤 / Canvas 降级三块叠加提示已外提 graph-status.tsx */
             h(GraphCanvasOverlays, { hasNodes, loading, banksNotReady, allTypesHidden, canvasOk, graphAuto }),
+          ),  // ← 闭合「画布容器」h('div', {ref:wrapRef...})（2026-12-27 修：此前漏了这个 `),`，导致后续卡片全被塞进横向 flex 行压成窄条）
           !narrow && selectedNode
             ? h('div', { style: { flex: '0 0 auto' } }, h(GraphDetailDrawer, drawerProps))
             : null),
@@ -455,5 +456,4 @@ import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
                   h('span', null, r.m),
                   h('span', { style: { color: 'var(--text-muted)' } }, r.correct + '/' + r.answered + ' · ' + r.rate + '%')),
                 h(Bar, { pct: r.rate, color: r.rate >= 75 ? 'linear-gradient(135deg,#10b981,#34d399)' : r.rate >= 50 ? undefined : 'linear-gradient(135deg,#ef4444,#f87171)' })))))
-  )
 }
