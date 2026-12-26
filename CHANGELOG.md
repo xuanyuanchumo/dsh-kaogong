@@ -2,6 +2,44 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.54.0] - 2026-12-26
+
+**全栈闭环与工具取消协作 · 安全头 · 池域拆分 · 跨平台图片路径归一**（AUDIT-02 + AUDIT-03）。
+
+详细证据链、变异验证、沙箱/真机取证见
+[docs/research/42-AUDIT-02全栈对齐审计.md](docs/research/42-AUDIT-02全栈对齐审计.md) 与
+[docs/research/43-AUDIT-03深度闭环与发布对齐.md](docs/research/43-AUDIT-03深度闭环与发布对齐.md)。
+
+### 修复
+
+| 编号 | 缺陷 | 用户可感知后果 |
+|---|---|---|
+| BL-API-27 | `/api/kg-img` 旧判据 `resolve(rel) === rel` 在 POSIX 上把池库真实占位（`kgimg:///90-图片/…`，带前导 `/`）误判绝对路径 | **Linux/macOS 上大量内联题图返回 403**（Windows 碰巧通过）→ 改为纯函数 `normalizeKgImageRel` 归一 + 显式拒绝外链/盘符/反斜杠/`..`；本地真实库 50 占位实测 48×200（2 个磁盘缺图 404）、穿越/外链仍 403 |
+| BL-AUDIT-02 | 6 个 Host 工具的 `execute(args)` 不接 `exec.signal`、内部固定 8s/15s 超时 | 用户取消/中止后工具仍阻塞到本地超时，取消被吞成「服务未就绪」样子的假降级 → `(args, exec?)` + `kgSignal`（`AbortSignal.any` 合并）+ `kgRethrowIfCancelled` 放行 `AbortError`；实测 80ms abort → **82ms 以 AbortError 收敛** |
+| BL-AUDIT-02 | 两条 HTTP 通道响应零防滥用头 | 图片端点/只读 API 无 `nosniff`、可被任意本地页面 iframe 嵌入、Referer 可带出带 token URL → 统一 `KG_SECURITY_HEADERS`（`X-Content-Type-Options: nosniff` / `X-Frame-Options: DENY` / `Referrer-Policy: no-referrer` / `Cross-Origin-Resource-Policy: same-origin`），两通道入口 + `sendBody` + 图片流全覆盖 |
+| BL-AUDIT-02 | `kaogong_launch` 对 `/api/repos` 无 `summary` 的降级形状裸解引用 | 模型侧工具调用抛 `TypeError` → 防御式读取并如实显示「状态不可用」 |
+| BL-SEC-07 | `RichText` 与 `hs13Inline` 把 `![alt](src)` 原样放进 `<img src>` | 可加载任意外部 URL（追踪/外链资源）与伪协议形态 → `shared/media.ts:kgIsSafeImageSrc` 白名单（kgimg/http(s)/data:image/相对·同源；拒 javascript:/vbscript:/data:text/html/blob/file、协议相对外链、反斜杠伪装；先剥空白控制字符）；被拒 src 不生成 `<img>`、原样当文本保留 |
+| BL-BUILD-02 | CI/Release workflow `node-version: '22'` 与 `engines.node ^24.22.3 \|\| >=26.13.1` 不一致 | CI 日志反复 `warn EBADENGINE`、`npm ci` 回退 `npm install`、测试跑在声明支持范围之外 → 两份 workflow 改 `'24'`；新增 `AUDIT-03` 守卫（变异验证改回 22 → 红） |
+| BL-BUILD-03 | `package-lock.json` 版本停在 1.52.0 而 package.json 已 1.53.0 | 锁文件与包版本永久漂移 → 同步到发布版本；`npm ci --dry-run` exit 0 |
+| BL-AUDIT-02 | `tests/smoke/img.test.mjs` 三条静态守卫锚在已退役的 `/api/naoku/*` 查询面 | 守卫恒真跳过（假绿）→ 改锚活的摄入/映射层（`poolSourceImpls.ts` + `poolNaoku.ts`） |
+
+### 重构（内部结构治理，零对外变更）
+
+- **BL-SPLIT-03 · `adapters/naoku.ts` 收窄为摄入前置适配**：删除 11 个零调用导出（`naokuReady/…/initNaoku`）+ 与 `ensureNaokuDb` 逐字重复的 `ensureDb`；只留 `ensureNaokuDb` 与幂等 `resetNaoku`；零 sqlite 依赖；260 → **24 有效行**。
+- **`server/poolApi.ts` 职责拆分** 576 → **297 有效行**（脱离 550 预警）：新增 `poolProjection.ts`（147 有效行，纯投影 `poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow`）与 `poolSample.ts`（142 有效行，`makePoolSampler(ctx)` 抽题器，ctx 注入）；`poolApi.ts` 保留同名再导出，dist 导出面实测一致（`makePoolApi/poolRowToQuestion/poolQuestionDetail`）；`tests/_harness/src-scan.mjs` 池族登记新成员，4 个守卫改 `readFamily('poolApi')` 读取。
+- **v1.53.0 发布内容回灌 develop 线**：`origin/main` 的发布提交（version 三锚点/CHANGELOG）合并回 develop，消除「develop 停在 1.52.0 而 npm/Release 已 1.53.0」的双线漂移。
+
+### 文档
+
+- 新增研究 42/43（审计报告，含沙箱/真机证据与诚实边界）；UI-GUIDE §六被剥空标识符恢复（`useApiData`/`useApiMany`/`err`+`errMeta`/`ui-kit`）；ARCH-LAYOUT / STORAGE-LAYER / DATA-SOURCES / BACKLOG / README 索引同步。
+- 文档四闸：`docs:check`（86 篇）/ `facts:check` / `docs:api:check`（83 端点）/ `facts:sync:check` 全绿。
+
+### 测试
+
+- 全量 vitest **122 文件 / 1026 测试** 绿；Loader e2e **21/21**；build 0 error TS（combo 72 模块）。
+- 新增守卫：`tool-cancellation.test.mjs`（5）、`img-src-whitelist.test.mjs`（3）、`kgimg-path-normalize.test.mjs`（4）、SEC-HEADER-01/02/03、`packaging.test.mjs` AUDIT-03 引擎对齐；均经变异验证（改坏→真红→恢复→真绿）。
+- 沙箱 sb-kaogong（3181/8400）实测关键端点 + Playwright 真机 GUI 回归（仪表盘/统一题库正常渲染，0 console error/pageerror）。
+
 ## [1.53.0] - 2026-12-24
 
 **闭环缺口修复：能力接线 · 错误码可编程化 · 文档事实源**（本轮重点：让「修好了」可被机器验证）。

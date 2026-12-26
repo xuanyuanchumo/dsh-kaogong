@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.53.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.54.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -392,7 +392,7 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 |---|---|---|
 | 统一题库池 | **86,668 题** | 本机 `.kaogong.db` 的 `question` 表实测 |
 | 真题卷 | **1,648 套** | 本机 `.kaogong.db` 的 `paper` 表实测 |
-| 知识关系边 | **578,731 条** | 本机 `.kaogong.db` 的 `relation` 表实测 |
+| 知识关系边 | **571,434 条** | 本机 `.kaogong.db` 的 `relation` 表实测 |
 | 上游数据仓库 | **16 个上游仓库** | `REPOS_META`（manifest 单一事实源） |
 | 服务端点 | **83 个端点** | `CAPABILITIES.endpoints`（manifest 单一事实源） |
 | 宿主 AI 工具 | **6 个 AI 工具** | `CAPABILITIES.tools`（manifest 单一事实源） |
