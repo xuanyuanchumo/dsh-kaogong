@@ -65,19 +65,22 @@ React 内联样式体系无法用 `:hover`——**不自管 onMouseEnter 状态*
 | KgLoad 禁手写 | C44-02 静态守卫 | ✅ 长期守卫 |
 | 组件消费 ≥4 视图 | C44-03 静态守卫 | ✅ 长期守卫 |
 
-## 六、取数 hooks（cycle-48 · client/hooks.ts）
+## 六、取数 hooks（cycle-48 · client/hooks/）
 
-视图取数优先消费 （单端点）/ （多端点并行，条目可声明 
-弱依赖）——内置 cancelled 防御 +  收敛 + loading 生命周期。**现有视图不强制回改**，
+视图取数优先消费 `useApiData`（单端点）/ `useApiMany`（多端点并行，条目可声明
+弱依赖）——内置 cancelled 防御 + `err`/`errMeta` 收敛 + loading 生命周期。**现有视图不强制回改**，
 新增代码与新拆子组件必须消费（不再手写 cancelled 模式）。
 
 **纪律**：
-1. hooks/ 目录属 client/ 基建层（C24-03 白名单已含目录）；React 经  获取（C24-06 单 require 纪律）；
+1. hooks/ 目录属 client/ 基建层（C24-03 白名单已含目录）；React 经 `ui-kit` 获取（C24-06 单 require 纪律）；
 2. 依赖数组必须含路径变化源与刷新令牌（教训「永久 spinner」）；
-3. 主源错误进 、弱依赖失败静默降级（fallbackNull）——不阻塞整页；
+3. 主源错误进 `err`（可编程元数据 `errMeta`）、弱依赖失败静默降级（fallbackNull）——不阻塞整页；
 4. 早退 return（loading/err）仍放在全部 hooks 之后（R9）。
 
-**迁移进度**：plan-view 已迁（示范）；其余 9 处 cancelled 模式逐视图迁移，每批 test:all 兜底。
+**迁移现状（2026-12-26 复核）**：hooks 已被 10 个 client 文件消费（plan/study/obs/papers/pool/graph 等）；
+仍保留手写 `cancelled` 的只有三处**合法例外**：`client.tsx` 的右栏摘要轮询、
+`obs-view` 的按需后台入库轮询（需 `stop()` 清定时器）、`plan-view` 的深链一次性取数。
+新增取数请走 hooks，不要再写第四处手写 cancelled。
 **⚠️ barrel 形态纪律（cycle-48 实测新增）**：hooks/index.ts **禁用 `export { x } from '...'`**（export-from 带源形态）——bundler 的 collectExports 只认 function/class/const/let/var 声明，该形态被剥成孤立 `from '...';` 残行且重导出函数体不进依赖图 → 组件 undefined → render 旅程全 skipped（C29 教训的 export-from 变体复现）。正解 = import + 独立 export 两行式。守卫 = tests/smoke/client-arch.test.mjs C24-03（barrel 形态断言）。
 
 ## 七、TS 严格化渐进路线（cycle-48 盘点 · 分三档）
