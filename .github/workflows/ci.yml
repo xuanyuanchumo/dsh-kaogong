@@ -54,17 +54,23 @@ jobs:
       # **cache key 用「题库清单文件哈希」**（scripts/ci/question-banks.txt）——
       # 改 CI workflow（注释/步骤顺序）**不会**让 1.9GB 题库缓存失效；
       # 只有题库清单真的变了才重新克隆（单一事实源：清单文件 = 声明）。
+      # ── v2 → v3（2026-12-26 · AUDIT-03）：缓存版本前缀也是「声明的一部分」──
+      #   GitHub Actions 缓存**按分支隔离**且同名 key 取旧缓存：main 上残留的 12-14 v2 缓存
+      #   只有 2.19GB（缺 xingcezhenti/90-图片 图片实体），而清单哈希按声明文件算没变 →
+      #   release→main PR 永远命中缺图缓存 → 所有 /api/kg-img 404；develop 的 v2（2.6GB，含图）
+      #   正常。提升前缀为 v3：main / develop 各自首次运行重新克隆（含 90-图片）并建池，恢复图片实体。
+      #   以后若缓存内容语义变化（少仓/缺图/老池 schema），同步提升此版本前缀。
       - name: Cache question-bank repos
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/kg-repos
-          key: kg-repos-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
+          key: kg-repos-v3-${{ hashFiles('scripts/ci/question-banks.txt') }}
 
       - name: Cache built pool
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/kaogong-data
-          key: kg-pool-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
+          key: kg-pool-v3-${{ hashFiles('scripts/ci/question-banks.txt') }}
 
       # 题库克隆：**并发**（串行 9 仓要好几分钟；并发后约 1 分钟）+
       # 缓存命中时整段跳过（目录已存在即跳过）。
