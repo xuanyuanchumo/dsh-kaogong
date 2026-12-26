@@ -46,6 +46,13 @@ updated: 2026-12-26
 - **守卫重锚定**：`tests/smoke/connectivity.test.mjs` TRANSPARENT-01、`tests/unit/quota-fill.test.mjs` QUOTA-03、`tests/unit/error-system.test.mjs` 池未就绪计数、`tests/unit/stats-cache-scope.test.mjs` STATS-CACHE-05 → 改读 `readFamily('poolApi')`（读族而非单文件——本轮实测拆后单文件读法 2 红，族读取后全绿）。
 - **验证**：`npx vitest run` 全量 121 文件 / 1022 测试绿；`question-render-fields` 10/10（读族）；dist 导出面与 HEAD 一致。
 
+### 2.4 AUDIT-03 · /api/kg-img 前导斜杠占位在 POSIX 上被误判（CI run 51938653751 暴露的跨平台真缺陷）
+
+- **暴露路径**：AUDIT-02 把三条「恒真跳过」守卫改成真正走池端点后，`SMOKE-IMG22-04` 在 GitHub CI（ubuntu-latest Linux）返回 **403**，而 Windows 本地绿灯——上一轮修好的「假绿守卫」本轮首跑就抓到真缺陷。
+- **根因**：池库里 naoku 的内联图占位是 `【图:kgimg:///90-图片/公式图/x.webp】`（带前导 `/`；摄入层 `stripHtmlKeepImg` 只剥 `../` 前缀，未剥 `/`）。`serveKgImage` 旧判据 `resolve(rel) === rel` 用来拒绝绝对路径——`path.resolve('/90-图片/…')` 在 **Linux/macOS 上等于自身** → 判绝对路径 → 403；Windows 上 resolve 补盘符所以不等 → 放行。实测池库受影响：stem 3548 / options 1406 / analysis 8289 / group_material 4068 行（全为 naoku 源）。
+- **修法**：`httpMedia.ts` 新增纯函数 `normalizeKgImageRel(raw)`：剥全部前导 `/` 归一为相对路径；拒绝 `http(s):` 外链、盘符 `C:`、UNC/反斜杠、任何含 `..`、空串；真正的包含性校验仍由 `safeImagePath(repoRoot, rel)` 承担（必须仍在 xingcezhenti 根内 + 扩展名白名单），越级防线不降级。`http.ts` 再导出供直测。
+- **验证**：新增 `tests/unit/kgimg-path-normalize.test.mjs` 4 条（正例归一 / 负例 16 种拒绝 / POSIX 回归取证 `path.posix.resolve(rel)===rel` / 静态 `serveKgImage` 不再用 `resolve(rel)===rel`）；**变异验证**：去掉剥前导斜杠 → 3 条红，恢复 → 15/15 绿；本地真实库 50 个带前导斜杠的占位经 `/api/kg-img` → **48 个 200**（2 个 404 为磁盘确实缺图）+ 1 个 png MIME；`../../etc/passwd`、`http://evil.com/a.png`、`/%2e%2e/%2e%2e/etc/passwd` 仍 **403**；全量 vitest **122 文件 / 1026 测试绿**；CI 于修复后复跑通过。
+
 ### 2.3 AUDIT-03 · CI / Release workflow Node 版本与 engines 不一致
 
 - **现状（CI 实跑日志取证）**：`.github/workflows/ci.yml:33` 与 `release.yml:43` 均为 `node-version: '22'`，而 `package.json engines.node` 是 `^24.22.3 || >=26.13.1`（与宿主门槛对齐）。最近一次 develop CI（run 51557832393）实证：npm 在 Node v22.24.0 上反复 `warn EBADENGINE`（`dsh-kaogong@1.52.0 required { node: '^24.22.3 || >=26.13.1' }`），`npm ci` 因 lock 失配回退 `npm install`；测试跑在声明支持范围之外的环境。
