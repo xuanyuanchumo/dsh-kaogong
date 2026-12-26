@@ -62,6 +62,42 @@ export const KG_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.free
   'Cross-Origin-Resource-Policy': 'same-origin',
 })
 
+/**
+ * 图片 src 协议白名单（2026-12-26 · AUDIT-02 · BL-SEC-07）——**跨端唯一事实源**。
+ *
+ * ── 为什么需要 ──
+ *   客户端有两处 Markdown 渲染器会把 `![alt](src)` 的 src 原样放进 `<img src>`：
+ *   题目富文本 `RichText.tsx` 与方法论 `huasheng13-md.tsx`。React 不执行
+ *   `javascript:` 伪协议（不同于 innerHTML），所以不是 XSS；但**未受约束的 src
+ *   仍可加载任意外部 URL**（追踪像素 / 外部资源请求），违背「纯本地离线」的承诺。
+ *   与其各写一份判据，不如集中在这里——与 `IMAGE_MIME` / `KG_SECURITY_HEADERS`
+ *   同一条「单一事实源」纪律。
+ *
+ * ── 允许什么（按真实出站形态）──
+ *   · `kgimg://`        —— 题库图占位（RichText 会改写成 `/api/kg-img?p=…`）；
+ *   · `http:// https://` —— 上游 rewriteImages 明确保留的外链图（远端题源）；
+ *   · `data:image/…`     —— 内联位图（svg 在 `<img>` 上下文不执行脚本，与 IMAGE_MIME 同口径）；
+ *   · 相对路径 / 单斜杠同源路径（`/kaogong/api/paper-img?...` 等由服务端重写好的本地图）。
+ * ── 拒绝什么 ──
+ *   `javascript:` `vbscript:` `data:text/html` 等非图片伪协议、协议相对外链 `//evil`、
+ *   反斜杠伪装（`\\evil`，浏览器会把反斜杠归一成斜杠）。判据先**剥离空白与控制字符**
+ *   再取 scheme——防 `java\tscript:` / `java\nscript:` 这类浏览器会容忍的绕过写法。
+ */
+export function kgIsSafeImageSrc(raw: unknown): boolean {
+  const s = String(raw == null ? '' : raw)
+  // 去空白 + C0/C1 控制字符（浏览器在 scheme 解析时会忽略换行/制表符）
+  const norm = s.replace(/[\u0000-\u0020\u007f-\u009f]/g, '')
+  if (!norm) return false
+  // 协议相对外链与反斜杠伪装（浏览器把 \ 当作 /）
+  if (norm.startsWith('//') || norm.startsWith('\\\\') || norm.startsWith('/\\') || norm.startsWith('\\/')) return false
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(norm)
+  if (!scheme) return true                    // 无 scheme：相对/同源路径
+  const sc = scheme[1].toLowerCase()
+  if (sc === 'kgimg' || sc === 'http' || sc === 'https') return true
+  if (sc === 'data') return /^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i.test(norm)
+  return false                                // javascript / vbscript / blob / file / data:text/html …
+}
+
 /* ══ 附件入模白名单（cycle-74 · BL-API-14）══
  *
  * ── 为什么必须与 IMAGE_MIME 分开 ──
