@@ -38,32 +38,47 @@ src/
 ├── host/          Host 半入口 —— Cordis 插件（name/inject/apply）+ 6 个 AI 工具注册
 │   └── index.ts        ★ 唯一 Host 入口；命名空间导出，禁 export default
 ├── server/        HTTP 服务层 —— 端点实现、数据装配、遥测、图谱查询
-│   ├── http.ts         ★ 服务装配与路由（startServer 唯一出口）
+│   ├── http.ts         ★ 装配层：域工厂/换根/域链（不实现端点；模块级单例持有者）
+│   ├── httpCoreApi.ts  本层核心端点（status/questions/check/progress/search/graph/capabilities）
+│   ├── httpBootstrap.ts 进程引导（信标 adopt/端口/两条传输通道 startServer+attachWebRoute）
+│   ├── httpTransport.ts 传输原语（cacheControlFor/readBody/sendBody/KG_*）
+│   ├── httpMedia.ts    二进制媒体（/api/*-img 四判据）· httpSupport.ts statusForPayload
+│   ├── lifecycleLog.ts 生命周期环形日志 · graphSnapshot.ts 图谱快照（注入式）
 │   ├── dataApi.ts      题库/练习/判分域端点
 │   ├── paperApi.ts     真题卷域
-│   ├── naokuApi.ts     深度题库域
+│   ├── naokuApi.ts     深度题库域（仅图片服务；六端点已退役）
 │   ├── tuxingApi.ts    图形推理域
-│   ├── methodologyApi.ts 方法论（花生十三）域
-│   ├── poolApi.ts      统一题目池域
-│   ├── historyApi.ts   历史补录域
+│   ├── methodology*.ts 方法论（花生十三）域 —— 9 模块：Api(工厂)+Endpoints+Support+
+│   │                   Counters+Catalog+Search+Coverage+Practice+Trace
+│   ├── poolApi.ts      统一题目池域（分发）+ poolQuestions/poolSearch/poolRebuild/poolObservability
+│   ├── historyApi.ts   历史补录域 · poolNaoku.ts/poolPaper.ts/poolTopics.ts 池读层
 │   ├── planSchedule.ts 学习计划排程（确定性纯函数）
 │   ├── graphQuery.ts   图谱查询（纯函数，参数注入）
-│   ├── telemetry.ts    遥测环形统计
+│   ├── telemetry.ts    遥测环形统计（ALERT_THRESHOLDS 单一事实源）
+│   ├── cache.ts        统一缓存门面（TTL/LRU/域级失效图）
 │   ├── dataRoot.ts     数据根四级解析（env > config > 开发态 > 托管默认）
 │   ├── repoManager.ts  题库克隆/更新作业控制面
-│   ├── poolDb.ts → adapters/poolDb.ts
 │   └── ws.ts           工作区命名空间隔离
 ├── client/        Client 半 —— Web GUI 插件（combo factory 格式）
 │   ├── client.tsx      ★ 唯一 Client 入口；VIEW_ROUTES 视图注册表（唯一分发事实源）
 │   ├── ui-kit.tsx      基建：全 bundle 唯一 require('react') 在此
-│   ├── views/          视图组件层（7 个视图文件）
-│   └── graph/          图谱引擎纯逻辑族（零 JSX）
+│   ├── views/          视图组件层（按**视图族**命名：<family>-view.tsx + <family>-<role>.tsx）
+│   │                   · papers-*   (view/exam/detail/essay/library/topics)
+│   │                   · study-*    (view/dashboard/memory/tuxing/wrongbook)
+│   │                   · obs-*      (view/parts/charts/hs13/analysis/shared/table)
+│   │                   · pool-*     (view/detail/image/practice/search/shared/status)
+│   │                   · huasheng13-* (view/shared/catalog/practice/md)
+│   │                   · graph-*    (view/drawer/interactions/overlays/panel/status)
+│   │                   · 单文件族：repos-view / plan-view
+│   │                   ⚠️ views/ 目录**全部 .tsx**（C24 守卫：不得出现 .ts）
+│   └── graph/          图谱引擎纯逻辑族（零 JSX）：graph-analytics / graph-engine / graph-physics /
+│                       graph-view-derive / use-graph-engine-mount / use-graph-engine-sync …
 ├── adapters/      数据源适配层 —— 每个上游仓库一个适配器
 │   ├── repoData.ts     16 仓库注册与字段映射
 │   ├── paperData.ts / paperParse.ts  真题卷索引与解析
 │   ├── naoku.ts / naokuImage.ts      深度题库（node:sqlite）
 │   ├── tuxing.ts       图推
-│   ├── huasheng13.ts / huasheng13-text.ts  方法论语料 + BM25
+│   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
 │   ├── pool*.ts        统一池摄入/去重/源实现
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META
