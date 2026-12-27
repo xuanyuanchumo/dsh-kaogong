@@ -40,15 +40,16 @@ const hostSrc = () => fs.readFileSync(path.join(REPO, 'src/host/index.ts'), 'utf
 
 test('HOSTC-12a 6 个工具的 execute 全部接收 exec 并转发取消信号', () => {
   const src = hostSrc()
+  const route = src.slice(src.indexOf('async function callApi('), src.indexOf('cycle.ready = startServer'))
   const signatures = [...src.matchAll(/async execute\(args: any(?:,\s*exec\?: any)?\)/g)].map(m => m[0])
   expect(signatures.length, '工具数量变了？应与 manifest 的 6 个一致').toBe(6)
   const withExec = signatures.filter(s => s.includes('exec'))
   expect(withExec.length, '仍有工具 execute 不接收 exec（无法 observe/forward 取消信号）').toBe(6)
   // callApi 必须接受 exec 并把合并后的 signal 交给 fetch
-  expect(/async function callApi\(path: any, ws\?: any, exec\?: any\)/.test(src), 'callApi 未接 exec').toBe(true)
-  expect(/fetch\(url, \{ signal: kgSignal\(exec\) \}\)/.test(src), 'callApi 未把合并信号交给 fetch').toBe(true)
+  expect(/async function callApi\(path: any, ws\?: any, exec\?: any\)/.test(route), 'callApi 未接 exec').toBe(true)
+  expect(/fetch\(url, \{ signal: kgSignal\(exec, 8000, cycle\.abort\.signal\) \}\)/.test(route), 'callApi 未把调用方/超时/卸载合并信号交给 fetch').toBe(true)
   // kgSignal 必须合并调用方信号 + 超时（AbortSignal.any），且无 exec 时退回超时
-  expect(/function kgSignal\(exec: any, timeoutMs = 8000\): AbortSignal/.test(src), '缺 kgSignal').toBe(true)
+  expect(/function kgSignal\(exec: any, timeoutMs = 8000, scope\?: AbortSignal\): AbortSignal/.test(src), '缺 kgSignal').toBe(true)
   expect(/AbortSignal\.any\(\[callSignal, timeout\]\)/.test(src), 'kgSignal 未合并调用方信号与超时').toBe(true)
   /**
    * 负向：不得出现「未转发 exec 的 callApi 调用」。
@@ -57,7 +58,7 @@ test('HOSTC-12a 6 个工具的 execute 全部接收 exec 并转发取消信号',
    * 改为**按行判定**：定义行除外，凡含 `callApi(` 的行必须以 `exec)` 收尾。
    */
   const bareLines = src.split('\n').filter(l =>
-    l.includes('callApi(') && !/async function callApi\(/.test(l) && !/,\s*exec\)/.test(l))
+    l.includes('callApi(') && !/async function callApi\(/.test(l) && !/,\s*exec\)/.test(l) && !/cycle\.port \|\| PREFERRED_PORT/.test(l))
   expect(bareLines.map(l => l.trim().slice(0, 90)), '有 callApi 调用未转发 exec').toEqual([])
   expect(/async execute\(args: any\)/.test(src), '仍有 execute(args) 不带 exec').toBe(false)
   // catch 必须放行取消（否则取消被吞成假降级）

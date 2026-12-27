@@ -45,13 +45,13 @@ import { makePoolTuxingReader } from './poolTuxing.js'
 import { resetGateState } from './dataGate.js'
 import { makeMethodologyApi, resetMethodologyIndex } from './methodologyApi.js'
 import { resolveReposRoot, USER_DATA_ROOT, PROGRESS_DIR_USER, migratePkgData } from './dataRoot.js'
-import { makeRepoManager } from './repoManager.js'
+import { makeRepoManager, resetGitProbe } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry } from './telemetry.js'
-import { initPoolDb, resetPoolDb, invalidateStatsCacheFor, runModuleBackfill } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, invalidateStatsCacheFor, runModuleBackfill, poolDbStatus, createWriteOwner, revokeWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../adapters/poolDb.js'
 import { createCache } from './cache.js'
-import { bindCache, emitDataChanged, subscribeDataEvents } from './dataEvents.js'
+import { bindCache, emitDataChanged, resetDataEvents, subscribeDataEvents } from './dataEvents.js'
 import { createSearchRegistry } from './searchRegistry.js'
 import { resetPaperIndex } from '../adapters/paperData.js'
 import { configureLifecycleLog, flushLifecycle, logLifecycle, lifecycleSnapshot, readLifecycleEvents } from './lifecycleLog.js'
@@ -65,6 +65,9 @@ import {
 import { configureHttpMedia, normalizeKgImageRel } from './httpMedia.js'
 // cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；error 文案保持不变）
 import { errFields } from '../shared/errors.js'
+import { retireDataGate } from './dataRetirement.js'
+import { currentGateEpoch } from './dataGate.js'
+import { writeQueueSnapshot } from '../adapters/poolDb.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(HERE, '..', '..')          // <pkg>
@@ -78,7 +81,7 @@ const RUNTIME_FILE = join(DATA_DIR, 'runtime.json')
 const LIFECYCLE_FILE = join(DATA_DIR, 'lifecycle.jsonl')
 const PLAN_FILE = join(DATA_DIR, 'study-plan.md')
 const APP_NAME = 'dsh-kaogong'
-const BOOT_TS = Date.now()
+// bootTs 是本代挂载起点；runtime 信标、状态 uptime 与遥测共用同一个可替换时钟。
 /** 进程级迁移报告（启动时执行一次；/api/data-location 透出） */
 const MIGRATION = migratePkgData()
 
@@ -87,17 +90,32 @@ const MIGRATION = migratePkgData()
 // > 开发态上级目录（含任一登记仓库）> 托管默认 data/repos/。
 // 数据根变更（换根/安装/删除）→ rebuildDomains()：域工厂重建 + 缓存失效，各域文件零改动。
 let domains: any = null
+/** 本代资源的生命周期令牌与 HTTP 收尾器（模块重新求值即新代，仍存活性由 shutdown 释放）。 */
+let activeScope = new AbortController()
+interface OwnedTransport { shutdown: (graceMs: number) => Promise<{ closed: boolean, timedOut: boolean, alreadyClosed?: boolean }>, retired?: boolean }
+/** HTTP 的生命周期是插件 fiber，而不是数据根。换根不能丢失这些所有权，最终卸载必须关闭全部自建端口。 */
+const transports = new Set<OwnedTransport>()
+let activeOwner: symbol | null = createWriteOwner()
+const signalGateEpoch = new WeakMap<AbortSignal, number>()
+const activeRouteDrains = new Set<() => Promise<boolean>>()
+let disposedGeneration = false
+const liveDispatchers = new Set<AbortSignal>()
+const signalRoutes = new WeakMap<AbortSignal, any[]>()
 /**
  * 阶段 4（issue #4）：宿主 AI 能力桥。由 startServer/attachWebRoute 的 options 注入，
  * 本模块闭包持有（本代 fiber 一致）；server 层不 import 任何宿主包（依赖反转）。
  */
 let aiBridge: any = null
 // 允许 bridge=null：热重载新代无 AI 能力时必须清空，否则残留旧代闭包（R7 同族）
-function setAiBridge(bridge: any) { aiBridge = bridge || null }
+function setAiBridge(bridge: any) { aiBridge = bridge || null; if (domains) domains.aiBridge = aiBridge }
 /** 统一缓存实例（进程内；换根时按域失效，不跨 fiber 共享可变状态——R7） */
 const kgCache = createCache()
-function buildDomains(root: string) {
-  const store = makeWsStore(PROGRESS_DIR)
+function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signal, owner: symbol | null = activeOwner) {
+  signalGateEpoch.set(ownedSignal, currentGateEpoch())
+  const d: any = { root, writeOwner: owner }
+  const store = makeWsStore(PROGRESS_DIR, () => d.writeOwner)
+  // 同模块实例重挂在已有数据根时复用主连接；上一代已明确 reset，不能沿用失败的打开标记。
+  if (poolDbStatus().failed) { try { resetPoolDb() } catch { /* 仍由 initPoolDb 的降级处理 */ } }
   // cycle-34 阶段 1：统一题目池域（`.kaogong.db` 存储层）
   // ⚠️ 装配顺序：**必须先于 srsApi**——SRS 抽题走存储层优先（I5/KERNEL-05），
   // 需要引用 poolApi.sampleQuestions（换根时随域一起重建，cycle-16 教训⑬）。
@@ -111,8 +129,7 @@ function buildDomains(root: string) {
    * 各域用它做「未就绪 → 按域摄入 → 重读」——**唯一**允许触及源文件的入口（摄入期）。
    */
   const dataCtx = { repoRoot: root, dataDir: DATA_DIR }
-  const d = {
-    root,
+  Object.assign(d, {
     store,
     dataCtx,
     srsApi: makeSrsApi({ repoRoot: root, store, pool: poolApi }),
@@ -135,12 +152,24 @@ function buildDomains(root: string) {
     historyApi: makeHistoryApi({ store, repoRoot: root, dataCtx }),
     poolApi,
     studyPlan: makeStudyPlan(PLAN_FILE),
-  }
+  })
   // cycle-60 统一检索层：注册表随域工厂重建（换根无跨代状态残留——R7）；
   // provider id/label 从 manifest 端点声明派生（单一事实源），五 provider 全委托既有域函数零算法复制。
   const searchRegistry = createSearchRegistry(CAPABILITIES.endpoints as any, d as any)
   searchRegistry.registerBuiltins()
   ;(d as any).searchRegistry = searchRegistry
+  d.maintenance = () => {
+    const queue = writeQueueSnapshot()
+    const rebuild = poolApi.cancelActive()
+    const catchingUp = activeScope.signal === ownedSignal && !disposedGeneration
+    return {
+      accepting: !ownedSignal.aborted && !disposedGeneration && catchingUp,
+      writeQueuePending: queue.depth,
+      rebuild,
+      tasksPending: Number(catchingUp) + (rebuild.active ? 1 : 0),
+      note: catchupReport ? { status: catchupReport.status || (catchupReport.ok === false ? 'failed' : catchupReport.placeholder ? 'completed' : 'running'), reason: String(catchupReport.reason || '').slice(0, 120) } : null,
+    }
+  }
   // cycle-61 v9：**不再预先打开 .naoku.db**（运行期零外源直读）。
   // 它只在 ingestNaokuSource（适配层）内部按需以只读方式打开。
   /**
@@ -149,9 +178,17 @@ function buildDomains(root: string) {
    * （`runModuleBackfill` 内部先查快路径：库里没有「行测」桶即秒回，不加载卷解析器）。
    * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
    */
+  let catchupReport: any = null
+  d.aiBridge = aiBridge
+  if (ownedSignal.aborted) return d
   initPoolDb(DATA_DIR)
-    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r), repoRoot: root }) : null))
-    .catch(() => {})
+    .then(async (ok) => {
+      if (!ok) { catchupReport = { status: 'skipped', reason: '数据库打开失败' }; return null }
+      if (ownedSignal.aborted || activeScope.signal !== ownedSignal || disposedGeneration) return null
+      const r = await runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => { if (activeScope.signal === ownedSignal && !disposedGeneration) emitDataChanged(e as any, r) }, repoRoot: root, signal: ownedSignal })
+      catchupReport = r || { status: 'failed', reason: '回填无报告' }
+      return r
+    }).catch((e) => { catchupReport = { status: 'failed', reason: String(e?.message || e) } })
   return d
 }
 export function getRepoRoot(): string {
@@ -162,12 +199,23 @@ export function getRepoRoot(): string {
 function rebuildDomains() {
   const next = resolveReposRoot(Object.keys(REPOS)).root
   const changed = !domains || domains.root !== next
-  domains = buildDomains(next)
+  if (changed) {
+    // 先发取消并启动旧代收尾；新代使用新域名工厂，不把旧代引用交给新代。
+    const oldScope = activeScope
+    const oldDomains = domains
+    const oldOwner = activeOwner
+    activeScope = new AbortController()
+    activeOwner = createWriteOwner()
+    try { resetGateState() } catch { /* 冷却清除失败只延长重建，不阻断换根 */ }
+    void retireGeneration(oldScope.signal, BG_WAIT_MS, oldDomains, false, oldOwner)
+  }
+  domains = buildDomains(next, activeScope.signal, activeOwner)
   if (changed) {
     resetPaperIndex()
-    resetPoolDb()
+    // 若旧代仍为同步测试在途，resetPoolDb 的代际保护会拒绝晚到的 open；
+    // 普通热切换由 retireCurrent().finally 再关一次，确保排空后才释放连接。
+    invalidateStatsCacheFor('all')
     // cycle-61 v9：数据门状态（单飞/冷却）随换根清空——否则旧根的「源不可用」冷却会阻塞新根摄入
-    resetGateState()    // cycle-60 统一缓存失效：graph 走 kgCache 域；tuxing 旧全局缓存纳入失效链（补 cycle-16 ⑬ 缺口）
     // v9：换根 = 全部内容型缓存的前提都变了（root 进键，但快照/派生域仍需显式清）
     kgCache.invalidate({ domain: 'graph' })
     kgCache.invalidate({ domain: 'tuxing' })
@@ -180,6 +228,14 @@ function rebuildDomains() {
   return { root: next, changed }
 }
 const repoManager = makeRepoManager({ getRoot: getRepoRoot, onRootChanged: rebuildDomains })
+let bootTs = Date.now()
+let generationMounted = false
+/** 由 Host apply 在启动资源前调用；超时/已活动的代不可重置，彻底收尾后才允许下一次挂载。 */
+export function beginMount(startedAt = Date.now()): void {
+  if (disposedGeneration || generationMounted) return
+  generationMounted = true
+  bootTs = startedAt
+}
 getRepoRoot()   // 模块加载即解析一次（后续只读复用）
 
 /**
@@ -270,20 +326,21 @@ configureGraphSnapshot({
   getDomains: () => domains,
   cache: kgCache,
   telemetry,
-  bootTs: BOOT_TS,
+  bootTs: () => bootTs,
 })
 configureHttpMedia({ getRepoRoot })
 configureCoreApi({
   getDomains: () => domains,
   cache: kgCache,
   telemetry,
-  bootTs: BOOT_TS,
+  bootTs: () => bootTs,
   appName: APP_NAME,
   migration: MIGRATION,
   graphSnapshot,
   graphQuery: (p, q, ws) => graphQuery(p, q, ws, graphSnapshot),
   lifecycleSnapshot,
   srsHooks,
+  runtimeControl: () => domains?.maintenance?.() || null,
 })
 configureHttpBootstrap({
   getDomains: () => domains,
@@ -294,11 +351,17 @@ configureHttpBootstrap({
   dataDir: DATA_DIR,
   runtimeFile: RUNTIME_FILE,
   appName: APP_NAME,
-  bootTs: BOOT_TS,
+  bootTs: () => bootTs,
   rootInfo: () => rootInfo(),
   handleApi: (p, q, b, m, ws, port) => handleApi(p, q, b, m, ws, port),
   logLifecycle,
   getRepoRoot,
+  onServer: (s) => { if (!disposedGeneration) transports.add(s) },
+  onRouteDrain: (drain) => {
+    if (disposedGeneration) return
+    activeRouteDrains.add(drain)
+    return () => { activeRouteDrains.delete(drain) }
+  },
 })
 
 /**
@@ -366,12 +429,14 @@ function registerApiDomains() {
     // 阶段 4（issue #4）：图片搜题域——AI 能力经 aiBridge 注入；检索复用统一检索层
     {
       name: 'imgsearch',
-      handle: (p, q, b, m, ws) => makeImgSearchDomain(aiBridge, domains).handle(p, q, b, m, ws),
+      handle: (p, q, b, m, ws) => makeImgSearchDomain(aiBridge, domains, activeScope.signal).handle(p, q, b, m, ws),
     },
   )
 }
 
 async function handleApi(path: any, params: any, post: any, method: any, wsRaw: any, port: any) {
+  const generation = activeScope.signal
+  if (disposedGeneration || generation.aborted) return { error: '插件正在更新，请稍后重试', retryable: true }
   /**
    * BL-API-20：**声明式方法守卫**（纵深）。
    *
@@ -404,13 +469,170 @@ async function handleApi(path: any, params: any, post: any, method: any, wsRaw: 
     const r = await repoManager.handle(path, params, post, method)
     if (r !== undefined) return r
   }
-  if (!API_DOMAINS.length) registerApiDomains()
-  for (const d of API_DOMAINS) {
+  let routes = signalRoutes.get(generation)
+  if (!routes) {
+    if (!API_DOMAINS.length) registerApiDomains()
+    routes = API_DOMAINS.slice()
+    signalRoutes.set(generation, routes)
+    liveDispatchers.add(generation)
+    generation.addEventListener('abort', () => {
+      liveDispatchers.delete(generation)
+      logLifecycle('cleanup-start', { reason: 'generation-abort' })
+    }, { once: true })
+  }
+  for (const d of routes) {
     // 逐域 await：异步域（dataGate 按需摄入）必须被解析后再判 undefined
+    if (generation.aborted || activeScope.signal !== generation || disposedGeneration) return { error: '插件正在更新，请稍后重试', retryable: true }
     const r = await d.handle(path, params, post, method, wsRaw)
     if (r !== undefined) return r
   }
+  if (generation.aborted || activeScope.signal !== generation || disposedGeneration) return { error: '插件正在更新，请稍后重试', retryable: true }
   return await coreApi(path, params, post, method, wsRaw, port)
+}
+
+/** 每代只收尾一次；并发/重复的 shutdown 共享同一个 Promise，不双关句柄、不累计等待。 */
+const retirementTasks = new WeakMap<AbortSignal, { recycle: boolean, promise: Promise<{ timedOut: boolean, components: string[] }> }>()
+const BG_WAIT_MS = 1200
+function retireGeneration(signal: AbortSignal, graceMs = BG_WAIT_MS, oldDomains: any = domains, recycle = false, owner: symbol | null = activeOwner): Promise<{ timedOut: boolean, components: string[] }> {
+  revokeWriteOwner(owner)
+  const prior = retirementTasks.get(signal)
+  if (prior) {
+    if (recycle && !prior.recycle) {
+      // 换根在途时先做资源回收，再关数据库；不重复取消/清理上一轮。
+      return prior.promise.then(async (first) => {
+        if (first.timedOut) return first
+        let timedOut: boolean = first.timedOut
+        const flushed = await drainOwnedWrites(owner, 0)
+        if (!flushed.drained) { discardOwnedWrites(owner); timedOut = true }
+        try { resetPoolDb() } catch { timedOut = true }
+        try { resetGitProbe() } catch { /* 可重建 */ }
+        try { resetPaperIndex() } catch { timedOut = true }
+        try { resetMethodologyIndex() } catch { timedOut = true }
+        try { resetDataEvents() } catch { timedOut = true }
+        try { resetGateState() } catch { timedOut = true }
+        try { flushLifecycle(true) } catch { timedOut = true }
+        prior.recycle = true
+        return { timedOut, components: first.components }
+      })
+    }
+    return prior.promise
+  }
+  const task = (async () => {
+    const deadline = Date.now() + Math.max(0, graceMs)
+    const left = () => Math.max(0, deadline - Date.now())
+    let timedOut = false
+    const components: string[] = []
+    // 取消独立后台任务先发信号，再并行等：总预算不随任务数量线性膨胀。
+    // 根切换由调用方在换代时复位 gate；旧代收尾不得清掉新代正在进行的摄入。
+    if (activeScope.signal === signal) {
+      try { resetGateState() } catch { timedOut = true }
+    }
+    if (!signal.aborted) {
+      // 新代有自己的 activeScope；这里只作废旧代令牌，不主动切换当前代。
+      if (activeScope.signal === signal) activeScope.abort(new DOMException('插件卸载/数据根更新', 'AbortError'))
+    }
+    const routes = recycle ? [...activeRouteDrains] : []
+    if (recycle) activeRouteDrains.clear()
+    const servers = recycle ? [...transports] : []
+    const background: Array<{ name: string; stop: () => Promise<unknown> }> = [
+      { name: 'route', stop: async () => {
+        let ok = true
+        for (const drain of routes) {
+          const before = Date.now()
+          if (!await drain()) ok = false
+          if (Date.now() - before > left()) ok = false
+        }
+        return ok
+      } },
+      { name: 'server', stop: async () => {
+        let ok = true
+        for (const server of servers) {
+          const before = Date.now()
+          const r = await server.shutdown(left())
+          // 超时后追加强制关闭窗口内复活的句柄不算本轮预算内收敛。
+          if (r.timedOut || Date.now() - before > left()) ok = false
+          if (r.closed) transports.delete(server)
+        }
+        return ok
+      } },
+      { name: 'rebuild/bridge', stop: async () => {
+        const [pool, bridge] = await Promise.allSettled([oldDomains?.poolApi?.close?.(left()), oldDomains?.aiBridge?.close?.()])
+        return pool.status === 'fulfilled' && !pool.value?.timedOut && bridge.status === 'fulfilled' && !bridge.value?.timedOut
+      } },
+      { name: 'domain-ingest', stop: async () => await retireDataGate(left(), signalGateEpoch.get(signal)) },
+      ...(recycle ? [{ name: 'git', stop: async () => !!(await repoManager.close(left())).closed }] : []),
+    ]
+    // 写队列必须与后台取消并行排空：若等所有组件耗尽预算后才开始，用户落盘会只剩零预算。
+    const writeFlush = drainOwnedWrites(owner, left())
+    try {
+      for (const s of liveDispatchers) if (s.aborted) liveDispatchers.delete(s)
+    } catch { /* 收尾仍继续 */ }
+    const results = await Promise.allSettled(background.map(async (job) => {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      try {
+        return await Promise.race([
+          job.stop(),
+          new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), left()) }),
+        ])
+      } finally { if (timer) clearTimeout(timer) }
+    }))
+    for (let i = 0; i < results.length; i++) {
+      if (results[i].status === 'rejected' || (results[i].status === 'fulfilled' && !(results[i] as any).value)) {
+        timedOut = true; logLifecycle('cleanup-timeout', { component: background[i].name })
+        components.push(background[i].name)
+      }
+    }
+    // 写队列中的用户态镜像优先自然完成；超出预算才取消剩余任务并计数。
+    const flushed = await writeFlush
+    if (!flushed.drained) { discardOwnedWrites(owner); timedOut = true; logLifecycle('cleanup-timeout', { component: 'write-queue' }); components.push('write-queue') }
+    if (recycle && activeScope.signal === signal) {
+      try { resetPoolDb() } catch { timedOut = true }
+      // 释放进程级探测缓存：否则新代会在旧实例已关闭后继续复用失败的 gitProbe。
+      try { resetGitProbe() } catch { /* 探测缓存可重建 */ }
+      try { resetPaperIndex() } catch { timedOut = true }
+      try { resetMethodologyIndex() } catch { timedOut = true }
+      try { resetDataEvents() } catch { timedOut = true }
+      try { resetGateState() } catch { timedOut = true }
+    }
+    logLifecycle('plugin-cleanup', { completed: !timedOut, elapsedMs: Math.max(0, graceMs - left()) })
+    try { flushLifecycle(true) } catch { timedOut = true }
+    return { timedOut, components }
+  })()
+  retirementTasks.set(signal, { recycle, promise: task })
+  return task
+}
+
+/** 宿主卸载：先禁止新工作，再等待本代 HTTP、worker、写入队列、数据库和缓存释放。幂等。 */
+let shutdownTask: Promise<{ timedOut: boolean, components: string[] }> | null = null
+export async function shutdown(graceMs = 1500): Promise<{ timedOut: boolean, alreadyDisposed: boolean, components: string[] }> {
+  if (disposedGeneration) {
+    const r = shutdownTask ? await shutdownTask : { timedOut: false, components: [] }
+    return { ...r, alreadyDisposed: true }
+  }
+  disposedGeneration = true
+  const scope = activeScope
+  const owner = activeOwner
+  shutdownTask = retireGeneration(scope.signal, graceMs, domains, true, owner)
+  const r = await shutdownTask
+  // 超时不是已回收：保持隔离与卸下态，不武装可接收流量的新一代；再次 shutdown 报同一报告。
+  if (r.timedOut) {
+    logLifecycle('cleanup-blocked', { components: r.components })
+    return { ...r, alreadyDisposed: false }
+  }
+  // 只有确认旧代所有组件在截止线内释放才为再次挂载复位。实际 worker/进程树的硬终止均可等，
+  // 超时分支永不把未退出任务与新代混用；下一代 gc 清空 WeakMap yield 前代不可恢复。
+  transports.clear()
+  domains = null
+  aiBridge = null
+  API_DOMAINS.length = 0
+  activeScope = new AbortController()
+  activeOwner = createWriteOwner()
+  generationMounted = false
+  try { repoManager.reopen?.() } catch { /* 下一代作业准入恢复失败将报业务错误 */ }
+  try { logLifecycle('plugin-reopen', { version: CAPABILITIES.plugin.version }) } catch { /* 审计尽力而为 */ }
+  shutdownTask = Promise.resolve(r)
+  disposedGeneration = false
+  return { ...r, alreadyDisposed: false }
 }
 
 // ══ 对外 API 再导出（拆分不改对外面：消费方 40+ 处零改动）══

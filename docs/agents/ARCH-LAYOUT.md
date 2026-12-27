@@ -1,7 +1,7 @@
 ---
 title: 架构与目录布局规范（ARCH-LAYOUT）
 status: current
-updated: 2026-11-20
+updated: 2026-12-27
 ---
 
 # 架构与目录布局规范（ARCH-LAYOUT）
@@ -86,10 +86,13 @@ src/
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META
 │   └── types.ts        共享类型
-└── ui/            零依赖 SPA（兜底通道）
-    ├── index.html
-    └── app.css
+└── host/          Cordis 薄入口：工具、同源路由接线、AI 桥、本代异步收尾
 ```
+
+`src/ui/` 旧独立 SPA 已于 v1.45.0 移除；根路径由 `server/http.ts` 返回 JSON API 指引。
+`server/httpScope.ts`（在途请求排空）、`safeProcessTree.ts`（自有 git 进程树终止）、
+`dataRetirement.ts`（按域摄入有界收敛）与 `poolRebuildWorker.ts`（每任务独立连接、所有退出路径 `finally` 清理）
+属于当前资源生命周期边界。客户端由 `bundle-client.mjs` 按实际依赖拓扑合并为 combo；模块数看构建输出，不在本基线手写易漂移的常数。
 
 ### 分层禁区（违反即事故）
 

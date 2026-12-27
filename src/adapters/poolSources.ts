@@ -35,6 +35,8 @@ export interface SourceContext {
   db: any
   /** 本源摄入选项（maxFiles / maxPapers 等） */
   opts: { maxFiles?: number, maxPapers?: number }
+  /** 取消令牌：长同步工作只能在源边界让出并协作退出；写事务将由编排器回滚。 */
+  signal?: AbortSignal
 }
 
 /** 源计数（各源统一返回形状——面板可按同一模板渲染） */
@@ -257,7 +259,7 @@ export interface IngestFailure {
 export async function ingestAll(
   ctx: SourceContext,
   only?: string[],
-  opts: { skip?: Set<string>, onProgress?: (p: IngestProgress) => void, failures?: IngestFailure[] } = {},
+  opts: { skip?: Set<string>, onProgress?: (p: IngestProgress) => void, failures?: IngestFailure[], signal?: AbortSignal } = {},
 ): Promise<any> {
   const out: Record<string, any> = {}
   const wanted = only && only.length ? new Set(only) : null
@@ -269,6 +271,7 @@ export async function ingestAll(
     const report = (state: IngestProgress['state'], extra: any = {}) => {
       try { opts.onProgress && opts.onProgress({ phase: 'ingest', source: spec.id, index, total, state, ...extra }) } catch { /* 进度回调失败不影响摄入 */ }
     }
+    opts.signal?.throwIfAborted()
     // 增量跳过：指纹未变的源不重跑（真增量——旧实现名为增量、实为全量重灌）
     if (opts.skip && opts.skip.has(spec.id)) {
       out[spec.id] = { source: spec.id, questions: 0, relations: 0, skipped: true, reason: '指纹未变（增量跳过）' }
@@ -286,7 +289,8 @@ export async function ingestAll(
       // ⚠️ 必须 await：源实现可能是同步也可能是异步（naoku 需 await import('node:sqlite')）。
       //   若漏 await，展开 Promise 对象只会得到 `{source:'naoku'}` —— 计数全丢、**静默少摄入**。
       //   （cycle-34 实测踩坑：症状是「摄入完成但题数为 0」。）
-      const r = await spec.ingest(ctx)
+      const r = await spec.ingest({ ...ctx, signal: opts.signal })
+      opts.signal?.throwIfAborted()
       out[spec.id] = { source: spec.id, ...r }
       // 源自己报告跳过（如 huasheng13 未安装）也不算异常
       if (r && r.skipped && r.lastError) {
@@ -294,6 +298,7 @@ export async function ingestAll(
       }
       report('done', { questions: Number((r && r.questions) || 0) })
     } catch (e: any) {
+      if (opts.signal?.aborted || e?.name === 'AbortError') throw e
       const reason = '摄入异常: ' + (e && e.message ? e.message : String(e))
       out[spec.id] = { source: spec.id, questions: 0, relations: 0, skipped: true, reason }
       try { opts.failures && opts.failures.push({ source: spec.id, kind: 'exception', reason: reason.slice(0, 200) }) } catch { /* ignore */ }

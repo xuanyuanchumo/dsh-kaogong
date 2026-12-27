@@ -35,6 +35,7 @@ import { telemetrySnapshot, UNMATCHED_BUCKET } from './telemetry.js'
 import {
   putStudyEvent, poolDb, poolDbReady, poolDbStatus,
   putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot,
+  withWriteOwner,
 } from '../adapters/poolDb.js'
 import { kgSrsDueAt } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
@@ -54,8 +55,8 @@ export interface CoreApiDeps {
   cache: any
   /** 遥测实例 */
   telemetry: any
-  /** 进程启动时刻（ms）—— `uptimeSec` 与遥测快照同口径 */
-  bootTs: number
+  /** 本代挂载起点（ms 或动态时钟）—— `uptimeSec`、遥测与 runtime 信标同口径 */
+  bootTs: number | (() => number)
   /** 应用标识（信标自证身份，与 package.json name 同源） */
   appName: string
   /** 进程级迁移报告（启动执行一次，`/api/data-location` 透出） */
@@ -68,6 +69,8 @@ export interface CoreApiDeps {
   lifecycleSnapshot: () => any
   /** 错题本闭环钩子（srs 域） */
   srsHooks: any
+  /** 每代数据的真实状态，供 /api/status 展示后台任务与写队列健康。 */
+  runtimeControl?: () => any
 }
 
 let deps: CoreApiDeps | null = null
@@ -91,8 +94,15 @@ function needDeps(): CoreApiDeps {
  * （判断 undefined 前已解析，见 handleApi）。
  */
 export async function coreApi(path: any, params: any, post: any, method: any, wsRaw: any, port: any) {
-  const { getDomains, cache: kgCache, telemetry, bootTs, appName, migration, graphSnapshot, graphQuery, lifecycleSnapshot, srsHooks } = needDeps()
+  const { getDomains, cache: kgCache, telemetry, bootTs, appName, migration, graphSnapshot, graphQuery, lifecycleSnapshot, srsHooks, runtimeControl } = needDeps()
   const domains = getDomains()
+  const bootAt = () => typeof bootTs === 'function' ? bootTs() : bootTs
+  // 每次请求进入时绑定当前数据根代；跨 await 后不读取/写入新代写队列。
+  const writeLatest = (job: () => void) => {
+    const owner = domains?.writeOwner
+    if (owner === undefined) enqueueUserWrite(job)
+    else withWriteOwner(owner, () => enqueueUserWrite(job))
+  }
   if (path === '/api/status') {
     const rs = repoStats(domains.root)
     const p = domains.store.loadProgress(wsRaw || undefined)
@@ -108,7 +118,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
       version: CAPABILITIES.plugin.version,
       port: Number(port) || 0,
       pid: process.pid,
-      uptimeSec: Math.round((Date.now() - bootTs) / 1000),
+      uptimeSec: Math.max(0, Math.round((Date.now() - bootAt()) / 1000)),
       repos: rs,
       repoRoot: domains.root,
       /**
@@ -133,6 +143,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
        * 判定语义集中在本字段，消费方（面板/工具/测试）只读不算。
        */
       writeQueue: writeQueueSnapshot(),
+      maintenance: runtimeControl?.() || null,
       ws: domains.store.wsKey(wsRaw),
       progress: { day: p.day, answered: p.answered, correct: p.correct, wrong: p.wrong, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 },
     }
@@ -213,7 +224,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
            * ⚠️ 顺序保证：紧随其后的 saveProgress 镜像也在**同一队列**里，
            * 因此不会出现「进度镜像先跑、错题 upsert 后跑」导致的行覆盖颠倒。
            */
-          enqueueUserWrite(() => {
+          writeLatest(() => {
             try {
               upsertWrongEntry(wsKey, {
                 ...entry,
@@ -262,7 +273,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
         consecutive: wrongEvent && wrongEvent.consecutive != null ? Number(wrongEvent.consecutive) : null,
       }
       // v9-b：流水走写队列（判分是核心路径，不该为一条统计 INSERT 在写锁上排队）
-      enqueueUserWrite(() => { try { putStudyEvent(poolDb(), ev) } catch { /* 单条静默 */ } })
+      writeLatest(() => { try { putStudyEvent(poolDb(), ev) } catch { /* 单条静默 */ } })
     } catch { /* 流水写失败不影响判分返回 */ }
     return { isCorrect, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
   }
@@ -303,7 +314,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
         const grp = (out as any).groups && (out as any).groups.find((g: any) => g.provider === id)
         const rec = { ws: wsKey, provider: id, query: q, total: grp ? grp.total : (out as any).total, tookMs: grp && grp.took != null ? grp.took : tookMs }
         // v9-b：流水走写队列（检索是高频读路径，不应为一条统计 INSERT 阻塞）
-        enqueueUserWrite(() => { try { putSearchEvent(poolDb(), rec) } catch { /* 单条静默 */ } })
+        writeLatest(() => { try { putSearchEvent(poolDb(), rec) } catch { /* 单条静默 */ } })
       }
     } catch { /* 流水写失败不影响检索返回 */ }
     /**
@@ -338,7 +349,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     return graphQuery(path, params, wsRaw)
   }
   if (path === '/api/lifecycle') return lifecycleSnapshot()
-  if (path === '/api/telemetry') return telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, bootTs)
+  if (path === '/api/telemetry') return telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, bootAt())
   /**
    * cycle-61 v9：统一缓存白盒——「缓存到底有没有用」的机器证据。
    * 透出每域命中率（未访问域为 null，不臆造 0%）、快照清单（含构建时刻）、
@@ -350,7 +361,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     return { ...st, subscribers: dataEventSubscribers() }
   }
   if (path === '/api/capabilities') {
-    const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, bootTs)
+    const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, bootAt())
     // cycle-19 旅程修正：对账消费集排除 UI 壳路径与聚合桶——「/」「/index.html」是页面壳
     // 而非能力端点，混进对账会成假漂移（missingProducers 误报「/」，沙箱实证）。
     const consumed = new Set(Object.keys(tel.endpoints).filter((p: string) => p !== '/' && p !== '/index.html' && p !== UNMATCHED_BUCKET))
@@ -434,11 +445,12 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
  * 与 `domains.searchRegistry`，两者都是装配期上下文；放在端点实现旁边，
  * 「这个域依赖什么」就不用跨文件猜了。
  */
-export function makeImgSearchDomain(aiBridge: any, domains: any) {
+export function makeImgSearchDomain(aiBridge: any, domains: any, signal?: AbortSignal) {
   return makeImageSearchApi(aiBridge, {
     search: (query: any, opts: any) => domains.searchRegistry.searchMany(
       opts.provider ? [opts.provider] : [], query,
       { limit: opts.limit, ws: opts.ws },
     ),
+    signal,
   })
 }

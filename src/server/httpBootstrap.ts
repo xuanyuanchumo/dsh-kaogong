@@ -26,7 +26,7 @@
  *   直接 import http.ts 会成循环依赖并在 bundle 场景绑死旧代闭包，故由装配点注入。
  */
 import { createServer } from 'node:http'
-import { writeFileSync, mkdirSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { CAPABILITIES } from '../shared/manifest.js'
 import { isDeclaredEndpoint, recordFinished } from './telemetry.js'
@@ -34,6 +34,10 @@ import { statusForPayload } from './httpSupport.js'
 import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, applySecurityHeaders } from './httpTransport.js'
 import { dispatchMediaEndpoint } from './httpMedia.js'
 import { prewarmPaperIndex } from '../adapters/paperData.js'
+import { createHttpScope, closeNodeServer, type HttpScope } from './httpScope.js'
+import { confirmQuiet } from './httpScope.js'
+import { renameSync, unlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface HttpBootstrapDeps {
@@ -54,7 +58,7 @@ export interface HttpBootstrapDeps {
   /** 应用标识（信标自证身份） */
   appName: string
   /** 进程启动时刻（ms） */
-  bootTs: number
+  bootTs: number | (() => number)
   /** 根路径 JSON 指引（`/` 与 `/index.html` 的响应体） */
   rootInfo: () => any
   /** 域链入口（handleApi） */
@@ -63,6 +67,9 @@ export interface HttpBootstrapDeps {
   logLifecycle: (event: any, data?: any) => void
   /** 当前代数据根解析器（预热真题卷索引用） */
   getRepoRoot: () => string
+  /** 登记当前代的独立端口/同源路由，用于有界卸载而非只调用同步 close。 */
+  onServer?: (server: any) => void
+  onRouteDrain?: (drain: () => Promise<boolean>) => (() => void) | void
 }
 
 let deps: HttpBootstrapDeps | null = null
@@ -119,23 +126,43 @@ export function probePort(port: any) {
 }
 
 /** 受控绑定端口：`listen` 的 EADDRINUSE 是异步 error 事件，必须用 Promise 接住 */
-export function tryListen(server: any, port: any) {
+export function tryListen(server: any, port: any, signal?: AbortSignal) {
   return new Promise((res, rej) => {
-    const onError = (e: any) => { server.removeListener('listening', onOk); rej(e) }
-    const onOk = () => { server.removeListener('error', onError); res(port) }
+    let settled = false
+    const cleanup = () => { server.removeListener('error', onError); server.removeListener('listening', onOk); signal?.removeEventListener('abort', onAbort) }
+    const onError = (e: any) => { if (settled) return; settled = true; cleanup(); rej(e) }
+    const onOk = () => { if (settled) return; settled = true; cleanup(); res(port) }
+    const onAbort = () => { if (settled) return; settled = true; cleanup(); rej(signal?.reason || new DOMException('server start aborted', 'AbortError')) }
+    if (signal?.aborted) { onAbort(); return }
     server.once('error', onError)
     server.once('listening', onOk)
+    signal?.addEventListener('abort', onAbort, { once: true })
     server.listen(port, '127.0.0.1') // 仅回环，绝不暴露局域网
   })
 }
 
 /** 写 runtime.json 信标（同应用实例发现用；失败不影响启动） */
 export function writeRuntime(info: any) {
-  const { dataDir, runtimeFile, appName, bootTs } = needDeps()
+  const { dataDir, runtimeFile, appName } = needDeps()
   try {
     mkdirSync(dataDir, { recursive: true })
-    writeFileSync(runtimeFile, JSON.stringify({ app: appName, ...info, startedAt: new Date(bootTs).toISOString(), version: CAPABILITIES.plugin.version }, null, 2))
+    // 信标是纯观测边带；临时文件独占 + rename，避免并发启动写成半截 JSON。
+    const tmp = runtimeFile + '.' + process.pid + '-' + randomUUID() + '.tmp'
+    try {
+      const boot = needDeps().bootTs
+      writeFileSync(tmp, JSON.stringify({ app: appName, ...info, startedAt: new Date(typeof boot === 'function' ? boot() : boot).toISOString(), version: CAPABILITIES.plugin.version }, null, 2), { flag: 'wx' })
+      renameSync(tmp, runtimeFile)
+    } catch { try { unlinkSync(tmp) } catch { /* 临时文件未创建 */ } }
   } catch {}
+}
+
+/** 只撤下本进程写下的信标；不碰别的同类实例（多 profile 共用数据根时尤其重要）。 */
+function clearRuntime(info: { port?: any, pid?: any }) {
+  const { runtimeFile } = needDeps()
+  try {
+    const cur = JSON.parse(readFileSync(runtimeFile, 'utf8'))
+    if (cur && cur.app === CAPABILITIES.plugin.name && cur.pid === process.pid && cur.port === info.port) unlinkSync(runtimeFile)
+  } catch { /* 已被替换/不存在 */ }
 }
 
 /**
@@ -148,25 +175,54 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
   const publishRuntime = options.publishRuntime !== false
   const prewarm = options.prewarm !== false
   const ports = Array.from({ length: 5 }, (_, i) => preferredPort + i)
+  let candidate: any = null
+  const disposed = options.signal
+  if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+  // 取消等待中的 bind 由 tryListen 的 AbortSignal 竞争收敛；已绑定的句柄由 catch/后续 shutdown 关闭。
+  try {
   for (const port of ports) {
+    if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
     const beacon = await probePort(port)
+    if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
     if (beacon) { logLifecycle('server-adopt', { port, pid: beacon.pid }); return { server: null, port, adopted: true } }
     // 构造器就是本模块的 buildHttpServer：startServer 与它同属「进程引导」，不需要再绕一层注入
     const server = buildHttpServer(port)
+    candidate = server
     try {
-      await tryListen(server, port)
+      await tryListen(server, port, disposed)
+      if (disposed?.aborted) {
+        candidate = null
+        await closeNodeServer(server, (server as any).__kgScope, 500)
+        try { server.closeAllConnections?.() } catch {}
+        throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+      }
+      candidate = null
       if (publishRuntime) writeRuntime({ port, pid: process.pid })
       logLifecycle(publishRuntime ? 'server-listen' : 'server-listen-probe', { port })
       // cycle-14 性能：启动后后台分块预热真题卷索引（快照命中即毫秒级；无快照分块构建不阻塞事件循环）。
       // smoke 传 prewarm:false 关闭——避免预热与 R-P-03 快照实验互踩（预热会把缓存热好，耗时断言失真）。
       if (prewarm) prewarmPaperIndex(getRepoRoot())
-      return { server, port, adopted: false }
+      const scope = (server as any).__kgScope as HttpScope
+  const owned: { shutdown: (graceMs?: number) => Promise<{ closed: boolean, timedOut: boolean, alreadyClosed?: boolean }>, retired?: boolean } = {
+    shutdown: async (graceMs = 1500) => {
+      if (owned.retired) return { closed: await confirmQuiet(server, scope, Math.min(150, graceMs)), timedOut: false, alreadyClosed: true }
+      const r = await closeNodeServer(server, scope, graceMs)
+      owned.retired = r.closed
+      if (publishRuntime && r.closed) clearRuntime({ port, pid: process.pid })
+      return r
+    },
+  }
+  needDeps().onServer?.(owned)
+  return { server, port, adopted: false, scope, shutdown: owned.shutdown }
     } catch (e) {
+      if (candidate === server) { candidate = null; try { await closeNodeServer(server, (server as any).__kgScope, 80) } catch { try { server.closeAllConnections?.() } catch {} } }
+      if (disposed?.aborted) throw disposed.reason || e
       if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') continue
       throw e
     }
   }
   throw Object.assign(new Error('端口区间不可用'), { code: 'NO_PORT' })
+  } finally { /* tryListen 每次自行摘除 abort listener；不留跨启动钩子。 */ }
 }
 
 /**
@@ -177,9 +233,15 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
  * 记 `mountPath+rel`（`/kaogong/api/graph`）曾让能力对账 100% 失配（v1.8 白盒假阳性）。
  */
 export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: any = {}) {
-  const { setAiBridge, getDomains, telemetry, declaredEndpointSet, rootInfo, handleApi } = needDeps()
+  const { setAiBridge, getDomains, telemetry, declaredEndpointSet, rootInfo, handleApi, onRouteDrain } = needDeps()
   setAiBridge(options.aiBridge)
-    const handler = (req: any, res: any) => {
+  const scope = createHttpScope()
+  const handler = (req: any, res: any) => {
+      if (scope.retiring) {
+        try { res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '1', 'Cache-Control': 'no-store' }); res.end('{"error":"服务正在更新，请稍后刷新"}') } catch {}
+        return
+      }
+      scope.hold(res)
       const t0 = Date.now()
       // AUDIT-02：统一安全头（nosniff / DENY / no-referrer / same-origin）——覆盖含早期 4xx/204 在内的全部出口
       applySecurityHeaders(res)
@@ -221,7 +283,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     if (rel.startsWith('/api/')) {
       // 图片端点走二进制流（T-018），不进 JSON 链路
       if (dispatchMediaEndpoint(rel, params, res, getDomains())) return
-      void readBody(req).then(async ({ body, tooLarge }) => {
+      scope.track(readBody(req).then(async ({ body, tooLarge }) => {
+        if (scope.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', retryable: true })); return }
         if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
         try {
           const post = body ? JSON.parse(body) : {}
@@ -229,7 +292,7 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
         } catch (e) {
           finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
         }
-      })
+      }).catch(() => { finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止' })) }))
       return
     }
     finish(404, 'text/plain; charset=utf-8', 'Not found')
@@ -267,7 +330,23 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
    * （「Connection 移除 … `requestRejection`、`ConnectionRequestRejection`、
    *   `ConnectionAdmission` 与 `admitConnection`」），替代方案就是 `auth`。
    */
-  return webServer.register({ kind: 'prefix', path: mountPath, handler, auth: 'required' })
+  let unregister: any
+  try { unregister = webServer.register({ kind: 'prefix', path: mountPath, handler, auth: 'required' }) } catch (e) {
+    scope.retiring = true
+    throw e
+  }
+  const unmount = () => {
+    scope.retiring = true
+    try { if (typeof unregister === 'function') unregister() } catch { /* 宿主已注销 */ }
+  }
+  ;(unmount as any).drain = (graceMs = 1500): Promise<boolean> => {
+    scope.retiring = true
+    // 已经在途的处理器允许自然完成；超过预算的响应收窄后强制断开。
+    return scope.drain(graceMs).then((ok) => { if (!ok) scope.destroyRemaining(); return ok })
+  }
+  const releaseOwnership = onRouteDrain?.(() => (unmount as any).drain(220))
+  const release = () => { try { releaseOwnership?.() } catch { /* 已换代 */ }; unmount() }
+  return Object.assign(release, { drain: (graceMs = 1500): Promise<boolean> => (unmount as any).drain(graceMs) })
 }
 
 /**
@@ -284,6 +363,9 @@ export function buildHttpServer(port: any) {
     // 在本回调内消化为 400 —— 独立端口没有宿主 webServer 的兜底，
     // 未捕获异常会直接击杀宿主进程（cycle-0 同族）。
     try {
+      const scope = (server as any).__kgScope as HttpScope | undefined
+      if (scope?.retiring) { res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '1', 'Cache-Control': 'no-store' }); res.end('{"error":"服务正在更新，请稍后刷新"}'); return }
+      scope?.hold(res)
       const t0 = Date.now()
       // AUDIT-02：独立端口同样在入口写统一安全头（与同源通道共用 applySecurityHeaders）
       applySecurityHeaders(res)
@@ -384,7 +466,8 @@ export function buildHttpServer(port: any) {
       if (path.startsWith('/api/')) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
         if (dispatchMediaEndpoint(path, params, res, getDomains())) return
-        void readBody(req).then(async ({ body, tooLarge }) => {
+        void scope?.track(readBody(req).then(async ({ body, tooLarge }) => {
+          if (scope?.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', retryable: true })); return }
           if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
           try {
             const post = body ? JSON.parse(body) : {}
@@ -396,7 +479,7 @@ export function buildHttpServer(port: any) {
           } catch (e) {
             finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
           }
-        })
+        }).catch(() => { finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止' })) }))
         return
       }
       finish(404, 'text/plain; charset=utf-8', 'Not found')
@@ -406,5 +489,6 @@ export function buildHttpServer(port: any) {
   })
   // socket 级错误兜底（客户端中途断开等）：绝不冒泡为 uncaughtException
   server.on('clientError', (err, socket) => { try { socket.destroy() } catch {} })
+  ;(server as any).__kgScope = createHttpScope()
   return server
 }

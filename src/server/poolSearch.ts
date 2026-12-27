@@ -160,7 +160,13 @@ import { kgLikeContains } from '../shared/kernel.js'
        * 只是给前端一个明确的 busy 语义字段。
        */
       const t0s = Date.now()
-      const out = await withReadConnAsync(runSearch)
+      const ran = await withReadConnAsync((db: any) => {
+        // 代际切换可能发生在只读连接 await import 期间；此时返回受控可用快照，不把 null 当 ready。
+        if (!db) return { available: false as const, out: { results: [], count: 0, fallback: true, hint: '题库正在更新或未就绪，请稍后重试', code: 'POOL_NOT_READY', retryable: true } }
+        return { available: true as const, out: runSearch(db) }
+      })
+      if (!ran.available) return ran.out
+      const out = ran.out
       const cost = Date.now() - t0s
       if (busyBudget && cost > busyBudget && out && !(out as any).error) {
         return { ...out, degraded: 'busy', hint: '题库正在重建，检索结果可能不完整；完成后可重试获取完整结果' }

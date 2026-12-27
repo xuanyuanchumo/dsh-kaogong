@@ -10,7 +10,7 @@ import { XINGCE_MODULE_SET, normalizeModuleName } from '../shared/modules.js'
 
 function safeReaddir(d: any) { try { return readdirSync(d) } catch { return [] } }
 
-export function makeWsStore(progressDir: any) {
+export function makeWsStore(progressDir: any, writeOwner?: () => any) {
   function wsKey(raw: any) {
     const key = (raw && String(raw).trim()) || 'default'
     const slug = key.replace(/[^0-9A-Za-z\u4e00-\u9fa5_-]/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(-40)
@@ -117,8 +117,15 @@ export function makeWsStore(progressDir: any) {
     try {
       const key = wsKey(raw)
       const snapshot = p
+      const owner = writeOwner?.()
       void import('../adapters/poolDb.js')
-        .then(m => { try { m.enqueueUserWrite(() => { try { m.mirrorProgressToDb(m.poolDb(), key, snapshot) } catch { /* 单次镜像失败静默 */ } }) } catch {} })
+        .then(m => {
+          const job = () => { try { m.mirrorProgressToDb(m.poolDb(), key, snapshot) } catch { /* 既有 best-effort 镜像语义暂保留，失败健康问题另立审计 */ } }
+          try {
+            if (owner === undefined) m.enqueueUserWrite(job)
+            else m.withWriteOwner(owner, () => m.enqueueUserWrite(job))
+          } catch { /* 入队失败不影响已落盘 JSON 权威 */ }
+        })
         .catch(() => {})
     } catch {}
   }

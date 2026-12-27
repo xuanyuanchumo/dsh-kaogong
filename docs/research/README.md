@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2026-11-26
+updated: 2026-12-27
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -9,6 +9,8 @@ updated: 2026-11-26
 > 全部研究均有本仓库真实代码落地（文件:行号可定位），杜绝空谈；与 `.cycles/cycles/cycle-19/` 的任务清单联动闭环。
 
 ## 阅读矩阵（按需求选路）
+
+> 更新日志：**[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md)** 记录插件卸载/升级、多代写队列与事务、端口/worker/子进程和取消边界；BL-AUDIT-04 / BL-UI-24 / BL-API-28 的只读全栈审计项登记于 [BACKLOG](../agents/BACKLOG.md)，尚未作为已修功能交付。
 
 | 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
 |---|---|---|---|---|

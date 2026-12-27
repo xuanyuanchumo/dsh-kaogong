@@ -23,6 +23,7 @@
  */
 
 import { poolDbBytes, poolDbStatus, getMeta } from '../adapters/poolDb.js'
+import { errFields as kgErrFields } from '../shared/errors.js'
 // 健康快照（预热用）与逐阶段诊断：与 poolApi 同源，避免两份口径
 import { poolHealth, ingestDiagnostics } from './poolObservability.js'
 
@@ -30,15 +31,35 @@ import { poolHealth, ingestDiagnostics } from './poolObservability.js'
 const rebuildJobs = new Map<string, any>()
 const rebuildHistory: any[] = []
 
+export interface RebuildTask { promise: Promise<any>, cancel(reason?: string, graceMs?: number): void }
+
 function runRebuildInWorker(
     env: { repoRoot: string, dataDir: string },
     mode: 'full' | 'incremental',
     payload: { maxFiles?: number, maxPapers?: number },
     onProgress?: (p: any) => void,
-  ): Promise<any> {
-    return new Promise((resolve) => {
+  ): RebuildTask {
+    let cancelRequested = false
+    let cancelReason = '重建已取消'
+    let worker: any = null
+    let settled = false
+    let settle: (v: any) => void = () => {}
+    let cancelGuard: ReturnType<typeof setTimeout> | null = null
+    const cancel = (reason = '重建已取消', graceMs = 1500) => {
+      if (cancelRequested) return
+      cancelRequested = true
+      cancelReason = reason
+      if (settled) return
+      if (!worker) return // 尚未构造完成；构造后立刻检查取消标记，绝不让线程逃逸。
+      try { worker.postMessage({ type: 'cancel', reason }) } catch { /* 线程正在退出 */ }
+      // 协作取消只在源边界与让出点生效；宽限期后强制回收。SQLite 未提交事务将自动回滚。
+      cancelGuard = setTimeout(() => {
+        if (!settled) settle({ ok: false, canceled: true, error: reason + '（同步任务被强制终止，未提交事务回滚）' })
+      }, Math.max(20, graceMs))
+      cancelGuard.unref?.()
+    }
+    const promise = new Promise<any>((resolve) => {
       const { repoRoot, dataDir } = env
-      let settled = false
       /**
        * cycle-76 BL-RES-02：**Worker 必须 terminate，否则每轮重建泄漏一个线程 + 其堆**。
        *
@@ -59,16 +80,29 @@ function runRebuildInWorker(
        * 再 resolve，**然后 terminate**（terminate 是异步的，不 await 也没关系，
        * 但必须调用；失败只降级日志，绝不影响已 resolve 的结果）。
        */
-      let worker: any = null
-      const settle = (v: any) => {
+      settle = (v: any) => {
         if (settled) return
         settled = true
-        // 先 resolve 再 terminate：不让「回收 worker」的延迟阻塞作业完成通知
-        resolve(v)
-        if (worker && typeof worker.terminate === 'function') {
-          try { worker.terminate().catch(() => {}) } catch { /* 已退出 */ }
+        const held = worker
+        // worker 报 done 时可能已完成提交；保留真实结果，不把已提交误报为可重试的取消。
+        const result = v
+        let done = false
+        let timer: ReturnType<typeof setTimeout> | null = null
+        const release = () => {
+          if (done) return
+          done = true
+          if (cancelGuard) { clearTimeout(cancelGuard); cancelGuard = null }
+          if (timer) clearTimeout(timer)
+          held?.removeAllListeners?.()
+          worker = null
+          resolve(result)
         }
-        worker = null
+        if (worker && typeof worker.terminate === 'function') {
+          // terminate 完成才算真正释放；异常/超时也收敛，不能悬挂卸载 Promise。
+          try { Promise.resolve().then(() => worker.terminate()).then(release, release) } catch { release() }
+          timer = setTimeout(release, 1000)
+          timer.unref?.()
+        } else release()
       }
       ;(async () => {
         try {
@@ -86,27 +120,30 @@ function runRebuildInWorker(
            * 故创建后立刻检查：已 settled 就自己把自己回收掉。
            */
           if (settled) {
-            try { w.terminate().catch(() => {}) } catch { /* 已退出 */ }
+            try { w.terminate().catch(() => {}).finally(() => w.removeAllListeners?.()) } catch { w.removeAllListeners?.() }
             return
           }
+          if (cancelRequested) { settle({ ok: false, canceled: true, error: cancelReason }); return }
           let gotMsg = false
           w.on('message', (m: any) => {
             gotMsg = true
             if (!m || typeof m !== 'object') return
-            if (m.type === 'progress') { try { onProgress && onProgress(m.progress) } catch { /* 进度失败不影响 */ } return }
+            if (m.type === 'progress') { if (!cancelRequested) { try { onProgress && onProgress(m.progress) } catch { /* 进度失败不影响 */ } } return }
             if (m.type === 'ready') return
             if (m.type === 'done') settle(m.result)
-            else if (m.type === 'failed') settle({ ok: false, error: '重建失败（worker）: ' + String(m.error || '') })
+            else if (m.type === 'failed') settle({ ok: false, canceled: cancelRequested || !!m.canceled,
+              error: (cancelRequested || m.canceled ? cancelReason + ': ' : '重建失败（worker）: ') + String(m.error || '') })
           })
           w.on('error', (e: any) => settle({ ok: false, error: '重建 worker 异常: ' + String((e && e.message) || e) }))
           w.on('exit', (code: number) => {
-            // 正常退出（code=0 且已 settle）也要清引用，避免 worker 对象被闭包长期持有
-            if (settled) { worker = null; return }
+            // settle 持有真实句柄直到 terminate 完成；exit 不得提前清掉仍待回收的引用。
+            if (settled) return
             settle({
               ok: false,
+              canceled: cancelRequested,
               error: code === 0
                 ? '重建 worker 未返回结果即退出（疑似被资源限制终止）'
-                : '重建 worker 退出（code=' + code + '）' + (gotMsg ? '' : '，无任何消息'),
+                : (cancelRequested ? cancelReason + ': ' : '重建 worker 退出（code=' + code + '）') + (gotMsg ? '' : '，无任何消息'),
             })
           })
         } catch (e: any) {
@@ -114,6 +151,7 @@ function runRebuildInWorker(
         }
       })()
     })
+    return { promise, cancel }
   }
 
 
@@ -122,12 +160,21 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
   const post = query && query.post
 
   const mode = String((post && post.mode) || 'full')
-  const maxFiles = post && post.maxFiles ? parseInt(post.maxFiles) : undefined
-  const maxPapers = post && post.maxPapers ? parseInt(post.maxPapers) : undefined
+  if (!['full', 'incremental'].includes(mode)) return { ok: false, error: '不支持的重建模式：' + mode, ...kgErrFields('BAD_REQUEST', '仅支持 full 或 incremental') }
+  const parsedLimit = (v: any) => {
+    if (v == null || v === '') return undefined
+    const n = Number(v)
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+  }
+  const maxFiles = parsedLimit(post?.maxFiles)
+  const maxPapers = parsedLimit(post?.maxPapers)
   const asyncMode = !(post && post.async === false)
+  const signal: AbortSignal | undefined = ctx.signal || query?.signal
+  if (signal?.aborted) return { error: '重建已取消：插件正在卸载', ...errFields('REPO_JOB_RUNNING', '重新加载插件后重试') }
   if (asyncMode) {
     const jobId = 'pool-rb-' + Date.now().toString(36)
-    if (rebuildJobs.has('running') && rebuildJobs.get('running').state === 'running') {
+    const previous = rebuildJobs.get('running')
+    if (previous) {
       return { error: '已有重建作业在运行（' + rebuildJobs.get('running').jobId + '），请等待完成或稍后再试', ...errFields('REPO_JOB_RUNNING', '等当前重建完成，或在「统一题库」查看进度') }
     }
     const job: any = {
@@ -155,7 +202,7 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
      * 正解：**预热代替失效**——先用一次聚合把新快照算好并写回缓存（此时锁已释放、
      * 且只有一次重算），再让后续请求直接命中。失效只在预热失败时兜底。
      */
-    const refreshMainThreadCaches = () => {
+    const refreshMainThreadCaches = () => new Promise<void>((resolve) => {
       try { invalidateStatsCache('rebuild:worker-done') } catch { /* ignore */ }
       try { broadcast('question', 'rebuild') } catch { /* ignore */ }
       /**
@@ -187,30 +234,60 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
       ]
       let i = 0
       const pump = () => {
-        if (i >= steps.length) return
-        const step = steps[i++]
-        // setImmediate 让出：不在 done 回调里连续跑三个全表聚合
-        setImmediate(() => {
-          try { step() } catch { /* 单步失败 → 该缓存按需重算 */ }
-          setImmediate(pump)
-        })
+        if (i >= steps.length) { resolve(); return }
+        try {
+          if (ctx.cancelled?.() || job.state !== 'finalizing') { resolve(); return }
+          const step = steps[i++]
+          setImmediate(() => {
+            try {
+              // 分片之间重新检查取消：后台预热不能成为卸载后继续扫库的隐身任务。
+              if (ctx.cancelled?.() || job.state !== 'finalizing') { resolve(); return }
+              step()
+            } catch { /* 单步失败 → 该缓存按需重算 */ }
+            pump()
+          })
+        } catch { resolve() }
       }
       setImmediate(pump)
-    }
+    })
     // 后台执行（worker 线程；主线程只做状态机——事件循环零阻塞）
-    ;(async () => {
+    const task = runRebuildInWorker({ repoRoot, dataDir }, mode as any, { maxFiles, maxPapers }, (p: any) => {
+      if (job.state === 'running') job.progress = { ...p, at: Date.now() }
+    })
+    job._task = task
+    const onAbort = () => {
+      if (job.state === 'finalizing') {
+        // 提交已成功；只取消后台缓存预热/收尾，最终仍以 done 标示已落盘结果。
+        job.state = 'canceled'
+        job.error = '重建已提交，后台预热/收尾已取消'
+        return
+      }
+      if (job.state !== 'running') return
+      job.state = 'canceled'
+      job.error = '插件卸载，已请求停止重建（若提交已完成则以实际结果为准）'
+      task.cancel(job.error, 160)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
+    const done = (async () => {
       try {
-        const r = await runRebuildInWorker({ repoRoot, dataDir }, mode as any, { maxFiles, maxPapers }, (p: any) => {
-          job.progress = { ...p, at: Date.now() }
-        })
+        const r = await task.promise
         job.result = r
-        job.state = r && r.ok ? 'done' : 'failed'
-        if (r && r.error) job.error = r.error
-        if (r && r.ok) refreshMainThreadCaches()
+        if (r && r.ok) {
+          // 成功/取消以 worker 实际提交结果为准；若父线程在完成前已请求停止但结果已提交，不谎称回滚。
+          job.error = null
+          if (job.state !== 'canceled') { job.state = 'finalizing'; await refreshMainThreadCaches() }
+          job.state = 'done'
+          job.error = null
+        } else {
+          job.state = (r?.canceled || job.state === 'canceled') ? 'canceled' : 'failed'
+          if (r && r.error) job.error = r.error
+        }
       } catch (e: any) {
-        job.state = 'failed'
+        job.state = job.state === 'canceled' ? 'canceled' : 'failed'
         job.error = '重建异常: ' + (e && e.message ? e.message : String(e))
       } finally {
+        signal?.removeEventListener('abort', onAbort)
         job.finishedAt = Date.now()
         // 归档（环形 10）——「上次重建是什么结果」在只存当前态的系统里无法回答（教训㊸）
         rebuildHistory.push(job)
@@ -219,17 +296,58 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
         // v9-b：重建结束 → 关闭只读连接（回到主连接，避免长期双连接）
         try { setRebuilding(false) } catch { /* ignore */ }
       }
-    })().catch(() => { /* 双保险：async 内已全捕获，此处永不触发 */ })
+    })()
+    job._done = done
     return { ok: true, jobId, state: 'running', mode, poll: '/api/pool/rebuild/status?jobId=' + jobId }
   }
   // 同步路径（兼容保留：{async:false}）——**同样走 worker**（否则调用方线程还是会被冻结）
-  const r = await runRebuildInWorker({ repoRoot, dataDir }, mode as any, { maxFiles, maxPapers })
+  const task = runRebuildInWorker({ repoRoot, dataDir }, mode as any, { maxFiles, maxPapers })
+  // 同步请求虽等 worker 完成，但 Host 卸载/HTTP 断开仍需能中断它；不为此另造常驻定时器。
+  const onAbort = () => task.cancel('调用已取消或插件卸载')
+  signal?.addEventListener('abort', onAbort, { once: true })
+  if (signal?.aborted) onAbort()
+  let r: any
+  try { r = await task.promise } finally { signal?.removeEventListener('abort', onAbort) }
   if (r && r.ok) {
     try { invalidateStatsCache('rebuild:worker-done') } catch { /* ignore */ }
     try { broadcast('question', 'rebuild') } catch { /* ignore */ }
   }
   // 可观测：重建结果附逐阶段诊断（失败时给根因线索，不只说「失败」）
   return { ...r, diagnostics: ingestDiagnostics(r) }
+}
+
+/** 卸载边界：拒绝新调度，取消本代唯一重建并等待其释放；幂等。 */
+export async function shutdownPoolRebuild(timeoutMs = 900): Promise<{ canceled: boolean, timedOut: boolean, active: number }> {
+  const running = rebuildJobs.get('running')
+  const done = running?._done as Promise<void> | undefined
+  if (!running || !done || running.state === 'done') return { canceled: false, timedOut: false, active: 0 }
+  if (running.state === 'running') {
+    running.state = 'canceled'
+    running.error = '插件卸载，已请求停止重建（若提交已完成则以实际结果为准）'
+    running._task?.cancel(running.error, 160)
+  } else if (running.state === 'finalizing') {
+    running.state = 'canceled'
+    running.error = '重建已提交，后台预热/收尾已取消'
+  }
+  let timedOut = false
+  if (done) {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const wait = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs)) })
+    timedOut = !(await Promise.race([done.then(() => true), wait]))
+    if (timer) clearTimeout(timer)
+  }
+  return { canceled: true, timedOut, active: 1 }
+}
+
+/** 测试隔离用：清理终态归档；生产卸载保留归档供诊断，仅清内存任务槽。 */
+export function resetPoolRebuildHistory(): void {
+  const s = rebuildStatusSnapshot()
+  if (!s.running) rebuildHistory.length = 0
+}
+
+export function rebuildStatusSnapshot(): any {
+  const running = rebuildJobs.get('running')
+  return { running: !!running, state: running?.state || 'idle', mode: running?.mode || null, jobId: running?.jobId || null, recent: rebuildHistory.map(j => ({ jobId: j.jobId, state: j.state, error: j.error || null })) }
 }
 
 

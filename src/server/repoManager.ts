@@ -21,6 +21,7 @@ import { REPOS_META, SELF_META } from '../shared/manifest.js'
 // 用户需要知道「能不能重试」而不是只看一句中文）
 import { errFields } from '../shared/errors.js'
 import { readReposConfig, writeReposConfig, isInside, } from './dataRoot.js'
+import { terminateProcessTree } from './safeProcessTree.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -59,13 +60,20 @@ function diskFreeMB(dir: string): number | null {
 
 /** git 可用性探测（进程内一次；异步不阻塞启动） */
 let gitProbe: Promise<boolean> | null = null
+let gitProbeChild: any = null
+/** 探测是进程级缓存，卸载时结束自己的一次性 --version 并允许下一代重探。 */
+export function resetGitProbe(): void {
+  if (gitProbeChild) { void terminateProcessTree(gitProbeChild).catch(() => {}); gitProbeChild = null }
+  gitProbe = null
+}
 function probeGit(): Promise<boolean | null> {
   if (gitProbe) return gitProbe
   gitProbe = new Promise((res) => {
     try {
       const p = spawn('git', ['--version'], { stdio: 'ignore', windowsHide: true })
-      p.on('error', () => res(false))
-      p.on('close', (code) => res(code === 0))
+      gitProbeChild = p
+      p.on('error', () => { if (gitProbeChild === p) gitProbeChild = null; res(false) })
+      p.on('close', (code) => { if (gitProbeChild === p) gitProbeChild = null; res(code === 0) })
     } catch { res(false) }
   })
   return gitProbe
@@ -83,6 +91,8 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
   const jobHistory: any[] = []
   /** cycle-20 G4：上一次生效数据根快照（切根时记录，供 UI 提示「旧根仍有 N 个仓库」） */
   let previousRoot: string | null = null
+  /** 卸载时禁止启动新作业；只回收本实例持有的 git，不结束其他实例的并发任务。 */
+  let retiring = false
 
   /** 归档一条作业（在 close/error 收敛后调用；幂等靠 job.archived 标记） */
   function archiveJob(key: string, j: any) {
@@ -121,6 +131,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
   /** 启动一个 git 作业（clone/pull）；同 key 在跑则拒绝；全局并发护栏。
    *  cycle-31：opts.direct=true 时跳过镜像前缀（失败回落直连的强制通道，防 applyMirror 再包裹）。 */
   function startJob(key: string, action: string, url: string, target: string, opts: any = {}) {
+    if (retiring) return { error: '插件正在更新，暂时不能启动题库作业', ...errFields('REPO_JOB_RUNNING', '重新加载插件后重试') }
     if (jobs.has(key) && jobs.get(key).state === 'running') {
       return { error: `仓库 ${key} 已有作业在运行（${jobs.get(key).action}），请等待或取消` }
     }
@@ -141,7 +152,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     try {
       // windowsHide: true —— Windows 关键项：不加则每次 clone/pull 闪现黑色控制台窗口
       // （「调用插件时命令窗口闪烁」问题的根因；宿主 GUI 环境必须静默执行子进程）
-      proc = spawn('git', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', 'GIT_CONFIG_NOSYSTEM': '1' } })
+      proc = spawn('git', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', 'GIT_CONFIG_NOSYSTEM': '1' } })
     } catch (e: any) {
       job.state = 'failed'; job.error = 'spawn 失败: ' + (e && e.message); job.finishedAt = Date.now()
       cleanupHalfClone(job)
@@ -149,6 +160,24 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       return { ok: true, key, job: jobView(key) }
     }
     job.proc = proc
+    job.settled = false
+    job.exitNotified = false
+    job.exitWaiters = [] as Array<() => void>
+    job.settledPromise = new Promise<void>((resolve) => { job.resolveSettled = resolve })
+    const settleWaiters = () => {
+      if (job.exitNotified) return
+      job.exitNotified = true
+      job.settled = true
+      job.resolveSettled?.()
+      for (const done of (job.exitWaiters || []).splice(0)) done()
+    }
+    job.settleWaiters = settleWaiters
+    job.terminate = () => {
+      if (job.terminating || !job.proc) return
+      job.terminating = true
+      if (process.platform !== 'win32') { try { process.kill(-proc.pid as number, 'SIGTERM') } catch { /* 已退出 */ } }
+      void terminateProcessTree(job.proc).catch(() => {})
+    }
     const push = (buf: any) => {
       const lines = String(buf).split(/\r?\n/).filter(Boolean)
       for (const l of lines) { job.log.push(l.slice(0, 300)); if (job.log.length > LOG_RING) job.log.shift() }
@@ -157,13 +186,29 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     if (proc.stderr) proc.stderr.on('data', push)   // git 进度输出走 stderr
     proc.on('error', (e: any) => {
       // 崩溃安全核心：git 不存在/权限问题等全部收敛为 job failed，绝不 uncaughtException
-      job.state = 'failed'; job.error = e && e.message ? e.message : String(e); job.finishedAt = Date.now(); job.proc = null
+      if (job.state !== 'canceled') job.state = 'failed'
+      job.error = e && e.message ? e.message : String(e)
+      if (proc.pid) {
+        // 已有 OS 进程时只记录错误并强制回收；在 close 事件前不得假称已经释放。
+        job.errored = true
+        try { void terminateProcessTree(proc).catch(() => {}) } catch { /* 已退出 */ }
+        return
+      }
+      job.finishedAt = Date.now(); job.proc = null
       cleanupHalfClone(job)
       archiveJob(key, job)
+      settleWaiters()
     })
     proc.on('close', (code: any) => {
       job.proc = null
-      if (job.state === 'canceled') { job.finishedAt = Date.now(); archiveJob(key, job); return }
+      job.terminate = () => { /* 已 close；等待此事件的调用方可继续 */ }
+      if (job.errored) { job.state = 'failed'; job.finishedAt = Date.now(); cleanupHalfClone(job); archiveJob(key, job); settleWaiters(); return }
+      if (job.state === 'canceled') {
+        job.finishedAt = Date.now(); archiveJob(key, job)
+        settleWaiters()
+        try { onJobSettled(key) } catch { /* 队列补位失败不影响作业结论 */ }
+        return
+      }
       if (code === 0) {
         job.state = 'done'; job.finishedAt = Date.now()
         try { if (onRootChanged) onRootChanged() } catch { /* 回调失败不影响作业结论 */ }
@@ -181,11 +226,13 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
           const retry = startJob(key, action, bareUrl, target, { direct: true })
           if (retry && retry.job) (jobs.get(key) || {}).retriedFrom = job.url
           archiveJob(key, job)
+          settleWaiters()
           return
         }
       }
       archiveJob(key, job)
       try { onJobSettled(key) } catch { /* 队列补位失败不影响作业结论 */ }
+      settleWaiters()
     })
     return { ok: true, key, job: jobView(key) }
   }
@@ -299,6 +346,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
   const batches = new Map<string, any>()
   let batchSeq = 0
   function startBatch(keys: string[]): any {
+    if (retiring) return { error: '插件正在更新，暂时不能启动批量安装', ...errFields('REPO_JOB_RUNNING', '重新加载插件后重试') }
     const batchId = 'b' + (++batchSeq) + '-' + Date.now().toString(36)
     const batch: any = { id: batchId, keys: keys.slice(), pending: keys.slice(), started: [] as string[], skipped: [] as any[], startedAt: Date.now(), state: 'running' }
     batches.set(batchId, batch)
@@ -306,6 +354,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     return { ok: true, batchId, batch: batchView(batch) }
   }
   function pumpBatch(batch: any) {
+    if (batch.state !== 'running' || retiring) return
     while (batch.pending.length && runningCount() < MAX_CONCURRENT) {
       const key = batch.pending.shift()
       const p = prepareInstall(key)
@@ -340,6 +389,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
 
   /** 路由：/api/repos*；未命中返回 undefined */
   async function handle(path: string, params: any, post: any, method: string) {
+    if (retiring) return { error: '插件正在更新，请稍后重试', retryable: true }
     if (path === '/api/repos' && method === 'GET') {
       const snap = statusSnapshot()
       snap.git = await probeGit()
@@ -383,7 +433,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       const j = jobs.get(key)
       if (!j || j.state !== 'running') return { error: '无进行中的作业', ...errFields('REPO_JOB_FAILED', '作业可能已完成，刷新即可看到最新状态') }
       j.state = 'canceled'
-      try { if (j.proc && j.proc.kill) j.proc.kill('SIGTERM') } catch { /* 已退出 */ }
+      j.terminate?.()
       return { ok: true, key }
     }
     if (path === '/api/repos/remove' && method === 'POST') {
@@ -487,5 +537,29 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     return undefined
   }
 
-  return { handle, statusSnapshot, jobView }
+  return {
+    handle, statusSnapshot, jobView,
+    /** 同模块实例再次激活：上一个 fiber 完全收尾后恢复新作业接纳，保留明确的终止态历史。 */
+    reopen() { if (![...jobs.values()].some(j => j.proc || j.settled === false)) { retiring = false; resetGitProbe() } },
+    /** 卸载：先禁止新作业，再等待/有界终止本实例子进程直到 close（不把 quit 信号等同于已释放）。 */
+    async close(timeoutMs = 300): Promise<{ closed: boolean, active: number }> {
+      const pending = () => [...jobs.values()].filter(j => j.proc || j.settled === false)
+      if (retiring) return { closed: pending().length === 0, active: pending().length }
+      retiring = true
+      for (const batch of batches.values()) if (batch.state === 'running') batch.state = 'canceled'
+      const active = pending()
+      for (const j of active) {
+        j.state = 'canceled'; j.error = '插件卸载/数据根更新，作业已取消'; j.terminate?.()
+      }
+      if (!active.length) return { closed: true, active: 0 }
+      let timer: ReturnType<typeof setTimeout> | null = null
+      await Promise.race([
+        Promise.all(active.map(j => j.settledPromise)),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.max(0, timeoutMs)) }),
+      ])
+      if (timer) clearTimeout(timer)
+      // close 超时后仅拒绝下代使用旧闭包；已派生的清理监听会自行完成回滚/归档。
+      return { closed: pending().length === 0, active: pending().length }
+    },
+  }
 }

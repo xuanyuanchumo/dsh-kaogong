@@ -55,13 +55,31 @@ const lifecycleMem: any[] = []
 let lifecycleDirty = 0
 let lifecycleLastFlush = 0
 let appendsSinceTrim = 0
+let scheduledFlush: ReturnType<typeof setTimeout> | null = null
+
+function cancelScheduledFlush(): void {
+  if (!scheduledFlush) return
+  try { clearTimeout(scheduledFlush) } catch { /* 已触发 */ }
+  scheduledFlush = null
+}
 
 export function flushLifecycle(force = false): void {
   try {
     const now = Date.now()
     if (!lifecycleDirty) return
-    if (!force && now - lifecycleLastFlush < FLUSH_MS) return
     if (!lifecycleFile) return          // 未 configure（单测/独立构造）→ 不落盘，不报错
+    if (!force && now - lifecycleLastFlush < FLUSH_MS) {
+      // 节流不是丢弃：没有后续事件时也必须补写尾批（只留一个非阻塞 timer，卸载/测试不悬挂）。
+      if (!scheduledFlush) {
+        scheduledFlush = setTimeout(() => {
+          scheduledFlush = null
+          flushLifecycle(false)
+        }, Math.max(1, FLUSH_MS - (now - lifecycleLastFlush)))
+        ;(scheduledFlush as any).unref?.()
+      }
+      return
+    }
+    cancelScheduledFlush()
     if (dataDir) mkdirSync(dataDir, { recursive: true })
     const batch = lifecycleMem.slice(-Math.min(lifecycleDirty, lifecycleMem.length))
     appendFileSync(lifecycleFile, batch.map(e => JSON.stringify(e)).join('\n') + '\n')
@@ -129,7 +147,14 @@ const STAGE_EVENTS: Record<string, string[]> = {
  * - `events` 最近 50 条，按时间**倒序**（最新在前，面板时间线直接渲染）。
  */
 export function lifecycleSnapshot(): any {
-  const events = readLifecycleEvents(50)
+  const history = readLifecycleEvents(50)
+  // 阶段状态是本代的现态，不是最后 50 条事件的永久累积：重挂后仍有上一代 cleanup，
+  // 不能把它误报为当前阶段。全量历史保留在 events 供面板回看。
+  let generationStart = -1
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i]?.event === 'plugin-apply' || history[i]?.event === 'plugin-load') { generationStart = i; break }
+  }
+  const events = generationStart >= 0 ? history.slice(generationStart) : history
   const at: Record<string, string> = {}
   for (const ev of events) {
     const name = ev && ev.event
@@ -148,7 +173,7 @@ export function lifecycleSnapshot(): any {
   if (currentIdx < 0) {
     // 无任何日志（首次启动前）：以加载阶段为当前态，避免出现「全是 pending」
     if (stages.length) stages[0].state = 'current'
-    return { stages, events: events.slice().reverse(), current: stages.length ? stages[0].stage : null }
+    return { stages, events: history.slice().reverse(), current: stages.length ? stages[0].stage : null }
   }
   stages.forEach((s, i) => {
     s.state = i < currentIdx ? 'done' : i === currentIdx ? 'current' : 'pending'
@@ -178,7 +203,7 @@ export function lifecycleSnapshot(): any {
       if (!isNaN(t1) && t1 >= t0) bootMs = Math.max(0, t1 - t0)
     }
   }
-  return { stages, events: events.slice().reverse(), current: stages[currentIdx].stage, bootMs }
+  return { stages, events: history.slice().reverse(), current: stages[currentIdx].stage, bootMs }
 }
 
 /** 供测试与白盒观测：当前内存环形长度（不触发文件 IO） */

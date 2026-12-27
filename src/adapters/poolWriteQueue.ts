@@ -37,8 +37,31 @@
  *   · 任何异常静默丢弃（镜像失败不影响主链路——既有纪律）。
  */
 type QueuedWrite = () => void
-const writeQueue: QueuedWrite[] = []
+interface WriteEntry { owner: symbol | null, run: QueuedWrite }
+/** null owner 是模块公共测试入队；带 owner 的任务只由本代排空/丢弃。 */
+const writeQueue: WriteEntry[] = []
+let currentOwner: symbol | null = null
+const revokedOwners = new Set<symbol>()
+export type WriteOwner = symbol | null
+export function createWriteOwner(): symbol { return Symbol('kaogong-write-owner') }
+/** 代际退役后关闭写入口；旧闭包中迟到的反传/流水只计 dropped，不得写到下一代数据库。 */
+export function revokeWriteOwner(owner: WriteOwner): void { if (owner != null) revokedOwners.add(owner) }
+/** 调用方在创建代的同一栈内选 owner，并直接入队；跨 await 后不切换 owner，避免误写其它代。 */
+export function withWriteOwner<T>(owner: WriteOwner, run: () => T): T {
+  const previous = currentOwner
+  currentOwner = owner
+  try { return run() } finally { currentOwner = previous }
+}
 let pumping = false
+let activeWrite: WriteEntry | null = null
+/** 等待排空的通知（仅卸载/测试使用；settle 即清理定时器，非常驻轮询）。 */
+const drainWaiters = new Set<() => void>()
+
+function notifyDrained(): void {
+  for (const notify of [...drainWaiters]) {
+    try { notify() } catch { /* 观察者失败不影响队列状态 */ }
+  }
+}
 
 /**
  * 写队列运行态计数（cycle-74 · BL-PERF-06）。
@@ -110,20 +133,122 @@ function pumpWrites(): void {
   if (pumping) return
   pumping = true
   const step = () => {
-    const job = writeQueue.shift()
-    if (!job) { pumping = false; return }
+    const entry = writeQueue.shift()
+    if (!entry) { pumping = false; activeWrite = null; notifyDrained(); return }
+    activeWrite = entry
     // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知
-    try { job(); writeQueueStats.done++ } catch { writeQueueStats.failed++ }
+    if (activeWrite === entry) {
+      try { entry.run(); writeQueueStats.done++ } catch { writeQueueStats.failed++ }
+      if (activeWrite === entry) activeWrite = null
+    }
+    notifyDrained()
     // 让出事件循环再取下一条（关键：否则队列本身成了一次新阻塞）
     setImmediate(step)
   }
   setImmediate(step)
 }
 
+/**
+ * 有界排空写队列。每个 job 应是短同步事务；逐条让出，避免卸载本身制造长阻塞。
+ * 超时不假装成功：返回 remaining，由调用方丢弃剩余旧代任务后再关库。
+ * 正在同步执行的那一条无法被 JS 抢占；等待其返回后，调用方才可关闭连接。
+ */
+export function drainWriteQueue(timeoutMs = 1500): Promise<{ drained: boolean, remaining: number }> {
+  if (!pumping && !writeQueue.length) return Promise.resolve({ drained: true, remaining: 0 })
+  const deadlineAt = Date.now() + Math.max(0, timeoutMs)
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const finish = () => {
+      if (!drainWaiters.delete(notify)) return
+      if (timer) clearTimeout(timer)
+      const remaining = writeQueue.length
+      const drained = remaining === 0 && !pumping
+      timer = null
+      if (drained) return resolve({ drained, remaining })
+      // 有积压不等同于超时：持续等 pump 推进到空或截止线，不误报未完成排空。
+      if (deadlineAt > Date.now()) {
+        drainWaiters.add(notify)
+        timer = setTimeout(finish, Math.max(1, deadlineAt - Date.now()))
+        return
+      }
+      resolve({ drained, remaining })
+    }
+    const notify = () => finish()
+    drainWaiters.add(notify)
+    timer = setTimeout(finish, Math.max(0, timeoutMs))
+  })
+}
+
+/** 只等待/丢弃某代自有未执行任务；模块公共入队仅由无 owner 的收尾等待。 */
+export function pendingWritesFor(owner: WriteOwner): number {
+  if (owner == null) return writeQueue.length
+  let n = 0
+  // 无 owner 的公共入队是兼容/测试通道；正式装配的任务都带有自己代的 owner。
+  for (const e of writeQueue) if (e.owner === owner || e.owner === null) n++
+  return n
+}
+export function drainOwnedWrites(owner: WriteOwner, timeoutMs = 500): Promise<{ drained: boolean, remaining: number }> {
+  const busy = () => pumping && (owner == null ? activeWrite !== null : activeWrite?.owner === owner)
+  if (!pendingWritesFor(owner) && !busy()) return Promise.resolve({ drained: true, remaining: 0 })
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const check = () => {
+      if (settled) return
+      const n = pendingWritesFor(owner)
+      // 旧代自己的同步任务若仍在栈中，即使尚未执行队列为空也不等于已收敛。
+      if (n === 0 && !busy()) {
+        settled = true
+        if (timer) clearTimeout(timer)
+        drainWaiters.delete(check)
+        resolve({ drained: true, remaining: 0 })
+      }
+    }
+    drainWaiters.add(check)
+    timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      drainWaiters.delete(check)
+      resolve({ drained: pendingWritesFor(owner) === 0 && !busy(), remaining: pendingWritesFor(owner) })
+    }, Math.max(0, timeoutMs))
+  })
+}
+export function discardOwnedWrites(owner: WriteOwner): number {
+  let dropped = 0
+  for (let i = writeQueue.length - 1; i >= 0; i--) {
+    if (owner == null || writeQueue[i].owner === owner || writeQueue[i].owner === null) { writeQueue.splice(i, 1); dropped++ }
+  }
+    if (dropped) writeQueueStats.dropped += dropped
+    if (pumping && activeWrite?.owner === owner) {
+      // 正在执行的同步任务不可抢占；已过截止线后从记账上归为丢弃，完成后不重复计 done。
+      activeWrite = null
+      writeQueueStats.dropped++
+      notifyDrained()
+    }
+  notifyDrained()
+  return dropped
+}
+
+/** 卸载超时后的受控丢弃：旧代剩余 job 不再执行，按既有记账口径计入 dropped。 */
+export function discardQueuedWrites(): number {
+  const dropped = writeQueue.length
+  if (dropped) {
+    writeQueue.splice(0, dropped)
+    writeQueueStats.dropped += dropped
+  }
+  notifyDrained()
+  return dropped
+}
+
 /** 异步执行一次用户态写入（不阻塞调用方；失败静默） */
 export function enqueueUserWrite(job: QueuedWrite): void {
   try {
     if (typeof job !== 'function') return
+    if (currentOwner != null && revokedOwners.has(currentOwner)) {
+      writeQueueStats.enqueued++
+      writeQueueStats.dropped++
+      return
+    }
     /**
      * 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）。
      *
@@ -140,11 +265,12 @@ export function enqueueUserWrite(job: QueuedWrite): void {
       // 丢弃必须计数：可重放是**设计假设**，「丢了多少」必须可查（否则假设从没被验证）
       writeQueueStats.dropped += overflow
     }
-    writeQueue.push(job)
+    writeQueue.push({ owner: currentOwner, run: job })
     writeQueueStats.enqueued++
     pumpWrites()
   } catch { /* 入队失败不影响主链路 */ }
 }
+
 
 /**
  * 在事务中执行（性能关键路径）。
@@ -160,20 +286,43 @@ export function enqueueUserWrite(job: QueuedWrite): void {
  *   内层只递增深度并透传异常。这样 `rebuildPool` 可以用一个外层事务包住全部源。
  */
 const txDepth = new WeakMap<any, number>()
+/** 内层已失败而外层又 catch 吞掉时，不得提交半成事务；外层仍须收到失败。 */
+const txFailure = new WeakMap<any, unknown>()
+/** 不误报确定回滚：COMMIT 失败时尝试 ROLLBACK，仍失败附在异常上由领域层检视。 */
+function beginGate(db: any): void { db.exec('BEGIN'); txFailure.delete(db) }
+function commitGate(db: any): void {
+  const nested = txFailure.get(db)
+  if (nested !== undefined) {
+    txFailure.delete(db)
+    try { db.exec('ROLLBACK') } catch (rollbackError) {
+      throw Object.assign(new Error('内层事务已失败且 ROLLBACK 失败：' + String((rollbackError as any)?.message || rollbackError)), { cause: nested })
+    }
+    throw nested
+  }
+  try { db.exec('COMMIT') } catch (e) {
+    let outcomeUnknown = false
+    try { db.exec('ROLLBACK') } catch { outcomeUnknown = true }
+    const wrapped = new Error(String((e as any)?.message || e), { cause: e }) as any
+    if (outcomeUnknown) { wrapped.rollbackFailed = true; wrapped.commitUnknown = true }
+    throw wrapped
+  }
+}
 
 export function withTx<T>(db: any, fn: () => T): T {
   const depth = txDepth.get(db) || 0
-  if (depth === 0) { try { db.exec('BEGIN') } catch { /* 已在外部事务（非本门面） */ } }
+  if (depth === 0) beginGate(db)
   txDepth.set(db, depth + 1)
   try {
     const out = fn()
-    if (depth === 0) { try { db.exec('COMMIT') } catch { /* 自动提交模式 */ } }
+    if (depth === 0) commitGate(db)
     return out
   } catch (e) {
+    if (depth > 0) txFailure.set(db, e)
     if (depth === 0) { try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖原错 */ } }
     throw e
   } finally {
     txDepth.set(db, depth)
+    if (depth === 0) txFailure.delete(db)
   }
 }
 
@@ -185,19 +334,30 @@ export function withTx<T>(db: any, fn: () => T): T {
  * 本项目的重建是单飞作业（poolApi 的 rebuildJobs 单槽 + worker 单实例），
  * 已在编排层保证串行；写入路径的 withTx 都很短，不会与重建的长事务并发。
  */
-export async function withTxAsync<T>(db: any, fn: () => Promise<T>): Promise<T> {
+export function withTxAsync<T>(db: any, fn: () => Promise<T>): Promise<T> {
+  // 异步域并发共用主连接时必须串行；不同任务不能误加入别人的根事务。
+  const tail = asyncTxTails.get(db) || Promise.resolve()
+  const task = tail.catch(() => {}).then(() => runRootTx(db, fn))
+  asyncTxTails.set(db, task)
+  const forget = () => { if (asyncTxTails.get(db) === task) asyncTxTails.delete(db) }
+  task.then(forget, forget)
+  return task
+}
+const asyncTxTails = new WeakMap<any, Promise<any>>()
+async function runRootTx<T>(db: any, fn: () => Promise<T>): Promise<T> {
   const depth = txDepth.get(db) || 0
-  if (depth === 0) { try { db.exec('BEGIN') } catch { /* 已在外部事务 */ } }
+  if (depth === 0) beginGate(db)
   txDepth.set(db, depth + 1)
   try {
     const out = await fn()
-    if (depth === 0) { try { db.exec('COMMIT') } catch { /* 自动提交模式 */ } }
+    if (depth === 0) commitGate(db)
     return out
   } catch (e) {
+    if (depth > 0) txFailure.set(db, e)
     if (depth === 0) { try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖原错 */ } }
     throw e
   } finally {
     txDepth.set(db, depth)
+    if (depth === 0) txFailure.delete(db)
   }
 }
-

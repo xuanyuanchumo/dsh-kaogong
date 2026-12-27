@@ -40,20 +40,29 @@ async function main(): Promise<void> {
   const input = workerData as WorkerInput
   const post = (msg: any) => { try { parentPort && parentPort.postMessage(msg) } catch { /* 父线程已退出 */ } }
   const t0 = Date.now()
+  // 取消只在让出时送达；不能抢占同步函数，也不伪称已优雅完成提交。
+  const ac = new AbortController()
+  parentPort?.on('message', (m: any) => { if (m && m.type === 'cancel') ac.abort(new DOMException('重建已取消', 'AbortError')) })
+  let mod: any = null
   post({ type: 'ready', at: t0 })
   try {
     // 动态 import：worker 启动即加载重模块会拖慢线程创建；且 node:sqlite 需延迟加载（旧 Node 兼容）
-    const mod = await import('./poolIngest.js')
+    mod = await import('./poolIngest.js')
     await chunkYield()
     const onProgress = (p: any) => post({ type: 'progress', progress: p, at: Date.now() })
-    const opts = { maxFiles: input.maxFiles, maxPapers: input.maxPapers, onProgress }
+    if (ac.signal.aborted) ac.signal.throwIfAborted()
+    const opts = { maxFiles: input.maxFiles, maxPapers: input.maxPapers, onProgress, signal: ac.signal }
+    if (ac.signal.aborted) ac.signal.throwIfAborted()
     const result = input.mode === 'incremental'
       ? await mod.incrementalRebuild(input.repoRoot, input.dataDir, opts)
       : await mod.rebuildPool(input.repoRoot, input.dataDir, { ...opts, rebuild: true })
     await chunkYield()
     post({ type: 'done', result, elapsedMs: Date.now() - t0 })
   } catch (e: any) {
-    post({ type: 'failed', error: String((e && e.message) || e), elapsedMs: Date.now() - t0 })
+    post({ type: 'failed', canceled: e?.name === 'AbortError' || ac.signal.aborted, error: String((e && e.message) || e), elapsedMs: Date.now() - t0 })
+  } finally {
+    // 所有早退、失败、取消与成功路径都由 worker 关闭自己打开的连接；不触碰主线程连接。
+    try { mod?.resetPoolDb?.() } catch { /* 线程回收由 terminate 兜底 */ }
   }
 }
 
