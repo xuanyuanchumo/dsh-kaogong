@@ -23,6 +23,8 @@
  */
 import { quotaPlan } from '../shared/kernel.js'
 
+import { effectiveAnswerSql, effectiveOptionsSql } from '../adapters/poolManualReview.js'
+
 export function makePoolSampler(ctx: any): any {
   const { requireDb, getCachedStats, errFields, rowToQuestion } = ctx
   const poolRowToQuestion = rowToQuestion
@@ -88,7 +90,7 @@ export function makePoolSampler(ctx: any): any {
       // 「解题思路/最快解法/易错陷阱/母题思维」（ROADMAP 阶段 2 缺口 ①）
       rows = db.prepare(
         `SELECT canonical_id, qid, source_id, local_key, module, category, kadian, qtype,
-           stem, options, answer, analysis, reasoning, fastest, pitfalls, mother, doubt, ask_model,
+           stem, options, answer, ${effectiveAnswerSql()} AS effective_answer, ${effectiveOptionsSql()} AS effective_options, analysis, reasoning, fastest, pitfalls, mother, doubt, ask_model,
            group_material, group_material_no,
            images, has_image, paper, region, year, freq
          FROM question ${w} ORDER BY RANDOM() LIMIT ?`,
@@ -107,7 +109,7 @@ export function makePoolSampler(ctx: any): any {
     // 三层各自 ORDER BY RANDOM()（层内多样性），层间**确定性配额**——抽题结果分布
     // 可预期（带图必有），随机性保留在层内。
     const SELECT_COLS = `canonical_id, qid, source_id, local_key, module, category, kadian, qtype,
-      stem, options, answer, analysis, reasoning, fastest, pitfalls, mother, doubt, ask_model,
+      stem, options, answer, ${effectiveAnswerSql()} AS effective_answer, ${effectiveOptionsSql()} AS effective_options, analysis, reasoning, fastest, pitfalls, mother, doubt, ask_model,
       group_material, group_material_no, material_ref,
       images, has_image, paper, region, year, freq, seq`
     const picked: any[] = []

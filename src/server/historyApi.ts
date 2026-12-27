@@ -30,6 +30,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
 import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
+import { effectiveAnswerSql, effectiveOptionsSql } from '../adapters/poolManualReview.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -108,7 +109,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
        */
       if (kw.length >= 3) {
         pushRows(pdb.prepare(
-          `SELECT q.* FROM question_fts f JOIN question q ON q.id = f.rowid
+          `SELECT q.*, ${effectiveAnswerSql('q')} AS effective_answer, ${effectiveOptionsSql('q')} AS effective_options FROM question_fts f JOIN question q ON q.id = f.rowid
            WHERE question_fts MATCH ? ORDER BY bm25(question_fts) LIMIT ?`,
         ).all(kw, take) as any[])
       }
@@ -122,7 +123,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
       // L2：题干单列（比双列快一个数量级）——仅在 L1 无命中时
       if (!rows.length) {
         pushRows(pdb.prepare(
-          "SELECT * FROM question WHERE stem LIKE ? ESCAPE '\\' LIMIT ?",
+          `SELECT q.*, ${effectiveAnswerSql('q')} AS effective_answer, ${effectiveOptionsSql('q')} AS effective_options FROM question q WHERE stem LIKE ? ESCAPE '\\' LIMIT ?`,
         ).all(likeKw, take) as any[])
       }
       /**
@@ -141,7 +142,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
        */
       if (!rows.length && kw.length >= 3) {
         pushRows(pdb.prepare(
-          "SELECT * FROM question WHERE analysis LIKE ? ESCAPE '\\' LIMIT ?",
+          `SELECT q.*, ${effectiveAnswerSql('q')} AS effective_answer, ${effectiveOptionsSql('q')} AS effective_options FROM question q WHERE analysis LIKE ? ESCAPE '\\' LIMIT ?`,
         ).all(likeKw, take) as any[])
       }
     } catch { /* 单段失败不丢弃已得结果 */ }

@@ -49,7 +49,10 @@ test('PAPER-SCHEMA-01 新库：paper/paper_material + question 卷级列 + v9 �
   for (const c of ['health', 'last_ingest_at', 'last_ingest_ms', 'question_count']) {
     expect(srcCols, '源表缺列 ' + c).toContain(c)
   }
-  expect(poolDbMod.POOL_SCHEMA_VERSION).toBe(9)
+  expect(poolDbMod.POOL_SCHEMA_VERSION).toBe(10)
+  expect(tables).toContain('manual_review')
+  expect(poolDbMod.META_TABLES).toContain('manual_review')
+  expect(poolDbMod.POOL_TABLES).not.toContain('manual_review')
   poolDbMod.resetPoolDb()
 })
 

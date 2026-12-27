@@ -31,6 +31,7 @@ import {
   withTxAsync, POOL_SCHEMA_VERSION,
 } from './poolDb.js'
 import { backfillContentFpFamilies } from './poolUpsert.js'
+import { reconcileManualReviewFlags } from './poolManualReview.js'
 import { ingestAll, registrySnapshot, sourceFingerprints, SOURCE_REGISTRY, type IngestProgress, type IngestFailure } from './poolSources.js'
 export { stripHtmlKeepImg, extractImages } from './poolSourceImpls.js'
 
@@ -129,6 +130,8 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       } catch { /* 清理失败不阻塞重建 */ }
       // content_fp 家族富字段回填（必须在 FTS rebuild 之前：FTS 基于最终 kadian/stem 文本）
       const enrichedRows = backfillContentFpFamilies(db)
+      // 上游摄入已结束；人工确认值是最后输入，防止替换/合并分支留下旧的物化标记。
+      try { reconcileManualReviewFlags(db) } catch (e: any) { throw new Error('人工校验标记收敛失败，已回滚：' + String(e && e.message || e)) }
       // FTS 重建（外部内容表模式）
       rebuildFts(db)
       // USES_METHOD 边生产必须在 FTS rebuild 之后（特征短语经 question_fts 反查命中题）

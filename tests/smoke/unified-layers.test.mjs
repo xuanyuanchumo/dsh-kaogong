@@ -70,7 +70,7 @@ test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用�
   const shape = readSrc('src/shared/storage.ts')
   const ws = readSrc('src/server/ws.ts')
   // v9：schema 版本常量外提到 shared/storage（单一事实源，client 侧亦引用）
-  expect(shape.includes('POOL_SCHEMA_VERSION = 9')).toBe(true)
+  expect(shape.includes('POOL_SCHEMA_VERSION = 10')).toBe(true)
   expect(pdb.includes('CREATE TABLE IF NOT EXISTS wrong_book') && pdb.includes('PRIMARY KEY(ws, sig)')).toBe(true)
   expect(pdb.includes('CREATE TABLE IF NOT EXISTS user_kv') && pdb.includes('PRIMARY KEY(ws, domain, k)')).toBe(true)
   // rebuild 白名单不纳入用户态表（用户错题/进度永不被题库重建冲掉）
@@ -163,7 +163,7 @@ test('C60-10 图形推理无损换源：source_extras 摄入 + 池唯一读路�
   const reader = readSrc('src/server/poolTuxing.ts')
   const http = readFamily('http')
   // schema：通用 source_extras 末列（无索引）+ 幂等迁移；版本常量在 shared/storage（v9 单一事实源）
-  expect(shape.includes('POOL_SCHEMA_VERSION = 9')).toBe(true)
+  expect(shape.includes('POOL_SCHEMA_VERSION = 10')).toBe(true)
   expect(pdb.includes('source_extras TEXT') && pdb.includes("['source_extras', 'TEXT']")).toBe(true)
   expect(/CREATE INDEX[^;]*source_extras/.test(pdb)).toBe(false)
   // 摄入：独立 UPDATE 写完整上游对象，merge 分支写 r.mergedInto（不扩 QUESTION_COLS）

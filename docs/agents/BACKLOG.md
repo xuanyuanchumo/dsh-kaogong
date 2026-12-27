@@ -1,7 +1,7 @@
 ---
 title: BACKLOG · dsh-kaogong 唯一未完成清单
 status: current
-updated: 2026-11-26
+updated: 2026-12-28
 ---
 
 # BACKLOG · dsh-kaogong 唯一未完成清单
@@ -189,6 +189,7 @@ BL-<域>-<两位序号>
 | **BL-API-13** | 行测六模块清单 6 处重复字面量 + 顺序漂移（用户可见） | 「六大模块」在 `adapters/repoData.ts` / `server/planSchedule.ts` / `server/poolTopics.ts` / `server/ws.ts` / `shared/manifest.ts` / `client/views/study-view.tsx` **各写一份**，且顺序不一致（客户端「判断推理优先」vs 服务端「政治理论优先」）→ 练习页模块卡顺序与统计面板/排程长期对不上。**根因不是「忘了抽公共」**：客户端无法 import `repoData.ts`（它 `import node:fs`，会把 fs 拉进浏览器 bundle 且违反 SMOKE-KERNEL-01）→ 只能手抄。另 `ws.ts` 白名单与 `/api/check` 写入侧判据是**两份独立字面量**，不同步即静默数据错位 | — | ① 新增 `src/shared/modules.ts`（零 IO：`XINGCE_MODULE_NAMES` 考纲顺序 + `XINGCE_MODULE_SET` 含「未分类」+ `normalizeModuleName`/`isXingceModule`/`xingceModules`）；② **六消费方全部改派生**（adapter 目录名 `0N-<模块名>` 由模块名派生，客户端换成 `xingceModules()`）；③ 写入侧（`http.ts`）与读取侧（`ws.ts`）共用同一归一函数，消除双白名单；④ bundler `EXTRA_MODULES` 收编 `shared/modules`；⑤ 守卫 `tests/unit/module-ssot.test.mjs` 10 条（形状/顺序/零 node 依赖/六消费方派生/负向禁手写数组/双白名单复辟/目录名派生/bundler 收编）；⑥ **负向验证实证**：把 `planSchedule` 改回手写数组 → 2 红（`MODULE-SSOT-06` + `-07`），恢复后 10/10 绿；⑦ 文档：`CONVENTIONS.md` §3.1 新增「跨半共享业务常量必须放 shared 零依赖层」判据表；⑧ `SMOKE-KERNEL-07` 形态守卫跟架构变更同步（原锚定整行字面量 → 改解析数组并断言包含，教训④） | ✅ |
 | **BL-SPLIT-03** | naoku.ts 退役查询面死代码（**已闭环，AUDIT-03**） | `/api/naoku/*` 六端点退役后，`src/adapters/naoku.ts` 残留 11 个零调用导出（naokuReady/naokuStatus/naokuStats/naokuQuestions/searchKadian/searchQuestionsByStem/questionsByKadian/papersByCategory/categoryList/open/initNaoku）+ 逐字重复的 ensureDb。**已修**：文件收窄为「摄入前置适配」——只留 `ensureNaokuDb`（分片合并，逐字等价）与幂等 `resetNaoku`（空操作，不再持有连接）；零 sqlite 依赖；260→24 有效行。守卫重锚定：`tests/smoke/img.test.mjs` 三条静态断言改锚活的实现（`poolSourceImpls.ts` 摄入占位化/材料字段 + `poolNaoku.ts` 出站映射）；`resetNaoku` 仍接 host cleanup（LIFE-01/02 绿） | — | 退役查询面删除且无残留调用；守卫重锚定后 `img.test.mjs` 11/11、`hot-reload-lifecycle` 7/7、`pool-naoku` 2/2；全量 121/1022 绿 | ✅ |
 | **BL-SEC-07** | RichText / hs13Inline 图片 src 缺协议白名单（已闭环，AUDIT-02） | `RichText.tsx` 与 `huasheng13-md.tsx` 的 `![alt](src)` 曾原样放进 `<img src>`，无 http(s)/kgimg 白名单——React 渲染不 innerHTML 故无 XSS，但可加载任意外部 URL（追踪/外链资源），与「纯本地离线」不符。**已修**：`shared/media.ts` 新增 `kgIsSafeImageSrc`（唯一事实源）：放行 kgimg:// · http(s):// · data:image/<位图或 svg> · 相对/同源路径；拒绝 javascript:/vbscript:/data:text/html/blob/file、协议相对外链 //evil、反斜杠伪装，判据先剥空白与控制字符（防 `java\tscript:` 绕过）；两处渲染器对拒绝的 src 不生成 `<img>`、原样当文本保留 | — | `tests/unit/img-src-whitelist.test.mjs` 3 条（白名单放行/拒绝 16 种/两处渲染器消费唯一事实源）；变异：scheme 分支放宽 → 拒绝测试红，恢复绿；受影响 render/smoke 97 条 + 全量 121 文件 1021 测试绿 | ✅ |
+| **BL-DATA-25** | 人工校验答案不持久也不生效：上游摄入覆盖、全量重建会清人工结论；详情只有局部「已校验」徽章，抽题/判分/模考/历史搜索未走到该答案；未知 ID 也可写，单选/占位物化与人工结论脱节。**本轮修复**：schema v10 `manual_review` 控制面持久权威、派生 review 镜像只属上游证据、旧无证行隔离、有效值/取证选项投影、事务写入/重建回算、实际读判路径采用人工确认与 React 回读/迟到竞态。见研究 47。**未声称**：与未合并 #59/#60/#61 交叉整合；正式用户桌面/更新器/升级迁移未重放；旧无证结论未自动授权，跨 canonical 别名与快照语义仍按各自范围处理。 |
 
 ---
 

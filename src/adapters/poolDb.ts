@@ -450,6 +450,8 @@ export function poolStats(db: any): any {
     assets: one('SELECT COUNT(*) c FROM asset'),
     sources: one('SELECT COUNT(*) c FROM source'),
     reviews: one('SELECT COUNT(*) c FROM review'),
+    manualReviews: one("SELECT COUNT(*) c FROM manual_review WHERE authority='local' AND status='confirmed'"),
+    unattributedReviews: one("SELECT COUNT(*) c FROM manual_review WHERE authority='legacy_unattributed' AND status='unattributed'"),
     studyEvents: one('SELECT COUNT(*) c FROM study_event'),
     // ⚠️ 空串判定必须用 `LENGTH(x) > 0`，**不可用双引号空串**（SQLite 视为标识符 → 查询报错 → 恒为 0）
     // （本项目既有纪律，见 AGENTS.md §2.3）

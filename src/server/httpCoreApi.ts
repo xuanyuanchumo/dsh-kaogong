@@ -45,6 +45,7 @@ import { auditDomains } from '../shared/domains.js'
 import { poolFresh } from './poolNaoku.js'
 import { dataLocationReport } from './dataRoot.js'
 import { makeImageSearchApi } from './imageSearchApi.js'
+import { getPoolEffectiveAnswer } from '../adapters/poolManualReview.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface CoreApiDeps {
@@ -153,9 +154,31 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
   }
   if (path === '/api/check' && method === 'POST') {
     const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
-    const answer = (post.answer || '').toUpperCase().trim()
-    const isCorrect = answer === q.correctAnswer
+    if (!q || (!q.correctAnswer && !q.canonicalId && !String(q.id || '').startsWith('q:'))) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    // canonicalId 可以是错误快照 id；池内判分只认当前权威（含人工确认），不信任请求旧答案。
+    const cid = String(q.canonicalId || (String(q.id || '').startsWith('q:') ? q.id : '')).trim()
+    let rightAnswer = String(q.correctAnswer || '').trim()
+    let answerAuthority = 'client'
+    let manualText = false
+    if (poolDb()) {
+      try {
+        const poolAnswer = getPoolEffectiveAnswer(poolDb(), cid)
+        if (poolAnswer) {
+          rightAnswer = poolAnswer.answer
+          answerAuthority = poolAnswer.authority
+          manualText = poolAnswer.authority === 'manual' && !poolAnswer.isChoice
+          q.correctAnswer = rightAnswer
+        }
+      } catch {
+        // 有池却读不到当前裁决时不得回退到请求里的旧答案，否则人工结论可能被判错。
+        return { error: '当前答案标准暂不可读取，本次未判分、未记录作答', ...errFields('POOL_QUERY_FAILED', '稍后重试；不要据此更改已提交的答案') }
+      }
+    }
+    if (!rightAnswer) return { error: '该题缺少可判定的正确答案', ...errFields('QUESTION_NOT_ANSWERABLE', '可在统一题库核对后重新校验此题的答案') }
+    const rawUserAnswer = typeof post.answer === 'string' ? post.answer : ''
+    // 人工确认的文字答案区分大小写/内部空白；字母选项和旧官方口径保持原判分。
+    const answer = manualText ? rawUserAnswer.trim() : rawUserAnswer.trim().toUpperCase()
+    const isCorrect = manualText ? !!answer && answer === rightAnswer : answer === rightAnswer.toUpperCase()
     const progress = domains.store.loadProgress(wsRaw || undefined)
     // BL-DATA-04：label 有界（sec-audit 实测 900KB label 使 progress.json 91KB→1.09MB，
     // 而每次判分都整文件重写 → 写放大 + 环形/快照全部被拖累）。标签是短显示名，64 字符足够。
@@ -264,7 +287,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
       // v9-b：流水走写队列（判分是核心路径，不该为一条统计 INSERT 在写锁上排队）
       enqueueUserWrite(() => { try { putStudyEvent(poolDb(), ev) } catch { /* 单条静默 */ } })
     } catch { /* 流水写失败不影响判分返回 */ }
-    return { isCorrect, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
+    return { isCorrect, correctAnswer: rightAnswer, answerAuthority, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
   }
   if (path === '/api/progress' && method === 'GET') {
     const p = domains.store.loadProgress(wsRaw || undefined)

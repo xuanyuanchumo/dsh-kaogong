@@ -286,21 +286,27 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       }
     } catch { /* materials 缺失不影响 */ }
 
-    // ⑥ review：人工校验
-    try {
-      const insR = db.prepare('INSERT INTO review(canonical_id,official_answer,verified_answer,status,at) VALUES(?,?,?,?,?) ON CONFLICT(canonical_id) DO UPDATE SET official_answer=excluded.official_answer, verified_answer=excluded.verified_answer, status=excluded.status')
-      for (const r of upstream.prepare('SELECT qid,official_answer,verified_answer,status,verified_at FROM review_verified').all() as any[]) {
-        const qid = String(r.qid ?? '').trim()
-        if (!qid) continue
-        const canon = deriveCanonicalId(qid, '', '')
-        try {
-          insR.run(canon, String(r.official_answer ?? ''), String(r.verified_answer ?? ''), String(r.status ?? ''), String(r.verified_at || new Date().toISOString()))
-          stats.reviews++
-          putRelation(db, 'REVIEWED', 'question', canon, 'review', canon, 1.0, JSON.stringify({ src: 'naoku.review_verified' }))
-          stats.relations++
-        } catch { /* 单条失败不阻塞 */ }
-      }
-    } catch { /* review 缺失不影响 */ }
+    // ⑥ 上游 review_verified → 只作派生镜像；人工确认的持久权威在 manual_review。
+    // 上游可选表缺失按空快照处理；镜像行写入失败留审计计数，不静默清空后提交。
+    let upstreamRows: any[] = []
+    try { upstreamRows = upstream.prepare('SELECT qid,official_answer,verified_answer,status,verified_at FROM review_verified').all() as any[] } catch { /* 可选上游表缺失 */ }
+    // 仅删属于本来源证据的派生行（含增量删除）；不改独立的人工权威表。
+    const mirrorEvidence = JSON.stringify({ src: 'naoku.review_verified' })
+    const own = "rel_type='REVIEWED' AND src_kind='question' AND dst_kind='review' AND evidence = ?"
+    db.prepare(`DELETE FROM review WHERE canonical_id IN (SELECT src_id FROM relation WHERE ${own})`).run(mirrorEvidence)
+    db.prepare(`DELETE FROM relation WHERE ${own}`).run(mirrorEvidence)
+    const insR = db.prepare('INSERT INTO review(canonical_id,official_answer,verified_answer,status,at) VALUES(?,?,?,?,?) ON CONFLICT(canonical_id) DO UPDATE SET official_answer=excluded.official_answer, verified_answer=excluded.verified_answer, status=excluded.status, at=excluded.at')
+    for (const r of upstreamRows) {
+      const qid = String(r.qid ?? '').trim()
+      if (!qid) continue
+      const canon = deriveCanonicalId(qid, '', '')
+      try {
+        insR.run(canon, String(r.official_answer ?? ''), String(r.verified_answer ?? ''), String(r.status ?? ''), String(r.verified_at || new Date().toISOString()))
+        stats.reviews++
+        putRelation(db, 'REVIEWED', 'question', canon, 'review', canon, 1.0, mirrorEvidence)
+        stats.relations++
+      } catch { stats.errorCount++ }
+    }
     })
     console.log('[naoku-dbg] insert=' + stats.dbgIns + ' merge=' + stats.dbgMerge + ' rows=' + rows.length)
     // ← 事务闭合（单源一个事务；失败回滚该源，不留半成品源）

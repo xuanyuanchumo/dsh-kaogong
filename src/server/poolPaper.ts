@@ -17,6 +17,7 @@ import { poolDb } from '../adapters/poolDb.js'
 import { errFields } from '../shared/errors.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全部真题卷）
 import { kgLikeContains } from '../shared/kernel.js'
+import { effectiveAnswerSql, effectiveOptionsSql } from '../adapters/poolManualReview.js'
 
 /**
  * cycle-60 R9：方法论参考从 knowledge 表读（替代 getMethodRef 的 md 直读）。
@@ -149,17 +150,17 @@ export function poolLoadPaper(paperId: string): any {
      * 模考链（本函数）不带 → 同一道题两条路写进错题本的 module 不同。
      * 修法 = 补齐列，让两条链路走**同一字段**（下一行的 fallback 链见 paperApi）。
      */
-    rows = db.prepare(`SELECT q_no no, stem, options, answer correct_answer, analysis, score,
+  rows = db.prepare(`SELECT q_no no, stem, options, ${effectiveOptionsSql('question')} effective_options, answer correct_answer, ${effectiveAnswerSql('question')} effective_answer, analysis, score,
       requirement, reference, related_materials relatedMaterials, group_material groupMaterial,
       material_mid, qtype, module, canonical_id
       FROM question WHERE paper_id=? ORDER BY q_no`).all(paperId) as any[]
   } catch { rows = [] }
   const questions = rows.map(r => {
     let options: any = {}
-    try { if (typeof r.options === 'string' && r.options) options = JSON.parse(r.options) } catch { options = {} }
+    try { if (typeof r.effective_options === 'string' && r.effective_options) options = JSON.parse(r.effective_options) } catch { options = {} }
     return {
       no: Number(r.no || 0), stem: String(r.stem || ''), type: String(r.qtype || ''), options,
-      correctAnswer: String(r.correct_answer || ''),
+      correctAnswer: String(r.effective_answer == null ? (r.correct_answer || '') : r.effective_answer),
       score: r.score == null ? null : Number(r.score),
       requirement: String(r.requirement || ''), relatedMaterials: String(r.relatedMaterials || ''),
       reference: String(r.reference || ''), analysis: String(r.analysis || ''),

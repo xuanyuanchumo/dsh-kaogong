@@ -68,7 +68,7 @@ L1 数据源层（Source）  16 个第三方仓库（只读，永不修改）
 
 ---
 
-## 3. Schema（`POOL_SCHEMA_VERSION = 1`）
+## 3. Schema（`POOL_SCHEMA_VERSION = 10`；v9 业务表清单见研究 27，v10 人工权威见研究 47）
 
 ```
 meta(k,v)                       —— schema_version / built_at / source_fingerprint / ingest_stats / source_registry
@@ -80,7 +80,9 @@ relation(rel_type,src_*,dst_*,weight,evidence)  —— 统一边表（10 种 rel
 material(mid UNIQUE,…)          —— 共享材料实体
 question_fts                    —— FTS5 trigram（content='question' 外部内容表）
 study_event(…)                  —— 用户态学习事件
-review(canonical_id PK,…)       —— 人工校验
+review(canonical_id PK,…)       —— 上游 review_verified 的派生镜像（不用于判分）
+manual_review(canonical_id PK, authority/status/decided_at/revision/reviewed_options…)
+                                —— 人工确认权威；不回填旧无证行，不随重建清空
 ```
 
 ### 3.1 canonical_id 派生（统一口径）
@@ -219,6 +221,8 @@ export function ingestXxxSource(ctx: any): any {
 ```
 
 **守卫**：`SMOKE-KERNEL-05`（存储层优先的代码形态）· `SMOKE-KERNEL-05b`（池供数路径零 fs 读）。
+
+> DATA-25 起：取题、详情、真卷、Naoku/图推 reader 与历史搜索从有效答案/选项投影；`/api/check` 在池内按当前权威重新判分而非信任旧题快照。物化标记（单选/占位）在人工确认事务中重算并在重建提交前重算；题库原文不改写。错题历史快照保留当时记录，回池 hydrate 使用新权威。
 
 ---
 

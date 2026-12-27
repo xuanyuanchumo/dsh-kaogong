@@ -42,6 +42,7 @@ import { handlePoolRebuild, handlePoolRebuildStatus } from './poolRebuild.js'
 // ── BL-SPLIT-03（AUDIT-03）：纯投影族与抽题器已外提，本文件保留同名再导出（消费方零改动）──
 import { questionToLegacyRow, poolRowToQuestion, poolQuestionDetail } from './poolProjection.js'
 import { makePoolSampler } from './poolSample.js'
+import { saveManualReview, normalizeManualReviewAnswer, getPoolEffectiveAnswer } from '../adapters/poolManualReview.js'
 export { poolRowToQuestion, poolQuestionDetail }
 
 
@@ -406,21 +407,27 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     if (path === '/api/pool/review' && method === 'POST') {
       const db = requireDb()
       if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
+      if (isRebuilding()) return { error: '题库正在重建，完成后再提交人工校验', ...errFields('DATA_INGESTING', '留在当前题目，重建结束后再提交；本次未写入') }
       const canonicalId = String((post && post.canonicalId) || '').trim()
-      const verifiedAnswer = String((post && post.verifiedAnswer) || '').trim()
       if (!canonicalId) return { error: '缺少 canonicalId', ...errFields('BAD_REQUEST', '从检索结果点开题目后再校验') }
-      if (!verifiedAnswer) return { error: '缺少 verifiedAnswer', ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
-      const at = new Date().toISOString()
+      if (typeof (post && post.verifiedAnswer) !== 'string' || !post.verifiedAnswer.trim()) return { error: '缺少 verifiedAnswer', ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
+      if (post.status != null && post.status !== 'confirmed') return { error: '仅支持 confirmed 的人工确认结论', ...errFields('BAD_REQUEST', '请提交核对后的确认答案') }
+      const q = db.prepare('SELECT canonical_id, answer, stem, options FROM question WHERE canonical_id=?').get(canonicalId) as any
+      if (!q) return { error: '题目不存在，无法写入人工答案', ...errFields('QUESTION_MISSING', '从检索结果点开题目后再校验') }
+      const current = getPoolEffectiveAnswer(db, canonicalId)
+      if (!current) return { error: '题目当前不可读取，无法写入人工答案', ...errFields('POOL_QUERY_FAILED', '稍后重试；本次未写入') }
+      // 已有人工确认时按当时取证选项核对，不把旧字母静默绑定到上游后来替换的选项。
+      const checked = normalizeManualReviewAnswer(current.options, post.verifiedAnswer)
+      if (!checked.ok) return { error: checked.error, ...errFields('BAD_REQUEST', '按题目有效选项填写人工核对后的答案') }
+      const verifiedAnswer = checked.value
       try {
-        db.prepare(
-          `INSERT INTO review(canonical_id,official_answer,verified_answer,status,at) VALUES(?,?,?,?,?)
-           ON CONFLICT(canonical_id) DO UPDATE SET verified_answer=excluded.verified_answer, status=excluded.status, at=excluded.at`,
-        ).run(canonicalId, String((post && post.officialAnswer) || ''), verifiedAnswer, String((post && post.status) || 'confirmed'), at)
+        // officialAnswer 以库内原文为准；人工表与物化列同一事务提交。
+        const saved = saveManualReview(db, canonicalId, String(q.answer ?? ''), verifiedAnswer, new Date().toISOString(), { stem: String(q.stem ?? ''), options: current.options })
         // cycle-36 O1：review 写入也变更数据 → 统计快照失效（口径新鲜）
         invalidateStatsCache('review-write')
         // v9：人工校验改变题目事实 → 广播（图谱/检索/统计等派生缓存级联失效）
         broadcast('question', 'review-write')
-        return { ok: true, canonicalId, verifiedAnswer, at }
+        return { ok: true, canonicalId, verifiedAnswer, at: saved.decidedAt, answerAuthority: 'manual', revision: saved.revision, isSingleChoice: saved.isSingleChoice }
       } catch (e: any) {
         return { error: '写入失败: ' + (e && e.message ? e.message : String(e)), ...errFields('POOL_QUERY_FAILED', '稍后重试；校验记录不会丢失已有数据') }
       }

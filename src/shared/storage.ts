@@ -29,8 +29,9 @@ export const POOL_DB_NAME = '.kaogong.db'
  *   v9 统一数据层收口：管理域实体化（practice_session/import_batch/import_item/ingest_job
  *      /app_setting/migration/entity_attr/search_event）+ 派生快照入表（snapshot）
  *      + knowledge_fts（方法论检索零外源直读）+ wrong_book 实体化列 + source 健康列
+ *   v10 +manual_review（持久人工答案裁决，与可重建的上游 review 镜像分离）
  */
-export const POOL_SCHEMA_VERSION = 9
+export const POOL_SCHEMA_VERSION = 10
 
 /** 表分组：派生数据（rebuild 清空） */
 export const POOL_TABLES = [
@@ -44,7 +45,7 @@ export const USER_TABLES = [
 ] as const
 
 /** 表分组：控制面/台账（随库持久；rebuild 保留——历史事实不可重建） */
-export const META_TABLES = ['app_setting', 'migration', 'ingest_job', 'entity_attr'] as const
+export const META_TABLES = ['app_setting', 'migration', 'ingest_job', 'entity_attr', 'manual_review'] as const
 
 /** 全部业务表（白盒面板 / 守卫 / 迁移巡检的统一枚举源） */
 export const ALL_TABLES = [...POOL_TABLES, ...USER_TABLES, ...META_TABLES] as const

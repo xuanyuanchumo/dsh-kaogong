@@ -388,7 +388,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
             materialRef: q.materialRef || '',
             groupMaterial: q.groupMaterial || '',
             groupMaterialNo: q.groupMaterialNo || 0,
-            canonicalId: q.id || '',
+            canonicalId: q.canonicalId || q.id || '',
             kadian: (q.dims && q.dims.kadian) || q.kadian || '',
           })
           collected++

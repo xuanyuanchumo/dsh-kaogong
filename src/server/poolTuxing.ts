@@ -18,6 +18,7 @@ import { poolDb } from '../adapters/poolDb.js'
 // BL-API-26b：TUXING_PAGE_MAX 与 CAT_NAMES 同源导入——分页上限只允许有一个事实源
 import { CAT_NAMES, TUXING_PAGE_MAX } from '../adapters/tuxing.js'
 import { errFields } from '../shared/errors.js'
+import { effectiveAnswerSql } from '../adapters/poolManualReview.js'
 
 /** 中文分类名 → cat 代码（rule_type 的反向索引；extras 优先，此表仅旧库兜底） */
 const CAT_CODES: Record<string, string> = (() => {
@@ -56,6 +57,8 @@ export function poolRowToTuxing(r: any): any {
     || (CAT_NAMES[ruleType] ? ruleType : (CAT_CODES[ruleType] || ''))
   // catName 显示名：rule_type（中文或旧码）> cat 代码查表 > 其他（与 tuxing.ts 同口径）
   const catName = CAT_NAMES[ruleType] || ruleType || CAT_NAMES[cat] || '其他'
+  const effective = r?.effective_answer == null ? '' : String(r.effective_answer)
+  const officialChoice = /^[A-Z]+$/.test(String(r?.answer ?? '').trim().toUpperCase()) || /^[A-Za-z]+$/.test(String(ex.ans ?? ''))
   return {
     id: String(ex.id ?? r?.qid ?? ''),
     group: String(ex.g ?? ''),
@@ -65,7 +68,8 @@ export function poolRowToTuxing(r: any): any {
     cat,
     catName,
     fmt: String(ex.fmt ?? ''),
-    ans: String(ex.ans ?? r?.answer ?? '').toUpperCase(),
+    // 字母选项题的有效答案随人工更新；纯文字答案不可因历史大写字面量被 ^ 转换。
+    ans: effective ? (officialChoice ? effective.toUpperCase() : effective) : String(ex.ans ?? r?.answer ?? '').toUpperCase(),
     exp: String(ex.exp ?? r?.analysis ?? ''),
     acc: String(ex.acc ?? ''),
     trap: String(ex.trap ?? ''),
@@ -85,7 +89,7 @@ function decorate(q: any): any {
 /** 安全查询（失败 → 空数组，绝不抛） */
 function rows(db: any): any[] {
   if (!db) return []
-  try { return db.prepare("SELECT * FROM question WHERE source_id='gk-tuxing'").all() as any[] } catch { return [] }
+  try { return db.prepare(`SELECT q.*, ${effectiveAnswerSql('q')} AS effective_answer FROM question q WHERE q.source_id='gk-tuxing'`).all() as any[] } catch { return [] }
 }
 
 /**

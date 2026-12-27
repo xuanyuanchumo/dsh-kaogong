@@ -164,8 +164,14 @@ export async function openPoolDb(dataDir: string, opts: { rebuild?: boolean } = 
      *   · `wal_autocheckpoint` 保持默认（1000 页）：checkpoint 太频繁会与长事务抢锁。
      */
     db.exec('PRAGMA synchronous=NORMAL;')
-    db.exec(SCHEMA_SQL)
-    applyPoolMigrations(db)
+    try {
+      db.exec(SCHEMA_SQL)
+      applyPoolMigrations(db)
+    } catch (e) {
+      // 迁移失败不留下半开连接（尤其 v10 未确认旧 review 行归属时）。
+      try { db.close() } catch { /* 已关闭 */ }
+      throw e
+    }
     state.db = db
     state.path = path
     state.schemaOk = true
@@ -202,6 +208,8 @@ export function poolDbStatus(): any {
 
 /** 关闭连接（数据根热变更/卸载时；换根重建纪律——cycle-16 教训⑬） */
 export function resetPoolDb(): void {
+  closeReadConn()
+  rebuildingFlag = false
   try { if (state.db && state.db.close) state.db.close() } catch { /* 已关闭 */ }
   state.db = null
   state.failed = false
@@ -260,4 +268,3 @@ export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?
     return { status: 'failed', reason: String((e && e.message) || e).slice(0, 200) }
   }
 }
-

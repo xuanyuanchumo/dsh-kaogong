@@ -13,6 +13,7 @@
  */
 import { putRelation, putQuestionSource } from './poolDb.js'
 import { kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
+import { getPoolEffectiveAnswer } from './poolManualReview.js'
 
 /** question 表列清单（33 个绑定参数，与 prepare 顺序严格一致） */
 export const QUESTION_COLS = `qid,fp,canonical_id,source_id,local_key,module,category,kadian,rule_type,qtype,ask_model,
@@ -204,7 +205,9 @@ export function upsertQuestionBundle(
    */
   if (putQs && putQs.db) {
     try {
-      const probe = { stem: q.stem, options: q.options, answer: q.answer }
+      // 重摄入不能把人工作出的单选/占位标记冲回官方旧值。
+      const effective = getPoolEffectiveAnswer(putQs.db, canon)
+      const probe = { stem: q.stem, options: effective ? effective.options : q.options, answer: effective ? effective.answer : q.answer }
       // cycle-75：两列一次写完（占位判定 + 单选题可作答判定，同源 kernel 判据）
       putQs.db.prepare('UPDATE question SET is_placeholder = ?, is_single_choice = ? WHERE canonical_id = ?')
         .run(kgIsPlaceholderQuestion(probe) ? 1 : 0, kgIsSingleChoiceAnswerable(probe) ? 1 : 0, canon)

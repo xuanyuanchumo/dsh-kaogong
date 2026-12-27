@@ -15,6 +15,7 @@ import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
 import { kgLikeContains } from '../shared/kernel.js'
+import { effectiveAnswerSql, effectiveOptionsSql } from '../adapters/poolManualReview.js'
 
 /**
  * 整库数据质量门（仍有独立用途：白盒提示「旧库建议重建」）。
@@ -38,7 +39,7 @@ function q(db: any, sql: string, ...args: any[]): any[] {
 
 /** 题行 → 深度题库同形题目（与 naokuQuestions 输出对齐，供 /api/naoku/questions|practice 消费） */
 export function poolRowToNaoku(r: any): any {
-  let options: any = r.options
+  let options: any = r.effective_options ?? r.options
   try { if (typeof options === 'string') options = JSON.parse(options) } catch { options = {} }
   let images: any[] = []
   try { if (typeof r.images === 'string' && r.images) images = JSON.parse(r.images) } catch { images = [] }
@@ -61,8 +62,8 @@ export function poolRowToNaoku(r: any): any {
     paper: r.paper || '',
     stem: r.stem || '',
     options: options || {},
-    answer: r.answer || '',
-    correctAnswer: r.answer || '',
+    answer: r.effective_answer ?? r.answer ?? '',
+    correctAnswer: r.effective_answer ?? r.answer ?? '',
     analysis: r.analysis || '',
     reasoning: r.reasoning || '',
     fastest: r.fastest || '',
@@ -116,14 +117,14 @@ export function makePoolNaokuReader() {
   function questions(opts: { module?: string, category?: string, kadian?: string, count?: number, random?: boolean }): any[] {
     const db = poolDb()
     if (!db) return []
-    const where = ["source_id='naoku'"]
+    const where = ["q.source_id='naoku'"]
     const args: any[] = []
-    if (opts.module) { where.push('module = ?'); args.push(opts.module) }
-    if (opts.category) { where.push('category = ?'); args.push(opts.category) }
+    if (opts.module) { where.push('q.module = ?'); args.push(opts.module) }
+    if (opts.category) { where.push('q.category = ?'); args.push(opts.category) }
     // 考点模糊匹配：模式串转义通配符，SQL 侧 `ESCAPE '\'` 成对（见 kernel.kgLikeContains）
-    if (opts.kadian) { where.push("(kadian = ? OR kadian LIKE ? ESCAPE '\\')"); args.push(opts.kadian, kgLikeContains(opts.kadian)) }
+    if (opts.kadian) { where.push("(q.kadian = ? OR q.kadian LIKE ? ESCAPE '\\')"); args.push(opts.kadian, kgLikeContains(opts.kadian)) }
     const order = opts.random === false ? 'id' : 'RANDOM()'
-    const rows = q(db, `SELECT * FROM question WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`, ...args, Math.min(100, Math.max(1, opts.count || 1)))
+    const rows = q(db, `SELECT q.*, ${effectiveAnswerSql('q')} AS effective_answer, ${effectiveOptionsSql('q')} AS effective_options FROM question q WHERE ${where.join(' AND ')} ORDER BY ${order === 'id' ? 'q.id' : order} LIMIT ?`, ...args, Math.min(100, Math.max(1, opts.count || 1)))
     return rows.map(poolRowToNaoku)
   }
 

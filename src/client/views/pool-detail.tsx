@@ -199,11 +199,11 @@ function PoolGraphBtn({ d, api }: any) {
 }
 
 /**
- * 人工校验答案按钮（cycle-81 · BL-API-18）。
+ * 人工校验答案按钮（cycle-81 · BL-API-18；DATA-25 改为持久人工权威）。
  *
  * ── 为什么需要它 ──
- *   `POST /api/pool/review` 是本插件**唯一的写库端点**（写入 `review` 表：
- *   official→verified 答案校验），实现完整——含统计快照失效 + `broadcast('question')`
+ *   `POST /api/pool/review` 写入持久人工确认表（不再是上游派生的 `review` 表），
+ *   含统计快照失效 + `broadcast('question')`
  *   让图谱/检索/统计级联刷新。但它**既无 UI 消费也无任何测试**（client grep=0,
  *   tests grep=0），是审计标记的 P0-3「零消费零守卫的写端点」。
  *
@@ -215,40 +215,67 @@ function PoolGraphBtn({ d, api }: any) {
  * ── 设计 ──
  *   · 不弹窗、不新页面：按钮就在详情「答案」段旁，点开内联一行输入；
  *   · 默认值取当前答案（`d.answer`），用户改了才提交——减少无意义写入；
- *   · 成功后就地显示「已校验」并**不**自动关闭（用户可能还要继续看解析）；
- *   · 失败保留输入并显示原因（不假装成功）。
+ *   · 提交成功必须回读详情，题面、解析区及后续加入错题本均采用新权威；
+ *   · 失败或回读失败保留输入并显示原因，关闭/切题与迟到响应不能覆盖新题。
  */
 
-function PoolReviewBtn({ d, api }: any) {
+function PoolReviewBtn({ d, api, onReviewed }: any) {
   const [open, setOpen] = React.useState(false)
   const [val, setVal] = React.useState('')
   const [state, setState] = React.useState('idle')  // idle | busy | done | err
   const [msg, setMsg] = React.useState('')
+  const aliveRef = React.useRef(true)
+  const reqRef = React.useRef(0)
+  const cid = String((d && d.canonicalId) || '')
+  React.useEffect(() => {
+    aliveRef.current = true
+    return () => { aliveRef.current = false; reqRef.current++ }
+  }, [])
+  React.useEffect(() => {
+    // 关闭或切题后，不复用上一题的已校验态、输入和迟到响应。
+    reqRef.current++
+    setOpen(false); setVal(''); setState('idle'); setMsg('')
+  }, [cid])
   const cur = String((d && (d.answer || d.correctAnswer)) || '')
-  const start = () => { setVal(cur); setMsg(''); setOpen(true) }
+  const start = () => { setVal(cur); setMsg(''); setState('idle'); setOpen(true) }
   const submit = React.useCallback(async () => {
     const v = String(val || '').trim()
     if (!v) { setState('err'); setMsg('答案不能为空'); return }
     if (!d || !d.canonicalId) { setState('err'); setMsg('缺少 canonicalId，无法校验'); return }
+    if (!onReviewed) { setState('err'); setMsg('校验失败：无法核对已保存的结果'); return }
+    const token = ++reqRef.current
+    const live = () => aliveRef.current && token === reqRef.current
     setState('busy')
     try {
+      const submittedId = String(d.canonicalId)
       const out = await api('/pool/review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ canonicalId: d.canonicalId, officialAnswer: cur, verifiedAnswer: v, status: 'confirmed' }),
+        body: JSON.stringify({ canonicalId: submittedId, verifiedAnswer: v, status: 'confirmed' }),
       })
-      if (out && out.ok) { setState('done'); setMsg('已校验为 ' + v); setOpen(false) }
-      else { setState('err'); setMsg(String((out && out.error) || '校验失败')) }
-    } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
-  }, [api, d, val, cur])
-  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
+      // HTTP 200 的错误信封也可能带 ok:true；必须读到已保存的确认值才更新页面。
+      if (out && out.ok === true && !out.error && out.answerAuthority === 'manual' && typeof out.verifiedAnswer === 'string' && out.verifiedAnswer.trim()) {
+        if (!live()) return
+        const shown = await onReviewed(submittedId)
+        if (!live()) return
+        if (!shown) { setState('err'); setMsg('答案已保存，但详情刷新失败；请留在本题重试，勿误以为未保存'); return }
+        setState('done'); setMsg('已校验为 ' + String(shown.answer ?? '')); setOpen(false)
+      } else if (live()) { setState('err'); setMsg(String((out && out.error) || '校验失败：未确认答案已保存')) }
+    } catch (e: any) { if (live()) { setState('err'); setMsg(String((e && e.message) || e)) } }
+  }, [api, d, val, onReviewed])
+  if (state === 'done') return (
+    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+      <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
+      <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{'再次校验'}</button>
+    </span>
+  )
   if (!open) return <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{'校验答案'}</button>
   return (
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <input value={val} onChange={(e: any) => setVal(e.target.value)} placeholder="人工核对后的答案"
         data-kg-review-input="1"
         style={{ fontSize: 11, width: 120, padding: '3px 6px', borderRadius: 6, border: '1px solid rgba(148,163,184,.4)' }} />
-      <button style={KV_BTN} disabled={state === 'busy'} data-kg-review-submit="1" onClick={submit}>{state === 'busy' ? '提交中…' : '确认'}</button>
-      <button style={KV_BTN} onClick={() => { setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
+      <button style={KV_BTN} disabled={state === 'busy'} data-kg-review-submit="1" onClick={submit}>{state === 'busy' ? '提交中…' : state === 'err' ? '重试保存' : '确认'}</button>
+      <button style={KV_BTN} onClick={() => { reqRef.current++; setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
       {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
     </span>
   )
@@ -371,7 +398,7 @@ function PoolAnalysisVersionsBtn({ d, api }: any) {
            */}
           {answers.size > 1 ? (
             <div data-kg-analysis-versions-answer-conflict="1" style={{ fontSize: 10.5, color: '#dc2626', marginBottom: 6, fontWeight: 700 }}>
-              {'答案冲突：' + [...answers].join(' / ') + ' —— 请用上方「校验答案」裁决'}
+              {'答案冲突（上游原文）：' + [...answers].join(' / ') + (d.answerAuthority === 'manual' ? ' —— 本题已人工确认；此处保留原始对照' : ' —— 请用上方「校验答案」裁决')}
             </div>
           ) : null}
           {versions.map((v: any, i: number) => (
@@ -406,7 +433,7 @@ function PoolAnalysisVersionsBtn({ d, api }: any) {
 
 /** 单题聚合详情（七段渲染：来源/题型/题号 → 材料 → 题干 → 选项 → 答案 → 解析 → 五维/出处/关系） */
 
-export function PoolDetail({ d, onClose, onGo, api }: any) {
+export function PoolDetail({ d, onClose, onGo, api, onReviewed }: any) {
   if (!d) return null
   const dims = d.dims || {}
   const dimRows: any[] = [
@@ -414,7 +441,8 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
     ['母题规律', dims.mother], ['模型提示', dims.askModel], ['疑点', dims.doubt],
   ].filter((x: any) => x[1])
   const optEntries = Object.entries(poolOptionsOf(d.options))
-  const answer = String(d.answer || d.correctAnswer || '').trim()
+  const answer = String(d.answer ?? d.correctAnswer ?? '').trim()
+  const answerAuthority = d.answerAuthority === 'manual' ? 'manual' : 'official'
   const no = d.no || d.number || ''
   return (
     <Card title="单题聚合视图">
@@ -424,7 +452,7 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
         {onGo && d.module ? <button style={KV_BTN} onClick={() => onGo('practice', { module: d.module })}>练此模块 ›</button> : null}
         {api ? <PoolAddWrongBtn d={d} api={api} /> : null}
         {/* cycle-81 BL-API-18：人工校验入口（此前 /api/pool/review 零消费零守卫） */}
-        {api ? <PoolReviewBtn d={d} api={api} /> : null}
+        {api ? <PoolReviewBtn d={d} api={api} onReviewed={onReviewed} /> : null}
         <button style={KV_BTN} onClick={onClose}>关闭</button>
       </div>
       {/* ① 来源/题型/题号 */}
@@ -453,7 +481,7 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
         </div>
       ) : null}
       {/* ⑤ 答案 */}
-      {answer ? <div style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>正确答案：{answer}</div> : null}
+      {answer ? <div data-kg-effective-answer={answerAuthority} style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>正确答案：{answer}{answerAuthority === 'manual' ? '（人工确认）' : ''}</div> : null}
       {/* ⑥ 解析（放宽到 3000 字） */}
       {d.analysis ? (
         <details style={{ marginBottom: 8 }}>

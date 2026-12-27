@@ -176,12 +176,27 @@ import { PoolSamplePractice } from './pool-practice.js'
     finally { if (aliveRef.current) setBusy(false) }
   }, [api, load])
 
+  // 选择与回读共用代次：只允许最新题目的响应更新详情；关闭/卸载使旧请求失效。
+  const detailEpoch = React.useRef(0)
   const pick = React.useCallback(async (canonicalId: string) => {
+    const epoch = ++detailEpoch.current
     try {
       const d = await api('/pool/question?id=' + encodeURIComponent(canonicalId))
-      if (!aliveRef.current) return
+      if (!aliveRef.current || epoch !== detailEpoch.current || !d || d.error) return
       setDetail(d)
     } catch { /* 详情失败不打断主面板 */ }
+  }, [api])
+  const closeDetail = React.useCallback(() => { detailEpoch.current++; setDetail(null) }, [])
+  // 用回读结果取代局部「已校验」文案；不将 POST 回包直接当成整页权威。
+  const refreshReviewed = React.useCallback(async (canonicalId: string) => {
+    const epoch = ++detailEpoch.current
+    try {
+      const fresh = await api('/pool/question?id=' + encodeURIComponent(canonicalId))
+      if (!aliveRef.current || epoch !== detailEpoch.current) return null
+      if (!fresh || fresh.error || fresh.canonicalId !== canonicalId || fresh.answerAuthority !== 'manual' || !String(fresh.answer || '').trim()) return null
+      setDetail(fresh)
+      return fresh
+    } catch { return null }
   }, [api])
 
   // ⚠️ 早退在所有 hook 之后（cycle-24 C24-2）
@@ -249,10 +264,10 @@ import { PoolSamplePractice } from './pool-practice.js'
         </Card>
       ) : null}
 
-      {detail ? <PoolDetail d={detail} onClose={() => setDetail(null)} onGo={onGo} api={api} /> : null}
+      {detail ? <PoolDetail d={detail} onClose={closeDetail} onGo={onGo} api={api} onReviewed={refreshReviewed} /> : null}
 
       <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', lineHeight: 1.7 }}>
-        统一题库是**派生层**：全部内容可从上游重建（上游仓库只读，永不修改）。
+        题目正文来自可重建的上游派生层（上游仓库只读，永不修改）；人工答案结论单独持久保留。
         统一身份 = qid 优先，fp 次之，内容哈希兜底；同一道题在多源出现时合并为一条并列出 N 处出处。
       </div>
     </div>

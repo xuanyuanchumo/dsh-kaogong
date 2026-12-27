@@ -19,7 +19,7 @@ updated: 2026-11-26
 
 | 层 | 状态 | 核心落点 | 关键不变量 |
 |---|---|---|---|
-| 数据层 | ✅ 完成 | `shared/storage.ts` + `adapters/poolDb.ts`（schema v9 / 26 表）+ `shared/domains.ts` | I-DB-1 运行期零外源 IO |
+| 数据层 | ✅ 完成 | `shared/storage.ts` + `adapters/poolDb.ts`（schema v10 / 27 表；人工答案权威按研究 47 单独持久化）+ `shared/domains.ts` | I-DB-1 运行期零外源 IO |
 | 数据门 | ✅ 完成 | `server/dataGate.ts`（按域就绪 + single-flight + 后台/sync 双模式） | 就绪失败不回落外源 |
 | 检索层 | ✅ 完成 | `server/searchRegistry.ts`（单查/聚合 + provider 域归属） | I-SEARCH-1/2 |
 | 缓存层 | ✅ 完成 | `server/cache.ts`（键空间 + 快照 + 失效图 + 命中率）+ `server/dataEvents.ts` | I-CACHE-1/2 |

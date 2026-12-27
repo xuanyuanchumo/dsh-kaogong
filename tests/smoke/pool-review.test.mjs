@@ -2,7 +2,7 @@
  * tests/smoke/pool-review.test.mjs — 人工校验答案写端点（cycle-81 · BL-API-18）
  *
  * ── 背景：审计标记的 P0-3「唯一写库端点，零消费零守卫」──
- *   `POST /api/pool/review` 写入 `review` 表（official→verified 答案校验），
+ *   `POST /api/pool/review` 写入人工确认权威（DATA-25 起是 manual_review，原 review 仅上游镜像），
  *   实现完整——含 `invalidateStatsCache('review-write')` + `broadcast('question')`
  *   让图谱/检索/统计级联刷新。但**既无 UI 消费也无任何测试**
  *   （client grep=0 / tests grep=0）。
@@ -17,14 +17,29 @@
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import { readFamily } from '../_harness/src-scan.mjs'
-import { setupDomain } from '../_harness/server.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+// DATA-25：人工答案是持久权威，旧用例往共享测试沙箱写入「人工 B/C/D」会污染其他题链。
+// 在任何 dist 模块求值前设本次进程自己的数据根（文件结束释放），从共享根改为临时短命库。
+const reviewTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-data25-smoke-review-'))
+process.env.KG_DATA_DIR = reviewTmp
+const { setupDomain } = await import('../_harness/server.mjs')
 
 let h = null
 let sampleId = null
 
 beforeAll(async () => {
+  const { openPoolDb, resetPoolDb } = await import('../../dist/adapters/poolDb.js')
+  const { prepareQuestionUpsert, upsertQuestionBundle } = await import('../../dist/adapters/poolUpsert.js')
+  const opened = await openPoolDb(reviewTmp)
+  expect(!!opened.db).toBe(true)
+  upsertQuestionBundle(prepareQuestionUpsert(opened.db), {
+    canonicalId: 'q:data25-smoke-target', qid: 'data25-smoke-target', sourceId: 'naoku', localKey: 'data25-smoke-target',
+    module: '判断推理', stem: 'DATA25 人工校验隔离冒烟题', options: JSON.stringify({ A: '甲', B: '乙', C: '丙', D: '丁' }), answer: 'A',
+  }, {}, { db: opened.db, localKey: 'data25-smoke-target' })
   h = await setupDomain({ ws: 'PROJ_VTEST_REVIEW' })
-  // 取一条真实题的 canonicalId 作校验目标
+  // 实际 HTTP 从本进程的临时池取题；不依赖或写入用户沙箱里的题目答案。
   try {
     const r = await h.JW('/api/pool/questions?module=' + encodeURIComponent('判断推理') + '&count=1')
     sampleId = (r && r.questions && r.questions[0] && (r.questions[0].canonicalId || r.questions[0].id)) || null
@@ -33,6 +48,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (h) await h.close()
+  try { const { resetPoolDb } = await import('../../dist/adapters/poolDb.js'); resetPoolDb() } catch { /* 已关闭 */ }
+  try { fs.rmSync(reviewTmp, { recursive: true, force: true }) } catch { /* 已清理 */ }
 })
 
 test('REVIEWAPI-01 正常写入：返回 ok + canonicalId + verifiedAnswer + at', async () => {
@@ -77,11 +94,20 @@ test('REVIEWAPI-04 写入必须触发缓存失效（否则统计/检索读到旧
   const { fileURLToPath } = await import('node:url')
   const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
   const src = fs.readFileSync(path.join(REPO, 'src/server/poolApi.ts'), 'utf8')
-  const i = src.indexOf("path === '/api/pool/review'")
+  // DATA-25 把写入实现下沉持久权威层；锚意图：事务提交后才能失效缓存与广播。
+  const i = src.indexOf("if (path === '/api/pool/review' && method === 'POST')")
   expect(i).toBeGreaterThan(-1)
-  const block = src.slice(i, i + 1400)
-  expect(block.includes("invalidateStatsCache('review-write')"), '写入未失效统计快照').toBe(true)
-  expect(/broadcast\('question'/.test(block), '写入未广播数据变更事件（派生缓存不会级联失效）').toBe(true)
+  const start = src.indexOf('{', i)
+  let depth = 0, end = start
+  for (let j = start; j < src.length; j++) {
+    if (src[j] === '{') depth++
+    if (src[j] === '}' && --depth === 0) { end = j; break }
+  }
+  const block = src.slice(start, end)
+  const savedAt = block.indexOf('saveManualReview(')
+  const invAt = block.indexOf("invalidateStatsCache('review-write')", savedAt + 1)
+  const bcAt = block.indexOf("broadcast('question', 'review-write')", savedAt + 1)
+  expect(savedAt >= 0 && invAt > savedAt && bcAt > invAt, '成功写入后必须失效统计再广播').toBe(true)
 })
 
 test('REVIEWAPI-05 客户端有真实入口（不再零消费）', async () => {

@@ -1,5 +1,6 @@
 // schema 版本号来自 shared/storage（与 POOL_TABLES/POOL_DB_NAME 同一处定义，勿在此另写常量）
 import { POOL_SCHEMA_VERSION } from '../shared/storage.js'
+import { migrateManualReviewAuthority } from './poolManualReview.js'
 
 /**
  * adapters/poolSchema.ts — 统一库的 schema 契约：关系类型词表 + DDL + 版本迁移（BL-SPLIT-01）
@@ -254,7 +255,20 @@ CREATE TABLE IF NOT EXISTS review (
   verified_answer TEXT, status TEXT, at TEXT
 );
 
--- ══ cycle-60 管理数据表（题库管理 / 刷题管理 / 错题管理）══
+  -- v10 人工答案权威（控制面）：不随重建清空，不接受上游摄入写。
+  -- status=confirmed 与 authority=local 必须同时成立才可作为判分依据；
+  -- 仅有证据不足的旧结论时，隔离保留原文，不自动冒充用户确认。
+  CREATE TABLE IF NOT EXISTS manual_review (
+    canonical_id TEXT PRIMARY KEY,
+    official_answer TEXT NOT NULL DEFAULT '', verified_answer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK(status IN ('confirmed','unattributed')),
+    authority TEXT NOT NULL CHECK(authority IN ('local','legacy_unattributed')),
+    decided_at TEXT, revision INTEGER NOT NULL DEFAULT 1,
+    reviewed_options TEXT NOT NULL DEFAULT '',
+    CHECK ((status='confirmed' AND authority='local') OR (status='unattributed' AND authority='legacy_unattributed'))
+  );
+
+  -- ══ cycle-60 管理数据表（题库管理 / 刷题管理 / 错题管理）══
 -- 设计纪律（ARCH-CONVERGENCE-BASELINE §1 / STORAGE-LAYER §8）：
 --   · 只读整合的上游题库放 question/relation/asset（可由 rebuild 重建）；
 --   · **用户态管理数据放本组表，第一列一律 ws（租户级维度）——禁止跨项目污染（R20）；**
@@ -510,14 +524,22 @@ export function applyPoolMigrations(db: any): void {
         if (!have.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`)
       }
     }
+    // v10 在未发布的同版迭代中增加了取证选项；已打开过的测试库也需幂等补列。
+    const reviewCols = (db.prepare('PRAGMA table_info(manual_review)').all() as any[]).map(r => String(r.name))
+    if (!reviewCols.includes('reviewed_options')) db.exec("ALTER TABLE manual_review ADD COLUMN reviewed_options TEXT NOT NULL DEFAULT ''")
     // v9 新列索引（同样只能在此建——旧库列刚补上）
     db.exec('CREATE INDEX IF NOT EXISTS ix_wb_canon ON wrong_book(canonical_id)')
     db.exec('CREATE INDEX IF NOT EXISTS ix_wb_kadian ON wrong_book(ws, kadian)')
     db.exec('CREATE INDEX IF NOT EXISTS ix_wb_srs ON wrong_book(ws, mastered, srs_due_at)')
     // 迁移台账（v9 起每次 schema 迁移留痕；幂等）
+    // v10 先完成结构性 DDL 和逐列迁移，再迁移旧 review 行；失败须可观测，不能写 ok。
+    migrateManualReviewAuthority(db)
     try {
       db.prepare('INSERT INTO migration(id,applied_at,ok,detail) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING')
         .run('schema-v' + POOL_SCHEMA_VERSION, new Date().toISOString(), 1, 'applyPoolMigrations')
     } catch { /* 台账写不进不阻塞业务（白盒会对账） */ }
-  } catch { /* 迁移失败不击杀宿主；白盒 schema 版本会对账失配（响亮可见） */ }
+  } catch (e: any) {
+    // v10 起：迁移失败上抛，不留下半升级库却报 schemaOk。
+    throw e
+  }
 }

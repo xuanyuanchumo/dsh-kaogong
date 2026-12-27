@@ -16,6 +16,18 @@
  *   · 导出面守卫：tests/smoke/question-render-fields.test.mjs 等读 poolApi 职责族
  *     （tests/_harness/src-scan.mjs），凡锚定本文件函数的断言应读族而不是单文件。
  */
+import { effectiveAnswerSql, effectiveOptionsSql } from '../adapters/poolManualReview.js'
+
+/** 单题查询：覆盖值已是 SELECT 列（与官方原文并存）；无覆盖时保持原样。 */
+export function effectiveAnswerFields(d: any): any {
+  if (!d) return d
+  const hasDecision = d.authority === 'manual' || d.answerAuthority === 'manual'
+  return {
+    answer: hasDecision ? String(d.answer ?? '').trim() : d.answer,
+    answerAuthority: hasDecision ? 'manual' : 'official',
+    decidedAt: hasDecision ? String(d.decidedAt ?? '') || null : null,
+  }
+}
 
 /**
  * 出处链归一（cycle-64 · 用户要求「来源要细到具体外源题库」）。
@@ -98,7 +110,8 @@ export function questionToLegacyRow(d: any): any {
     qid: d.qid || '',
     stem: d.stem || '',
     options: d.options || {},
-    correctAnswer: String(d.answer || '').trim().toUpperCase(),
+    // 人工作出的主观文字结论保留大小写；选项结论已在写侧完成保守归一。
+    correctAnswer: d.answerAuthority === 'manual' ? String(d.answer || '').trim() : String(d.answer || '').trim().toUpperCase(),
     analysis: d.analysis || '',
     dims: d.dims,
     groupMaterial: d.groupMaterial || '',
@@ -136,7 +149,7 @@ export function poolRowToQuestion(r: any): any {
   if (kadian) dims.kadian = kadian
   if (doubt) dims.doubt = doubt
   let options: any = {}
-  const rawOpt = String(r.options || '').trim()
+  const rawOpt = String(r.effective_options ?? r.options ?? '').trim()
   if (rawOpt) {
     try {
       const parsed = JSON.parse(rawOpt)
@@ -153,7 +166,7 @@ export function poolRowToQuestion(r: any): any {
       }
     } catch { options = { raw: rawOpt } }
   }
-  const answer = String(r.answer || '').trim()
+  const answer = String(r.effective_answer ?? r.answer ?? '').trim()
   // 源名回填：池内 source_id 是上游仓库名（naoku/xingcezhenti/gk-tuxing…）
   const srcId = String(r.source_id || '').trim()
   const source = srcId && srcId !== 'pool' ? srcId : 'xingcezhenti'
@@ -200,7 +213,7 @@ export function poolQuestionDetail(db: any, canonicalId: string): any {
   try {
     const q = db.prepare(
       `SELECT canonical_id, qid, fp, source_id, local_key, module, category, kadian, qtype, ask_model,
-        stem, options, answer, analysis, reasoning, fastest, pitfalls, mother, doubt, related,
+        stem, options, answer, ${effectiveAnswerSql('question')} AS effective_answer, ${effectiveOptionsSql('question')} AS effective_options, analysis, reasoning, fastest, pitfalls, mother, doubt, related,
         group_material, group_material_no, material_ref, images, has_image, freq, paper, region, year, seq
        FROM question WHERE canonical_id = ?`,
     ).get(canonicalId)
@@ -208,17 +221,22 @@ export function poolQuestionDetail(db: any, canonicalId: string): any {
     const sources = db.prepare(
       'SELECT source_id, local_key, paper, region, year, seq FROM question_source WHERE canonical_id = ? ORDER BY source_id, paper',
     ).all(canonicalId)
+    const decision = db.prepare("SELECT decided_at FROM manual_review WHERE canonical_id=? AND authority='local' AND status='confirmed'").get(canonicalId) as any
     const relations = db.prepare(
       'SELECT rel_type, src_kind, src_id, dst_kind, dst_id, weight FROM relation WHERE src_id = ? OR dst_id = ? LIMIT 60',
     ).all(canonicalId, canonicalId)
     let images: any[] = []
     try { images = JSON.parse(String(q.images || '[]')) } catch { images = [] }
     let options: any = {}
-    try { options = JSON.parse(String(q.options || '{}')) } catch { options = { raw: String(q.options || '') } }
+    try { options = JSON.parse(String(q.effective_options || '{}')) } catch { options = { raw: String(q.effective_options || '') } }
+    const effective = effectiveAnswerFields({
+      answer: q.effective_answer == null ? q.answer : q.effective_answer,
+      answerAuthority: decision ? 'manual' : 'official', decidedAt: decision ? decision.decided_at : null,
+    })
     return {
       canonicalId: q.canonical_id, qid: q.qid, fp: q.fp,
       module: q.module, category: q.category, kadian: q.kadian, qtype: q.qtype,
-      stem: q.stem, options, answer: q.answer, analysis: q.analysis,
+      stem: q.stem, options, answer: effective.answer, officialAnswer: q.answer, answerAuthority: effective.answerAuthority, decidedAt: effective.decidedAt, analysis: q.analysis,
       /**
        * 五维标注（cycle-62 修复）：原 dims 缺 `analysis` 槽位 —— 消费方
        * `QwAnswerDims` 先读 `d.analysis`，缺了才回落到平铺 `q.analysis`。
