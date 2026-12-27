@@ -175,4 +175,8 @@ jobs:
       # 原两步 `node smoke.test.mjs` / `node render.test.mjs` 指向已不存在的文件，
       # CI 必然以 MODULE_NOT_FOUND 失败——合并为单一的 test:vitest 门禁。
       - name: Tests (smoke + render + unit domains)
+        env:
+          # CI 安装不含开发期 Cordis peer；仅允许被标记的真实 Loader 回归显式跳过，计入 skipped 而非通过。
+          # Windows/POSIX 进程树与资源收尾测试（lifecycle-teardown）仍完整执行。
+          KG_OPTIONAL_PEER_TESTS: '1'
         run: npm run test:vitest

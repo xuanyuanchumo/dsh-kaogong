@@ -84,11 +84,13 @@ describe('真实任务取消与资源回收', () => {
     for (const detached of sets) {
       const { spawn } = await import('node:child_process')
       const p = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', windowsHide: true, detached })
-      const exited = new Promise((resolve) => p.once('close', resolve))
+      const exited = new Promise((resolve) => p.once('close', (code, signal) => resolve({ code, signal })))
       await new Promise((resolve, reject) => { p.once('error', reject); p.once('spawn', resolve) })
       await terminateProcessTree(p)
-      await Promise.race([exited, new Promise((_, rej) => setTimeout(() => rej(new Error('close 未收敛')), 1500))])
-      expect(p.exitCode).not.toBeNull()
+      const ended = await Promise.race([exited, new Promise((_, rej) => setTimeout(() => rej(new Error('close 未收敛')), 1500))])
+      // POSIX 被信号终止时 exitCode 为 null、signal 有值；退出码 + 信号任一可证明已退出。
+      expect(ended.code !== null || ended.signal !== null, 'close 时必须已退出').toBe(true)
+      expect(p.exitCode !== null || p.signalCode !== null, '句柄退出状态应对齐 close').toBe(true)
     }
   })
   test('worker 硬终止：可中断无法观察取消的紧密同步工作，线程 exit 后可回收', async () => {

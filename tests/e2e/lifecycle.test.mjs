@@ -12,15 +12,24 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = path.join(ROOT, '..', '_dshcli')
-const req = createRequire(path.join(CLI, 'package.json'))
 let Cordis, Service, Loader
-try {
-  ;({ Context: Cordis, Service } = req('@deepseek-ai/cordis'))
-  ;({ default: Loader } = req('@deepseek-ai/cordis-plugin-loader'))
-} catch (e) {
-  if (fs.existsSync(path.join(CLI, 'node_modules', '@deepseek-ai', 'cordis'))) throw e
-  console.log('[lifecycle-e2e] 跳过：keyless 环境未安装开发期 Cordis 包')
-  process.exit(0)
+for (const base of [CLI, ROOT]) {
+  if (!fs.existsSync(path.join(base, 'package.json'))) continue
+  try {
+    const req = createRequire(path.join(base, 'package.json'))
+    ;({ Context: Cordis, Service } = req('@deepseek-ai/cordis'))
+    ;({ default: Loader } = req('@deepseek-ai/cordis-plugin-loader'))
+    break
+  } catch (e) {
+    // 解析依赖失败继续查下一个安装根；真正找到了 Cordis 但加载报错则不能吃掉。
+    if (fs.existsSync(path.join(base, 'node_modules', '@deepseek-ai', 'cordis'))) throw e
+    Cordis = Service = Loader = undefined
+  }
+}
+if (!Cordis || !Service || !Loader) {
+  // 真实 Loader 需要随开发工具安装的 Cordis，不能伪装通过；CI 必须显式失败或经显式声明跳过。
+  console.error('[lifecycle-e2e] 不可验证：当前环境未安装开发期 Cordis（PEER 必需）')
+  process.exit(2)
 }
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-life03-e2e-'))
