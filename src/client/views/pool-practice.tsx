@@ -13,6 +13,7 @@ import { C_AMBER } from '../components/primitives/ui-tokens.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwPaperMode, QwZoomHost } from '../question/question-kit.js'
 import { poolOptionsOf } from './pool-shared.js'
+import { kgCanonicalAnswer } from '../../shared/kernel.js'
 
 
 /**
@@ -58,7 +59,7 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
   if (!q) return null
   const answered = !!result
   const correct = answered && !!result.isCorrect
-  const rightAnswer = result ? (result.correctAnswer || result.answer || q.correctAnswer || q.answer) : (q.correctAnswer || q.answer)
+  const rightAnswer = kgCanonicalAnswer(result ? (result.correctAnswer || result.answer || q.correctAnswer || q.answer) : (q.correctAnswer || q.answer), poolOptionsOf(q.options))
 
   return (
     <div>
@@ -79,7 +80,7 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
             stem: qq.stem, options: poolOptionsOf(qq.options || qq.answer), analysis: qq.analysis,
             dims: qq.dims, groupMaterial: qq.groupMaterial || '', groupMaterialNo: qq.groupMaterialNo || 0,
             materialRef: qq.materialRef, sources: qq.sources, requirement: qq.requirement, reference: qq.reference,
-            correctAnswer: qq.correctAnswer || qq.answer,
+            correctAnswer: kgCanonicalAnswer(qq.correctAnswer || qq.answer, poolOptionsOf(qq.options)),
           }))}
           current={idx}
           onJump={(i: number) => { if (i >= 0 && i < qs.length) { setIdx(i); setSel(null); setResult(null) } }}

@@ -29,7 +29,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
-import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
+import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains, kgCanonicalAnswer, kgLocalDay } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
 import { ensureDomain } from './dataGate.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -48,7 +48,7 @@ function normStem(s: string): string {
 }
 
 /** 本地今日（ISO 日期，与 /api/check 同口径） */
-function today(): string { return new Date().toISOString().slice(0, 10) }
+function today(): string { return kgLocalDay(Date.now()) }
 
 export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, repoRoot?: string, dataCtx?: { repoRoot: string, dataDir: string } }) {
   const { loadProgress, saveProgress } = store
@@ -222,11 +222,12 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
       batchSigs.add(sig)
       // 原始作答日期未知 → happenedAt 缺省 null，历史语义由 historical 标记承载（不算今日新刷）
       const happenedAt = (it.happenedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(it.happenedAt))) ? String(it.happenedAt) : null
+      const correctAnswer = kgCanonicalAnswer(q.correctAnswer, q.options) || null
       const entry = {
         date: today(),                    // 导入日（统计隔离见下）
         module: q.module || '未知', type: q.type || '',
-        userAnswer: it.userAnswer ? String(it.userAnswer).toUpperCase().trim() : null,
-        correctAnswer: q.correctAnswer || null,
+        userAnswer: kgCanonicalAnswer(it.userAnswer, q.options) || null,
+        correctAnswer,
         isCorrect: result === 'right' ? true : result === 'wrong' ? false : null,
         source: 'import',                 // ★ 统计隔离标记：statsSnapshot/今日口径排除
         historical: true,                 // 原始作答发生在导入之前
@@ -241,7 +242,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
         if (!exist) {
           p.wrongBook.push({
             sig, module: q.module || '未知', type: q.type || '',
-            stem: q.stem, options: q.options || {}, correctAnswer: q.correctAnswer || null,
+            stem: q.stem, options: q.options || {}, correctAnswer,
             analysis: q.analysis || '', wrongCount: 1, box: 1, consecutive: 0, mastered: false,
             // cycle-43 材料保真：补录候选带材料时随快照入错题本（回炉可复现作答语境）
             groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0,
@@ -270,7 +271,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
          */
         p.wrongBook = kgTrimWrongBook(p.wrongBook, 300)
       }
-      accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer: q.correctAnswer || null, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
+      accepted.push({ sig, result, stem: String(q.stem).slice(0, 40), module: q.module || '', correctAnswer, userAnswer: entry.userAnswer, isCorrect: entry.isCorrect, happenedAt })
     }
     if (accepted.length) {
       for (const a of accepted) p.importedSigs[a.sig] = batchId

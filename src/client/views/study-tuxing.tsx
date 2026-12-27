@@ -12,6 +12,7 @@ import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/u
 import type { ViewApi } from '../ui-kit.js'
 import { useKgMem } from '../hooks/index.js'
 import { KgMemBanner } from './study-memory.js'
+import { kgCanonicalAnswer } from '../../shared/kernel.js'
 
     /**
      * BL-UI-19：补 `onGo`。
@@ -284,9 +285,10 @@ import { KgMemBanner } from './study-memory.js'
       )
 
       // 选项（图片题：选项文字在题干图内，这里只给 A/B/C/D 按钮）
+      const rightLetter = kgCanonicalAnswer(q.ans)
       const optRows = ['A', 'B', 'C', 'D'].map((L) => {
-        const isRight = revealed && L === q.ans
-        const isWrong = revealed && L === sel && L !== q.ans
+        const isRight = revealed && L === rightLetter
+        const isWrong = revealed && L === sel && L !== rightLetter
         const chosen = !revealed && L === sel
         const border = isRight ? C_SUCCESS : isWrong ? C_DANGER : chosen ? C_BRAND : 'rgba(148,163,184,.3)'
         const bg = isRight ? 'rgba(16,185,129,.09)' : isWrong ? 'rgba(239,68,68,.08)' : chosen ? 'rgba(99,102,241,.08)' : 'transparent'
@@ -303,11 +305,11 @@ import { KgMemBanner } from './study-memory.js'
       // 解析区（答案 + 思路 + 分析 + 陷阱）
       const dims: any[] = []
       if (revealed) {
-        dims.push(<div key="ans" style={{ marginBottom: 10, padding: 12, background: q.ans === sel ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.06)', borderRadius: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: q.ans === sel ? C_SUCCESS : C_DANGER }}>
-            {q.ans === sel ? '回答正确' : '回答错误（你选 ' + (sel || '—') + '）'}
+        dims.push(<div key="ans" style={{ marginBottom: 10, padding: 12, background: rightLetter === sel ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.06)', borderRadius: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: rightLetter === sel ? C_SUCCESS : C_DANGER }}>
+            {rightLetter === sel ? '回答正确' : '回答错误（你选 ' + (sel || '—') + '）'}
           </div>
-          <div style={{ fontSize: 12.5 }}>{'正确答案：' + q.ans + (q.fmt ? ' · ' + q.fmt : '')}</div>
+          <div style={{ fontSize: 12.5 }}>{'正确答案：' + rightLetter + (q.fmt ? ' · ' + q.fmt : '')}</div>
         </div>)
         if (q.exp) dims.push(<div key="exp" style={{ marginBottom: 10, padding: 12, background: 'rgba(14,165,233,.06)', borderRadius: 10, borderLeft: '3px solid #0ea5e9' }}>
           <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#0ea5e9' }}>{'解题思路（本站原创）'}</div>
@@ -362,7 +364,7 @@ import { KgMemBanner } from './study-memory.js'
               style={{ ...KV_BTN, marginTop: 10, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }}
               onClick={() => {
                 setRevealed(true)
-                setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) }))
+                setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === rightLetter ? 1 : 0) }))
                 /**
                  * ── BL-BIZ-02：图推作答必须进统计与错题本（业务闭环审计实测的阻断项）──
                  *
@@ -391,7 +393,7 @@ import { KgMemBanner } from './study-memory.js'
                           module: '判断推理',
                           type: q.catName || '',
                           // 关键映射：让 /api/check 的 `q.correctAnswer` 有值（否则它返回「缺少题目对象」）
-                          correctAnswer: q.ans,
+                          correctAnswer: rightLetter,
                         },
                       }),
                     })

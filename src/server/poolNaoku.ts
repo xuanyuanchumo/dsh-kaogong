@@ -14,7 +14,7 @@
 import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
-import { kgLikeContains } from '../shared/kernel.js'
+import { kgLikeContains, kgCanonicalAnswer } from '../shared/kernel.js'
 
 /**
  * 整库数据质量门（仍有独立用途：白盒提示「旧库建议重建」）。
@@ -61,8 +61,8 @@ export function poolRowToNaoku(r: any): any {
     paper: r.paper || '',
     stem: r.stem || '',
     options: options || {},
-    answer: r.answer || '',
-    correctAnswer: r.answer || '',
+    answer: kgCanonicalAnswer(r.answer, options),
+    correctAnswer: kgCanonicalAnswer(r.answer, options),
     analysis: r.analysis || '',
     reasoning: r.reasoning || '',
     fastest: r.fastest || '',

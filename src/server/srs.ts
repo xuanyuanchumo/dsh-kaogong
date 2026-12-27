@@ -12,7 +12,7 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgCanonicalAnswer, kgLocalDay, kgStudyStreak } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -149,7 +149,7 @@ function upsertWrong(progress: any, q: any) {
     // cycle-21 出处标注：错题入库时快照题库出处（回炉时随题透出，UI 显示来源）
     // cycle-43（材料保真）：快照补 groupMaterial/groupMaterialNo——资料分析题没有材料
     // 不可复现作答语境（回炉重做时「根据材料作答」无从谈起）；字段可选，旧快照缺失降级不报错
-    item = { sig, module: q.module || '未知', type: q.type || '', stem: q.stem, options: q.options, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongCount: 0, box: 1, consecutive: 0, mastered: false, lastAt: Date.now(),
+    item = { sig, module: q.module || '未知', type: q.type || '', stem: q.stem, options: q.options, correctAnswer: kgCanonicalAnswer(q.correctAnswer, q.options), analysis: q.analysis, wrongCount: 0, box: 1, consecutive: 0, mastered: false, lastAt: Date.now(),
       source: q.source || null, exam: q.exam || null, year: q.year || null, paperFile: q.paperFile || null,
       /**
        * cycle-64 架构收敛：快照记 **canonicalId + 出处链 + 卷内序号**，
@@ -165,6 +165,10 @@ function upsertWrong(progress: any, q: any) {
       groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0 }
     progress.wrongBook.push(item)
   }
+  // 旧快照再错/主动标记时写回规范标准；缺失标准的请求不能把既有答案清空。
+  const canonical = kgCanonicalAnswer(q.correctAnswer, q.options)
+  if (canonical) item.correctAnswer = canonical
+  else item.correctAnswer = kgCanonicalAnswer(item.correctAnswer, item.options)
   item.wrongCount++
   /**
    * 答错降箱：复习间隔缩短。
@@ -351,7 +355,7 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
               srsIntervalDays: kgSrsIntervalDays(w.box) }
             if (live) return { ...live, ...srsExtra }
             return { ...srsExtra, number: Number(w.seq || 0) || 0,
-              no: Number(w.seq || 0) || 0, type: w.type, module: w.module, stem: w.stem, options: w.options, correctAnswer: w.correctAnswer, analysis: w.analysis,
+              no: Number(w.seq || 0) || 0, type: w.type, module: w.module, stem: w.stem, options: w.options, correctAnswer: kgCanonicalAnswer(w.correctAnswer, w.options), analysis: w.analysis,
           // cycle-21 出处标注：错题回炉继承入库时的题库出处（旧数据无 source 时按 module 推断显示）
               source: w.source || null, exam: w.exam || null, year: w.year || null, paperFile: w.paperFile || null,
               // 出处链：快照记了多源就透出（徽章逐个列外源库）；旧快照 → 空数组，单值 source 兜底
@@ -397,12 +401,9 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     }
     const days = entries(byDay).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-14)
       .map(([date, v]) => ({ date, ...v, rate: v.answered ? Math.round(v.correct / v.answered * 100) : 0 }))
-    const localDay = (dt: any) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
     const set = new Set(Object.keys(byDay))
-    let streak = 0
-    const cur = new Date()
-    if (!set.has(localDay(cur))) cur.setDate(cur.getDate() - 1) // 今天没学不打断昨天前的连击
-    for (; streak < 60;) { if (!set.has(localDay(cur))) break; streak++; cur.setDate(cur.getDate() - 1) }
+    // 连击与判分同源使用本地日历日；今天未学保留截至昨天的记录，缺档即停且不设固定上限。
+    const streak = kgStudyStreak([...set], kgLocalDay(Date.now()))
     const mastery: any = {}
     for (const [m, s] of entries(p.byModule || {})) {
       const rate = s.answered ? s.correct / s.answered : 0
@@ -501,7 +502,7 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
         type: q.type || '',
         stem: q.stem,
         options: q.options,
-        correctAnswer: q.correctAnswer,
+        correctAnswer: kgCanonicalAnswer(q.correctAnswer, q.options),
         analysis: q.analysis,
         // 出处：区分「手动标记」与练习/模考，回炉时可溯源
         source: '手动标记',

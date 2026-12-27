@@ -116,8 +116,8 @@ test('SEARCHINT-08 分层抽题融合为单一练习卡（非「列表 + 练习�
   expect(!cardBlock.slice(0, 900).includes('sampled.questions.map'), '抽题卡仍保留重复题干列表（未融合）').toBe(true)
   // 单题详情入口移到卡头（替代原列表点题干的入口）
   expect(pool.includes('onPickDetail={pick}'), '卡头未挂单题详情入口').toBe(true)
-  // 答案字段取 correctAnswer 优先，非恒空的 answer（QwPaperMode 映射内）
-  expect(pool.includes('correctAnswer: qq.correctAnswer || qq.answer'), '答案仍读恒空字段').toBe(true)
+  // 答案字段取 correctAnswer 优先，非恒空的 answer；DATA-24 在传渲染层前共享归一，意图不变。
+  expect(/correctAnswer:\s*(?:qq\.correctAnswer\s*\|\|\s*qq\.answer|kgCanonicalAnswer\(qq\.correctAnswer\s*\|\|\s*qq\.answer)/.test(pool), '答案仍读恒空字段').toBe(true)
   // 主观题降级必须给跳过出口（C32 教训：降级≠死路）
   expect(pool.includes('跳过此题'), '主观题降级无跳过出口').toBe(true)
 })

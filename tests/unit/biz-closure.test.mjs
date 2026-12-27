@@ -55,7 +55,9 @@ test('BIZ-02 图推提交必须把 q.ans 映射为 correctAnswer（字段名不�
   const idx = code.indexOf('提交并看思路')
   const seg = code.slice(Math.max(0, idx - 2000), idx)
   // /api/check 要求 question.correctAnswer；tuxing 题用 q.ans
-  expect(/correctAnswer:\s*q\.ans/.test(seg), '未把 q.ans 映射为 correctAnswer（/api/check 会返回「缺少题目对象」）').toBe(true)
+  // 意图：图推的 q.ans 必须被映射到 /check 的 correctAnswer（可先共享归一，不重置风格锚点）。
+  expect(/correctAnswer:\s*(?:q\.ans|rightLetter)\b/.test(seg), '未把 q.ans 映射为 correctAnswer（/api/check 会返回「缺少题目对象」）').toBe(true)
+  expect(/const rightLetter = kgCanonicalAnswer\(q\.ans\)/.test(code) || /correctAnswer:\s*q\.ans/.test(seg)).toBe(true)
 })
 
 test('BIZ-03 图推提交必须归入判断推理模块（normalizeModuleName 白名单内）', () => {

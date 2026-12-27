@@ -35,6 +35,7 @@ import { pipeFileToResponse, imageMime } from '../shared/media.js'
 import { srsHooks } from './srs.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
+import { kgCanonicalAnswer } from '../shared/kernel.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -306,8 +307,8 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
       let correct = 0, answered = 0, scored = 0, totalScore = 0
       const detail: any[] = []
       for (const q of paper.questions || []) {
-        const mine = String(answers[q.no] || '').toUpperCase().trim()
-        const right = String(q.correctAnswer || '').toUpperCase().trim()
+        const mine = kgCanonicalAnswer(answers[q.no], q.options)
+        const right = kgCanonicalAnswer(q.correctAnswer, q.options)
         const isCorrect = !!right && mine === right
         const type = q.type || (paper.subject === '申论' ? '申论' : '未分类')
         totalScore += q.score || 0
@@ -356,8 +357,8 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
       let collected = 0
       try {
         for (const q of (paper.questions || [])) {
-          const mine = String(answers[q.no] || '').toUpperCase().trim()
-          const right = String(q.correctAnswer || '').toUpperCase().trim()
+          const mine = kgCanonicalAnswer(answers[q.no], q.options)
+          const right = kgCanonicalAnswer(q.correctAnswer, q.options)
           // 只有「有正确答案 + 用户真的作答了 + 答错」三条同时成立才入本
           if (!right || !mine || mine === right) continue
           srsHooks.upsertWrong(progress, {
@@ -375,7 +376,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
             type: q.type || '',
             stem: q.stem,
             options: q.options,
-            correctAnswer: q.correctAnswer,
+            correctAnswer: right,
             analysis: q.analysis,
             // 出处标注：模考来源可溯源（回炉时 UI 显示「哪个卷子」）
             source: '模考',

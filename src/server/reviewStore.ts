@@ -24,6 +24,7 @@
 import { poolDb, putImportBatch, undoSImportBatch, listImportBatches, importedSigs } from '../adapters/poolDb.js'
 // cycle-75 BL-MOD-03：读侧模块归一（与写入侧 normalizeModuleName 同一事实源）
 import { isXingceModule, UNCLASSIFIED_MODULE } from '../shared/modules.js'
+import { kgCanonicalAnswer } from '../shared/kernel.js'
 
 /** 读来源标记（白盒可解释：这条数据来自库还是 JSON 降级） */
 export type ReadTier = 'db' | 'json' | 'none'
@@ -66,7 +67,7 @@ function rowToWrong(w: any): any {
     // 仅在发生归一时候带原值（合法条目不带，避免字段噪声）
     ...(moduleOk ? {} : { moduleLegacy: rawModule }),
     type: w.type, stem: w.stem, options,
-    correctAnswer: w.correct_answer, analysis: w.analysis,
+    correctAnswer: kgCanonicalAnswer(w.correct_answer, options), analysis: w.analysis,
     wrongCount: Number(w.wrong_count || 0), box: Number(w.box || 0),
     consecutive: Number(w.consecutive || 0), mastered: !!w.mastered,
     lastAt: Number(w.last_at || 0), source: w.source || null, exam: w.exam || null,
@@ -83,6 +84,12 @@ function rowToWrong(w: any): any {
     // 补录来源批次（在线答错为 undefined）——统计隔离/撤销/工作台筛选都依赖它
     fromImport: w.origin_batch || undefined,
   }
+}
+
+/** 旧 JSON 降级读取只投影答案，不改写原数组，避免展示层读取原始标准造成分歧。 */
+function jsonWrongItem(w: any): any {
+  if (!w || typeof w !== 'object') return w
+  return { ...w, correctAnswer: kgCanonicalAnswer(w.correctAnswer, w.options) }
 }
 
 /**
@@ -105,12 +112,12 @@ export function readWrongBook(wsKey: string, jsonFallback?: any[]): WrongBookRea
       if (rows.length) return { list: rows.map(rowToWrong), tier: 'db', dbRows: rows.length }
       // 库里没有该 ws 的行 → 可能从未镜像；用 JSON 兜底（不丢老用户数据）
       if (Array.isArray(jsonFallback) && jsonFallback.length) {
-        return { list: jsonFallback.slice(), tier: 'json', dbRows: 0 }
+        return { list: jsonFallback.map(jsonWrongItem), tier: 'json', dbRows: 0 }
       }
       return { list: [], tier: db && rows.length === 0 ? 'db' : 'none', dbRows: 0 }
     } catch { /* 库查询失败 → 走 JSON 降级 */ }
   }
-  if (Array.isArray(jsonFallback) && jsonFallback.length) return { list: jsonFallback.slice(), tier: 'json', dbRows: 0 }
+  if (Array.isArray(jsonFallback) && jsonFallback.length) return { list: jsonFallback.map(jsonWrongItem), tier: 'json', dbRows: 0 }
   return { list: [], tier: 'none', dbRows: 0 }
 }
 

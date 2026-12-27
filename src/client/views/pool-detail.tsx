@@ -15,6 +15,7 @@ import { h, React, Card, RichText, KV_TAG, KV_BTN } from '../ui-kit.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { POOL_REL_FALLBACK, poolOptionsOf } from './pool-shared.js'
+import { kgCanonicalAnswer } from '../../shared/kernel.js'
 
 
 /** 加入错题本按钮（真组件化：hook 在本组件内，走 /api/history/entries 真实补录契约） */
@@ -27,7 +28,7 @@ function PoolAddWrongBtn({ d, api }: any) {
     try {
       const question: any = {
         stem: d.stem, module: d.module || '', type: d.type || d.qtype || '',
-        options: poolOptionsOf(d.options), correctAnswer: d.answer || d.correctAnswer || '',
+        options: poolOptionsOf(d.options), correctAnswer: kgCanonicalAnswer(d.answer || d.correctAnswer, poolOptionsOf(d.options)),
         analysis: d.analysis || '', kadian: d.kadian || '', canonicalId: d.canonicalId || '',
         groupMaterial: d.groupMaterial || '', no: d.no || d.number || 0,
       }
@@ -224,7 +225,7 @@ function PoolReviewBtn({ d, api }: any) {
   const [val, setVal] = React.useState('')
   const [state, setState] = React.useState('idle')  // idle | busy | done | err
   const [msg, setMsg] = React.useState('')
-  const cur = String((d && (d.answer || d.correctAnswer)) || '')
+  const cur = kgCanonicalAnswer((d && (d.answer || d.correctAnswer)) || '', poolOptionsOf(d && d.options))
   const start = () => { setVal(cur); setMsg(''); setOpen(true) }
   const submit = React.useCallback(async () => {
     const v = String(val || '').trim()
@@ -336,7 +337,7 @@ function PoolAnalysisVersionsBtn({ d, api }: any) {
     for (const t of withText) for (const se of sentences(t)) counts.set(se, (counts.get(se) || 0) + 1)
     for (const [se, n] of counts) if (n < withText.length) diffSents.push(se)
   }
-  const answers = new Set(versions.map((v: any) => String((v && v.answer) || '').trim().toUpperCase()).filter(Boolean))
+  const answers = new Set(versions.map((v: any) => kgCanonicalAnswer((v && v.answer) || '', poolOptionsOf(d.options))).filter(Boolean))
   return (
     <div data-kg-analysis-versions="1" style={{ marginTop: 8, padding: 9, borderRadius: 10, background: 'rgba(14,165,233,.06)', border: '1px solid rgba(14,165,233,.18)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
@@ -378,7 +379,7 @@ function PoolAnalysisVersionsBtn({ d, api }: any) {
             <details key={i} style={{ marginBottom: 3 }} data-kg-analysis-version={String((v && v.sourceId) || i)}>
               <summary style={{ fontSize: 10.5, color: '#0369a1', cursor: 'pointer' }}>
                 {String((v && v.sourceId) || '?')}
-                {v && v.answer ? ' · 答案 ' + String(v.answer) : ''}
+                {v && v.answer ? ' · 答案 ' + kgCanonicalAnswer(v.answer, poolOptionsOf(d.options)) : ''}
                 {v && v.localKeys && v.localKeys.length > 1 ? ' · ' + v.localKeys.length + ' 处' : ''}
               </summary>
               <div style={{ fontSize: 10.5, lineHeight: 1.7, marginTop: 3, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#475569)' }}>
@@ -414,7 +415,7 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
     ['母题规律', dims.mother], ['模型提示', dims.askModel], ['疑点', dims.doubt],
   ].filter((x: any) => x[1])
   const optEntries = Object.entries(poolOptionsOf(d.options))
-  const answer = String(d.answer || d.correctAnswer || '').trim()
+  const answer = kgCanonicalAnswer(d.answer || d.correctAnswer || '', poolOptionsOf(d.options))
   const no = d.no || d.number || ''
   return (
     <Card title="单题聚合视图">

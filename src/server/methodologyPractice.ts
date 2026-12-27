@@ -19,7 +19,7 @@
  *   合法答案，不是失败。
  */
 
-import { kgNum as num } from '../shared/kernel.js'
+import { kgNum as num, kgCanonicalAnswer } from '../shared/kernel.js'
 import { parsePracticeText } from '../adapters/huasheng13.js'
 import { errFields } from '../shared/errors.js'
 import { normalizeFileId, docMapOf, qget, clampInt } from './methodologySupport.js'
@@ -50,7 +50,7 @@ function slimPractice(it: any, i: number): any {
     stem: String(it.stem || ''),
     options,
     analysis: String(it.analysis || ''),
-    answer: String(it.answer || ''),
+    answer: kgCanonicalAnswer(it.answer),
     // 自动判分可行性：仅 A-D 字母形态答案才可本地比对（否则只能看解析）
     answerIsLetter: typeof it.answerIsLetter === 'boolean' ? it.answerIsLetter : /^[A-D]$/i.test(String(it.answer || '').trim()),
     pitfalls: String(it.pitfalls || ''),

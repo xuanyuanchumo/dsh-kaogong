@@ -36,7 +36,7 @@ import {
   putStudyEvent, poolDb, poolDbReady, poolDbStatus,
   putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot,
 } from '../adapters/poolDb.js'
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgCanonicalAnswer, kgLocalDay } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
 import { dataEventSubscribers } from './dataEvents.js'
 import { upsertWrongEntry } from './reviewStore.js'
@@ -153,9 +153,10 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
   }
   if (path === '/api/check' && method === 'POST') {
     const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
-    const answer = (post.answer || '').toUpperCase().trim()
-    const isCorrect = answer === q.correctAnswer
+    const answer = kgCanonicalAnswer(post.answer, q && q.options)
+    const correctAnswer = kgCanonicalAnswer(q && q.correctAnswer, q && q.options)
+    if (!q || !correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    const isCorrect = !!correctAnswer && answer === correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)
     // BL-DATA-04：label 有界（sec-audit 实测 900KB label 使 progress.json 91KB→1.09MB，
     // 而每次判分都整文件重写 → 写放大 + 环形/快照全部被拖累）。标签是短显示名，64 字符足够。
@@ -183,11 +184,11 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     mb.answered++
     if (isCorrect) mb.correct++
     progress.history = progress.history || []
-    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
+    progress.history.push({ date: kgLocalDay(Date.now()), module: qModule, type: q.type, userAnswer: answer, correctAnswer, isCorrect })
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null
-    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, q) }
+    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, { ...q, correctAnswer }) }
     else if (q.fromWrongBook) {
       const item = srsHooks.resolveRetry(progress, q)
       if (item) wrongEvent = { type: item.mastered ? 'mastered' : 'promoted', sig: item.sig, box: item.box, consecutive: item.consecutive }
@@ -256,7 +257,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
         kadian: String((q as any).dims && (q as any).dims.kadian || ''),
         action: isCorrect ? (wrongEvent && wrongEvent.type === 'mastered' ? 'mastered' : wrongEvent && wrongEvent.type === 'promoted' ? 'promoted' : 'answer') : (wrongEvent ? 'collected' : 'wrong'),
         userAnswer: answer,
-        correctAnswer: String(q.correctAnswer || ''),
+        correctAnswer,
         isCorrect,
         box: wrongEvent && wrongEvent.box != null ? Number(wrongEvent.box) : null,
         consecutive: wrongEvent && wrongEvent.consecutive != null ? Number(wrongEvent.consecutive) : null,
@@ -264,7 +265,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
       // v9-b：流水走写队列（判分是核心路径，不该为一条统计 INSERT 在写锁上排队）
       enqueueUserWrite(() => { try { putStudyEvent(poolDb(), ev) } catch { /* 单条静默 */ } })
     } catch { /* 流水写失败不影响判分返回 */ }
-    return { isCorrect, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
+    return { isCorrect, correctAnswer, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
   }
   if (path === '/api/progress' && method === 'GET') {
     const p = domains.store.loadProgress(wsRaw || undefined)

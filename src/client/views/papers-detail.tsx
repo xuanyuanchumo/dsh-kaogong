@@ -25,6 +25,7 @@ import type { ViewApi } from '../ui-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 import { useApiData } from '../hooks/index.js'
+import { kgCanonicalAnswer } from '../../shared/kernel.js'
 
 /** 详情 props：父层只给「打开哪张卷 + 取数口 + 去路」，不参与详情内部状态 */
 interface PapersDetailProps {
@@ -57,7 +58,7 @@ const [browseReveal, setBrowseReveal] = React.useState({})
 const curQ = detail && Array.isArray(detail.questions) ? detail.questions[browseIdx] : null
 const browseRevealed = !!(curQ && browseReveal[curQ.no])
 const browseSelected = curQ ? (browseSel[curQ.no] || null) : null
-const browseCorrect = curQ && typeof curQ.correctAnswer === 'string' ? curQ.correctAnswer.toUpperCase() : (curQ && typeof curQ.answer === 'string' && /^[A-D]$/.test(curQ.answer.toUpperCase()) ? curQ.answer.toUpperCase() : null)
+const browseCorrect = curQ ? (kgCanonicalAnswer(curQ.correctAnswer, curQ.options) || kgCanonicalAnswer(curQ.answer, curQ.options) || null) : null
 // cycle-32（用户诉求：真题要有两种模式——答题模式和当前这种全卷模式）：
 // paperMode ∈ 'browse'（📖 全卷模式，cycle-30 自答对照）| 'answer'（📝 答题模式，复用
 // exam 域三端点：start 剥答案防作弊 / 限时倒计时 / submit 服务端判分）
@@ -249,8 +250,8 @@ React.useEffect(() => {
         (() => {
           const lq = detail && Array.isArray(detail.questions) ? detail.questions[learnIdx] : null
           if (!lq) return <Card title={[React.createElement(KgIcon, { key: 'ic', name: 'graduation-cap', decorative: true }), ' 学习模式']}><KgEmpty text="本题卷无题目" /></Card>
-          const lCorrect = typeof lq.correctAnswer === 'string' ? lq.correctAnswer.toUpperCase() : (typeof lq.answer === 'string' && /^[A-D]$/.test(lq.answer.toUpperCase()) ? lq.answer.toUpperCase() : null)
-          const lIsCorrect = learnSel != null && lCorrect != null && learnSel === lCorrect
+          const lCorrect = kgCanonicalAnswer(lq.correctAnswer, lq.options) || kgCanonicalAnswer(lq.answer, lq.options)
+          const lIsCorrect = !!lCorrect && kgCanonicalAnswer(learnSel || '', lq.options) === lCorrect
           const hasOpts = lq.options && Object.keys(lq.options).length > 0
           return (
             <div>
@@ -274,7 +275,7 @@ React.useEffect(() => {
                     setLearnSel(L)
                     setLearnReveal(true)
                     setLearnAnsweredCount((n: any) => n + 1)
-                    if (lCorrect != null && L === lCorrect) setLearnCorrectCount((n: any) => n + 1)
+                    if (kgCanonicalAnswer(L, lq.options) === lCorrect) setLearnCorrectCount((n: any) => n + 1)
                   }}
                 />}
               />
@@ -417,7 +418,7 @@ React.useEffect(() => {
             // cycle-30：browse 态恢复自答对照交互——点选项记录自选（QwPaperMode 内部
             // 转发 browse 语义），主动揭示对照卷面答案（绿/红判色 + 答案维度段展开）。
             selected={browseSelected}
-            right={browseCorrect}
+            right={browseCorrect || undefined}
             revealed={browseRevealed}
             browseAnswers={browseSel}
             onSelect={(letter) => setBrowseSel((m: any) => ({ ...m, [curQ.no]: letter }))}

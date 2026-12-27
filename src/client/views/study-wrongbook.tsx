@@ -14,7 +14,7 @@ import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/pri
 import type { ViewApi } from '../ui-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { useApiData } from '../hooks/index.js'
-import { kgSrsIntervalDays } from '../../shared/kernel.js'
+import { kgSrsIntervalDays, kgCanonicalAnswer, kgAnswerIncludesOption } from '../../shared/kernel.js'
 import { kgSrsDay, kgSrsDue } from './study-memory.js'
 
 
@@ -383,15 +383,14 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             {expanded[w.sig] ? (() => {
               const opts = w.options && typeof w.options === 'object' ? w.options : null
               const optKeys = opts ? Object.keys(opts) : []
-              const right = w.correctAnswer != null ? String(w.correctAnswer).toUpperCase() : ''
-              const mine = (w.userAnswer != null ? w.userAnswer : w.lastUserAnswer) != null
-                ? String(w.userAnswer != null ? w.userAnswer : w.lastUserAnswer).toUpperCase() : ''
+              const right = kgCanonicalAnswer(w.correctAnswer, opts)
+              const mine = kgCanonicalAnswer(w.userAnswer != null ? w.userAnswer : w.lastUserAnswer, opts)
               return (
                 <div data-kg-wb-detail={w.sig} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed rgba(148,163,184,.28)' }}>
                   {optKeys.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
                     {optKeys.map((k: string) => {
-                      const isRight = !!right && String(k).toUpperCase() === right
-                      const isMine = !!mine && String(k).toUpperCase() === mine
+                      const isRight = !!right && kgAnswerIncludesOption(right, k, opts)
+                      const isMine = !!mine && kgAnswerIncludesOption(mine, k, opts)
                       return (
                         <div key={k} data-kg-wb-opt={k} style={{
                           display: 'flex', gap: 8, fontSize: 12, lineHeight: 1.55, padding: '3px 8px', borderRadius: 6,

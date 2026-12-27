@@ -69,7 +69,8 @@ test('C30-01..05 browse 自答对照：交互分支 + 宿主态 + 对照条 + �
   expect(pvSrc30.includes('browseSel') && pvSrc30.includes('browseReveal') && pvSrc30.includes('setBrowseSel({})')).toBe(true)
   expect(pvSrc30.includes('data-kg-browse-reveal') && pvSrc30.includes('对照答案') && pvSrc30.includes('重做此题')).toBe(true)
   expect(kitSrc30.includes('browseAnswers') && kitSrc30.includes('(isBrowse && browseAnswers) ? browseAnswers')).toBe(true)
-  expect(pvSrc30.includes('curQ.correctAnswer') && pvSrc30.includes('test(curQ.answer.toUpperCase())')).toBe(true)
+  // 意图：浏览页从 correctAnswer / answer 双源取答案判色；DATA-24 把大小写转换收口共享归一器。
+  expect(pvSrc30.includes('curQ.correctAnswer') && pvSrc30.includes('kgCanonicalAnswer(curQ.answer, curQ.options)')).toBe(true)
 })
 
 test('C30b-01..04 排程纪律：SRS 同源弱度模型 + 纯函数确定性 + 四步纪律 + 崩溃安全', () => {

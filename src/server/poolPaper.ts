@@ -16,7 +16,7 @@
 import { poolDb } from '../adapters/poolDb.js'
 import { errFields } from '../shared/errors.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全部真题卷）
-import { kgLikeContains } from '../shared/kernel.js'
+import { kgLikeContains, kgCanonicalAnswer } from '../shared/kernel.js'
 
 /**
  * cycle-60 R9：方法论参考从 knowledge 表读（替代 getMethodRef 的 md 直读）。
@@ -159,7 +159,7 @@ export function poolLoadPaper(paperId: string): any {
     try { if (typeof r.options === 'string' && r.options) options = JSON.parse(r.options) } catch { options = {} }
     return {
       no: Number(r.no || 0), stem: String(r.stem || ''), type: String(r.qtype || ''), options,
-      correctAnswer: String(r.correct_answer || ''),
+      correctAnswer: kgCanonicalAnswer(r.correct_answer, options),
       score: r.score == null ? null : Number(r.score),
       requirement: String(r.requirement || ''), relatedMaterials: String(r.relatedMaterials || ''),
       reference: String(r.reference || ''), analysis: String(r.analysis || ''),

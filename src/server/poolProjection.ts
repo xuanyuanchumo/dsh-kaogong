@@ -27,6 +27,8 @@
  * 归一规则：**按 `sourceId` 合并**，`papers[]` 保留该源的全部卷出处（供悬停看明细），
  * `paper/region/year/seq` 取首条（兼容旧消费面只读标量字段的形状）。
  */
+import { kgCanonicalAnswer } from '../shared/kernel.js'
+
 export function mergeSources(rows: any): any[] {
   const out: any[] = []
   const idx = new Map<string, number>()
@@ -98,7 +100,7 @@ export function questionToLegacyRow(d: any): any {
     qid: d.qid || '',
     stem: d.stem || '',
     options: d.options || {},
-    correctAnswer: String(d.answer || '').trim().toUpperCase(),
+    correctAnswer: kgCanonicalAnswer(d.answer, d.options),
     analysis: d.analysis || '',
     dims: d.dims,
     groupMaterial: d.groupMaterial || '',
@@ -153,7 +155,7 @@ export function poolRowToQuestion(r: any): any {
       }
     } catch { options = { raw: rawOpt } }
   }
-  const answer = String(r.answer || '').trim()
+  const answer = kgCanonicalAnswer(r.answer, options)
   // 源名回填：池内 source_id 是上游仓库名（naoku/xingcezhenti/gk-tuxing…）
   const srcId = String(r.source_id || '').trim()
   const source = srcId && srcId !== 'pool' ? srcId : 'xingcezhenti'
@@ -218,7 +220,7 @@ export function poolQuestionDetail(db: any, canonicalId: string): any {
     return {
       canonicalId: q.canonical_id, qid: q.qid, fp: q.fp,
       module: q.module, category: q.category, kadian: q.kadian, qtype: q.qtype,
-      stem: q.stem, options, answer: q.answer, analysis: q.analysis,
+      stem: q.stem, options, answer: kgCanonicalAnswer(q.answer, options), analysis: q.analysis,
       /**
        * 五维标注（cycle-62 修复）：原 dims 缺 `analysis` 槽位 —— 消费方
        * `QwAnswerDims` 先读 `d.analysis`，缺了才回落到平铺 `q.analysis`。

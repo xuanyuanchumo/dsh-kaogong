@@ -22,6 +22,7 @@ import { React, entries, RichText, OptionRow, DimBlock, SourceBadge, KV_TAG, KV_
 import { C_BRAND, C_MUTED, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwLightbox } from './question-lightbox.js'
+import { kgCanonicalAnswer, kgAnswerIncludesOption } from '../../shared/kernel.js'
 
 /* ══════════════ Lightbox 宿主（context 驱动，全组件域共享单实例） ══════════════ */
 
@@ -245,7 +246,7 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
   if (!interactive) {
     // 浏览态：答案字母描边高亮（right 已知时），其余纯展示
     return <div>{opts.map(([L, txt]) => {
-      const isRight = revealed && typeof right === 'string' && right.toUpperCase() === L.toUpperCase()
+      const isRight = revealed && kgAnswerIncludesOption(right, L, q.options)
       return (
         <div key={L} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 12px', marginTop: 6, border: '1.5px solid ' + (isRight ? C_SUCCESS : 'rgba(148,163,184,.22)'), background: isRight ? 'rgba(16,185,129,.07)' : 'transparent', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>
           <div style={{ width: 24, height: 24, borderRadius: '50%', background: isRight ? C_SUCCESS : 'rgba(148,163,184,.15)', color: isRight ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>{L}</div>
@@ -259,7 +260,7 @@ export function QwOptions({ q, interactive, selected, right, revealed, disabled,
     let state = 'idle'
     if (selected === L) state = 'chosen'
     if (revealed && typeof right === 'string') {
-      if (right.toUpperCase() === L.toUpperCase()) state = 'right'
+      if (kgAnswerIncludesOption(right, L, q.options)) state = 'right'
       else if (selected === L) state = 'wrong'
     }
     return <OptionRow key={L} label={L} text={String(text || '')} state={state} disabled={disabled} onClick={() => { if (!disabled && typeof onSelect === 'function') onSelect(L) }} />
@@ -284,9 +285,8 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
    *   · answer：真题卷 parseQuestion 形态（部分卷直出 answer）+ 旧错题快照
    * 判据同源：hasPlain 与答案行渲染都用同一个 answerText，避免「答案在但守卫说没有」。
    */
-  const answerText = (typeof q.correctAnswer === 'string' && q.correctAnswer)
-    || (typeof q.answer === 'string' && q.answer)
-    || ''
+  const answerText = kgCanonicalAnswer(q.correctAnswer, q.options) || kgCanonicalAnswer(q.answer, q.options)
+  const answerLabel = kgCanonicalAnswer(answerOf || answerText, q.options)
   const hasPlain = !!q.analysis || !!q.reference || !!answerText
   if (!revealed && !hasDims && !hasPlain) return null
   // cycle-32b（用户报「学习模式的解析要答题之后才能显示」）：占位语义按 mode 分流——
@@ -302,7 +302,7 @@ export function QwAnswerDims({ q, revealed, answerOf, hideBeforeAnswer }: QwAnsw
       {/* 答案行：practice 揭示后 / single 浏览态（answerOf 为宿主显式覆盖值，优先） */}
       {answerOf || answerText ? (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'答案：' + (answerOf || answerText)}</span>
+          <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.14)', color: '#059669' }}>{'答案：' + answerLabel}</span>
         </div>
       ) : null}
       {/* 五维标注（统一走 DimBlock 语义色板） */}

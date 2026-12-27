@@ -11,7 +11,7 @@
  *  · 顶层名 kgMemAgo/kgSrsDay/kgSrsDue 保持原前缀（combo 单作用域，教训⑨）。
  */
 import { React } from '../ui-kit.js'
-import { kgSrsIsDue } from '../../shared/kernel.js'
+import { kgSrsIsDue, kgLocalDay } from '../../shared/kernel.js'
 
 
 /** 相对时间文案（确定性：同输入同输出；无效/未来时间戳回退为空 → 横幅自动隐藏该段） */
@@ -38,10 +38,7 @@ export function kgMemAgo(ts: any): string {
 export function kgSrsDay(ts: any): string {
   const t = Number(ts)
   if (!isFinite(t) || t <= 0) return ''
-  const d = new Date(t)
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return mm + '-' + dd
+  return kgLocalDay(t).slice(5)
 }
 /** 是否已到期（与服务端 kgSrsIsDue 同口径，仅用于配色/文案） */
 export function kgSrsDue(ts: any): boolean { return kgSrsIsDue(ts) }

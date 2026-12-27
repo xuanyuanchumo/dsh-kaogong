@@ -22,6 +22,7 @@ import type { ViewApi } from '../ui-kit.js'
 import { QwZoomHost, QwPaperMode } from '../question/question-kit.js'
 // cycle-73 BL-API-13：六大模块唯一事实源（客户端与服务端同源，顺序即展示顺序）
 import { xingceModules } from '../../shared/modules.js'
+import { kgCanonicalAnswer } from '../../shared/kernel.js'
 // 外提的链路（导出面在此收口，消费方零改动）
 import { NativeDashboardView } from './study-dashboard.js'
 import { KgMemBanner } from './study-memory.js'
@@ -469,7 +470,7 @@ import { NativeTuxingView } from './study-tuxing.js'
                 ...queueRef.current.map((x: any) => ({
                   no: x.number, score: x.score, type: x.type, module: x.module || module,
                   source: x.source, exam: x.exam, year: x.year, region: x.region, paperFile: x.paperFile,
-                  stem: x.stem, options: x.options, answer: x.correctAnswer || x.answer, analysis: x.analysis,
+                  stem: x.stem, options: x.options, answer: kgCanonicalAnswer(x.correctAnswer || x.answer, x.options), analysis: x.analysis,
                   groupMaterial: x.groupMaterial || '',
                   groupMaterialNo: x.groupMaterialNo || 0,
                   // cycle-43（评审修复 issue #5 后果③）：透传五维标注——API 已供 dims、
@@ -488,7 +489,7 @@ import { NativeTuxingView } from './study-tuxing.js'
               }}
               paperMeta={{ subject: q.module || module }}
               selected={sel}
-              right={result ? (result.correctAnswer || result.answer || (q as any).correctAnswer) : undefined}
+              right={result ? kgCanonicalAnswer(result.correctAnswer || result.answer || (q as any).correctAnswer, q.options) : undefined}
               revealed={!!result}
               disabled={!!result}
               onSelect={(L: string) => { if (!result) setSel(L) }}
@@ -527,7 +528,7 @@ import { NativeTuxingView } from './study-tuxing.js'
           {answered ? <Card title={correct ? '回答正确' : '回答错误'}>
             <div style={{ display: 'flex', gap: 10, marginBottom: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
               <span style={{ color: correct ? C_SUCCESS : C_DANGER, fontWeight: 700 }}>{'你的答案 ' + sel}</span>
-              <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{'正确答案 ' + q.correctAnswer}</span>
+              <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{'正确答案 ' + kgCanonicalAnswer(result.correctAnswer || result.answer || q.correctAnswer || q.answer, q.options)}</span>
               {result.wrongEvent ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: C_BRAND }}>
                 {result.wrongEvent.type === 'mastered' ? '错题已掌握' : result.wrongEvent.type === 'promoted' ? '升箱至 ' + result.wrongEvent.box : '已入错题本'}</span> : null}
             </div>

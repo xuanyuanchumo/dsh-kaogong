@@ -550,6 +550,104 @@ export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null
   return Number.isFinite(d) ? d : null
 }
 
+/* ══ BL-DATA-24：作答归一、本地日历日与连击（纯函数，时段/间隔独立）══ */
+
+/** 取题面选项键作为上下文（对象键或 naoku 的数组形态）；不是选项字母返回空。 */
+function kgChoiceLettersOf(options: any): string {
+  const labels = Array.isArray(options)
+    ? options.map((o: any) => typeof o === 'string' ? o : (o && (o.key ?? o.k ?? o.label ?? '')))
+    : (options && typeof options === 'object' ? Object.keys(options) : [])
+  return [...new Set(labels.map((x: any) => String(x).trim()).filter((x: string) => /^[A-Za-z]$/.test(x)).map((x: string) => x.toUpperCase()))].join('')
+}
+
+/**
+ * 标准答案与作答共用的投影（不是自由文本归一化器）。
+ * · 单个拉丁选项字母（忽略大小写和前后空白）→ A–Z 大写；
+ * · 有题面选项上下文时，以逗号/顿号/分号/斜线/竖线/空白分隔的字母、或全部命中
+ *   实际选项键的连续字母 → 去重、升序；小写连续字母须本来严格升序，避免把 bad 当多选；
+ * · 无上下文时只整理已是规范形态的 A–H 大写组合，或全大写的分隔字母；小写连写/乱序
+ *   保留原文，不能仅凭形状断言它是选项代码，更不改变知识内容的大小写。
+ * · 其他文字只去除首尾空白，内部空白、标点与大小写原样保留。
+ * null/undefined/false/非有限数收敛为空串；有限数字按文字比较；不修改入参。
+ */
+export function kgCanonicalAnswer(value: any, options?: any): string {
+  if (typeof value !== 'string' && typeof value !== 'number') return ''
+  if (typeof value === 'number' && !Number.isFinite(value)) return ''
+  const text = String(value).trim()
+  if (!text) return ''
+  if (/^[A-Za-z]$/.test(text)) return text.toUpperCase()
+  // 系统既有出库组合已经是升序去重的大写形式；先保持原值，避免重复整理。
+  if (/^[A-H]+$/.test(text) && [...new Set(text)].sort().join('') === text) return text
+  const allowed = kgChoiceLettersOf(options)
+  const normalize = (letters: string) => [...new Set(letters.toUpperCase())].sort().join('')
+  if (/^[A-Za-z]+$/.test(text) && text.length > 1) {
+    if (allowed && [...text].every((ch: string) => allowed.includes(ch.toUpperCase()))) {
+      // 小写连写只有「本来就严格按字母递增且无重复」才作为代码；乱序小写英文词留给文本答案。
+      const lowered = text.toLowerCase()
+      if (/^[A-Z]+$/.test(text) || ([...new Set(lowered)].sort().join('') === lowered)) return normalize(text)
+    }
+    return text
+  }
+  if (/^[A-Za-z\s,，、;；/|]+$/.test(text) && /[\s,，、;；/|]/.test(text)) {
+    const letters = text.replace(/[^A-Za-z]/g, '')
+    // 小写分隔列表需有选项作为语义上下文；全大写已经像选择题标记时可无上下文整理。
+    if (allowed ? [...letters].every((ch: string) => allowed.includes(ch.toUpperCase())) : (/^[A-Z]+$/.test(letters) && letters.length <= 8)) return normalize(letters)
+  }
+  return text
+}
+
+/**
+ * 已归一的答案是否包含某题面选项（用于展示绿/红判色，不是多选交互判分器）。
+ * 选项上下文存在时只展开命中实际选项键的 A–Z 组合；小写文字、缺键或非字母不误标选项。
+ */
+export function kgAnswerIncludesOption(answer: any, option: any, options?: any): boolean {
+  const allowed = kgChoiceLettersOf(options)
+  if (!allowed) return kgCanonicalAnswer(answer, options) === kgCanonicalAnswer(option, options)
+  const right = kgCanonicalAnswer(answer, options)
+  const key = kgCanonicalAnswer(option, options)
+  return key.length === 1 && allowed.includes(key) && /^[A-Z]+$/.test(right) &&
+    [...right].every((ch: string) => allowed.includes(ch)) && right.includes(key)
+}
+
+/** 毫秒时间戳或 Date → 运行时本地时区的日历日 YYYY-MM-DD；不读时钟、无效/不支持类型返回空串。 */
+export function kgLocalDay(value: any): string {
+  const d = value instanceof Date ? value : (typeof value === 'number' ? new Date(value) : null)
+  if (!d || !Number.isFinite(d.getTime())) return ''
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return String(d.getFullYear()).padStart(4, '0') + '-' + mm + '-' + dd
+}
+
+/** 日历日加减整数天（UTC 历法算术，不引入 24h 墙体时钟/DST 漂移）；非法日期返回空串。 */
+export function kgLocalDayShift(day: any, delta: any = 0): string {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(delta)) return ''
+  const [y, m, d] = day.split('-').map(Number)
+  const base = Date.UTC(y, m - 1, d)
+  const at = new Date(base)
+  if (!Number.isFinite(base) || at.getUTCFullYear() !== y || at.getUTCMonth() !== m - 1 || at.getUTCDate() !== d) return ''
+  const shifted = new Date(base + delta * KG_DAY_MS)
+  if (!Number.isFinite(shifted.getTime())) return ''
+  const out = String(shifted.getUTCFullYear()).padStart(4, '0') + '-' +
+    String(shifted.getUTCMonth() + 1).padStart(2, '0') + '-' + String(shifted.getUTCDate()).padStart(2, '0')
+  return /^\d{4}-\d{2}-\d{2}$/.test(out) ? out : ''
+}
+
+/**
+ * 连续学习天数：按去重日历集合判断，今日未学从昨天起算，缺一天即停。
+ * 循环每步严格后退一天，最多遍历集合大小；不设固定天数上限，不读时钟。
+ */
+export function kgStudyStreak(days: any, today: any): number {
+  if (typeof today !== 'string' || kgLocalDayShift(today, 0) !== today) return 0
+  const set = new Set((Array.isArray(days) ? days : []).filter((d: any) => typeof d === 'string' && kgLocalDayShift(d, 0) === d))
+  let cur = set.has(today) ? today : kgLocalDayShift(today, -1)
+  let streak = 0
+  while (cur && set.has(cur)) {
+    streak++
+    cur = kgLocalDayShift(cur, -1)
+  }
+  return streak
+}
+
 /**
  * 错题本级联淘汰（BL-DATA-05 · 容量环形的**唯一**事实源）。
  *
@@ -570,7 +668,7 @@ export function kgSrsDueAtOf(item: any, now: number = Date.now()): number | null
  * @param max  上限（缺省 300，与历史行为一致）
  * @returns    裁剪后的新数组；未超限时返回原数组引用（零拷贝）
  */
-export function kgTrimWrongBook(list: any, max: number = 300): any[] {
+export function kgTrimWrongBook(list: any, max?: any): any[] {
   const arr = Array.isArray(list) ? list : []
   /**
    * ── cycle-75 BL-KERNEL-02：`max<=0` 语义与 `ringTrim` 对齐；非法值不得清空用户数据 ──
@@ -585,7 +683,8 @@ export function kgTrimWrongBook(list: any, max: number = 300): any[] {
    *      否则「同一语义两个边界答案」无法排查（收敛前就是 1 vs 0 的分歧）。
    *   ③ **正数** → 向下取整作为上限。
    */
-  const raw = Number(max)
+  // 只把真正的有限数字或非空数字串当显式配置；Boolean/null/空串/数组不能隐式强转成 0。
+  const raw = typeof max === 'number' ? max : (typeof max === 'string' && (max as string).trim() !== '' ? Number(max) : NaN)
   const cap = !Number.isFinite(raw)
     ? 300                                  // ① 非法 → 安全默认（绝不因脏入参清空）
     : raw <= 0

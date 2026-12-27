@@ -117,6 +117,12 @@ test('TRIM-08 脏输入不崩（null / 非数组 / 非法 cap / 脏条目）', (
   expect(kgTrimWrongBook(dirty, NaN).length, 'NaN cap 应回退默认 300（不清空、不夹到 1）').toBe(40)
   expect(kgTrimWrongBook(dirty, undefined).length, 'undefined cap 应回退默认 300').toBe(40)
   expect(kgTrimWrongBook(dirty, 'abc').length, '非数 cap 应回退默认 300').toBe(40)
+  // null / false / 空串 / 布尔 / 容器不是显式容量：Number() 隐式转成 0 会清空数据。
+  for (const cap of [null, false, true, '', '   ', [], {}, Infinity, -Infinity, Symbol('cap'), 10n]) {
+    expect(kgTrimWrongBook(dirty, cap).length, String(cap) + ' 应回退安全默认').toBe(40)
+  }
+  expect(kgTrimWrongBook(dirty, ' 5 ').length, '数字串是显式容量，可去除首尾空白').toBe(5)
+  expect(kgTrimWrongBook(dirty, '0'), '数字串 0 显式清空').toEqual([])
   // 显式非正 → 清空（与 ringTrim 对齐，两处环形工具口径必须相同）
   expect(kgTrimWrongBook(dirty, 0), 'cap=0 应清空（与 ringTrim 对齐）').toEqual([])
   expect(kgTrimWrongBook(dirty, -5), 'cap<0 应清空').toEqual([])
