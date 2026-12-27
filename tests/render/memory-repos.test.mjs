@@ -10,7 +10,7 @@
  *
  * 运行：npx vitest run tests/render/memory-repos.test.mjs
  */
-import { test, expect, beforeAll, afterAll } from 'vitest'
+import { test, expect, beforeAll, afterAll, vi } from 'vitest'
 import { mountPanel, act, React, TestRenderer } from '../_harness/render.mjs'
 
 let mp = null
@@ -304,16 +304,17 @@ test('R-C-01: 补录搜索空结果三态可解释性（未就绪/入库中显�
  *   ③ 全程无 role="alert"（降级不炸 UI）。
  * 负向验证：删掉重试 effect 后，② 不再发生、守卫变红。
  */
-test('C36-01: 题库管理错误态自动恢复（退避重试真实发起并收敛）', async () => {
+test('C36-01: 题库管理错误态自动恢复（假定时器实测自动退避，不借手动按钮代替）', async () => {
   const fullFetch = globalThis.fetch
   let reposCalls = 0
+  vi.useFakeTimers()
   try {
     globalThis.fetch = async (url, opts) => {
       const u = String(url)
       if (u.includes('/api/repos') && !u.includes('/api/repos/')) {
         reposCalls++
-        // 第 1 次失败（模拟服务未就绪），其后成功
-        if (reposCalls === 1) throw new Error('服务暂不可用')
+        // 连续失败两次；第三次恢复。不能把立即按钮算成自动退避。
+        if (reposCalls <= 2) throw new Error('服务暂不可用')
         return fullFetch(url, opts)
       }
       return fullFetch(url, opts)
@@ -321,28 +322,41 @@ test('C36-01: 题库管理错误态自动恢复（退避重试真实发起并收
     const rpBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('题库管理'))
     // 若当前已在题库页则先切走再切回，确保重新挂载取数
     const dashBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('仪表盘'))
-    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await new Promise(r => setTimeout(r, 40)) }) }
+    if (dashBtn) { await act(async () => { dashBtn.props.onClick() }); await act(async () => { await vi.advanceTimersByTimeAsync(40) }) }
     await act(async () => { rpBtn.props.onClick() })
-    await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(80) })
 
     // ① 失败态：可见的重试入口 + 计数
-    const tErr = JSON.stringify(tr.toJSON())
+    const retryState = () => tr.root.findAll(n => n.props && n.props['data-kg-retry-state']).map(n => JSON.stringify(n.props.children)).join(' ')
+    let tErr = JSON.stringify(tr.toJSON())
     const retryBtn = tr.root.findAllByType('button').find(b => String(b.props.children).includes('立即重试'))
     expect(!!retryBtn, 'C36-01 错误态缺「立即重试」按钮').toBe(true)
     expect(tr.root.findAll(n => n.props && n.props['data-kg-retry-state']).length, 'C36-01 缺重试状态标记').toBeGreaterThan(0)
     expect(tErr.includes('已自动重试'), 'C36-01 未透出重试计数').toBe(true)
     expect(tr.root.findAll(n => n.props && n.props.role === 'alert').length, 'C36-01 渲染降级').toBe(0)
+    expect(reposCalls, '首次取数失败后还没有自动重试').toBe(1)
 
-    // ② 自动重试真实发生：手动触发一次「立即重试」即等价于退避到期（不依赖真实 3s 等待）
-    const before = reposCalls
-    await act(async () => { retryBtn.props.onClick() })
-    await act(async () => { await new Promise(r => setTimeout(r, 120)) })
-    expect(reposCalls, 'C36-01 重试未真正发起 /api/repos 请求').toBeGreaterThan(before)
+    // ② 真自动退避：3s → 失败一次 → 6s → 恢复。期间不点任何手动按钮。
+    // 设表可能发生在挂载后的前 80ms 内：用区间而非把 0 当排程时刻。
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
+    expect(reposCalls, '首次 3s 档未到期不应提前重试').toBe(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    expect(reposCalls, '首次 3s 自动重试必须真实发请求').toBe(2)
+    expect(retryState(), '第一次自动失败后应保留计数与下一档倒计时').toContain('已自动重试 1 次')
+    expect(retryState(), '重试失败后必须继续排下一档，而不是永久停表').toContain('约 6 秒后再试')
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(reposCalls, '二次退避 6s 档未到期不得叠发').toBe(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(reposCalls, '第二次 6s 自动重试应真正执行并成功').toBe(3)
     // 服务恢复后应收敛到正常面板（错误文案消失）
     const tOk = JSON.stringify(tr.toJSON())
     expect(tOk.includes('状态端点未就绪'), 'C36-01 恢复后错误态未清除').toBe(false)
     expect(tOk.includes('一键安装全部必选'), 'C36-01 恢复后未回到正常面板').toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(40000) })
+    expect(reposCalls, '恢复后不应再自动请求').toBe(3)
+    expect(vi.getTimerCount(), '确认恢复后不应残留退避定时器').toBe(0)
   } finally {
     globalThis.fetch = fullFetch
+    vi.useRealTimers()
   }
 })

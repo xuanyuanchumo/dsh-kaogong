@@ -74,6 +74,10 @@ import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
       // 空态自动恢复：仅在「非加载、无节点」时排程重取（加载中不抢跑，有节点不空转）
       const graphEmpty = !graphLoading && nodes.length === 0
       const graphAuto = useAutoRetry(graphEmpty, () => setGraphTick((t: any) => t + 1))
+      React.useEffect(() => {
+        // stats 弱依赖可失败；拿到节点即确认空态恢复，清零退避。
+        if (!graphLoading && nodes.length > 0) graphAuto.reset()
+      }, [graphLoading, gData, graphAuto.reset])
       const nodeMeta: any = (raw.nodeMeta && typeof raw.nodeMeta === 'object') ? raw.nodeMeta : GRAPH_NODE_META
       const edgeMeta: any = (raw.edgeMeta && typeof raw.edgeMeta === 'object') ? raw.edgeMeta : GRAPH_EDGE_META
       const stats: any = statsData

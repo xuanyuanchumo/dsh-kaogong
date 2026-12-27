@@ -74,6 +74,7 @@ src/
 │   │                   · graph-*    (view/drawer/interactions/overlays/panel/status)
 │   │                   · 单文件族：repos-view / plan-view
 │   │                   ⚠️ views/ 目录**全部 .tsx**（C24 守卫：不得出现 .ts）
+│   ├── hooks/          useAutoRetry（退避与确认成功 reset）、poolRebuildPoll（定时轮询/终态/abort）
 │   └── graph/          图谱引擎纯逻辑族（零 JSX）：graph-analytics / graph-engine / graph-physics /
 │                       graph-view-derive / use-graph-engine-mount / use-graph-engine-sync …
 ├── adapters/      数据源适配层 —— 每个上游仓库一个适配器

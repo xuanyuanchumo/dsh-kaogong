@@ -36,6 +36,7 @@ import { PoolImageSearch } from './pool-image.js'
 import { PoolSearchRow } from './pool-search.js'
 import { PoolDetail } from './pool-detail.js'
 import { PoolSamplePractice } from './pool-practice.js'
+import { observePoolRebuild } from '../hooks/poolRebuildPoll.js'
 
     export function NativePoolView({ api, initialModule, initialCategory = '', initialQuery = '', onGo }: NativePoolViewProps) {
   /* ── hooks 顶部恒定 ── */
@@ -50,21 +51,31 @@ import { PoolSamplePractice } from './pool-practice.js'
   const [busy, setBusy] = React.useState(false)       // 重建中
   const [err, setErr] = React.useState('')
   const [imgOpen, setImgOpen] = React.useState(false) // 🖼 图片搜题子区展开态（并入跨源统一检索区）
+  const [jobHint, setJobHint] = React.useState('')
   const aliveRef = React.useRef(true)
+  const rebuildRef: any = React.useRef(null)
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (options: { preserveError?: boolean } = {}) => {
     try {
       const d = await api('/pool/status')
-      if (!aliveRef.current) return
+      if (!aliveRef.current) return false
       setSt(d)
-      setErr('')
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
+      if (!options.preserveError) setErr('')
+      return true
+    } catch (e: any) {
+      if (aliveRef.current && !options.preserveError) setErr(String((e && e.message) || e))
+      return false
+    }
   }, [api])
 
   React.useEffect(() => {
     aliveRef.current = true
     load()
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+      rebuildRef.current?.abort()
+      rebuildRef.current = null
+    }
   }, [load])
 
   /**
@@ -147,33 +158,49 @@ import { PoolSamplePractice } from './pool-practice.js'
   // 旧同步模式会阻塞 HTTP 220-326s（研究 17 O4）；服务端保留 {async:false} 兼容路径，
   // 客户端默认走异步（长任务不站柜台）。
   const doRebuild = React.useCallback(async () => {
+    if (rebuildRef.current) return
+    const ac = new AbortController()
+    rebuildRef.current = ac
     setBusy(true)
+    setJobHint('')
+    setErr('')
     try {
       const d = await api('/pool/rebuild', { method: 'POST', body: JSON.stringify({ mode: 'full' }) })
-      if (!aliveRef.current) return
+      if (!aliveRef.current || ac.signal.aborted) return
       // 兼容：若服务端直接返回同步结果（旧构建），按旧路径处理
       if (d && d.jobId) {
         const jobId = String(d.jobId)
-        // 轮询（2s 间隔；终态 done/failed 退出；上限 15 分钟防泄漏）
-        for (let i = 0; i < 450; i++) {
-          await new Promise(r => setTimeout(r, 2000))
-          if (!aliveRef.current) return
-          const st = await api('/pool/rebuild/status?jobId=' + encodeURIComponent(jobId)).catch(() => null)
-          if (!st) continue
-          if (st.state === 'done' || st.state === 'failed') {
-            if (st.state === 'failed') setErr('重建失败: ' + (st.error || '未知错误'))
-            break
-          }
+        setJobHint('重建作业 ' + jobId + ' 已启动，正在等待状态')
+        const result = await observePoolRebuild(api, jobId, { signal: ac.signal })
+        if (!aliveRef.current || result.state === 'aborted') return
+        if (result.state === 'done') {
+          // 旧实现只清界面 busy；这里先拒绝成功覆盖，再主动读一次最新库状态，读取失败单独提示。
+          setErr(''); setJobHint('重建已完成，正在刷新题库状态')
+          const refreshed = await load()
+          if (!aliveRef.current || ac.signal.aborted) return
+          setJobHint(refreshed ? '重建已完成，下面显示最新题库状态' : '重建已完成，但题库状态刷新失败，请手动重新加载')
+        } else {
+          // 作业终态失败/取消/超时优先于状态查询成功；不要先写 err 再被 load() 无条件清掉。
+          await load({ preserveError: true })
+          if (!aliveRef.current || ac.signal.aborted) return
+          setJobHint(''); setErr(result.message)
         }
-        await load()
       } else if (d && (d.ok !== undefined)) {
-        setSt((prev: any) => ({ ...(prev || {}), ...d, health: d.health, stats: d.stats }))
-        await load()
+        if (d.ok === false) setErr('重建失败：' + String(d.error || '未知错误'))
+        else {
+          setSt((prev: any) => ({ ...(prev || {}), ...d, health: d.health, stats: d.stats }))
+          await load()
+        }
       } else if (d && d.error) {
         setErr(String(d.error))
+      } else {
+        setErr('重建请求未返回作业标识或结果，未开始等待，请稍后重试')
       }
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-    finally { if (aliveRef.current) setBusy(false) }
+    } catch (e: any) { if (aliveRef.current && !ac.signal.aborted) setErr(String((e && e.message) || e)) }
+    finally {
+      if (rebuildRef.current === ac) rebuildRef.current = null
+      if (aliveRef.current) setBusy(false)
+    }
   }, [api, load])
 
   const pick = React.useCallback(async (canonicalId: string) => {
@@ -194,6 +221,7 @@ import { PoolSamplePractice } from './pool-practice.js'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {jobHint ? <div data-kg-pool-job="1" aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted,#64748b)' }}>{jobHint}</div> : null}
       {/* 错误条：字段级降级，绝不 role="alert"（避免误报为致命） */}
       {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>{err}</div> : null}
 

@@ -11,7 +11,8 @@
  * ── 修法 ──
  *  抽一个 hook 统一实现「指数退避自动重试」，让所有声明自动恢复的视图共用同一份语义：
  *    · 退避：3s → 6s → 12s → 24s → 30s（封顶），避免服务长时间不可用时打满事件循环；
- *    · 成功即停表（`active` 变 false 时清定时器）；
+ *    · active=false 只暂停（可能在请求中）；调用方确认成功必须 reset() 清零，
+ *      持续失败时每次尝试落地后再排下一档，不在加载间隙重置次数；
  *    · 卸载清理（R7：定时器必须挂在本代 cleanup 上，绝不放模块级）；
  *    · 同时透出 `retries`（已重试次数）与 `nextInSec`（倒计时），让「自动恢复」**可见**。
  *
@@ -39,16 +40,19 @@ export interface AutoRetryState {
   retries: number
   /** 距离下次重试的秒数（0 = 无排程） */
   nextInSec: number
-  /** 手动立即重试（同时重置退避计数） */
+  /** 手动立即重试（本次立即执行，之后的失败仍按最短退避续排） */
   retryNow: () => void
+  /** 明确确认业务已恢复后清零失败计数；加载中的瞬时 active=false 只暂停、不清零。 */
+  reset: () => void
 }
 
 /**
  * @param active  是否处于「需要恢复」的错误态（true 才开始排程）
  * @param run     重试动作（通常是原 load 函数；必须稳定引用，否则会反复重排）
- * @returns 可见状态 + 手动入口
+ *                返回 Promise 时以落地为一次尝试完成，不并发叠加下一次自动重试
+ * @returns 可见状态 + 手动入口 + 确认成功 reset
  */
-export function useAutoRetry(active: boolean, run: () => void): AutoRetryState {
+export function useAutoRetry(active: boolean, run: () => void | Promise<unknown>): AutoRetryState {
   const [retries, setRetries] = React.useState(0)
   const [nextInSec, setNextInSec] = React.useState(0)
   // 本代定时器与目标时刻一律 ref 持有，卸载即清（R7 纪律）。
@@ -58,44 +62,87 @@ export function useAutoRetry(active: boolean, run: () => void): AutoRetryState {
   const runRef = React.useRef(run)
   runRef.current = run
   const retriesRef = React.useRef(0)
+  const activeRef = React.useRef(active)
+  activeRef.current = active
+  const attemptRef = React.useRef(0)
+  // UI kit 的 React 类型为 any；通过 any 变量调用，避免 TS 对未类型化 useRef 的泛型报错。
+  const engineRef: any = React.useRef({ invokeNow() {}, reset() {} })
 
   React.useEffect(() => {
-    const clearAll = () => {
+    let disposed = false
+    const clearTimers = () => {
       try { if (timerRef.current) clearTimeout(timerRef.current) } catch { /* 已清 */ }
       try { if (tickRef.current) clearInterval(tickRef.current) } catch { /* 已清 */ }
       timerRef.current = null
       tickRef.current = null
     }
-    clearAll()
-    if (!active) {
-      // 恢复后归零，下次再出错从最短退避重新开始
-      if (retriesRef.current !== 0) { retriesRef.current = 0; setRetries(0) }
-      setNextInSec(0)
-      return clearAll
+    const delayFor = (count: number) => Math.min(KG_RETRY_MAX_MS, KG_RETRY_BASE_MS * Math.pow(2, Math.min(4, Math.max(0, count))))
+    const publishNext = (deadline: number) => {
+      if (!disposed) setNextInSec(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))
     }
-    const delay = Math.min(KG_RETRY_MAX_MS, KG_RETRY_BASE_MS * Math.pow(2, Math.min(4, retriesRef.current)))
-    const deadline = Date.now() + delay
-    setNextInSec(Math.ceil(delay / 1000))
-    // 倒计时每秒刷新（可见性），到期由 timer 真正触发
-    tickRef.current = setInterval(() => {
-      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-      setNextInSec(left)
-    }, 1000)
-    timerRef.current = setTimeout(() => {
-      if (timerRef.current) { try { clearTimeout(timerRef.current) } catch { /* 已触发 */ } ; timerRef.current = null }
-      if (tickRef.current) { try { clearInterval(tickRef.current) } catch { /* 已触发 */ } ; tickRef.current = null }
-      retriesRef.current += 1
-      setRetries(retriesRef.current)
-      try { runRef.current() } catch { /* 重试本身失败由调用方 error 状态收敛 */ }
-    }, delay)
-    return clearAll
+    const finish = (token: number) => {
+      if (disposed || token !== attemptRef.current || !activeRef.current) return
+      // 每次尝试完成后才排下一次；Promise 未落地时不叠加并发重试。
+      arm(delayFor(retriesRef.current))
+    }
+    const invokeNow = () => {
+      if (disposed || !activeRef.current) return
+      clearTimers()
+      const token = ++attemptRef.current
+      retriesRef.current = 0
+      setRetries(0)
+      setNextInSec(0)
+      let result: any
+      try { result = runRef.current() } catch { finish(token); return }
+      if (result && typeof result.then === 'function') Promise.resolve(result).then(() => finish(token), () => finish(token))
+      else finish(token)
+    }
+    const reset = () => {
+      if (disposed) return
+      clearTimers()
+      ++attemptRef.current
+      retriesRef.current = 0
+      setRetries(0)
+      setNextInSec(0)
+    }
+    function arm(delay: number) {
+      if (disposed || !activeRef.current) return
+      clearTimers()
+      const token = ++attemptRef.current
+      const deadline = Date.now() + delay
+      publishNext(deadline)
+      // 倒计时每秒刷新；每个定时器/interval 归本 effect，active=false 即暂停，卸载即清。
+      tickRef.current = setInterval(() => publishNext(deadline), 1000)
+      timerRef.current = setTimeout(() => {
+        if (disposed || token !== attemptRef.current || !activeRef.current) return
+        clearTimers()
+        retriesRef.current += 1
+        setRetries(retriesRef.current)
+        setNextInSec(0)
+        let result: any
+        try { result = runRef.current() } catch { finish(token); return }
+        if (result && typeof result.then === 'function') Promise.resolve(result).then(() => finish(token), () => finish(token))
+        else finish(token)
+      }, delay)
+    }
+    engineRef.current = { invokeNow, reset }
+    clearTimers()
+    ++attemptRef.current
+    setNextInSec(0)
+    // inactive 只表示暂停（可能在做下一次请求）；不把已有退避进度抹成 0。
+    if (activeRef.current) arm(delayFor(retriesRef.current))
+    return () => {
+      disposed = true
+      ++attemptRef.current
+      clearTimers()
+      engineRef.current = { invokeNow() {}, reset() {} }
+    }
   }, [active])
 
   const retryNow = React.useCallback(() => {
-    retriesRef.current = 0
-    setRetries(0)
-    try { runRef.current() } catch { /* 同上 */ }
+    engineRef.current.invokeNow()
   }, [])
+  const reset = React.useCallback(() => { engineRef.current.reset() }, [])
 
-  return { retries, nextInSec, retryNow }
+  return { retries, nextInSec, retryNow, reset }
 }
