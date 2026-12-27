@@ -114,7 +114,7 @@ export {
 } from './poolMaintenance.js'
 
 /* ══ 进度镜像再导出（BL-SPLIT-01：拆分到 poolProgressMirror.ts，对外 API 不变）══ */
-export { mirrorProgressToDb, readProgressFromDb } from './poolProgressMirror.js'
+export { mirrorProgressToDb, readProgressFromDb, enqueueProgressMirror } from './poolProgressMirror.js'
 export { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES }
 
 /** 存储层 schema 版本 / 库名 / 表分组 —— 定义在 shared/storage.ts（零依赖常量，client 侧亦引用），

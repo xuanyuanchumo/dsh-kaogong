@@ -176,7 +176,10 @@ test('C61-RB-04 用户态写入不阻塞请求栈（写队列 + 生命周期内�
   expect(pdb.includes('export function enqueueUserWrite'), '缺用户态写队列').toBe(true)
   expect(pdb.includes('export function writeQueueDepth'), '缺队列深度白盒').toBe(true)
   const ws = fs.readFileSync(new URL('../../src/server/ws.ts', import.meta.url), 'utf-8')
-  expect(/enqueueUserWrite\(/.test(ws), 'progress 镜像未走写队列').toBe(true)
+  // DATA-26：ws 只排程修订后的镜像；唯一写入口仍是 poolDb 导出的队列。
+  expect(/enqueueProgressMirror\(/.test(ws) && !/mirrorProgressToDb\(m\.poolDb\(\)/.test(ws), 'progress 镜像未走修订队列').toBe(true)
+  const mirror = fs.readFileSync(new URL('../../src/adapters/poolProgressMirror.ts', import.meta.url), 'utf-8')
+  expect(pdb.includes('enqueueProgressMirror') && mirror.includes('enqueueUserWrite(() =>'), '修订队列未委托唯一写队列').toBe(true)
   const http = readFamily('http')
   // 生命周期日志不得在请求路径上同步读写整文件
   expect(/function flushLifecycle/.test(http) && /lifecycleMem/.test(http), '生命周期未改内存环形').toBe(true)

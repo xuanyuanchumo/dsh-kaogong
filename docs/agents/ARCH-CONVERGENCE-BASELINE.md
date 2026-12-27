@@ -76,7 +76,7 @@ updated: 2026-11-26
 - `wrong_book` 表（ws+sig 主键）：错题管理全字段（SRS 五箱/掌握态/出处快照/材料），索引 `(ws,mastered,last_at)` 支撑 SRS 回炉。
 - `user_kv` 表（ws+domain+k 主键）：刷题进度/专项记忆/模考/申论/补录台账等域对象 JSON 存放，新增管理域**零 DDL 扩展**。
 - 两表**故意不进 `POOL_TABLES`**——rebuild「原地清库」只清 POOL_TABLES，用户态永不丢失。
-- 双写边界 = `saveProgress`（唯一 choke point）：progress.json 仍是读侧权威，镜像失败静默；切读是独立决策（带迁移），本轮不偷偷改读路径（研究 15 C7 阶段 2 口径）。
+- 双写边界 = `saveProgress`（唯一 choke point）：JSON 仍是整份进度的持久权威；文件成功后按修订安排镜像，镜像失败如实计入队列 failed（不假报成功，JSON 不受影响）；`/api/wrong` 和 `/api/stats.wrong` 共用错题读序（库可达用库，不可读/无行才降级 JSON，并标 `wrongTier`）。详见研究 48；扩展整本读切库不作承诺。
 - ws 是第一隔离维度（R20 跨租户污染防线）：所有主键/索引以 ws 开头。守卫 C60-05 + MGMT-01..04。
 
 ### 1.2 摄入管线（已成型，勿重造）

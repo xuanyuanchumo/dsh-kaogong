@@ -262,7 +262,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
         consecutive: wrongEvent && wrongEvent.consecutive != null ? Number(wrongEvent.consecutive) : null,
       }
       // v9-b：流水走写队列（判分是核心路径，不该为一条统计 INSERT 在写锁上排队）
-      enqueueUserWrite(() => { try { putStudyEvent(poolDb(), ev) } catch { /* 单条静默 */ } })
+      enqueueUserWrite(() => { if (!putStudyEvent(poolDb(), ev)) throw new Error('study_event 写入失败或数据库未就绪') })
     } catch { /* 流水写失败不影响判分返回 */ }
     return { isCorrect, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongEvent, progress: { answered: progress.answered, correct: progress.correct, wrong: progress.wrong, rate: Math.round(progress.correct / progress.answered * 100) } }
   }
@@ -303,7 +303,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
         const grp = (out as any).groups && (out as any).groups.find((g: any) => g.provider === id)
         const rec = { ws: wsKey, provider: id, query: q, total: grp ? grp.total : (out as any).total, tookMs: grp && grp.took != null ? grp.took : tookMs }
         // v9-b：流水走写队列（检索是高频读路径，不应为一条统计 INSERT 阻塞）
-        enqueueUserWrite(() => { try { putSearchEvent(poolDb(), rec) } catch { /* 单条静默 */ } })
+        enqueueUserWrite(() => { if (!putSearchEvent(poolDb(), rec)) throw new Error('search_event 写入失败或数据库未就绪') })
       }
     } catch { /* 流水写失败不影响检索返回 */ }
     /**

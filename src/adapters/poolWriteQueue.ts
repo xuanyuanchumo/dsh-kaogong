@@ -120,24 +120,18 @@ function pumpWrites(): void {
   setImmediate(step)
 }
 
-/** 异步执行一次用户态写入（不阻塞调用方；失败静默） */
+/**
+ * 异步执行一次用户态写入，不阻塞调用方；不接受空任务（记账恒等式要求每条
+ * 要么执行/失败/待执行/溢出，失败必须抛错，禁止被调用方的内层 catch 伪装 done）。
+ * 队列上限 500；丢弃最旧必须计数，dropped 包含可能被新修订取代的旧镜像任务。
+ */
 export function enqueueUserWrite(job: QueuedWrite): void {
   try {
     if (typeof job !== 'function') return
-    /**
-     * 队列上限：防止宿主长时间运行后积压无界（丢弃最旧——用户态写入是可重放的镜像）。
-     *
-     * ⚠️ 边界差一（cycle-74 由守卫 WRITEQ-03 实测捕获）：
-     * 旧写法 `if (length > 500) splice(0, length - 500)` 是「先超了再裁到 500」，
-     * 但裁剪发生在 push **之前**，于是 push 之后深度变成 **501**——
-     * 上限声明是 500、实际稳态是 501，面板与断言各说各话。
-     * 正解 = 为待入队这条预留一个位置：`>= MAX` 时裁到 `MAX-1`，push 后恰为 MAX。
-     */
     const MAX_QUEUE = 500
     if (writeQueue.length >= MAX_QUEUE) {
       const overflow = writeQueue.length - (MAX_QUEUE - 1)
       writeQueue.splice(0, overflow)
-      // 丢弃必须计数：可重放是**设计假设**，「丢了多少」必须可查（否则假设从没被验证）
       writeQueueStats.dropped += overflow
     }
     writeQueue.push(job)
@@ -200,4 +194,3 @@ export async function withTxAsync<T>(db: any, fn: () => Promise<T>): Promise<T> 
     txDepth.set(db, depth)
   }
 }
-

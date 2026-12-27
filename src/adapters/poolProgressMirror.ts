@@ -21,30 +21,78 @@
  */
 
 import { kgSrsDueAt } from '../shared/kernel.js'
+import { enqueueUserWrite } from './poolWriteQueue.js'
+import { latestProgressRevision, progressSnapshotForRevision, finishProgressMirror } from '../shared/progressRevision.js'
+
+/**
+ * saveProgress 在确认文件 rename 后领取进程修订；镜像经异步 import 入队。
+ * 入队与执行都对照同一工作区已成功落盘的最新修订。已被取代的任务无副作用；
+ * 最后一次保存的真实镜像失败必须上抛给队列计数，不能在任务内吞掉。
+ */
+export function enqueueProgressMirror(wsKey: string, revision: number, openDb: () => any): boolean {
+  const key = String(wsKey || 'default')
+  if (!Number.isSafeInteger(revision) || revision !== latestProgressRevision(key) || progressSnapshotForRevision(key, revision) === undefined) return false
+  enqueueUserWrite(() => {
+    // 同工作区更新的保存已接管：旧任务无需重复写库，也不能回滚为旧快照。
+    if (latestProgressRevision(key) !== revision) return
+    // 取执行时当前池句柄（而不是入队前旧句柄）；未就绪/写失败必须抛给队列计数。
+    const db = openDb()
+    if (!db) throw new Error('镜像未就绪')
+    const canonical = progressSnapshotForRevision(key, revision)
+    if (canonical === undefined) return
+    const result = mirrorProgressToDb(db, key, canonical)
+    if (!result.ok) throw new Error(result.error || '镜像写入失败')
+    finishProgressMirror(key, revision)
+  })
+  return true
+}
+
+function savepoint<T>(db: any, fn: () => T): T {
+  const name = 'kg_progress_mirror_atomic'
+  db.exec('SAVEPOINT ' + name)
+  try {
+    const result = fn()
+    db.exec('RELEASE ' + name)
+    return result
+  } catch (e) {
+    try { db.exec('ROLLBACK TO ' + name) } catch { /* 保留原错误 */ }
+    try { db.exec('RELEASE ' + name) } catch { /* 保留原错误 */ }
+    throw e
+  }
+}
+
+function stringOrThrow(v: any, path: string): string {
+  let serialized: string | undefined
+  try { serialized = JSON.stringify(v) } catch { throw new Error(path + ' 无法序列化') }
+  if (serialized === undefined) throw new Error(path + ' 无法序列化')
+  return serialized
+}
 
 /**
  * ══ cycle-60 管理数据镜像写（双写期：progress.json 仍是读侧权威）══
  *
  * 把 per-ws progress 对象的管理域镜像进 .kaogong.db：
  *   · wrongBook[] → wrong_book 表（错题管理：SRS 五箱/掌握态/出处快照全字段）；
- *   · 其余域（统计快照 byModule/day/answered、memory、examRecords、essayRecords、
+ *   · 其余域（统计快照 with byModule/day/answered、memory、examRecords、essayRecords、
  *     importBatches、importedSigs…）→ user_kv 表按 (domain,key) JSON 存放，零 DDL 扩展。
  *
  * 设计要点：
  *   ① **ws 必填且为第一隔离维度**——所有主键/索引以 ws 开头（R20 跨租户污染防线）；
  *   ② 幂等 UPSERT——saveProgress 每次调用都过这里，重复写不产生重复行；
- *   ③ 崩溃安全——写失败静默（本表是镜像，progress.json 才是权威，丢镜像不影响功能）；
+ *   ③ 崩溃安全——整快照一个事务；失败回滚、返回 ok:false，队列不得当作成功。JSON 成功落盘才是镜像排程前提。
  *   ④ 不进 POOL_TABLES——rebuild「原地清库」不碰用户态数据。
  *
- * @returns { ok:boolean, wrongRows:number, kvRows:number }
+ * @returns { ok:boolean, wrongRows:number, kvRows:number, error?:string }；非 ok 不计成功行数
  */
-export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: boolean; wrongRows: number; kvRows: number } {
-  const out = { ok: false, wrongRows: 0, kvRows: 0 }
-  if (!db || !progress || typeof progress !== 'object') return out
+export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: boolean; wrongRows: number; kvRows: number; error?: string } {
+  const out: { ok: boolean; wrongRows: number; kvRows: number; error?: string } = { ok: false, wrongRows: 0, kvRows: 0 }
+  if (!db || !progress || typeof progress !== 'object') { out.error = '镜像未就绪'; return out }
   const key = String(ws || 'default')
   const now = new Date().toISOString()
   try {
-    db.exec('BEGIN')
+    const run = (fn: () => any) => savepoint(db, fn)
+    return run(() => {
+    const next = { wrongRows: 0, kvRows: 0 }
     /**
      * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
      *
@@ -64,6 +112,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
      *   · **增强列用 COALESCE 保住库侧现值**（JSON 没有 → 不覆盖）；
      *   · 删除只针对「JSON 里已不存在的 sig」（差集），不再整本清空。
      */
+    if (progress.wrongBook !== undefined && !Array.isArray(progress.wrongBook)) throw new Error('wrongBook 不是数组')
     if (Array.isArray(progress.wrongBook)) {
       const keepSigs: string[] = []
       const ins = db.prepare(
@@ -97,17 +146,18 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
            origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
-      for (const w of progress.wrongBook) {
-        if (!w || typeof w !== 'object') continue
+      for (const [index, w] of progress.wrongBook.entries()) {
+        if (!w || typeof w !== 'object') throw new Error('wrongBook[' + index + '] 不是对象')
+        if (typeof w.sig !== 'string' || !w.sig.trim()) throw new Error('wrongBook[' + index + '] 缺少有效 sig')
         try {
           ins.run(
             key, String(w.sig || ''), String(w.module || ''), String(w.type || ''),
-            String(w.stem || ''), JSON.stringify(w.options || {}), String(w.correctAnswer || ''), String(w.analysis || ''),
+            String(w.stem || ''), stringOrThrow(w.options ?? {}, 'wrongBook[' + index + '].options'), String(w.correctAnswer || ''), String(w.analysis || ''),
             Number(w.wrongCount || 0), Number(w.box || 0), Number(w.consecutive || 0), w.mastered ? 1 : 0,
             Number(w.lastAt || 0), String(w.source || ''), String(w.exam || ''), String(w.year || ''),
             String(w.paperFile || ''), String(w.groupMaterial || ''), Number(w.groupMaterialNo || 0), now,
             w.canonicalId || null, w.kadian || (w.dims && w.dims.kadian) || null,
-            w.dims ? JSON.stringify(w.dims) : null,
+            w.dims ? stringOrThrow(w.dims, 'wrongBook[' + index + '].dims') : null,
             Number(w.firstAt || w.lastAt || 0), Number(w.lapses || 0),
             /**
              * cycle-72 BL-API-10：整本镜像也按间隔函数算 `srs_due_at`（不再原样搬运可能为 null 的字段）。
@@ -125,26 +175,26 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             w.historical ? 1 : 0, w.fromImport || null,
           )
           keepSigs.push(String(w.sig || ''))
-          out.wrongRows++
-        } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }
+          next.wrongRows++
+    } catch (e: any) { throw new Error('wrongBook[' + index + '] 无法镜像: ' + String((e && e.message) || e).slice(0, 120)) }
       }
       /**
        * 差集删除：只删「JSON 里已不存在」的行（用户移除错题）。
        * 这是整本替换语义里**唯一必要**的那一半——保留它、删掉「先全删」。
        */
-      try {
+      {
         if (keepSigs.length) {
           const placeholders = keepSigs.map(() => '?').join(',')
           db.prepare(`DELETE FROM wrong_book WHERE ws=? AND sig NOT IN (${placeholders})`).run(key, ...keepSigs)
         } else {
           db.prepare('DELETE FROM wrong_book WHERE ws=?').run(key)
         }
-      } catch { /* 差集删除失败不影响已 UPSERT 的行 */ }
+      }
     }
     // ② 刷题管理/进度快照/补录台账等域对象 → user_kv（JSON 原样，新增域零 DDL）
-    // 域清单：progress(byModule)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)
+    // 域清单：progress(byModule 随 stats 原子写)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)/band
     // ⚠️ 与 readProgressFromDb 的 DOMAIN_TO_FIELD 反向映射必须一致（守卫 MGMT-05 round-trip 固化）
-    const KV_DOMAINS = ['progress', 'memory', 'exam', 'essay', 'import', 'band']
+    const KV_DOMAINS = ['memory', 'exam', 'essay', 'import', 'band']
     const kv = db.prepare(
       `INSERT INTO user_kv(ws, domain, k, v, updated_at) VALUES(?,?,?,?,?)
        ON CONFLICT(ws, domain, k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at`,
@@ -152,23 +202,30 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
     for (const domain of KV_DOMAINS) {
       const obj = (progress as any)[domain === 'progress' ? 'byModule' : domain === 'import' ? 'importBatches' : domain === 'exam' ? 'examRecords' : domain === 'essay' ? 'essayRecords' : domain]
       if (obj === undefined || obj === null) continue
-      try {
-        kv.run(key, domain, 'main', JSON.stringify(obj), now)
-        out.kvRows++
-      } catch { /* 不可序列化对象跳过 */ }
+      {
+        const rawKv = stringOrThrow(obj, 'user_kv.' + domain)
+        kv.run(key, domain, 'main', rawKv, now)
+        next.kvRows++
+      }
     }
-    // 标量进度快照（day/answered/correct/wrong）单独一行，避免嵌套 JSON 里被 byModule 冲掉
-    kv.run(key, 'progress', 'stats', JSON.stringify({
+    // 旧整本镜像曾把 byModule 另写到 progress/main；现在与 stats 同事务更新。
+    // 成功镜像时移除同工作区的历史重复行，避免读回出现两套 byModule。
+    db.prepare("DELETE FROM user_kv WHERE ws=? AND domain='progress' AND k='main'").run(key)
+    // 标量 + byModule 同一行，保证读回不会产生「有 byModule 空字段 / 有统计无模块」的半快照。
+    const scalars = stringOrThrow({
       day: progress.day, answered: progress.answered, correct: progress.correct,
-      wrong: progress.wrong, label: progress.label,
-    }), now)
-    out.kvRows++
-    db.exec('COMMIT')
-    out.ok = true
-  } catch {
-    try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖 */ }
+      wrong: progress.wrong, label: progress.label, byModule: progress.byModule ?? {},
+    }, 'progress.stats')
+    kv.run(key, 'progress', 'stats', scalars, now)
+    next.kvRows++
+    return { ok: true, ...next }
+    })
+  } catch (e: any) {
+    // 返回安全错误类别，不带用户题干/原始选项或堆栈到接口响应。
+    const msg = String((e && e.message) || e)
+    const summary = /^wrongBook\[\d+\]/.test(msg) ? msg.replace(/^wrongBook\[(\d+)\] 无法镜像:.*/, 'wrongBook[$1] 含有无法保存的数据').replace(/ 无法序列化.*/, ' 含有无法保存的数据') : (/^(user_kv\.|progress\.stats)/.test(msg) ? msg.replace(/ 无法序列化.*/, ' 含有无法保存的数据').slice(0, 48) : '镜像写入失败，已回滚')
+    return { ...out, error: summary }
   }
-  return out
 }
 
 /**
@@ -207,7 +264,8 @@ export function readProgressFromDb(db: any, ws: string): any {
     // 错题本（wrong_book 全字段还原为 progress.wrongBook 形态）
     const wb = db.prepare(
       `SELECT sig, module, type, stem, options, correct_answer, analysis, wrong_count, box,
-        consecutive, mastered, last_at, source, exam, year, paper_file, group_material, group_material_no
+        consecutive, mastered, last_at, source, exam, year, paper_file, group_material, group_material_no,
+        canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch
        FROM wrong_book WHERE ws=? ORDER BY last_at`,
     ).all(key) as any[]
     out.wrongBook = wb.map(w => {
@@ -221,6 +279,13 @@ export function readProgressFromDb(db: any, ws: string): any {
         lastAt: Number(w.last_at || 0), source: w.source || null, exam: w.exam || null,
         year: w.year || null, paperFile: w.paper_file || null,
         groupMaterial: w.group_material || '', groupMaterialNo: Number(w.group_material_no || 0),
+        canonicalId: w.canonical_id || undefined, kadian: w.kadian || undefined,
+        dims: (() => { try { return w.dims ? JSON.parse(String(w.dims)) : undefined } catch { return undefined } })(),
+        firstAt: w.first_at == null ? undefined : Number(w.first_at),
+        lapses: w.lapses == null ? undefined : Number(w.lapses),
+        srsDueAt: w.srs_due_at == null ? undefined : Number(w.srs_due_at),
+        lastResult: w.last_result || undefined, historical: !!w.historical,
+        fromImport: w.origin_batch || undefined,
       }
     })
     return out

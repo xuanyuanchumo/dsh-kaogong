@@ -385,6 +385,9 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
 
   function statsSnapshot(wsRaw: any) {
     const p = loadProgress(wsRaw)
+    // 错题汇总与列表使用同一权威读序：库可达读库，库空/不可读时才回退 JSON。
+    const wrongRead = readWrongBook(wsKeyOf(wsRaw), p.wrongBook)
+    const wrong = wrongSummary(wrongRead.list)
     // cycle-21（issue #3）统计隔离：补录条目（source==='import'）是**历史**练习——
     // 不进「今日新刷/打卡/趋势」（否则整批历史算成今天新刷），只体现在错题本与累计量。
     const online = (h: any) => h && h.source !== 'import'
@@ -409,9 +412,8 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
       const confidence = Math.min(1, s.answered / 20)  // 20 题满置信（贝叶斯收缩简化）
       mastery[m] = { rate: Math.round(rate * 100), confidence: +confidence.toFixed(2), mastery: Math.round(rate * confidence * 100), answered: s.answered }
     }
-    const wb = p.wrongBook || []
     const importedTotal = (p.history || []).length - onlineHistory.length
-    return { days, streak, mastery, wrong: { open: wb.filter((w: any) => !w.mastered).length, mastered: wb.filter((w: any) => w.mastered).length, total: wb.length }, day: p.day, answered: p.answered, correct: p.correct, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0, importedTotal }
+    return { days, streak, mastery, wrong, day: p.day, answered: p.answered, correct: p.correct, rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0, importedTotal }
   }
 
   return function handleSrsApi(path: any, params: any, post: any, method: any, wsRaw: any) {
@@ -467,8 +469,12 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
       saveProgress(wsRaw, p)
       // v9：库侧同步删除（否则读路径库优先会「删了又回来」——经典双写不一致）
       // cycle-75：库侧也要按实际命中的 sig 删（可能是升级后的新 sig，与入参不同）
-      let removedDb = removeWrongEntry(wsKeyOf(wsRaw), target)
-      for (const s of removedSigs) { if (s !== target) { try { removedDb = removeWrongEntry(wsKeyOf(wsRaw), s) || removedDb } catch { /* 单条失败不阻塞 */ } } }
+      // 先按请求 sig 删除（兼容仅库内残留、JSON 已无的旧行）；命中旧算法的别名也同删。
+      // “没有匹配行”是幂等成功，只有库不可用/真实删除抛错才为 dbSynced=false。
+      const dbKey = wsKeyOf(wsRaw)
+      let removedDb = !!target && removeWrongEntry(dbKey, target)
+      for (const s of removedSigs) { if (s !== target) removedDb = removeWrongEntry(dbKey, s) && removedDb }
+      // 即使命中行只存在库，整本镜像仍会删除；失败不应被下一次 saveProgress 伪装修复。
       return { removed: before - p.wrongBook.length, remaining: p.wrongBook.length, dbSynced: removedDb }
     }
     /**

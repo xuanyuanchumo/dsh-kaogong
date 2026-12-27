@@ -2,11 +2,12 @@
  * server/ws.js — 工作区隔离命名空间域（v1.3 复杂度拆分自 http.js）
  * slug + sha1 短哈希双段文件名：可读、防碰撞、跨项目零污染。
  */
-import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, existsSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 // cycle-73 BL-API-13：合法模块名集合唯一事实源（此前这里手写白名单 Set）
 import { XINGCE_MODULE_SET, normalizeModuleName } from '../shared/modules.js'
+import { claimProgressRevision } from '../shared/progressRevision.js'
 
 function safeReaddir(d: any) { try { return readdirSync(d) } catch { return [] } }
 
@@ -85,7 +86,7 @@ export function makeWsStore(progressDir: any) {
     }
     return { day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {} }
   }
-  function saveProgress(raw: any, p: any): void {
+  function saveProgress(raw: any, p: any): boolean {
     /**
      * BL-DATA-03：**原子写**（tmp + rename）。
      *
@@ -98,29 +99,32 @@ export function makeWsStore(progressDir: any) {
      * 这与 dataRoot.ts 的迁移写、poolDb 的产物写是同一条纪律：
      * **凡「整文件替换」的写路径，必须让中间态对读者不可见。**
      */
+    let persisted = false
     try {
       mkdirSync(progressDir, { recursive: true })
       const target = progressFile(raw)
-      const tmp = target + '.tmp-' + process.pid + '-' + Date.now().toString(36)
-      writeFileSync(tmp, JSON.stringify(p, null, 2))
-      renameSync(tmp, target)
-    } catch { /* 写失败不拖垮主链路；下次判分会重新写 */ }
-    // cycle-60 管理数据双写：progress.json 仍是读侧权威，本步把错题/进度/补录等管理域
-    // 镜像进 .kaogong.db 的 wrong_book / user_kv（ws 前缀隔离，rebuild 不清）。
-    // 动态 import 避免模块加载期拉起 sqlite（node:sqlite 必须延迟加载——cycle-16 教训）；
-    // 镜像失败静默，绝不拖垮判分/进度主链路。
-    //
-    // cycle-61 v9-b：改为**入队异步写**（enqueueUserWrite）。原因（重建压测实测）：
-    // 重建时 worker 持写锁，主线程的同步镜像 INSERT 会在 busy_timeout 排队，
-    // 把整条请求链（含 /api/status 信标）拖到秒级。镜像是可重放的账本，
-    // 不需要在请求同步栈里完成 —— 入队即返回，写队列分片执行。
-    try {
+      // 先在内存中序列化：不合法/自引用结构不能在 JSON 已写而镜像失败时分裂权威。
+      const body = JSON.stringify(p, null, 2)
+      if (typeof body !== 'string') return false
       const key = wsKey(raw)
-      const snapshot = p
+      const tmp = target + '.tmp-' + process.pid + '-' + Date.now().toString(36)
+      try {
+        writeFileSync(tmp, body)
+        renameSync(tmp, target)
+        persisted = true
+      } catch {
+        try { unlinkSync(tmp) } catch { /* 可能尚未建 tmp 或已被替换 */ }
+        return false
+      }
+      // 仅在真正 rename 成功后领取修订，旧异步 import 不能抢先发布预计版本。
+      const snapshot = JSON.parse(body)
+      const revision = claimProgressRevision(key, snapshot)
+      // 旧代/同进程晚到的镜像修订在队列实际执行时核对；异步 import 不提前发布新修订。
       void import('../adapters/poolDb.js')
-        .then(m => { try { m.enqueueUserWrite(() => { try { m.mirrorProgressToDb(m.poolDb(), key, snapshot) } catch { /* 单次镜像失败静默 */ } }) } catch {} })
-        .catch(() => {})
-    } catch {}
+        .then(m => { try { m.enqueueProgressMirror(key, revision, m.poolDb) } catch { /* 队列计数 */ } })
+      .catch(() => { /* JSON 已成功落盘，不假称已镜像 */ })
+    } catch { return false }
+    return persisted
   }
   function listWorkspaces() {
     try {
