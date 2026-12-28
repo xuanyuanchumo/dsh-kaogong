@@ -79,6 +79,10 @@ updated: 2026-11-26
 - 双写边界 = `saveProgress`（唯一 choke point）：progress.json 仍是读侧权威，镜像失败静默；切读是独立决策（带迁移），本轮不偷偷改读路径（研究 15 C7 阶段 2 口径）。
 - ws 是第一隔离维度（R20 跨租户污染防线）：所有主键/索引以 ws 开头。守卫 C60-05 + MGMT-01..04。
 
+> UI-30（研究 52）：统一题库重建只由当前客户端观察者轮询自己的作业，2s 间隔/15 分钟上限，POST 与查询共用取消
+> 链；done/failed/错误信封是业务终态，瞬时传输失败不当终局；失败原因不被刷新覆盖，停表与超时均解锁并可见。
+> 每挂载作用域防重入/按代收尾，卸载后迟到响应不得刷新状态。此口径仅草稿 `feature/UI-30-rebuild-poll`，不是服务端取消或正式 updater 验收。
+
 ### 1.2 摄入管线（已成型，勿重造）
 - 编排：`poolIngest.ts:39-93 rebuildPool()` → `ingestAll()` → `rebuildFts()` → `produceUsesMethodEdges()`。
 - 注册表：`poolSources.ts:85-172`（**10 源**，可扩展枢纽，新增源零改主流程）。

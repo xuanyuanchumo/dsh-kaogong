@@ -36,6 +36,7 @@ import { PoolImageSearch } from './pool-image.js'
 import { PoolSearchRow } from './pool-search.js'
 import { PoolDetail } from './pool-detail.js'
 import { PoolSamplePractice } from './pool-practice.js'
+import { poolRebuildScope, poolRebuildWatch } from '../hooks/poolRebuildPoll.js'
 
     export function NativePoolView({ api, initialModule, initialCategory = '', initialQuery = '', onGo }: NativePoolViewProps) {
   /* ── hooks 顶部恒定 ── */
@@ -48,9 +49,11 @@ import { PoolSamplePractice } from './pool-practice.js'
   const [sampled, setSampled] = React.useState(null) // 抽题结果
   const [module, setModule] = React.useState(initialModule || '')
   const [busy, setBusy] = React.useState(false)       // 重建中
+  const [rebuildDone, setRebuildDone] = React.useState(false)
   const [err, setErr] = React.useState('')
   const [imgOpen, setImgOpen] = React.useState(false) // 🖼 图片搜题子区展开态（并入跨源统一检索区）
   const aliveRef = React.useRef(true)
+  const [rebuildScope] = React.useState(poolRebuildScope)
 
   const load = React.useCallback(async () => {
     try {
@@ -66,6 +69,10 @@ import { PoolSamplePractice } from './pool-practice.js'
     load()
     return () => { aliveRef.current = false }
   }, [load])
+  // 仅子树真正卸载时中止观察；api/load 引用更新不打断正在运行的作业，也不遗留 busy。
+  React.useEffect(() => () => {
+    rebuildScope.abort()
+  }, [])
 
   /**
    * cycle-65：`initialQuery` 深链——从「🎯 专题 → 🧭 总览 → 行测频道」点某个**题型**
@@ -143,38 +150,41 @@ import { PoolSamplePractice } from './pool-practice.js'
     finally { if (aliveRef.current) setBusy(false) }
   }, [api, module])
 
-  // cycle-37 T-032：重建改**异步作业**——立即返回 jobId，轮询至终态再刷新。
-  // 旧同步模式会阻塞 HTTP 220-326s（研究 17 O4）；服务端保留 {async:false} 兼容路径，
-  // 客户端默认走异步（长任务不站柜台）。
+  // cycle-37 T-032：重建走异步作业；观察者只轮询自己的作业，终态/超时都有可读结果。
+  // UI-30：可取消等待交由策略，卸载或重复点击不叠起旧循环；done 再刷新主状态。
   const doRebuild = React.useCallback(async () => {
+    const signal = rebuildScope.begin()
+    if (!signal) return // 同步在途锁：同次提交的连续点击也不能叠起两路
     setBusy(true)
+    setRebuildDone(false)
+    setErr('')
+    const isCurrent = () => aliveRef.current && rebuildScope.active && !signal.aborted
     try {
-      const d = await api('/pool/rebuild', { method: 'POST', body: JSON.stringify({ mode: 'full' }) })
-      if (!aliveRef.current) return
+      const d = await api('/pool/rebuild', { method: 'POST', body: JSON.stringify({ mode: 'full' }), signal })
+      if (!isCurrent()) return
       // 兼容：若服务端直接返回同步结果（旧构建），按旧路径处理
       if (d && d.jobId) {
         const jobId = String(d.jobId)
-        // 轮询（2s 间隔；终态 done/failed 退出；上限 15 分钟防泄漏）
-        for (let i = 0; i < 450; i++) {
-          await new Promise(r => setTimeout(r, 2000))
-          if (!aliveRef.current) return
-          const st = await api('/pool/rebuild/status?jobId=' + encodeURIComponent(jobId)).catch(() => null)
-          if (!st) continue
-          if (st.state === 'done' || st.state === 'failed') {
-            if (st.state === 'failed') setErr('重建失败: ' + (st.error || '未知错误'))
-            break
-          }
-        }
-        await load()
+        const result = await poolRebuildWatch(jobId, api, signal,
+          id => '/pool/rebuild/status?jobId=' + encodeURIComponent(id))
+        if (!isCurrent() || result.outcome === 'aborted') return
+        if (result.sawStatus) await load()
+        if (!isCurrent()) return
+        if (result.outcome === 'done') setRebuildDone(true)
+        else if (result.outcome === 'failed' || result.outcome === 'timeout' || result.outcome === 'error') setErr(result.message)
       } else if (d && (d.ok !== undefined)) {
         setSt((prev: any) => ({ ...(prev || {}), ...d, health: d.health, stats: d.stats }))
         await load()
+        if (isCurrent()) setRebuildDone(true)
       } else if (d && d.error) {
         setErr(String(d.error))
       }
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-    finally { if (aliveRef.current) setBusy(false) }
-  }, [api, load])
+    } catch (e: any) { if (isCurrent()) setErr(String((e && e.message) || e)) }
+    finally {
+      const owned = rebuildScope.finish(signal)
+      if (owned && aliveRef.current) setBusy(false)
+    }
+  }, [api, load, rebuildScope])
 
   const pick = React.useCallback(async (canonicalId: string) => {
     try {
@@ -196,6 +206,7 @@ import { PoolSamplePractice } from './pool-practice.js'
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* 错误条：字段级降级，绝不 role="alert"（避免误报为致命） */}
       {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>{err}</div> : null}
+      {rebuildDone ? <div data-kg-pool-rebuild-result="done" style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>重建已完成</div> : null}
 
       <PoolStatusCard st={st} onRebuild={doRebuild} busy={busy} onGo={onGo} />
 
