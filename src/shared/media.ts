@@ -188,7 +188,7 @@ export interface StreamableResponse {
  * @param mime       Content-Type（由调用方用 IMAGE_MIME 判定后传入）
  * @param size       Content-Length（调用方 stat 后传入）
  * @param res        响应对象
- * @returns { stopped: boolean } —— 是否因断连提前停止（可观测，便于白盒/测试断言）
+ * @returns { stopped: boolean } —— 是否因断连/错误提前停止（实时只读状态，结束时为 true）
  */
 export function pipeFileToResponse(
   openStream: () => any,
@@ -204,11 +204,13 @@ export function pipeFileToResponse(
   let detached = false
   let st: any = null
   const detach = () => {
-    if (detached) return
+    if (detached) return false
     detached = true
     try { res.removeListener && res.removeListener('close', onClose) } catch { /* 无 removeListener */ }
+    try { res.removeListener && res.removeListener('error', onClose) } catch { /* 同上 */ }
     try { st && st.removeListener && st.removeListener('error', onErr) } catch { /* 同上 */ }
     try { st && st.removeListener && st.removeListener('end', onEnd) } catch { /* 同上 */ }
+    return true
   }
   /**
    * 客户端断开（或响应已结束）→ 立刻停止读盘。
@@ -221,14 +223,17 @@ export function pipeFileToResponse(
    *   彻底释放 fd。pause 是同步的，能在同一 tick 里挡住后续 data 事件。
    */
   const onClose = () => {
-    detach()
+    if (!detach()) return // close/error/RST 重复到达只执行一次收尾
     stopped = true
     try { st && st.pause && st.pause() } catch { /* 已暂停 */ }
     try { st && st.destroy && st.destroy() } catch { /* 已销毁 */ }
   }
   const onErr = () => {
-    detach()
+    if (!detach()) return
+    stopped = true
     try { st && st.pause && st.pause() } catch { /* 已暂停 */ }
+    try { st && st.destroy && st.destroy() } catch { /* 已销毁 */ }
+    // 源文件错误也结束本次流，不尝试把半截文件当完整响应；不重新抛错误制造额外未捕获异常。
     try { res.destroy && res.destroy() } catch { /* 已断开 */ }
   }
   const onEnd = () => { detach() }
@@ -236,11 +241,15 @@ export function pipeFileToResponse(
   try {
     st = openStream()
   } catch { detach(); try { res.destroy && res.destroy() } catch { /* 已断开 */ } ; return { stopped: true } }
-  res.on && res.on('close', onClose)
-  // 也监听 'error'（客户端 RST 时某些 Node 版本只派发 error 不派发 close）
-  res.on && res.on('error', onClose)
-  st.on && st.on('error', onErr)
-  st.on && st.on('end', onEnd)
-  try { st.pipe && st.pipe(res) } catch { onClose() }
-  return { stopped }
+  // 观察者可能在同一响应工厂中打开/关闭源流；缺任一接口的安全行为保持降级，不声称完整接管。
+  try {
+    res.on && res.on('close', onClose)
+    // 也监听 'error'（客户端 RST 时某些 Node 版本只派发 error 不派发 close）
+    res.on && res.on('error', onClose)
+    st.on && st.on('error', onErr)
+    st.on && st.on('end', onEnd)
+    st.pipe && st.pipe(res)
+  } catch { onClose() }
+  // 对外实时读取视图：返回值保持 {stopped} 形状，断连/错误后事后读取也能看到真实状态。
+  return { get stopped() { return stopped } }
 }
