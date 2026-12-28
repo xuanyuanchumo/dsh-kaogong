@@ -79,6 +79,10 @@ updated: 2026-11-26
 - 双写边界 = `saveProgress`（唯一 choke point）：progress.json 仍是读侧权威，镜像失败静默；切读是独立决策（带迁移），本轮不偷偷改读路径（研究 15 C7 阶段 2 口径）。
 - ws 是第一隔离维度（R20 跨租户污染防线）：所有主键/索引以 ws 开头。守卫 C60-05 + MGMT-01..04。
 
+> UI-29（研究 51）：图谱客户端引擎的生命周期归每代闭包所有。destroy 先标失效，取消 rAF 与解绑监听/
+> ResizeObserver/window 分别防护，单个底层取消异常不留下持闭包观察者；入口帧与旧 API 不可再绘制或排程，
+> 重建的新引擎不被旧代影响。只适用草稿 `feature/UI-29-graph-teardown`，不代替真实桌面 updater 验收。
+
 ### 1.2 摄入管线（已成型，勿重造）
 - 编排：`poolIngest.ts:39-93 rebuildPool()` → `ingestAll()` → `rebuildFts()` → `produceUsesMethodEdges()`。
 - 注册表：`poolSources.ts:85-172`（**10 源**，可扩展枢纽，新增源零改主流程）。

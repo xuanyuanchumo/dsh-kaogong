@@ -1,7 +1,7 @@
 ---
 title: BACKLOG · dsh-kaogong 唯一未完成清单
 status: current
-updated: 2026-11-26
+updated: 2026-12-28
 ---
 
 # BACKLOG · dsh-kaogong 唯一未完成清单
@@ -295,6 +295,8 @@ BL-<域>-<两位序号>
 
 | **BL-UI-23** | 2026-12-27 | hotfix/GRAPH-01-graph-layout（1.54.1） | **交互图谱页布局嵌套错位（用户真机反馈「紧急图谱页有问题」）**：AUDIT-02/03 期间拆分 `graph-view.tsx`（459 行）把三段叠加提示合并成 `GraphCanvasOverlays` 时，漏掉了「画布容器 `h('div', {ref: wrapRef …})`」的闭合 `),`；文件末尾另有一个孤立的 `)` 把括号数凑平 → `tsc` 全绿、CI 122 文件全绿，但运行时把指标条（8 个 Stat 的 grid）、度分布卡、PageRank top8、中介 top8、我的考点掌握卡全塞进「画布 + 抽屉」那一行 `flexDirection:'row'` 的直接子节点 → 画布被挤到 103px 宽、每张卡片压成 ~100px 竖条，图谱页完全不可读（本地 8400 真机与沙箱 18450 双复现）。修法：补回画布容器闭合 `),` 并删掉文末多余 `)`；新增 `tests/render/graph-journey.test.mjs` 的 **RENDER-G-18** 结构守卫（画布行直接子节点只能有画布 wrapper；指标条/度分布/PageRank/中介/我的考点掌握均不得是横向 flex 行后代，且 Stat grid 直接挂在图谱根容器下）；**变异验证**：还原旧缺陷形态 → RENDER-G-18 红（「实际 7 个子节点」），恢复 → 9/9 绿；沙箱 Playwright 实测画布 1120×602、卡片整宽恢复、0 console error；12 个 tab 回归扫描 0 窄条面板。根因教训：JSX 嵌套错位会被文件尾部凑平衡的括号「静默通过类型检查」，渲染测试必须断言**结构层级**（谁是谁的后代），不能只断言文本/可见性。 | ✅ |
 ---
+| **BL-UI-29** | 2026-12-28 | 草稿 feature/UI-29-graph-teardown（研究 51） | **图谱引擎销毁后的迟到 rAF 与代次隔离**：每代闭包失效标志，destroy 后旧回调/旧 API 不绘制、不排帧、不改画布；取消 rAF 失败也完成画布/小地图/观察者/window 解绑，并保留句柄供幂等重试；正常动画/transition 停帧保持。只修客户端图谱引擎，未合并/发布或宣称正式 updater 验收。 |
+
 ## 7. 维护约定
 
 - **每轮迭代收口前**：复核全表状态与代码现状是否一致，防「以为做了其实没做」。
