@@ -36,6 +36,7 @@ export function statusForPayload(p: any): number {
   if (code === 'METHOD_NOT_ALLOWED') return 405
   if (code === 'UNKNOWN_API') return 404
   if (code === 'PAYLOAD_TOO_LARGE') return 413
+  if (code === 'REQUEST_BODY_INCOMPLETE') return 400
   if (code === 'FORBIDDEN_ORIGIN' || code === 'FORBIDDEN_HOST' || code === 'FORBIDDEN_PATH') return 403
   // 旧端点兜底（未迁移）：文案匹配，随迁移推进逐步删除
   if (/方法不允许/.test(msg)) return 405

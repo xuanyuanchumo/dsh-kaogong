@@ -88,7 +88,9 @@ export function cacheControlFor(path: any, method: any): string {
 export const KG_MAX_BODY_BYTES = 1024 * 1024
 
 /**
- * 读请求体（带上限）。超限时**停止累积并标记超限**，由调用方回 413。
+ * 读请求体（带上限）。超限时停止累积、读完丢弃并返回 tooLarge，由调用方回 413。
+ * 未读完即断开（error/aborted/close）时 reject REQUEST_BODY_INCOMPLETE；本函数绝不把断线当空体，
+ * 也不主动 destroy 连接。成功/超限/失败后都移除本函数的临时监听与未消费的块缓冲。
  *
  * ── 为什么必须累积 Buffer 而不是 `body += chunk`（BL-DATA-03 · 实测）──
  * `c` 是 Buffer，`body += c` 会**逐块隐式调用 toString('utf8')**。
@@ -108,26 +110,94 @@ export const KG_MAX_BODY_BYTES = 1024 * 1024
  * 改为「读完丢弃 + 标记」，语义更稳。
  */
 export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean }> {
-  return new Promise((resolvePromise) => {
+  return new Promise((resolvePromise, rejectPromise) => {
     /** 按块累积原始字节；超限后停止累积（只置旗标，不再 push） */
     const chunks: Buffer[] = []
     let bytes = 0
     let tooLarge = false
-    req.on('data', (c: any) => {
+    let settled = false
+    let detached = false, payloadDetached = false
+    // 读体拥有的是临时监听与未完成内容的缓冲，不接管、也不主动 destroy 调用方的请求/keep-alive 连接。
+    const detach = () => {
+      if (detached) return
+      detached = true
+      payloadDetached = true
+      for (const [event, fn] of listeners) {
+        try { if (typeof req.removeListener === 'function') req.removeListener(event, fn) } catch { /* 保留原结果 */ }
+      }
+    }
+    // aborted 后 Node 还可能发 error 再 close；先摘下内容监听，error 吸收器等该事件或 close 自行释下。
+    const detachPayload = () => {
+      if (payloadDetached) return
+      payloadDetached = true
+      for (const [event, fn] of listeners) {
+        if (event === 'error') continue
+        try { if (typeof req.removeListener === 'function') req.removeListener(event, fn) } catch { /* 保留错误吸收器 */ }
+      }
+    }
+    const drop = () => { chunks.length = 0; bytes = 0 }
+    const incomplete = (cause?: unknown) => {
+      // 不把 socket 原始错误/半截内容透给业务；调用方按传输失败语义回 400。
+      const e: any = new Error('请求体未完整接收')
+      e.code = 'REQUEST_BODY_INCOMPLETE'
+      if (cause !== undefined) e.cause = cause
+      return e
+    }
+    const fail = (cause?: unknown) => {
+      if (settled) return
+      settled = true
+      drop()
+      detach()
+      rejectPromise(incomplete(cause))
+    }
+    const onData = (c: any) => {
+      if (settled) return
       if (tooLarge) return
       const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
       bytes += buf.length
       // 以**字节数**判上限（字符数不是内存占用量：一个汉字 3 字节）
       if (bytes > limit) { tooLarge = true; chunks.length = 0; return }
       chunks.push(buf)
-    })
-    req.on('end', () => {
-      if (tooLarge) { resolvePromise({ body: '', tooLarge: true }); return }
+    }
+    const onEnd = () => {
+      if (settled) return
+      settled = true
+      if (tooLarge) { drop(); detach(); resolvePromise({ body: '', tooLarge: true }); return }
       let body = ''
       try { body = Buffer.concat(chunks).toString('utf8') } catch { body = '' }
+      drop()
+      detach()
       resolvePromise({ body, tooLarge: false })
-    })
-    req.on('error', () => resolvePromise({ body: '', tooLarge: false }))
+    }
+    const onError = (error: unknown) => {
+      if (settled) { detach(); return }
+      fail(error)
+    }
+    const onAborted = () => {
+      // 某些 Node/宿主先发 aborted 再发 error/close；记失败一次，仍保持 error 吸收器直到 close。
+      if (settled) return
+      settled = true
+      drop()
+      detachPayload()
+      rejectPromise(incomplete())
+    }
+    const onClose = () => {
+      // end 之后的正常 close 已被 settled 拦住；未读完的 close 不能当空 JSON 体继续业务。
+      if (!settled) fail()
+      else detach()
+    }
+    const listeners: Array<[string, any]> = [['data', onData], ['end', onEnd], ['error', onError], ['aborted', onAborted], ['close', onClose]]
+    // socket 可能在监听之前就已不完整（例如客户端提前断开）：绑定后补做检查。
+    if (req.complete === false && (req.aborted === true || req.destroyed === true || req.readableEnded === true)) {
+      settled = true
+      rejectPromise(incomplete())
+      return
+    }
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+    req.on('aborted', onAborted)
+    req.on('close', onClose)
   })
 }
 

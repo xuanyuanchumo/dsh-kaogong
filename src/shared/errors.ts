@@ -44,6 +44,7 @@ export const ERROR_CODES = Object.freeze({
   UNKNOWN_API: { retryable: false, layer: 'route' },
   BAD_REQUEST: { retryable: false, layer: 'route' },
   PAYLOAD_TOO_LARGE: { retryable: false, layer: 'route' },
+  REQUEST_BODY_INCOMPLETE: { retryable: true, layer: 'route' },
   FORBIDDEN_ORIGIN: { retryable: false, layer: 'route' },
   FORBIDDEN_HOST: { retryable: false, layer: 'route' },
   FORBIDDEN_PATH: { retryable: false, layer: 'route' },

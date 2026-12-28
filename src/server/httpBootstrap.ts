@@ -34,6 +34,7 @@ import { statusForPayload } from './httpSupport.js'
 import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, applySecurityHeaders } from './httpTransport.js'
 import { dispatchMediaEndpoint } from './httpMedia.js'
 import { prewarmPaperIndex } from '../adapters/paperData.js'
+import { errFields } from '../shared/errors.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface HttpBootstrapDeps {
@@ -76,6 +77,13 @@ export function configureHttpBootstrap(next: HttpBootstrapDeps): void {
 function needDeps(): HttpBootstrapDeps {
   if (!deps) throw new Error('httpBootstrap 未配置依赖（configureHttpBootstrap 未调用）')
   return deps
+}
+
+/** 请求体尚未读完即断连：只回报可编程的传输失败，不调用业务处理、不再向失效连接写空成功。 */
+function incompleteBodyReply(finish: (status: number, type: string, body: string) => void) {
+  finish(400, 'application/json; charset=utf-8', JSON.stringify({
+    error: '请求体未完整接收', ...errFields('REQUEST_BODY_INCOMPLETE', '确认网络稳定后重新提交完整的请求'),
+  }))
 }
 
 /**
@@ -229,7 +237,7 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
         } catch (e) {
           finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
         }
-      })
+      }, () => incompleteBodyReply(finish))
       return
     }
     finish(404, 'text/plain; charset=utf-8', 'Not found')
@@ -396,7 +404,7 @@ export function buildHttpServer(port: any) {
           } catch (e) {
             finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
           }
-        })
+        }, () => incompleteBodyReply(finish))
         return
       }
       finish(404, 'text/plain; charset=utf-8', 'Not found')
