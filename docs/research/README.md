@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2026-11-26
+updated: 2026-12-28
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -57,6 +57,8 @@ updated: 2026-11-26
 | **数模/算法闭环审计** | [41-数模算法闭环审计.md](41-数模算法闭环审计.md) | 43 项数学核验（33 正确 / 6 真缺陷）+ 14 条缺口（P0×2 P1×4 P2×8）+ 能力空转 3 处 + 撤回 2 条被并发修复的误报 + 9 项诚实边界 | `shared/graph-algorithms.ts` `client/graph/graph-analytics.ts` `client/views/graph-view.tsx` `server/srs.ts` `server/poolApi.ts` `server/cache.ts` | ✅ 已落地（只读审计，未改源码） |
 | **全栈闭环与 DSH 官方规范对齐（AUDIT-02）** | [42-AUDIT-02全栈对齐审计.md](42-AUDIT-02全栈对齐审计.md) | DSH 0.4 升级指南逐条核对（3 项 Cordis 变更零命中；tools.md exec.signal 真实缺口）+ 工具取消转发 82ms 收敛 + 4 个统一响应安全头 + UI-GUIDE 文档损伤修复 + 3 条恒真假绿守卫根治 | `src/host/index.ts` `src/server/httpTransport.ts` `src/shared/media.ts` `docs/agents/UI-GUIDE.md` | ✅ 已落地 |
 | **AUDIT-03 深度闭环与发布对齐** | [43-AUDIT-03深度闭环与发布对齐.md](43-AUDIT-03深度闭环与发布对齐.md) | BL-SPLIT-03 naoku.ts 死代码清理（260→24 有效行）+ poolApi.ts 职责拆分（576→297，外提 poolProjection/poolSample）+ CI/Release workflow Node 22→24 对齐 engines.node（EBADENGINE 根治） | `src/adapters/naoku.ts` `src/server/poolProjection.ts` `src/server/poolSample.ts` `.github/workflows/ci.yml` | ✅ 已落地 |
+
+| **UI-32 申论材料定位计时器的取消与代次隔离** | [57-UI-32申论材料定位计时器的取消与代次隔离.md](57-UI-32申论材料定位计时器的取消与代次隔离.md) | 真实React材料关联定位：裸160ms回调跨点击/换题/卸载遗留；每轮持有取消与代次，最新计划只滚自己的目标，保留正常滚动、折叠展开与草稿 | `client/views/papers-essay.tsx` | ✅ 草稿分支 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 
