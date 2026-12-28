@@ -79,6 +79,10 @@ updated: 2026-11-26
 - 双写边界 = `saveProgress`（唯一 choke point）：progress.json 仍是读侧权威，镜像失败静默；切读是独立决策（带迁移），本轮不偷偷改读路径（研究 15 C7 阶段 2 口径）。
 - ws 是第一隔离维度（R20 跨租户污染防线）：所有主键/索引以 ws 开头。守卫 C60-05 + MGMT-01..04。
 
+> UI-31（研究 53）：客户端错误恢复 `useAutoRetry` 的每实例闭包拥有带代次退避与可见性 tick；仍失败逐轮
+> 3→6→12→24→30s，恢复后从3s重启；retryNow 立刻调用一次并替换旧 deadline，旧回调/卸载后回调不触发、不写状态。
+> 仅草稿 `feature/UI-31-retry-repos-lifecycle` 客户端计时口径，不改变各调用方取数/API 或正式 updater 验收。
+
 ### 1.2 摄入管线（已成型，勿重造）
 - 编排：`poolIngest.ts:39-93 rebuildPool()` → `ingestAll()` → `rebuildFts()` → `produceUsesMethodEdges()`。
 - 注册表：`poolSources.ts:85-172`（**10 源**，可扩展枢纽，新增源零改主流程）。
