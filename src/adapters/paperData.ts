@@ -31,10 +31,24 @@ const PAPER_REPO = 'gwy-zhenti'
 const INDEX_TTL = 60_000
 
 let paperIndex: any = { ts: 0, data: null }
+let prewarmTimer: any = null
+let prewarmHalt: (() => void) | null = null
+
+/** 撤销预热延时并用代次/取消柄阻止分块续跑（不动磁盘快照，它属于已发布缓存）。 */
+function cancelPrewarm() {
+  prewarmRun++
+  const timer = prewarmTimer
+  const halt = prewarmHalt
+  prewarmTimer = null
+  prewarmHalt = null
+  prewarmStarted = false
+  try { if (timer != null) clearTimeout(timer) } catch { /* 已触发；代次拒旧 */ }
+  try { if (halt) halt() } catch { /* 收尾尽力；代次仍保证拒旧 */ }
+}
 
 /** cycle-16 数据根热变更：作废内存索引缓存并作废在途预热（磁盘快照是 root 无关的相对 id，保留复用） */
 export function resetPaperIndex() {
-  prewarmRun++
+  cancelPrewarm()
   paperIndex = { ts: 0, data: null }
 }
 
@@ -151,7 +165,7 @@ function aggregateIndex(now: any, papers: any) {
 export function buildPaperIndex(repoRoot: any, force = false) {
   const now = Date.now()
   // 代际令牌：同步重建一经启动即作废进行中的分块预热（否则两路并发扫盘互相争抢，首查反而变慢——cycle-14 实测 31.5s 教训）
-  prewarmRun++
+  cancelPrewarm()
   if (!force && paperIndex.data && now - paperIndex.ts < INDEX_TTL) return paperIndex.data
   // 磁盘快照：优先复用（避免每次进程重启都扫 1683 个文件）
   if (!force) {
@@ -181,17 +195,35 @@ export function prewarmPaperIndex(repoRoot: any) {
   prewarmStarted = true
   const chunkMs = 600   // 启动后让路：先让 listen/attach/UI 首屏就绪
   const BATCH = 40      // 每批解析 40 个文件头（~250ms 内），批间 setImmediate 让路事件循环
-  setTimeout(() => {
-    const myRun = ++prewarmRun
+  const myRun = prewarmRun
+  let halted = false
+  let immediatePending: any = null
+  const halt = () => {
+    halted = true
+    const pending = immediatePending
+    immediatePending = null
+    try { if (pending != null) clearImmediate(pending) } catch { /* 标志与代次仍拒旧 */ }
+  }
+  prewarmHalt = halt
+  // 只释放本轮启动占用：迟到的老收尾不能清掉新轮句柄或复位新根缓存。
+  const release = () => {
+    if (prewarmHalt !== halt || myRun !== prewarmRun) return
+    prewarmHalt = null
+    prewarmStarted = false
+  }
+  const timer = setTimeout(() => {
+    if (prewarmTimer === timer) prewarmTimer = null
+    if (halted || myRun !== prewarmRun || !prewarmStarted || prewarmHalt !== halt) return
     try {
       const now = Date.now()
       // ① 进程缓存仍新鲜 → 无事可做
-      if (paperIndex.data && now - paperIndex.ts < INDEX_TTL) return
+      if (paperIndex.data && now - paperIndex.ts < INDEX_TTL) { release(); return }
       // ② 快照可复用 → 一次 readFileSync（~ms）即热
       try {
         const snap = JSON.parse(readFileSync(INDEX_FILE(), 'utf-8'))
         if (snap && snap.schemaVersion === 2 && snap.total > 0 && Array.isArray(snap.papers)) {
           paperIndex = { ts: now, data: snap }
+          release()
           return
         }
       } catch { /* 无快照 → 走分块构建 */ }
@@ -201,20 +233,23 @@ export function prewarmPaperIndex(repoRoot: any) {
       let i = 0
       const papers: any[] = []
       const step = () => {
-        if (myRun !== prewarmRun) return   // 同步重建已接管（请求抢先到达）→ 本预热作废，不与其争抢
+        immediatePending = null
+        if (halted || myRun !== prewarmRun) { release(); return }   // 同步重建已接管（请求抢先到达）→ 本预热作废，不与其争抢
         try {
           const end = Math.min(i + BATCH, files.length)
           for (; i < end; i++) {
             const rec = buildPaperRecord(root, files[i])
             if (rec) papers.push(rec)
           }
-        } catch (e) { return } // 单批异常：放弃本次预热（请求时同步路径兜底）
-        if (i < files.length) { setImmediate(step); return }
+        } catch (e) { release(); return } // 单批异常：放弃本次预热（请求时同步路径兜底）
+        if (i < files.length) { immediatePending = setImmediate(step); return }
         try { aggregateIndex(Date.now(), papers) } catch { /* 聚合失败不影响请求路径 */ }
+        release()
       }
-      setImmediate(step)
-    } catch { /* 预热是尽力而为：任何异常静默放弃，请求时同步路径兜底 */ }
+      immediatePending = setImmediate(step)
+    } catch { release() /* 预热是尽力而为：任何异常静默放弃，请求时同步路径兜底 */ }
   }, chunkMs)
+  prewarmTimer = timer
 }
 
 /** 取单套卷详情：材料 + 题目（含参考答案） */
