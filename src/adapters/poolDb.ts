@@ -77,6 +77,7 @@ export {
   practiceSessionStats,
   putImportBatch,
   undoSImportBatch,
+  undoImportWrongRows,
   listImportBatches,
   importedSigs,
   putSearchEvent,
@@ -100,6 +101,7 @@ export {
   writeQueueSnapshot,
   resetWriteQueueStats,
   enqueueUserWrite,
+  enqueueUserWriteResult,
   withTx,
   withTxAsync,
 } from './poolWriteQueue.js'

@@ -17,6 +17,7 @@ import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBoo
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
+import { markWrongOnline } from '../shared/reviewOwnership.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -166,6 +167,9 @@ function upsertWrong(progress: any, q: any) {
     progress.wrongBook.push(item)
   }
   item.wrongCount++
+  // 在线答错是新的学习行为，旧纸质批次没有资格再撤销/隐藏它。
+  markWrongOnline(item)
+  item.lastResult = 'wrong'
   /**
    * 答错降箱：复习间隔缩短。
    *
@@ -203,6 +207,8 @@ function upsertWrong(progress: any, q: any) {
 function resolveRetry(progress: any, q: any) {
   const item = findWrongItem(progress.wrongBook || [], q)
   if (!item) return null
+  markWrongOnline(item)
+  item.lastResult = 'right'
   item.consecutive++
   // 答对升箱：间隔拉长。同 MA-03：走内核归一，避免 NaN/null 传播（见上条注释）
   item.box = kgSrsBox(kgSrsBox(item.box) + 1)

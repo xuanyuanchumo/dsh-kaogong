@@ -37,6 +37,7 @@
  *   · 任何异常静默丢弃（镜像失败不影响主链路——既有纪律）。
  */
 type QueuedWrite = () => void
+const writeDropHandlers = new WeakMap<QueuedWrite, (reason: Error) => void>()
 const writeQueue: QueuedWrite[] = []
 let pumping = false
 
@@ -120,7 +121,7 @@ function pumpWrites(): void {
   setImmediate(step)
 }
 
-/** 异步执行一次用户态写入（不阻塞调用方；失败静默） */
+/** 异步执行一次用户态写入（不阻塞调用方）；需要结果的可等待任务失败会 count=failed。 */
 export function enqueueUserWrite(job: QueuedWrite): void {
   try {
     if (typeof job !== 'function') return
@@ -136,7 +137,15 @@ export function enqueueUserWrite(job: QueuedWrite): void {
     const MAX_QUEUE = 500
     if (writeQueue.length >= MAX_QUEUE) {
       const overflow = writeQueue.length - (MAX_QUEUE - 1)
-      writeQueue.splice(0, overflow)
+      const removed = writeQueue.splice(0, overflow)
+      // 仅撤销类用户写入持拒绝句柄；普通镜像/流水仍不保留 Promise。
+      for (const dropped of removed) {
+        const reject = writeDropHandlers.get(dropped)
+        if (reject) {
+          writeDropHandlers.delete(dropped)
+          reject(new Error('写队列已满，本次用户写入未执行，可重试'))
+        }
+      }
       // 丢弃必须计数：可重放是**设计假设**，「丢了多少」必须可查（否则假设从没被验证）
       writeQueueStats.dropped += overflow
     }
@@ -144,6 +153,34 @@ export function enqueueUserWrite(job: QueuedWrite): void {
     writeQueueStats.enqueued++
     pumpWrites()
   } catch { /* 入队失败不影响主链路 */ }
+}
+
+/**
+ * 需要知道结果的用户态写入：与镜像共用同一串行队列，resolved 只表示任务完成，
+ * 真实抛错由泵计 failed 并拒绝调用者；溢出丢弃时也会拒绝，不让调用者等待落空。
+ */
+export function enqueueUserWriteResult<T>(job: () => T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (typeof job !== 'function') { reject(new Error('写入任务无效')); return }
+    const wrapped: QueuedWrite = () => {
+      // 已从队列取出并执行：之后不可能再因溢出丢弃；失败只由泵计 failed 和这里 reject。
+      writeDropHandlers.delete(wrapped)
+      try {
+        const value = job()
+        resolve(value)
+      } catch (error) {
+        reject(error)
+        throw error
+      }
+    }
+    writeDropHandlers.set(wrapped, reject)
+    enqueueUserWrite(wrapped)
+    // 入队失败不能留下永远 pending 的 Promise；泵可能已同步启动，但不会在本栈执行。
+    if (!writeQueue.includes(wrapped)) {
+      writeDropHandlers.delete(wrapped)
+      reject(new Error('写入未能进入队列，可重试'))
+    }
+  })
 }
 
 /**
@@ -200,4 +237,3 @@ export async function withTxAsync<T>(db: any, fn: () => Promise<T>): Promise<T> 
     txDepth.set(db, depth)
   }
 }
-

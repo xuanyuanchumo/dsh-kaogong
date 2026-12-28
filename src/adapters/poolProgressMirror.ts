@@ -94,8 +94,11 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             ),
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
-           historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
-           origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
+            historical=CASE WHEN excluded.historical=0 OR excluded.last_result <> '' OR COALESCE(wrong_book.last_result,'') <> '' THEN 0 ELSE MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)) END,
+            origin_batch=COALESCE(
+              CASE WHEN excluded.historical=0 OR excluded.last_result <> '' THEN NULL ELSE excluded.origin_batch END,
+              CASE WHEN excluded.historical=0 OR excluded.last_result <> '' OR COALESCE(wrong_book.last_result,'') <> '' THEN NULL ELSE wrong_book.origin_batch END
+            )`,
       )
       for (const w of progress.wrongBook) {
         if (!w || typeof w !== 'object') continue

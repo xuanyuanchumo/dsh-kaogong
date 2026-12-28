@@ -85,7 +85,7 @@ export function makeWsStore(progressDir: any) {
     }
     return { day: 1, answered: 0, correct: 0, wrong: 0, history: [], byModule: {} }
   }
-  function saveProgress(raw: any, p: any): void {
+  function saveProgress(raw: any, p: any): boolean {
     /**
      * BL-DATA-03：**原子写**（tmp + rename）。
      *
@@ -98,13 +98,18 @@ export function makeWsStore(progressDir: any) {
      * 这与 dataRoot.ts 的迁移写、poolDb 的产物写是同一条纪律：
      * **凡「整文件替换」的写路径，必须让中间态对读者不可见。**
      */
+    let body: string
     try {
       mkdirSync(progressDir, { recursive: true })
+      body = JSON.stringify(p, null, 2)
+      if (typeof body !== 'string') return false
+    } catch { return false }
+    try {
       const target = progressFile(raw)
       const tmp = target + '.tmp-' + process.pid + '-' + Date.now().toString(36)
-      writeFileSync(tmp, JSON.stringify(p, null, 2))
+      writeFileSync(tmp, body)
       renameSync(tmp, target)
-    } catch { /* 写失败不拖垮主链路；下次判分会重新写 */ }
+    } catch { /* 写失败不拖垮主链路；返回 false 供撤销等一致性边界决定回滚；下次判分会重新写 */ return false }
     // cycle-60 管理数据双写：progress.json 仍是读侧权威，本步把错题/进度/补录等管理域
     // 镜像进 .kaogong.db 的 wrong_book / user_kv（ws 前缀隔离，rebuild 不清）。
     // 动态 import 避免模块加载期拉起 sqlite（node:sqlite 必须延迟加载——cycle-16 教训）；
@@ -121,6 +126,7 @@ export function makeWsStore(progressDir: any) {
         .then(m => { try { m.enqueueUserWrite(() => { try { m.mirrorProgressToDb(m.poolDb(), key, snapshot) } catch { /* 单次镜像失败静默 */ } }) } catch {} })
         .catch(() => {})
     } catch {}
+    return true
   }
   function listWorkspaces() {
     try {

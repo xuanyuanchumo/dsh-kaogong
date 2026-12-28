@@ -24,6 +24,7 @@
 import { poolDb, putImportBatch, undoSImportBatch, listImportBatches, importedSigs } from '../adapters/poolDb.js'
 // cycle-75 BL-MOD-03：读侧模块归一（与写入侧 normalizeModuleName 同一事实源）
 import { isXingceModule, UNCLASSIFIED_MODULE } from '../shared/modules.js'
+import { isImportOnlyWrong } from '../shared/reviewOwnership.js'
 
 /** 读来源标记（白盒可解释：这条数据来自库还是 JSON 降级） */
 export type ReadTier = 'db' | 'json' | 'none'
@@ -60,6 +61,7 @@ function rowToWrong(w: any): any {
   try { if (w.options) options = typeof w.options === 'string' ? JSON.parse(w.options) : w.options } catch { options = {} }
   const rawModule = String(w.module == null ? '' : w.module).trim()
   const moduleOk = isXingceModule(rawModule) || rawModule === '申论'
+  const importOnly = isImportOnlyWrong(w, 'db')
   return {
     sig: w.sig,
     module: moduleOk ? rawModule : UNCLASSIFIED_MODULE,
@@ -75,13 +77,13 @@ function rowToWrong(w: any): any {
     // v9 增强字段（库有才带；JSON 旧快照无此字段 → undefined，消费方按可选处理）
     canonicalId: w.canonical_id || undefined,
     kadian: w.kadian || undefined,
-    historical: !!w.historical,
+    historical: !!w.historical && importOnly,
     lastResult: w.last_result || undefined,
     srsDueAt: w.srs_due_at == null ? undefined : Number(w.srs_due_at),
     firstAt: w.first_at == null ? undefined : Number(w.first_at),
     lapses: w.lapses == null ? undefined : Number(w.lapses),
     // 补录来源批次（在线答错为 undefined）——统计隔离/撤销/工作台筛选都依赖它
-    fromImport: w.origin_batch || undefined,
+    fromImport: importOnly ? w.origin_batch || undefined : undefined,
   }
 }
 
@@ -189,8 +191,8 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
          first_at=COALESCE(wrong_book.first_at, excluded.first_at),
          lapses=excluded.lapses, srs_due_at=excluded.srs_due_at,
          last_result=excluded.last_result,
-         historical=CASE WHEN wrong_book.historical=1 THEN 1 ELSE excluded.historical END,
-         origin_batch=COALESCE(wrong_book.origin_batch, excluded.origin_batch),
+         historical=CASE WHEN excluded.last_result <> '' OR wrong_book.historical=0 THEN 0 WHEN wrong_book.historical=1 THEN 1 ELSE excluded.historical END,
+         origin_batch=CASE WHEN excluded.last_result <> '' OR wrong_book.historical=0 THEN NULL ELSE COALESCE(wrong_book.origin_batch, excluded.origin_batch) END,
          updated_at=excluded.updated_at`,
     ).run(
       String(wsKey), String(w.sig), String(w.module || ''), String(w.type || ''),

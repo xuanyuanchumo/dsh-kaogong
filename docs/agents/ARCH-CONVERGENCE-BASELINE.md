@@ -79,6 +79,8 @@ updated: 2026-11-26
 - 双写边界 = `saveProgress`（唯一 choke point）：progress.json 仍是读侧权威，镜像失败静默；切读是独立决策（带迁移），本轮不偷偷改读路径（研究 15 C7 阶段 2 口径）。
 - ws 是第一隔离维度（R20 跨租户污染防线）：所有主键/索引以 ws 开头。守卫 C60-05 + MGMT-01..04。
 
+> DATA-27（研究 49）：补录的 `fromImport/origin_batch` 是初始来源而非可删除授权；在线答错、回炉、手动标记解除归属并保留进度；撤销通过同一写队列的 SAVEPOINT 同时提交批次软删/错题判定/JSON，真实失败回滚、原批次可重试。此为草稿分支口径，不读取作正式库迁移凭据。
+
 ### 1.2 摄入管线（已成型，勿重造）
 - 编排：`poolIngest.ts:39-93 rebuildPool()` → `ingestAll()` → `rebuildFts()` → `produceUsesMethodEdges()`。
 - 注册表：`poolSources.ts:85-172`（**10 源**，可扩展枢纽，新增源零改主流程）。

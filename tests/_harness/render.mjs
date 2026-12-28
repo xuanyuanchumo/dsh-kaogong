@@ -375,7 +375,7 @@ globalThis.fetch = async (url, opts) => {
    */
   if (u.includes('/api/pool/review')) return { json: async () => ({ ok: true, canonicalId: 'q:test-1', verifiedAnswer: 'B', at: new Date().toISOString() }) }
   if (u.includes('/api/history/undo')) return { json: async () => ({ undone: true, batchId: 'imp-test-01', removedHistory: 1, removedWrong: 1 }) }
-  if (u.includes('/api/history/batches')) return { json: async () => ({ batches: [{ batchId: 'imp-test-01', at: Date.now(), count: 1, source: null }], importedTotal: 1, undoWindow: 30 }) }
+  if (u.includes('/api/history/batches')) return { json: async () => ({ batches: [{ batchId: 'imp-test-01', at: Date.now(), count: 1, source: null, status: 'active' }], importedTotal: 1, undoWindow: 30, tier: 'db' }) }
   // cycle-16 题库管理面板数据源（self 元数据驱动「关于本项目」卡；repos 分级卡片）
   if (u.includes('/api/repos')) return { json: async () => ({
     root: 'D:/demo/repos', rootSource: 'auto', mirror: '', git: true,

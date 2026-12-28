@@ -167,6 +167,82 @@ export function undoSImportBatch(db: any, ws: string, batchId: string): boolean 
   } catch { return false }
 }
 
+export interface UndoImportDecision {
+  deleted: Set<string>
+  released: Set<string>
+  absent: Set<string>
+  /** 库中由其他批/已有在线行情拥有的行：不能沿用请求批次的 JSON 归属。 */
+  otherOwner: Map<string, { origin_batch: string | null; historical: boolean }>
+  /** 已在线行经真实库读取的最新错误次数；JSON 滞后时只保留最新数值，不回写其老值。 */
+  onlineCounts: Map<string, number>
+}
+
+/**
+ * DATA-27：批次软删、只删除纯纸质错题/解除在线错题归属、JSON 候选落盘，共用一个 SAVEPOINT。
+ * DB 删除或 JSON 保存任何一步失败都回滚到保存点，调用者不会提前看到成功。
+ * persist 的返回值决定 JSON 是否已可靠写出；抛错/返回 false 时数据库保持调用前版本。
+ * snapshotHasOnline 对旧快照无书面标记但在线答过的题保守保留，避免基线坏数据修复时再丢进度。
+ */
+export function undoImportWrongRows(
+  db: any, ws: string, batchId: string, sigs: string[],
+  persist: (decision: UndoImportDecision) => boolean,
+  snapshotHasOnline: (sig: string) => boolean = () => false,
+  recoverBatch?: { at?: number; source?: string | null; count?: number; accepted?: number },
+): { ok: boolean; removed: number; reason?: 'missing' | 'save' | 'db' } {
+  if (!db || !ws || !batchId || typeof persist !== 'function') return { ok: false, removed: 0, reason: 'db' }
+  const savepoint = 'kg_data27_undo_batch'
+  let removed = 0
+  let reason: 'missing' | 'save' | 'db' = 'db'
+  try {
+    db.exec('SAVEPOINT ' + savepoint)
+    try {
+      const exists = db.prepare('SELECT status FROM import_batch WHERE ws=? AND batch_id=?').get(String(ws), String(batchId)) as any
+      if (!exists) {
+        // 旧版本只写 JSON 或镜像失败时数据库还没有台账：补一条真实审计 tombstone，
+        // 只有有效 JSON 中的批次会被恢复；缺失 JSON 的请求在调用方拒绝，不创建 tombstone。
+        if (!recoverBatch) { reason = 'missing'; throw new Error('undo batch missing') }
+        db.prepare(`INSERT INTO import_batch(ws,batch_id,at,source,book,total,accepted,conflicts,rejected,imported_total,status,undone_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,'undone',?)`).run(String(ws), String(batchId), Number(recoverBatch.at || Date.now()),
+          String(recoverBatch.source || ''), '', Number(recoverBatch.count || 0),
+          Number(recoverBatch.accepted || recoverBatch.count || 0), 0, 0, Number(recoverBatch.count || 0), Date.now())
+      }
+      if (exists && exists.status !== 'undone' && exists.status !== 'active') throw new Error('undo batch state invalid')
+      if (exists && exists.status === 'active') {
+        db.prepare("UPDATE import_batch SET status='undone', undone_at=? WHERE ws=? AND batch_id=?").run(Date.now(), String(ws), String(batchId))
+      }
+      const decision: UndoImportDecision = { deleted: new Set(), released: new Set(), absent: new Set(), otherOwner: new Map(), onlineCounts: new Map() }
+      for (const sig of new Set(sigs.map(String))) {
+        const row = db.prepare('SELECT sig, origin_batch, historical, box, consecutive, last_result, wrong_count FROM wrong_book WHERE ws=? AND sig=?').get(String(ws), sig) as any
+        if (!row) { decision.absent.add(sig); continue }
+        // 别的批次/在线新题的属主不是本批：不删不改，JSON 只可解除已撤销批次的残余归属。
+        if (row.origin_batch !== batchId) {
+          decision.otherOwner.set(sig, { origin_batch: row.origin_batch || null, historical: !!row.historical })
+          continue
+        }
+        const online = row.historical === 0 || row.historical === false || Number(row.box || 0) > 1 || Number(row.consecutive || 0) > 0 || String(row.last_result || '').trim() !== '' || snapshotHasOnline(sig)
+        if (online) {
+          decision.onlineCounts.set(sig, Number(row.wrong_count || 0))
+          db.prepare('UPDATE wrong_book SET origin_batch=NULL, historical=0 WHERE ws=? AND sig=?').run(String(ws), sig)
+          decision.released.add(sig)
+        } else {
+          const deleted = db.prepare('DELETE FROM wrong_book WHERE ws=? AND sig=?').run(String(ws), sig)
+          removed += Number(deleted.changes || 0)
+          decision.deleted.add(sig)
+        }
+      }
+      let persisted = false
+      try { persisted = persist(decision) === true } catch { reason = 'save'; throw new Error('undo json persist failed') }
+      if (!persisted) { reason = 'save'; throw new Error('undo json not persisted') }
+      db.exec('RELEASE ' + savepoint)
+    } catch (error) {
+      try { db.exec('ROLLBACK TO ' + savepoint) } catch { /* 保留原错误 */ }
+      try { db.exec('RELEASE ' + savepoint) } catch { /* 保留原错误 */ }
+      throw error
+    }
+    return { ok: true, removed }
+  } catch { return { ok: false, removed: 0, reason } }
+}
+
 /** 补录批次列表（倒序 + 条目数） */
 export function listImportBatches(db: any, ws: string, limit = 30): any[] {
   if (!db || !ws) return []
@@ -191,7 +267,9 @@ export function importedSigs(db: any, ws: string): Set<string> {
   const out = new Set<string>()
   if (!db || !ws) return out
   try {
-    for (const r of db.prepare("SELECT DISTINCT sig FROM import_item WHERE ws=? AND result <> ''").all(String(ws)) as any[]) {
+    for (const r of db.prepare(
+      "SELECT DISTINCT i.sig FROM import_item i JOIN import_batch b ON b.ws=i.ws AND b.batch_id=i.batch_id WHERE i.ws=? AND i.result <> '' AND COALESCE(b.status,'active') <> 'undone'",
+    ).all(String(ws)) as any[]) {
       out.add(String(r.sig))
     }
   } catch { /* 降级为空集（调用方回退 JSON 台账） */ }
@@ -415,5 +493,3 @@ export function getAttrs(db: any, kind: string, ref: string): Record<string, any
 }
 
 /* ══ cycle-61 v9：迁移台账 ══ */
-
-

@@ -220,6 +220,8 @@ export function ingestXxxSource(ctx: any): any {
 
 **守卫**：`SMOKE-KERNEL-05`（存储层优先的代码形态）· `SMOKE-KERNEL-05b`（池供数路径零 fs 读）。
 
+> DATA-27（研究 49）：`wrong_book.historical/origin_batch` 是来源及可撤销归属，在线答错/回炉/手动标记后失效。`undoImportWrongRows` 与原子 JSON 保存共用 SAVEPOINT，批次软删和删错题/释放归属回滚同步；真实失败保留原批次可重试。仅活跃补录批次计入幂等集合，旧 JSON-only 批次可补审计 tombstone；此口径为草稿分支，无 schema/版本/正式库迁移。
+
 ---
 
 ## 10. 常见坑速查

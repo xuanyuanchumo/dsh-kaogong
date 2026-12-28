@@ -24,8 +24,8 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
      * ③ 补录 对/错/结果未知（可选书名页码/原始日期）→ ④ 批次撤销（环形 30）。
      * 纪律：历史补录不进「今日新刷」（服务端统计隔离）；重复补录=冲突提示；可整批撤销。
      */
-    interface KgHistoryImportProps { api: ViewApi }
-    function KgHistoryImport({ api }: KgHistoryImportProps) {
+    interface KgHistoryImportProps { api: ViewApi; onUndoStart?: () => void; onUndone?: (message: string) => void }
+    function KgHistoryImport({ api, onUndoStart, onUndone }: KgHistoryImportProps) {
       const [kw, setHikw] = React.useState('')
       const [results, setHiResults] = React.useState(null)     // 搜索结果
       const [picks, setHiPicks] = React.useState({})           // sig → {question, result}
@@ -34,9 +34,23 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
       const [msg, setHiMsg] = React.useState(null)             // {ok, text}
       const [batches, setHiBatches] = React.useState(null)
       const [busy, setHiBusy] = React.useState(false)
+      const [undoFlight] = React.useState({ alive: true, id: '', step: 0 })
+      React.useEffect(() => {
+        undoFlight.alive = true
+        return () => { undoFlight.alive = false }
+      }, [undoFlight])
 
       const loadBatches = React.useCallback(() => {
-        api('/history/batches').then((d: any) => setHiBatches(d)).catch(() => setHiBatches(null))
+        const flight = undoFlight
+        const step = ++flight.step
+        api('/history/batches').then((d: any) => {
+          if (!flight.alive || step !== flight.step) return
+          if (d && d.error) setHiMsg({ ok: false, text: String(d.error) })
+          else setHiBatches(d)
+        }).catch((e: any) => {
+          if (!flight.alive || step !== flight.step) return
+          setHiMsg({ ok: false, text: '批次列表暂不可用：' + String((e && e.message) || e) })
+        })
       }, [api])
       React.useEffect(() => { loadBatches() }, [loadBatches])
 
@@ -84,13 +98,25 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
       }
 
       const undoBatch = async (id: string) => {
+        if (undoFlight.id) return
+        const flight = undoFlight
+        flight.id = id
+        if (onUndoStart) onUndoStart()
+        setHiMsg(null)
         setHiBusy(true)
         try {
           const r = await api('/history/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ batchId: id }) })
-          setHiMsg(r && r.error ? { ok: false, text: r.error } : { ok: true, text: '已撤销批次：移除 ' + (r.removedHistory || 0) + ' 条历史 + ' + (r.removedWrong || 0) + ' 条错题' })
+          if (!flight.alive) return
+          if (!r || r.error || r.undone !== true) {
+            setHiMsg({ ok: false, text: (r && r.error ? String(r.error) : '撤销未确认完成') + ((r && r.hint) ? '。' + String(r.hint) : '') })
+            return
+          }
+          const summary = '已撤销批次：移除 ' + (r.removedHistory || 0) + ' 条历史 + ' + (r.removedWrong || 0) + ' 条错题' + (r.keptOnline ? '，保留 ' + r.keptOnline + ' 条在线错题' : '')
+          setHiMsg({ ok: true, text: summary })
           loadBatches()
-        } catch (e: any) { setHiMsg({ ok: false, text: '撤销失败: ' + ((e && e.message) || e) }) }
-        finally { setHiBusy(false) }
+          if (onUndone) onUndone(summary)
+        } catch (e: any) { if (flight.alive) setHiMsg({ ok: false, text: '撤销失败: ' + ((e && e.message) || e) + '，可重试' }) }
+        finally { flight.id = ''; if (flight.alive) setHiBusy(false) }
       }
 
       const pickList = Object.values(picks)
@@ -151,11 +177,11 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
           {batches && batches.importedTotal > 0
             ? <div style={{ marginTop: 10, borderTop: '1px dashed rgba(148,163,184,.2)', paddingTop: 8 }}>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 5 }}>{'累计补录 ' + batches.importedTotal + ' 题 · 近 ' + (batches.batches || []).length + ' 批（可撤销窗口 30 批）'}</div>
-                {(batches.batches || []).slice(0, 5).map((b: any) => <div key={b.batchId} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 10.5, color: 'var(--text-muted)', padding: '2px 0' }}>
+                {(batches.batches || []).filter((b: any) => (b.status || 'active') === 'active').slice(0, 5).map((b: any) => <div key={b.batchId} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 10.5, color: 'var(--text-muted)', padding: '2px 0' }}>
                   <span style={{ fontFamily: 'monospace' }}>{String(b.batchId).slice(0, 14)}</span>
                   <span>{b.count + ' 题'}</span>
                   {b.source ? <span>{'· ' + String(b.source).slice(0, 24)}</span> : null}
-                  <button style={{ ...KV_BTN, fontSize: 9.5, marginLeft: 'auto', color: '#dc2626', borderColor: 'rgba(239,68,68,.4)' }} onClick={() => undoBatch(b.batchId)} disabled={busy}>{'撤销此批'}</button>
+                  <button data-kg-history-undo={b.batchId} style={{ ...KV_BTN, fontSize: 9.5, marginLeft: 'auto', color: '#dc2626', borderColor: 'rgba(239,68,68,.4)' }} onClick={() => undoBatch(b.batchId)} disabled={busy}>{'撤销此批'}</button>
                 </div>)}
               </div>
             : null}
@@ -208,6 +234,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
        *   · **失败不假装成功**：移除请求失败时显示错误文案并**不**把条目从列表里抹掉。
        */
       const [wbTick, setWbTick] = React.useState(0)
+      const [undoNotice, setUndoNotice] = React.useState('')
       const [confirmSig, setConfirmSig] = React.useState('')   // 进入二次确认态的条目
       const [rmBusy, setRmBusy] = React.useState('')
       const [rmErr, setRmErr] = React.useState('')
@@ -284,7 +311,8 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             */}
             {rmErr ? <span data-kg-wb-rm-err="1" style={{ fontSize: 10.5, color: C_DANGER }}>{rmErr}</span> : null}
           </div>
-          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} /></div> : null}
+          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} onUndoStart={() => setUndoNotice('')} onUndone={(message: string) => { setUndoNotice(message); setWbTick((k: number) => k + 1) }} /></div> : null}
+          {undoNotice ? <div data-kg-history-undo-notice="1" role="status" style={{ fontSize: 11.5, color: '#059669', marginBottom: 10 }}>{undoNotice}</div> : null}
           {/* cycle-33 筛选条：模块 chips + 状态三态（cycle-44：chips 走 ui-kit 基建组件，
               active 态与配色由调用方声明——组件不做场景推断） */}
           <KgChips items={[
