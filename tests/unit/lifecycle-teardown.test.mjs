@@ -11,7 +11,7 @@ import { request } from 'node:http'
 import { Worker } from 'node:worker_threads'
 import { createHttpScope, closeNodeServer } from '../../dist/server/httpScope.js'
 import { terminateProcessTree } from '../../dist/server/safeProcessTree.js'
-import { drainWriteQueue, discardQueuedWrites, enqueueUserWrite, resetWriteQueueStats, writeQueueSnapshot, openPoolDb, poolDb, resetPoolDb, withTx, withTxAsync, createWriteOwner, revokeWriteOwner, forgetWriteOwner, withWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../../dist/adapters/poolDb.js'
+import { drainWriteQueue, discardQueuedWrites, enqueueUserWrite, resetWriteQueueStats, writeQueueSnapshot, openPoolDb, poolDb, resetPoolDb, withTx, withTxAsync, flushAsyncTx, createWriteOwner, revokeWriteOwner, forgetWriteOwner, withWriteOwner, drainOwnedWrites, discardOwnedWrites, mirrorProgressToDb } from '../../dist/adapters/poolDb.js'
 import { collectText, createAiBridge } from '../../dist/host/ai-bridge.js'
 
 const dirs = []
@@ -174,19 +174,19 @@ describe('真实任务取消与资源回收', () => {
     expect(await drainOwnedWrites(late, 100)).toEqual({ drained: true, remaining: 0 })
     expect(lateRan).toBe(11) // 旧代 >55ms 同步 task 完成后累计自增一次，再 +10 来自新代
   })
-  test('丢弃活跃同步写只记一次 dropped，真实执行结束后不重复计 done 或 failed', async () => {
+  test('丢弃只统计未执行旧代任务；已经开始的同步写真实结束后只计 done', async () => {
     resetWriteQueueStats()
     const o = createWriteOwner()
     let observed = null, finished = false
     withWriteOwner(o, () => enqueueUserWrite(() => {
-      // 在运行中的 job 重入 discard 的边界：模拟其他调用路径已判定旧代超时。
+      // 同步 job 不可抢占：discard 只撤未执行队列，不把正在提交的它改写为已丢弃。
       observed = discardOwnedWrites(o)
       finished = true
     }))
     await drainOwnedWrites(o, 400)
     expect(finished).toBe(true)
     expect(observed).toBe(0)
-    expect(writeQueueSnapshot()).toMatchObject({ enqueued: 1, done: 0, failed: 0, dropped: 1, depth: 0 })
+    expect(writeQueueSnapshot()).toMatchObject({ enqueued: 1, done: 1, failed: 0, dropped: 0, depth: 0 })
   })
   test('两域同一数据库的异步事务严格串行，不共享根事务：前者回滚不拖掉后者', async () => {
     const dir = temp(); resetPoolDb()
@@ -255,6 +255,46 @@ describe('真实任务取消与资源回收', () => {
     expect(third.db === poolDb()).toBe(true)
     expect(third.db === second.db).toBe(false)
     resetPoolDb()
+  })
+  test('异步根事务租约：其他/同步写入不误加入或假成功；同根嵌套可回到同一事务', async () => {
+    const dir = temp(); resetPoolDb()
+    const { db } = await openPoolDb(dir); disposers.push(() => resetPoolDb()); db.exec('CREATE TABLE kg_lease_probe(k TEXT PRIMARY KEY)')
+    let entered
+    const openGate = new Promise(resolve => { entered = resolve })
+    let release
+    const waitGate = new Promise(resolve => { release = resolve })
+    const outer = withTxAsync(db, async () => {
+      db.prepare('INSERT INTO kg_lease_probe VALUES(?)').run('outer')
+      entered()
+      const nested = await withTxAsync(db, async () => { db.prepare('INSERT INTO kg_lease_probe VALUES(?)').run('nested'); return 'nested-ok' })
+      expect(nested).toBe('nested-ok')
+      await waitGate
+      throw new Error('注入根回滚')
+    })
+    await openGate
+    expect(() => withTx(db, () => db.prepare('INSERT INTO kg_lease_probe VALUES(?)').run('sync-busy'))).toThrow(/KG_TX_BUSY|进行中|占用/)
+    // 同一事件循环外另一个请求不能把写入并入上面要回滚的事务。
+    await expect(withTxAsync(db, async () => { db.prepare('INSERT INTO kg_lease_probe VALUES(?)').run('other') })).rejects.toMatchObject({ code: 'KG_TX_BUSY' })
+    const mirror = mirrorProgressToDb(db, 'lease', { wrongBook: [] })
+    expect(mirror.ok).toBe(false)
+    release()
+    await expect(outer).rejects.toThrow('注入根回滚'); await flushAsyncTx(db)
+    expect(db.prepare('SELECT k FROM kg_lease_probe').all().map(x => x.k)).toEqual([])
+    const after = await withTxAsync(db, async () => { db.prepare('INSERT INTO kg_lease_probe VALUES(?)').run('after'); return withTx(db, () => 'sync-read') })
+    expect(after).toBe('sync-read')
+    expect(db.prepare('SELECT k FROM kg_lease_probe').all().map(x => x.k)).toEqual(['after'])
+  })
+  test('根 ROLLBACK 失败必须留下不确定标记，不能伪装成已知旧数据未受影响', async () => {
+    const dir = temp(); resetPoolDb()
+    const { db } = await openPoolDb(dir); disposers.push(() => resetPoolDb())
+    const realExec = db.exec.bind(db)
+    db.exec = sql => { if (/^ROLLBACK/i.test(sql)) throw new Error('注入 rollback busy'); return realExec(sql) }
+    let error
+    try { await withTxAsync(db, async () => { realExec('CREATE TABLE IF NOT EXISTS probe2(k TEXT)'); throw new Error('提交前失败') }) } catch (e) { error = e }
+    try { realExec('ROLLBACK') } catch {}
+    db.exec = realExec
+    expect(error).toMatchObject({ rollbackFailed: true, commitUnknown: true })
+    try { realExec('ROLLBACK') } catch {}
   })
 })
 

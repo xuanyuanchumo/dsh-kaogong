@@ -20,6 +20,7 @@
  *   · `enqueueUserWrite` 永不抛错、永不阻塞调用方（失败只进 failed 计数）；
  *   · `withTx` 的回滚必须覆盖「内层抛错 → 外层仍能整体回滚」，靠 depth 而非异常类型判定。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 /**
  * 写队列（cycle-61 v9-b）：把「用户态小写入」从请求线程的同步栈里挪出去。
@@ -37,7 +38,7 @@
  *   · 任何异常静默丢弃（镜像失败不影响主链路——既有纪律）。
  */
 type QueuedWrite = () => void
-interface WriteEntry { owner: symbol | null, run: QueuedWrite, discarded?: boolean }
+interface WriteEntry { owner: symbol | null, run: QueuedWrite }
 /** null owner 是模块公共测试入队；带 owner 的任务只由本代排空/丢弃。 */
 const writeQueue: WriteEntry[] = []
 let currentOwner: symbol | null = null
@@ -138,17 +139,19 @@ function pumpWrites(): void {
     activeWrite = entry
     // 退役 owner 的未执行兼容任务在真正运行前也必须失效，避免旧根镜像在新根已启用后提交。
     if (entry.owner != null && revokedOwners.has(entry.owner)) {
-      if (!entry.discarded) { entry.discarded = true; writeQueueStats.dropped++ }
+      writeQueueStats.dropped++
       if (activeWrite === entry) activeWrite = null
       notifyDrained()
       setImmediate(step)
       return
     }
     // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知。
-    // 丢弃记账以 entry 为幂等门；即使 job 在同步执行中重入取消，也不会同时计 done 与 dropped。
-    try { entry.run(); if (!entry.discarded) writeQueueStats.done++ }
-    catch { if (!entry.discarded) writeQueueStats.failed++ }
-    finally { if (activeWrite === entry) activeWrite = null }
+    // 已开始的同步 job 不属于未执行丢弃；只有入口的终止事件才会计 done/failed。
+    try { entry.run(); writeQueueStats.done++ }
+    catch { writeQueueStats.failed++ }
+    finally {
+      if (activeWrite === entry) activeWrite = null
+    }
     notifyDrained()
     // 让出事件循环再取下一条（关键：否则队列本身成了一次新阻塞）
     setImmediate(step)
@@ -170,7 +173,7 @@ export function drainWriteQueue(timeoutMs = 1500): Promise<{ drained: boolean, r
       if (!drainWaiters.delete(notify)) return
       if (timer) clearTimeout(timer)
       const remaining = writeQueue.length
-      const drained = remaining === 0 && !pumping
+      const drained = remaining === 0 && !pumping && Date.now() <= deadlineAt
       timer = null
       if (drained) return resolve({ drained, remaining })
       // 有积压不等同于超时：持续等 pump 推进到空或截止线，不误报未完成排空。
@@ -226,20 +229,14 @@ export function drainOwnedWrites(owner: WriteOwner, timeoutMs = 500): Promise<{ 
 export function discardOwnedWrites(owner: WriteOwner): number {
   let dropped = 0
   for (let i = writeQueue.length - 1; i >= 0; i--) {
-    if (owner == null || writeQueue[i].owner === owner || writeQueue[i].owner === null) { writeQueue.splice(i, 1); dropped++ }
+    if (owner == null || writeQueue[i].owner === owner) { writeQueue.splice(i, 1); dropped++ }
   }
-    if (dropped) writeQueueStats.dropped += dropped
-  if (pumping && activeWrite?.owner === owner && !activeWrite.discarded) {
-    // 正在执行的同步任务不可抢占；只改幂等账本，保持 activeWrite 直到真实返回，
-    // 否则排空等待方会把仍在执行的任务误判成已静止。
-    activeWrite.discarded = true
-    writeQueueStats.dropped++
-  }
+  if (dropped) writeQueueStats.dropped += dropped
   notifyDrained()
   return dropped
 }
 
-/** owner 退役后移除判定符号，避免长期重载只增删的 Set 保留闭合资源引用。 */
+/** 仅供测试隔离清理 owner 墓碑；生产不删除，迟到的旧闭包永远不能重新成为有效写入者。 */
 export function forgetWriteOwner(owner: WriteOwner): void {
   if (owner != null) revokedOwners.delete(owner)
 }
@@ -303,6 +300,16 @@ export function enqueueUserWrite(job: QueuedWrite): void {
 const txDepth = new WeakMap<any, number>()
 /** 内层已失败而外层又 catch 吞掉时，不得提交半成事务；外层仍须收到失败。 */
 const txFailure = new WeakMap<any, unknown>()
+/** 根 ROLLBACK 失败或嵌套失败需留机器可读标记，领域层不得仍称已确定回滚。 */
+function rollbackOrMark(db: any, cause: any): void {
+  try { db.exec('ROLLBACK') } catch (rollbackError) {
+    if (cause && typeof cause === 'object') {
+      cause.rollbackFailed = true
+      cause.commitUnknown = true
+      cause.rollbackCause = String((rollbackError as any)?.message || rollbackError)
+    }
+  }
+}
 /** 不误报确定回滚：COMMIT 失败时尝试 ROLLBACK，仍失败附在异常上由领域层检视。 */
 function beginGate(db: any): void { db.exec('BEGIN'); txFailure.delete(db) }
 function commitGate(db: any): void {
@@ -310,7 +317,12 @@ function commitGate(db: any): void {
   if (nested !== undefined) {
     txFailure.delete(db)
     try { db.exec('ROLLBACK') } catch (rollbackError) {
-      throw Object.assign(new Error('内层事务已失败且 ROLLBACK 失败：' + String((rollbackError as any)?.message || rollbackError)), { cause: nested })
+      if (nested && typeof nested === 'object') {
+        (nested as any).rollbackFailed = true
+        ;(nested as any).commitUnknown = true
+        ;(nested as any).rollbackCause = String((rollbackError as any)?.message || rollbackError)
+      }
+      throw Object.assign(new Error('内层事务已失败且 ROLLBACK 失败：' + String((rollbackError as any)?.message || rollbackError)), { cause: nested, commitUnknown: true, rollbackFailed: true })
     }
     throw nested
   }
@@ -325,6 +337,10 @@ function commitGate(db: any): void {
 
 export function withTx<T>(db: any, fn: () => T): T {
   const depth = txDepth.get(db) || 0
+  const lease = txLease.get(db)
+  if (lease && lease.ctx !== asyncContext.getStore()) {
+    throw Object.assign(new Error('同一数据库连接已有进行中的异步事务'), { code: 'KG_TX_BUSY' })
+  }
   if (depth === 0) beginGate(db)
   txDepth.set(db, depth + 1)
   try {
@@ -333,7 +349,7 @@ export function withTx<T>(db: any, fn: () => T): T {
     return out
   } catch (e) {
     if (depth > 0) txFailure.set(db, e)
-    if (depth === 0) { try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖原错 */ } }
+    if (depth === 0) rollbackOrMark(db, e)
     throw e
   } finally {
     txDepth.set(db, depth)
@@ -350,29 +366,63 @@ export function withTx<T>(db: any, fn: () => T): T {
  * 已在编排层保证串行；写入路径的 withTx 都很短，不会与重建的长事务并发。
  */
 export function withTxAsync<T>(db: any, fn: () => Promise<T>): Promise<T> {
-  // 异步域并发共用主连接时必须串行；不同任务不能误加入别人的根事务。
+  const depth = txDepth.get(db) || 0
+  const lease = txLease.get(db)
+  const store = asyncContext.getStore()
+  // 只有同一异步根事务上下文可嵌套；其他请求/旧 owner 不可加入别人的根事务。
+  if (lease && lease.ctx !== store) return Promise.reject(Object.assign(new Error('同一数据库连接已有进行中的事务'), { code: 'KG_TX_BUSY' }))
+  if (depth > 0) {
+    if (!lease) return Promise.reject(Object.assign(new Error('同步事务占用连接，不能嵌套异步根事务'), { code: 'KG_TX_BUSY' }))
+    return runNestedAsync(db, fn)
+  }
+  if (lease) return Promise.reject(Object.assign(new Error('同一数据库连接已有进行中的事务'), { code: 'KG_TX_BUSY' }))
   const tail = asyncTxTails.get(db) || Promise.resolve()
-  const task = tail.catch(() => {}).then(() => runRootTx(db, fn))
+  const task = tail.catch(() => {}).then(() => runLeasedRoot(db, fn))
   asyncTxTails.set(db, task)
   const forget = () => { if (asyncTxTails.get(db) === task) asyncTxTails.delete(db) }
   task.then(forget, forget)
   return task
 }
 const asyncTxTails = new WeakMap<any, Promise<any>>()
-async function runRootTx<T>(db: any, fn: () => Promise<T>): Promise<T> {
+const txLease = new WeakMap<any, { ctx: symbol }>()
+const asyncContext = new AsyncLocalStorage<symbol>()
+function runNestedAsync<T>(db: any, fn: () => Promise<T>): Promise<T> {
   const depth = txDepth.get(db) || 0
-  if (depth === 0) beginGate(db)
+  txDepth.set(db, depth + 1)
+  return (async () => {
+    try {
+      return await fn()
+    } catch (error) {
+      txFailure.set(db, error)
+      throw error
+    } finally { txDepth.set(db, depth) }
+  })()
+}
+function runLeasedRoot<T>(db: any, fn: () => Promise<T>): Promise<T> {
+  return asyncContext.run(Symbol('kg-tx'), async () => {
+    const own = asyncContext.getStore()!
+    if (txDepth.get(db) || txLease.has(db)) throw Object.assign(new Error('同一数据库连接已有进行中的事务'), { code: 'KG_TX_BUSY' })
+    txLease.set(db, { ctx: own })
+    try { return await runRootTx(db, fn) }
+    finally { txLease.delete(db) }
+  })
+}
+export async function flushAsyncTx(db: any): Promise<void> {
+  await (asyncTxTails.get(db) || Promise.resolve())
+}
+async function runRootTx<T>(db: any, fn: () => Promise<T>): Promise<T> {
+  const depth = 0
+  beginGate(db)
   txDepth.set(db, depth + 1)
   try {
     const out = await fn()
-    if (depth === 0) commitGate(db)
+    commitGate(db)
     return out
   } catch (e) {
-    if (depth > 0) txFailure.set(db, e)
-    if (depth === 0) { try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖原错 */ } }
+    rollbackOrMark(db, e)
     throw e
   } finally {
     txDepth.set(db, depth)
-    if (depth === 0) txFailure.delete(db)
+    txFailure.delete(db)
   }
 }

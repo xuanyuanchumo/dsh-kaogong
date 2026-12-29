@@ -108,6 +108,7 @@ export {
   withWriteOwner,
   drainOwnedWrites,
   discardOwnedWrites,
+  flushAsyncTx,
   pendingWritesFor,
   withTx,
   withTxAsync,

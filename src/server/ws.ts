@@ -120,7 +120,13 @@ export function makeWsStore(progressDir: any, writeOwner?: () => any) {
       const owner = writeOwner?.()
       void import('../adapters/poolDb.js')
         .then(m => {
-          const job = () => { try { m.mirrorProgressToDb(m.poolDb(), key, snapshot) } catch { /* 既有 best-effort 镜像语义暂保留，失败健康问题另立审计 */ } }
+          const job = () => {
+            // 仅在镜像真实提交后由队列计 done；失败或连接不可用须计 failed，JSON 仍是权威。
+            const db = m.poolDb()
+            if (!db) throw new Error('进度镜像未执行：统一池连接不可用')
+            const result = m.mirrorProgressToDb(db, key, snapshot)
+            if (!result || !result.ok) throw new Error('进度镜像未完成：数据库事务未提交')
+          }
           try {
             if (owner === undefined) m.enqueueUserWrite(job)
             else m.withWriteOwner(owner, () => m.enqueueUserWrite(job))
