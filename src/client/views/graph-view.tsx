@@ -21,7 +21,7 @@ import { graphViewPaint, graphViewHist, graphViewSearchMatches, graphViewMetrics
 import { useGraphEngineSync } from '../graph/use-graph-engine-sync.js'
 import { useGraphEngineMount } from '../graph/use-graph-engine-mount.js'
 import { GraphCanvasOverlays, GraphPathStatus } from './graph-status.js'
-import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
+import { useGraphNarrow, graphViewHandlers, graphExportSession } from './graph-interactions.js'
 
     /* ── cycle-15：布局三态序列 + 文案（工具条按钮与键盘 l 键共用同一序列，单一事实源）──
        force=FR 力导向 · layered=Kahn 拓扑分层 · circular=语义环形（NODE_META.layer 层序圆周）。 */
@@ -86,6 +86,11 @@ import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
       const miniRef = React.useRef(null)   // W2b：小地图 canvas（150100，DPR 感知由引擎负责）
       const aliveRef = React.useRef(true)
       const pathRequestRef = React.useRef(null)
+      const [graphExportScope] = React.useState(() => graphExportSession())
+      React.useEffect(() => {
+        graphExportScope.activate()
+        return () => { graphExportScope.dispose() }
+      }, [graphExportScope])
 
       const [selected, setSelected] = React.useState(null)
       const [layout, setLayout] = React.useState('force')
@@ -224,7 +229,7 @@ import { useGraphNarrow, graphViewHandlers } from './graph-interactions.js'
       const handlers = graphViewHandlers({
         setHiddenTypes, setHiddenEdges, setSearchQ, setSearchHit, locate, searchHit, searchMatches,
         canvasRef, metrics, engineRef, setLayout, setSelected, setFocusId, paint, colorMode, radiusBoost,
-        kgNextLayout,
+        kgNextLayout, exportSession: graphExportScope,
       })
       const { toggleType, toggleEdge, pickSearchResult, onSearchKey, exportPNG, onCanvasKey, renderColorLegend } = handlers
       // cycle-60 R13：四个只读查询原语外提到 graph-lookup.ts（复杂度 208→预算内）；
