@@ -34,9 +34,9 @@ import { ObsEndpointTable } from './obs-table.js'
 // 债务清理：13 源主取数迁统一 hook（cancelled 防御 + pathsKey 依赖由 hook 统一承担）
 import { useApiMany } from '../hooks/index.js'
 
-interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onReload: () => void, onGo?: (view: string, params?: any) => void }
+interface ObsViewProps { api: (p: string, opts?: any) => Promise<any>, onGo?: (view: string, params?: any) => void }
 
-export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
+export function NativeObsView({ api, onGo }: ObsViewProps) {
   /* ── hooks：全部在顶部声明，跨渲染数量恒定（R9） ── */
   // 债务清理：13 源手写 cancelled effect 迁 useApiMany —— 原三段 Promise.all（6 主源 /
   // 3 hs13 / 2 domains+cache）合并为一次并行取数；两主源 telemetry/capabilities 必达，
@@ -81,11 +81,23 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
   const [triFilter, setTriFilter] = React.useState('all') // W2c 三态筛选：all | abnormal | unconsumed
   const [busy, setBusy] = React.useState(false)
   const [lastAt, setLastAt] = React.useState(null)
+  // 手动刷新只重取本实例，不借父路由换 key；锁与完成计时归本挂载观察者，卸载统一清理。
+  const refreshOwner: any = React.useRef({ active: true, busy: false, timer: null })
+  React.useEffect(() => {
+    const owner = refreshOwner.current
+    owner.active = true
+    return () => {
+      owner.active = false
+      owner.busy = false
+      if (owner.timer != null) { try { clearTimeout(owner.timer) } catch { /* 已到期 */ } }
+      owner.timer = null
+    }
+  }, [])
 
   /* ── 自治取数：主面板十源并行 + 方法论三源独立分组（卡片级降级） ── */
   // 债务清理：把 /data-domains 单独抽成具名 fetcher，供主取数与后台轮询共用（同一口径，零第二份解析）。
-  const fetchDomains = React.useCallback(async () => {
-    try { return await api('/data-domains') } catch { return null }
+  const fetchDomains = React.useCallback(async (signal?: AbortSignal) => {
+    try { return await api('/data-domains', signal ? { signal } : undefined) } catch { return null }
   }, [api])
   /**
    * 债务清理（BL-UI-06）：后台摄入自动轮询——兑现 dataGate.hintOf 的「本页会自动刷新」承诺。
@@ -107,14 +119,36 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
     if (!ingestingSig) return
     let cancelled = false
     const started = Date.now()
+    const budgetMs = 15 * 60 * 1000
     let timer: any = null
-    const stop = () => { if (timer) { clearInterval(timer); timer = null } }
+    let deadline: any = null
+    let controller: AbortController | null = null
+    let inFlight = false
+    const stop = () => {
+      if (timer) { clearInterval(timer); timer = null }
+      if (deadline) { clearTimeout(deadline); deadline = null }
+      const running = controller
+      controller = null
+      try { running?.abort() } catch { /* 中断失败：代次仍拒旧，定时已清 */ }
+    }
+    deadline = setTimeout(() => { stop() }, Math.max(0, started + budgetMs - Date.now()))
     timer = setInterval(async () => {
       if (cancelled) { stop(); return }
-      if (Date.now() - started > 15 * 60 * 1000) { stop(); return }
-      const dd = await fetchDomains()
-      if (cancelled) { stop(); return }
-      if (dd) setDomainOverride(dd)
+      if (Date.now() - started >= budgetMs) { stop(); return }
+      // 前一轮尚未落地时不再增发；慢盘/挂起只能保留一路观察，避免耗尽连接或旧包倒灌。
+      if (inFlight) return
+      inFlight = true
+      const own = new AbortController()
+      controller = own
+      try {
+        const dd = await fetchDomains(own.signal)
+        // abort/卸载失效后，即使底层忽略 signal 迟到返回，也不能覆盖当前面板或复活旧代。
+        if (cancelled || controller !== own || own.signal.aborted) return
+        if (dd) setDomainOverride(dd)
+      } finally {
+        if (controller === own) controller = null
+        if (!cancelled) inFlight = false
+      }
     }, 2000)
     return () => { cancelled = true; stop() }
   }, [ingestingSig, fetchDomains])
@@ -200,10 +234,25 @@ export function NativeObsView({ api, onReload, onGo }: ObsViewProps) {
 
   /* ── 管理动作：刷新 / 导出诊断 / 复制摘要 ── */
   const doRefresh = () => {
-    if (busy) return
+    const owner = refreshOwner.current
+    if (!owner.active || owner.busy) return
+    owner.busy = true
     setBusy(true)
-    try { if (typeof onReload === 'function') onReload() } catch {}
-    setTimeout(() => { setBusy(false); setLastAt(new Date()) }, 500)
+    try {
+      // 复用手动重试已验证的重取令牌：同一观察者重新拉取，不清当前筛选和排序。
+      reloadObs()
+    } catch {
+      owner.busy = false
+      setBusy(false)
+      return
+    }
+    owner.timer = setTimeout(() => {
+      owner.timer = null
+      if (!owner.active) return
+      owner.busy = false
+      setBusy(false)
+      setLastAt(new Date())
+    }, 500)
   }
   const doExport = () => {
     try {

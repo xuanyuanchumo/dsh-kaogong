@@ -31,9 +31,12 @@ import { resolve, dirname } from 'node:path'
 import { CAPABILITIES } from '../shared/manifest.js'
 import { isDeclaredEndpoint, recordFinished } from './telemetry.js'
 import { statusForPayload } from './httpSupport.js'
-import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, applySecurityHeaders } from './httpTransport.js'
+import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, KG_NO_STORE_CACHE_CONTROL, applySecurityHeaders } from './httpTransport.js'
+import { poolDbPath } from '../adapters/poolDb.js'
+import { errFields } from '../shared/errors.js'
 import { dispatchMediaEndpoint } from './httpMedia.js'
 import { prewarmPaperIndex } from '../adapters/paperData.js'
+import { activateHttpRuntime, currentHttpGeneration, disposeHttpRuntime, isHttpDisposed } from './httpRuntimeState.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface HttpBootstrapDeps {
@@ -63,6 +66,9 @@ export interface HttpBootstrapDeps {
   logLifecycle: (event: any, data?: any) => void
   /** 当前代数据根解析器（预热真题卷索引用） */
   getRepoRoot: () => string
+  /** 测试注入：probePort 的假 fetch / 假状态响应（缺省用全局 fetch） */
+  probeFetch?: typeof fetch
+  probeStatus?: any
 }
 
 let deps: HttpBootstrapDeps | null = null
@@ -99,18 +105,28 @@ function needDeps(): HttpBootstrapDeps {
  *   任一不符 → 视为「不是我的实例」，继续逐端口受控绑定（不 adopt、不抢占）。
  */
 export function probePort(port: any) {
-  const { dataDir, appName } = needDeps()
-  return fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) })
-    .then(r => r.json())
+  const { dataDir, appName, probeFetch, probeStatus } = needDeps()
+  const fetchFn = probeFetch || fetch
+  const request = probeStatus !== undefined
+    ? Promise.resolve(probeStatus)
+    : fetchFn(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) }).then(r => r.json())
+  return request
     .then((j: any) => {
       if (!j || j.app !== appName) return null
-      // ① 数据根一致：dbPath 位于本进程的数据根下（dbPath 可能为 null = 未打开库 → 用 repoRoot 兜底不判）
-      const dbp = j.dbPath ? String(j.dbPath) : ''
-      if (dbp) {
-        let same = false
-        try { same = resolve(dirname(dbp)) === resolve(dataDir) } catch { same = false }
-        if (!same) return null
-      }
+      /**
+       * AUDIT-04：adopt 必须**同时证明同一数据根**。
+       * dbPath 缺失/为空/非字符串（库未打开、旧实现状态、伪造响应）不再是「跳过校验」，
+       * 而是「证明不了 → 不 adopt」（继续逐端口受控绑定，不抢占）。
+       * 对照本进程目标库路径（dataDir 下的统一库），而不是仅比父目录——防路径穿越/同目录别名。
+       */
+      const dbp = typeof j.dbPath === 'string' ? j.dbPath : ''
+      if (!dbp) return null
+      let same = false
+      try {
+        const localDbPath = poolDbPath(dataDir)
+        same = resolve(dbp) === resolve(localDbPath) && resolve(dirname(dbp)) === resolve(dataDir)
+      } catch { same = false }
+      if (!same) return null
       // ② 版本一致：跨版本 adopt = 「装了新版却跑旧代码」（历史事故形态）
       if (j.version && String(j.version) !== String(CAPABILITIES.plugin.version)) return null
       return j
@@ -145,16 +161,33 @@ export function writeRuntime(info: any) {
 export async function startServer(preferredPort = 8400, options: any = {}) {
   const { setAiBridge, logLifecycle, getRepoRoot } = needDeps()
   setAiBridge(options.aiBridge)
+  const signal: AbortSignal | undefined = options.signal
+  // AUDIT-04：每次启动都是新一代运行时；HMR 卸载后新代可再次启动（已激活的同代不重复换代）
+  activateHttpRuntime()
+  const bootEpoch = currentHttpGeneration()
+  const stillAlive = () => !signal?.aborted && !isHttpDisposed() && bootEpoch === currentHttpGeneration()
+  /** AUDIT-04：卸载/取消后受控返回（绝不新绑定、不写信标、不预热） */
+  const cancelled = () => ({ server: null, port: 0, adopted: false, cancelled: true })
+  if (!stillAlive()) return cancelled()
   const publishRuntime = options.publishRuntime !== false
   const prewarm = options.prewarm !== false
   const ports = Array.from({ length: 5 }, (_, i) => preferredPort + i)
   for (const port of ports) {
+    if (!stillAlive()) return cancelled()
     const beacon = await probePort(port)
+    if (!stillAlive()) return cancelled()
     if (beacon) { logLifecycle('server-adopt', { port, pid: beacon.pid }); return { server: null, port, adopted: true } }
     // 构造器就是本模块的 buildHttpServer：startServer 与它同属「进程引导」，不需要再绕一层注入
     const server = buildHttpServer(port)
     try {
       await tryListen(server, port)
+      if (!stillAlive()) {
+        // 刚完成 bind 就被卸载：立刻同步关掉，不留半开端口；不写 runtime、不预热
+        try { server.close() } catch { /* 已关闭 */ }
+        return cancelled()
+      }
+      signal?.addEventListener('abort', () => { try { server.close() } catch { /* 已关闭 */ } }, { once: true })
+      signal?.addEventListener('abort', () => { disposeHttpRuntime() }, { once: true })
       if (publishRuntime) writeRuntime({ port, pid: process.pid })
       logLifecycle(publishRuntime ? 'server-listen' : 'server-listen-probe', { port })
       // cycle-14 性能：启动后后台分块预热真题卷索引（快照命中即毫秒级；无快照分块构建不阻塞事件循环）。
@@ -162,11 +195,42 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
       if (prewarm) prewarmPaperIndex(getRepoRoot())
       return { server, port, adopted: false }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') continue
+      if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+        if (!stillAlive()) return cancelled()
+        continue
+      }
       throw e
     }
   }
   throw Object.assign(new Error('端口区间不可用'), { code: 'NO_PORT' })
+}
+
+/**
+ * AUDIT-04：两条通道统一的严格 JSON 请求体解析（空体 → {}；仅允许普通对象）。
+ * 语法错误、非对象（数组/null/原始值）、尾随垃圾都返回 null（→ HTTP 400 BAD_REQUEST）。
+ */
+export function parseJsonObjectBody(raw: string): Record<string, any> | null {
+  let parsed: any
+  try { parsed = JSON.parse(raw) } catch { return null }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  return parsed
+}
+
+/** 传输层错误体：机器码 + 可行动指引，绝不携带内部异常原文 */
+function badJsonBody() {
+  return JSON.stringify({
+    error: '请求体不是有效 JSON',
+    ...errFields('BAD_REQUEST', '请求体必须是 JSON 对象（允许空体）；检查语法与 Content-Type: application/json'),
+  })
+}
+
+/** 内部异常唯一出口：server 日志保留诊断细节，客户端只拿受控 500 INTERNAL */
+function internalErrorBody(channel: string, e: any) {
+  console.error(`[dsh-kaogong][${channel}] 未捕获内部异常:`, e)
+  return JSON.stringify({
+    error: '服务内部错误（未捕获异常）',
+    ...errFields('INTERNAL', '查看服务端日志定位原因；服务仍可用，可稍后重试该请求'),
+  })
 }
 
 /**
@@ -188,6 +252,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     const params = url.searchParams
     const wsRaw = params.get('ws') || undefined
     const finish = (status: any, type: any, body: any) => {
+      // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
+      if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
       sendBody(res, status, type, body, req)
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
@@ -222,12 +288,17 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       // 图片端点走二进制流（T-018），不进 JSON 链路
       if (dispatchMediaEndpoint(rel, params, res, getDomains())) return
       void readBody(req).then(async ({ body, tooLarge }) => {
-        if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
+      if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+        // AUDIT-04：严格 JSON 解析在 try 外——语法/非对象错误是客户端问题，不能被内部异常兜底
+        const post = body ? parseJsonObjectBody(body) : {}
+        if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
         try {
-          const post = body ? JSON.parse(body) : {}
-          finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(rel, params, post, req.method, wsRaw, 0)))
+          const payload = await handleApi(rel, params, post, req.method, wsRaw, 0)
+          // AUDIT-04：同源通道也走 statusForPayload（405/404/413 与独立端口同口径）
+          const status = statusForPayload(payload)
+          finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
         } catch (e) {
-          finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
+          finish(500, 'application/json; charset=utf-8', internalErrorBody('same-origin', e))
         }
       })
       return
@@ -366,6 +437,8 @@ export function buildHttpServer(port: any) {
         return
       }
       const finish = (status: any, type: any, body: any) => {
+        // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
+        if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
         sendBody(res, status, type, body, req)
         /**
          * BL-ERR-02：记账收敛到 `recordFinished`（与同源通道同一个实现）。
@@ -385,16 +458,18 @@ export function buildHttpServer(port: any) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
         if (dispatchMediaEndpoint(path, params, res, getDomains())) return
         void readBody(req).then(async ({ body, tooLarge }) => {
-          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
+          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
           try {
-            const post = body ? JSON.parse(body) : {}
+            // AUDIT-04：两通道共用 parseJsonObjectBody（非法 JSON / null / 数组 / 原始值 → 400）
+            const post = body ? parseJsonObjectBody(body) : {}
+            if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
             const payload = await handleApi(path, params, post, req.method, wsRaw, port)
             // cycle-76 BL-ERR-01：状态码映射已外提为纯函数 `statusForPayload`
             //（读机器码优先、文案兜底；见该函数注释）
             const status = statusForPayload(payload)
             finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
           } catch (e) {
-            finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
+            finish(500, 'application/json; charset=utf-8', internalErrorBody('standalone', e))
           }
         })
         return

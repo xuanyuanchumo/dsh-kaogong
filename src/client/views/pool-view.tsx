@@ -36,6 +36,7 @@ import { PoolImageSearch } from './pool-image.js'
 import { PoolSearchRow } from './pool-search.js'
 import { PoolDetail } from './pool-detail.js'
 import { PoolSamplePractice } from './pool-practice.js'
+import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.js'
 
     export function NativePoolView({ api, initialModule, initialCategory = '', initialQuery = '', onGo }: NativePoolViewProps) {
   /* ── hooks 顶部恒定 ── */
@@ -48,24 +49,49 @@ import { PoolSamplePractice } from './pool-practice.js'
   const [sampled, setSampled] = React.useState(null) // 抽题结果
   const [module, setModule] = React.useState(initialModule || '')
   const [busy, setBusy] = React.useState(false)       // 重建中
+  const [rebuildDone, setRebuildDone] = React.useState(false)
   const [err, setErr] = React.useState('')
   const [imgOpen, setImgOpen] = React.useState(false) // 🖼 图片搜题子区展开态（并入跨源统一检索区）
+  const [jobHint, setJobHint] = React.useState('')
   const aliveRef = React.useRef(true)
+  const [rebuildScope] = React.useState(poolRebuildScope)
+  // 详情获取/关闭/卸载共用同一个归属槽：迟到的 fetch 不得重新打开已关闭抽屉。
+  const pickSeqRef = React.useRef({ generation: 0, abort: null as any })
+  const cancelPick = React.useCallback(() => {
+    const state = pickSeqRef.current
+    state.generation++
+    const prev = state.abort
+    state.abort = null
+    try { if (prev) prev.abort() } catch { /* 旧详情请求已取消 */ }
+  }, [])
+  const closeDetail = React.useCallback(() => {
+    cancelPick()
+    setDetail(null)
+  }, [cancelPick])
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (options: { preserveError?: boolean } = {}) => {
     try {
       const d = await api('/pool/status')
-      if (!aliveRef.current) return
+      if (!aliveRef.current) return false
       setSt(d)
-      setErr('')
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
+      if (!options.preserveError) setErr('')
+      return true
+    } catch (e: any) {
+      if (aliveRef.current && !options.preserveError) setErr(String((e && e.message) || e))
+      return false
+    }
   }, [api])
 
   React.useEffect(() => {
     aliveRef.current = true
-    load()
-    return () => { aliveRef.current = false }
-  }, [load])
+    return () => {
+      aliveRef.current = false
+      cancelPick()
+      rebuildScope.abort()
+    }
+  }, [cancelPick, rebuildScope])
+  // api/load 引用更新只重新取主状态；真正卸载才中止本实例自己的作业观察。
+  React.useEffect(() => { load() }, [load])
 
   /**
    * cycle-65：`initialQuery` 深链——从「🎯 专题 → 🧭 总览 → 行测频道」点某个**题型**
@@ -143,45 +169,74 @@ import { PoolSamplePractice } from './pool-practice.js'
     finally { if (aliveRef.current) setBusy(false) }
   }, [api, module])
 
-  // cycle-37 T-032：重建改**异步作业**——立即返回 jobId，轮询至终态再刷新。
-  // 旧同步模式会阻塞 HTTP 220-326s（研究 17 O4）；服务端保留 {async:false} 兼容路径，
-  // 客户端默认走异步（长任务不站柜台）。
+  // cycle-37 T-032：重建走异步作业；观察者只轮询自己的作业，终态/超时都有可读结果。
+  // UI-30：可取消等待交由策略，卸载或重复点击不叠起旧循环；done 再刷新主状态。
   const doRebuild = React.useCallback(async () => {
+    const signal = rebuildScope.begin()
+    if (!signal) return
     setBusy(true)
+    setRebuildDone(false)
+    setJobHint('')
+    setErr('')
+    const isCurrent = () => aliveRef.current && rebuildScope.active && !signal.aborted
     try {
-      const d = await api('/pool/rebuild', { method: 'POST', body: JSON.stringify({ mode: 'full' }) })
-      if (!aliveRef.current) return
+      const d = await api('/pool/rebuild', { method: 'POST', body: JSON.stringify({ mode: 'full' }), signal })
+      if (!isCurrent()) return
       // 兼容：若服务端直接返回同步结果（旧构建），按旧路径处理
       if (d && d.jobId) {
         const jobId = String(d.jobId)
-        // 轮询（2s 间隔；终态 done/failed 退出；上限 15 分钟防泄漏）
-        for (let i = 0; i < 450; i++) {
-          await new Promise(r => setTimeout(r, 2000))
-          if (!aliveRef.current) return
-          const st = await api('/pool/rebuild/status?jobId=' + encodeURIComponent(jobId)).catch(() => null)
-          if (!st) continue
-          if (st.state === 'done' || st.state === 'failed') {
-            if (st.state === 'failed') setErr('重建失败: ' + (st.error || '未知错误'))
-            break
-          }
+        setJobHint('重建作业 ' + jobId + ' 已启动，正在等待状态')
+        const result = await observePoolRebuild(api, jobId, { signal })
+        if (!isCurrent() || result.state === 'aborted') return
+        if (result.state === 'done') {
+          // 旧实现只清界面 busy；这里先拒绝成功覆盖，再主动读一次最新库状态，读取失败单独提示。
+          setErr(''); setJobHint('重建已完成，正在刷新题库状态')
+          const refreshed = await load()
+          if (!isCurrent()) return
+          setRebuildDone(true)
+          setJobHint(refreshed ? '重建已完成，下面显示最新题库状态' : '重建已完成，但题库状态刷新失败，请手动重新加载')
+        } else {
+          // 作业终态失败/取消/超时优先于状态查询成功；不要先写 err 再被 load() 无条件清掉。
+          await load({ preserveError: true })
+          if (!isCurrent()) return
+          setJobHint(''); setErr(result.message)
         }
-        await load()
       } else if (d && (d.ok !== undefined)) {
-        setSt((prev: any) => ({ ...(prev || {}), ...d, health: d.health, stats: d.stats }))
-        await load()
+        if (d.ok === false) setErr('重建失败：' + String(d.error || '未知错误'))
+        else {
+          setSt((prev: any) => ({ ...(prev || {}), ...d, health: d.health, stats: d.stats }))
+          await load()
+          if (isCurrent()) setRebuildDone(true)
+        }
       } else if (d && d.error) {
         setErr(String(d.error))
+      } else {
+        setErr('重建请求未返回作业标识或结果，未开始等待，请稍后重试')
       }
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-    finally { if (aliveRef.current) setBusy(false) }
-  }, [api, load])
+    } catch (e: any) { if (isCurrent()) setErr(String((e && e.message) || e)) }
+    finally {
+      const owned = rebuildScope.finish(signal)
+      if (owned && aliveRef.current) setBusy(false)
+    }
+  }, [api, load, rebuildScope])
 
-  const pick = React.useCallback(async (canonicalId: string) => {
+  const pick = React.useCallback(async (canonicalId: string, options: { preserveDetail?: boolean } = {}) => {
+    const state = pickSeqRef.current
+    const generation = ++state.generation
+    const prev = state.abort
+    state.abort = null
+    try { if (prev) prev.abort() } catch { /* 旧详情请求已取消 */ }
+    const live = () => aliveRef.current && state.generation === generation
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    state.abort = ctl
     try {
-      const d = await api('/pool/question?id=' + encodeURIComponent(canonicalId))
-      if (!aliveRef.current) return
-      setDetail(d)
-    } catch { /* 详情失败不打断主面板 */ }
+      const d = await api('/pool/question?id=' + encodeURIComponent(canonicalId), ctl ? { signal: ctl.signal } : undefined)
+      if (!live()) return
+      if (d && d.error) { setErr(String(d.hint || d.error)); if (!options.preserveDetail) setDetail(null); return }
+      // 父层持有刷新入口：人工校验成功后重新取同题并保序，不关闭详情也不让旧响应覆盖新答案。
+      setDetail({ ...d, refresh: () => void pick(canonicalId, { preserveDetail: true }) })
+    } catch (e: any) { if (live()) setErr(String((e && e.message) || e || '题目详情加载失败')) }
+    finally { if (state.abort === ctl) state.abort = null }
   }, [api])
 
   // ⚠️ 早退在所有 hook 之后（cycle-24 C24-2）
@@ -194,8 +249,10 @@ import { PoolSamplePractice } from './pool-practice.js'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {jobHint ? <div data-kg-pool-job="1" aria-live="polite" style={{ fontSize: 11, color: 'var(--text-muted,#64748b)' }}>{jobHint}</div> : null}
       {/* 错误条：字段级降级，绝不 role="alert"（避免误报为致命） */}
       {err ? <div style={{ fontSize: 11, color: C_AMBER, background: 'rgba(245,158,11,.1)', borderRadius: 8, padding: '7px 10px' }}>{err}</div> : null}
+      {rebuildDone ? <div data-kg-pool-rebuild-result="done" style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>重建已完成</div> : null}
 
       <PoolStatusCard st={st} onRebuild={doRebuild} busy={busy} onGo={onGo} />
 
@@ -245,11 +302,12 @@ import { PoolSamplePractice } from './pool-practice.js'
           <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginBottom: 6 }}>
             候选 {sampled.candidates ?? '—'} 题 · 策略：{sampled.strategy || '—'}（权重复用 SRS 的 1/(rate+0.15)，与错题本同源）
           </div>
+          {/* 新抽出的一批题是新卷：按身份重置练习会话；抽到同一数组对象不会重置。 */}
           <PoolSamplePractice questions={sampled.questions} api={api} onPickDetail={pick} />
         </Card>
       ) : null}
 
-      {detail ? <PoolDetail d={detail} onClose={() => setDetail(null)} onGo={onGo} api={api} /> : null}
+      {detail ? <PoolDetail key={String(detail.canonicalId || detail.id || '')} d={detail} onClose={closeDetail} onGo={onGo} api={api} /> : null}
 
       <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', lineHeight: 1.7 }}>
         统一题库是**派生层**：全部内容可从上游重建（上游仓库只读，永不修改）。

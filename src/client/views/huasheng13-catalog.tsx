@@ -100,7 +100,6 @@ export function Hs13Overview(props: Hs13OverviewProps) {
      * 重试驱动点抽成 reload 函数，useAutoRetry 到期调用它。
      */
     const [reloadTick, setReloadTick] = React.useState(0);
-    React.useEffect(() => { setReloadTick((t: any) => t + 1) }, []);
     React.useEffect(() => {
         let dead = false;
         if (typeof api !== 'function') {
@@ -108,6 +107,8 @@ export function Hs13Overview(props: Hs13OverviewProps) {
             return () => { };
         }
         setErr('');
+        setCat(null);
+        setCov(null);
         (async () => {
             try {
                 const [c1, c2] = await Promise.all([
@@ -116,8 +117,11 @@ export function Hs13Overview(props: Hs13OverviewProps) {
                 ]);
                 if (dead)
                     return;
-                setCat(c1 && typeof c1 === 'object' ? c1 : null);
-                setCov(c2 && typeof c2 === 'object' ? c2 : null);
+                const primaryOk = !!c1 && typeof c1 === 'object' && !c1.error;
+                setCat(primaryOk ? c1 : null);
+                setCov((c2 && typeof c2 === 'object' && !c2.error) ? c2 : null);
+                if (!primaryOk) setErr(String((c1 && c1.error) || '体系目录暂时不可用'));
+                else setErr('');
             }
             catch (e) {
                 if (!dead)
@@ -128,6 +132,9 @@ export function Hs13Overview(props: Hs13OverviewProps) {
     }, [api, reloadTick]);
     // 通道未就绪不重试（api 引用不变，重试必然复现）；请求失败才自动恢复
     const auto = useAutoRetry(!!err && typeof api === 'function', () => setReloadTick((t: any) => t + 1));
+    React.useEffect(() => {
+      if (!err && cat) auto.reset()
+    }, [err, cat, auto.reset])
     const mods = cat && Array.isArray(cat.modules) ? cat.modules : [];
     const covById: Record<string, any> = {};
     const covMods = cov && Array.isArray(cov.modules) ? cov.modules : [];
@@ -285,9 +292,14 @@ export function Hs13Catalog(props: Hs13CatalogProps) {
         ;
         (async () => {
             try {
+                // 重试请求进行中先进入加载态：旧错误与旧目录不能同时冒充当前结果或清零退避。
+                setErr('');
+                setCat(null);
                 const c = await api('/huasheng13/catalog');
-                if (!dead)
-                    setCat(c && typeof c === 'object' ? c : null);
+                if (!dead) {
+                    if (c && typeof c === 'object' && !c.error) { setCat(c); setErr(''); }
+                    else { setCat(null); setErr(String((c && c.error) || '体系目录暂时不可用')); }
+                }
             }
             catch (e) {
                 if (!dead)
@@ -297,6 +309,9 @@ export function Hs13Catalog(props: Hs13CatalogProps) {
         return () => { dead = true; };
     }, [api, reloadTick2]);
     const auto2 = useAutoRetry(!!err && typeof api === 'function', () => setReloadTick2((t: any) => t + 1));
+    React.useEffect(() => {
+      if (!err && cat) auto2.reset()
+    }, [err, cat, auto2.reset])
     const groups = hs13CatalogGroups(cat);
     const cur = groups.find((g) => g.id === modId) || groups[0] || null;
     const docs = cur ? cur.docs : [];

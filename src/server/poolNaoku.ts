@@ -14,7 +14,8 @@
 import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
-import { kgLikeContains } from '../shared/kernel.js'
+import { kgLikeContains, kgNormalizeOptions } from '../shared/kernel.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
 
 /**
  * 整库数据质量门（仍有独立用途：白盒提示「旧库建议重建」）。
@@ -38,8 +39,8 @@ function q(db: any, sql: string, ...args: any[]): any[] {
 
 /** 题行 → 深度题库同形题目（与 naokuQuestions 输出对齐，供 /api/naoku/questions|practice 消费） */
 export function poolRowToNaoku(r: any): any {
-  let options: any = r.options
-  try { if (typeof options === 'string') options = JSON.parse(options) } catch { options = {} }
+  // 所有投影出口（含旧深度题库映射）返回 QwOptions 可消费的 {A:文本}；不再仅在入口处归一。
+  const options = kgNormalizeOptions(r.options || {})
   let images: any[] = []
   try { if (typeof r.images === 'string' && r.images) images = JSON.parse(r.images) } catch { images = [] }
   return {
@@ -61,8 +62,9 @@ export function poolRowToNaoku(r: any): any {
     paper: r.paper || '',
     stem: r.stem || '',
     options: options || {},
-    answer: r.answer || '',
-    correctAnswer: r.answer || '',
+    answer: r.effectiveAnswer || r.answer || '',
+    correctAnswer: r.effectiveAnswer || r.answer || '',
+    ...(r.effectiveAnswer ? { reviewed: true } : {}),
     analysis: r.analysis || '',
     reasoning: r.reasoning || '',
     fastest: r.fastest || '',
@@ -124,7 +126,7 @@ export function makePoolNaokuReader() {
     if (opts.kadian) { where.push("(kadian = ? OR kadian LIKE ? ESCAPE '\\')"); args.push(opts.kadian, kgLikeContains(opts.kadian)) }
     const order = opts.random === false ? 'id' : 'RANDOM()'
     const rows = q(db, `SELECT * FROM question WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`, ...args, Math.min(100, Math.max(1, opts.count || 1)))
-    return rows.map(poolRowToNaoku)
+    return applyEffectiveReview(db, rows).map(poolRowToNaoku)
   }
 
   function kadian(query: string, limit = 20): any[] {

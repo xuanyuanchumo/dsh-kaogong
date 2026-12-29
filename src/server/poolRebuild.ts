@@ -22,23 +22,48 @@
  *   dataDir / broadcast / getCachedStats / invalidateStatsCache / setRebuilding 由 poolApi 注入。
  */
 
-import { poolDbBytes, poolDbStatus, getMeta } from '../adapters/poolDb.js'
+import { poolDbBytes, poolDbStatus, getMeta, setRebuilding } from '../adapters/poolDb.js'
 // 健康快照（预热用）与逐阶段诊断：与 poolApi 同源，避免两份口径
 import { poolHealth, ingestDiagnostics } from './poolObservability.js'
 
 /** 运行中作业（key 固定为 running：单机同一时刻只允许一个重建） */
 const rebuildJobs = new Map<string, any>()
 const rebuildHistory: any[] = []
+/**
+ * 在途 worker 的取消句柄（热重载/换根必须能立刻终止旧代线程）。
+ * 旧实现把 worker 藏在 runRebuildInWorker 的闭包里，cleanup 够不到它 → 旧线程继续写库。
+ */
+const activeRuns = new Set<(reason?: string) => void>()
+/** 重建代次：reset 后旧代完成回调不得再广播/写缓存/改作业槽 */
+let rebuildEpoch = 0
 
-function runRebuildInWorker(
+/** 取消所有在途重建 worker：settle 为受控失败结果，并触发 terminate */
+export function cancelActiveRebuilds(reason = '重建已被取消（插件卸载/换根）'): number {
+  const handles = [...activeRuns]
+  for (const cancel of handles) { try { cancel(reason) } catch { /* 已收敛 */ } }
+  return handles.length
+}
+
+/** 重置模块级重建态（cleanup 用）：取消在途 + 清空作业槽/归档/重建标志 */
+export function resetPoolRebuild(reason = '重建已被取消（插件卸载/换根）'): void {
+  rebuildEpoch++
+  cancelActiveRebuilds(reason)
+  rebuildJobs.clear()
+  rebuildHistory.length = 0
+  try { setRebuilding(false) } catch { /* 连接已关 */ }
+}
+
+export function runRebuildInWorker(
     env: { repoRoot: string, dataDir: string },
     mode: 'full' | 'incremental',
     payload: { maxFiles?: number, maxPapers?: number },
     onProgress?: (p: any) => void,
+    options: { signal?: AbortSignal } = {},
   ): Promise<any> {
     return new Promise((resolve) => {
       const { repoRoot, dataDir } = env
       let settled = false
+      let cancel: ((reason?: string) => void) | null = null
       /**
        * cycle-76 BL-RES-02：**Worker 必须 terminate，否则每轮重建泄漏一个线程 + 其堆**。
        *
@@ -63,6 +88,8 @@ function runRebuildInWorker(
       const settle = (v: any) => {
         if (settled) return
         settled = true
+        if (cancel) { activeRuns.delete(cancel); cancel = null }
+        if (options.signal && onAbort) options.signal.removeEventListener('abort', onAbort)
         // 先 resolve 再 terminate：不让「回收 worker」的延迟阻塞作业完成通知
         resolve(v)
         if (worker && typeof worker.terminate === 'function') {
@@ -70,6 +97,11 @@ function runRebuildInWorker(
         }
         worker = null
       }
+      const onAbort = () => settle({ ok: false, cancelled: true, error: String(options.signal?.reason || '重建已取消') })
+      cancel = (reason?: string) => settle({ ok: false, cancelled: true, error: reason || '重建已取消' })
+      activeRuns.add(cancel)
+      if (options.signal?.aborted) { onAbort(); return }
+      options.signal?.addEventListener('abort', onAbort, { once: true })
       ;(async () => {
         try {
           const { Worker } = await import('node:worker_threads')
@@ -119,6 +151,7 @@ function runRebuildInWorker(
 
 export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
   const { repoRoot, dataDir, poolDb, broadcast, getCachedStats, invalidateStatsCache, errFields, setRebuilding, poolStats } = ctx
+  const epoch = rebuildEpoch
   const post = query && query.post
 
   const mode = String((post && post.mode) || 'full')
@@ -206,11 +239,12 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
         job.result = r
         job.state = r && r.ok ? 'done' : 'failed'
         if (r && r.error) job.error = r.error
-        if (r && r.ok) refreshMainThreadCaches()
+        if (r && r.ok && epoch === rebuildEpoch) refreshMainThreadCaches()
       } catch (e: any) {
         job.state = 'failed'
         job.error = '重建异常: ' + (e && e.message ? e.message : String(e))
       } finally {
+        if (epoch !== rebuildEpoch) return
         job.finishedAt = Date.now()
         // 归档（环形 10）——「上次重建是什么结果」在只存当前态的系统里无法回答（教训㊸）
         rebuildHistory.push(job)
@@ -224,7 +258,7 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
   }
   // 同步路径（兼容保留：{async:false}）——**同样走 worker**（否则调用方线程还是会被冻结）
   const r = await runRebuildInWorker({ repoRoot, dataDir }, mode as any, { maxFiles, maxPapers })
-  if (r && r.ok) {
+  if (r && r.ok && epoch === rebuildEpoch) {
     try { invalidateStatsCache('rebuild:worker-done') } catch { /* ignore */ }
     try { broadcast('question', 'rebuild') } catch { /* ignore */ }
   }

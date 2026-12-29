@@ -56,10 +56,15 @@ globalThis.localStorage = {
 }
 globalThis.__kgStore = store   // 供测试预置记忆（如模型选择）
 globalThis.__kgFetchLog = []   // RENDER-P-01：记录全部 fetch URL（断言省份 chip 触发带参请求）
+globalThis.__kgFetchHook = null // 测试可临时注入/覆盖 API（返回对象则用其结果，否则原样继续）
 globalThis.fetch = async (url, opts) => {
   const u = String(url)
   const method = String((opts && opts.method) || 'GET').toUpperCase()
   globalThis.__kgFetchLog.push(u)
+  if (typeof globalThis.__kgFetchHook === 'function') {
+    const custom = await globalThis.__kgFetchHook(u, method, opts)
+    if (custom !== undefined) return custom
+  }
   if (u.includes('/api/stats')) return { json: async () => ({ rate: 60, answered: 10, day: 1, streak: 2, importedTotal: 0, wrong: { open: 1, mastered: 0 }, mastery: { '判断推理': { rate: 55, confidence: 0.5, mastery: 28, answered: 10 }, '资料分析': { rate: 85, confidence: 0.9, mastery: 77, answered: 20 } } }) }
   if (u.includes('/api/status')) return { json: async () => ({ app: 'dsh-kaogong', port: 8400, repos: { ready: 15, total: 15 }, uptimeSec: 5 }) }
   /**
@@ -373,7 +378,7 @@ globalThis.fetch = async (url, opts) => {
    * cycle-81 BL-API-18：人工校验答案端点（此前 render harness 完全没有它——
    * 与它「零消费零守卫」的状态一致，是真缺口而非 mock 遗漏）。
    */
-  if (u.includes('/api/pool/review')) return { json: async () => ({ ok: true, canonicalId: 'q:test-1', verifiedAnswer: 'B', at: new Date().toISOString() }) }
+  if (u.includes('/api/pool/review')) return { json: async () => { const body = JSON.parse(String((opts && opts.body) || '{}')); return { ok: true, canonicalId: body.canonicalId || 'q:test-1', officialAnswer: 'C', verifiedAnswer: String(body.verifiedAnswer || 'B').trim().toUpperCase(), status: body.status || 'confirmed', at: new Date().toISOString() } } }
   if (u.includes('/api/history/undo')) return { json: async () => ({ undone: true, batchId: 'imp-test-01', removedHistory: 1, removedWrong: 1 }) }
   if (u.includes('/api/history/batches')) return { json: async () => ({ batches: [{ batchId: 'imp-test-01', at: Date.now(), count: 1, source: null }], importedTotal: 1, undoWindow: 30 }) }
   // cycle-16 题库管理面板数据源（self 元数据驱动「关于本项目」卡；repos 分级卡片）

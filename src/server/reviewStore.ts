@@ -24,6 +24,8 @@
 import { poolDb, putImportBatch, undoSImportBatch, listImportBatches, importedSigs } from '../adapters/poolDb.js'
 // cycle-75 BL-MOD-03：读侧模块归一（与写入侧 normalizeModuleName 同一事实源）
 import { isXingceModule, UNCLASSIFIED_MODULE } from '../shared/modules.js'
+import { kgNormalizeOptions } from '../shared/kernel.js'
+import { hasQuestionReviewTable, applyEffectiveReview } from '../adapters/questionReview.js'
 
 /** 读来源标记（白盒可解释：这条数据来自库还是 JSON 降级） */
 export type ReadTier = 'db' | 'json' | 'none'
@@ -56,8 +58,7 @@ export interface WrongBookRead {
  *      （「将以下6个句子重新排列组合」被标成 `数学运算`，片段阅读题被标 `综合`）。
  */
 function rowToWrong(w: any): any {
-  let options: any = {}
-  try { if (w.options) options = typeof w.options === 'string' ? JSON.parse(w.options) : w.options } catch { options = {} }
+  const options = kgNormalizeOptions(w.options || {})
   const rawModule = String(w.module == null ? '' : w.module).trim()
   const moduleOk = isXingceModule(rawModule) || rawModule === '申论'
   return {
@@ -102,16 +103,39 @@ export function readWrongBook(wsKey: string, jsonFallback?: any[]): WrongBookRea
            origin_batch
          FROM wrong_book WHERE ws=? ORDER BY last_at`,
       ).all(String(wsKey)) as any[]
-      if (rows.length) return { list: rows.map(rowToWrong), tier: 'db', dbRows: rows.length }
+      // 人工裁决是同一数据根内的有效答案；库/JSON 回退都不得让旧错题快照盖过它。
+      if (rows.length) return { list: applyWrongReviews(db, rows.map(rowToWrong)), tier: 'db', dbRows: rows.length }
       // 库里没有该 ws 的行 → 可能从未镜像；用 JSON 兜底（不丢老用户数据）
       if (Array.isArray(jsonFallback) && jsonFallback.length) {
-        return { list: jsonFallback.slice(), tier: 'json', dbRows: 0 }
+        return { list: applyWrongReviews(db, jsonFallback.map(w => ({ ...w, options: kgNormalizeOptions(w && w.options) }))), tier: 'json', dbRows: 0 }
       }
       return { list: [], tier: db && rows.length === 0 ? 'db' : 'none', dbRows: 0 }
     } catch { /* 库查询失败 → 走 JSON 降级 */ }
   }
-  if (Array.isArray(jsonFallback) && jsonFallback.length) return { list: jsonFallback.slice(), tier: 'json', dbRows: 0 }
+  if (Array.isArray(jsonFallback) && jsonFallback.length) return { list: jsonFallback.map(w => ({ ...w, options: kgNormalizeOptions(w && w.options) })), tier: 'json', dbRows: 0 }
   return { list: [], tier: 'none', dbRows: 0 }
+}
+
+/** 按 canonicalId 将人工答案映射到错题视图，不改写权威镜像；历史条目无 canonicalId 不臆造。 */
+function applyWrongReviews(db: any, list: any[]): any[] {
+  if (!db || !list.length) return list
+  const ids = [...new Set(list.map(w => String(w && w.canonicalId || '')).filter(Boolean))]
+  if (!ids.length) return list
+  const overrides = new Map<string, string>()
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      const part = ids.slice(i, i + 200)
+      for (const r of db.prepare(`SELECT canonical_id, verified_answer FROM question_review WHERE canonical_id IN (${part.map(() => '?').join(',')})`).all(...part) as any[]) {
+        const ans = String(r.verified_answer || '').trim()
+        if (ans) overrides.set(String(r.canonical_id), ans)
+      }
+    }
+  } catch { return list }
+  if (!overrides.size) return list
+  return list.map(w => {
+    const v = overrides.get(String((w && (w.canonicalId || w.canonical_id)) || ''))
+    return v ? { ...w, correctAnswer: v } : w
+  })
 }
 
 /** 错题本汇总（与 `/api/wrong` 的 summary 口径一致：open/mastered） */
@@ -172,6 +196,9 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
   const db = poolDb()
   if (!db || !w || !w.sig) return false
   try {
+    // 队列在裁决之后落地：执行时重读权威，不能把旧 JSON 快照里的旧答案写回库。
+    const normalized = { ...w, options: kgNormalizeOptions(w.options || {}) }
+    const row: any = hasQuestionReviewTable(db) ? applyEffectiveReview(db, [normalized])[0] : normalized
     db.prepare(
       `INSERT INTO wrong_book(ws, sig, module, type, stem, options, correct_answer, analysis,
          wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
@@ -194,7 +221,7 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
          updated_at=excluded.updated_at`,
     ).run(
       String(wsKey), String(w.sig), String(w.module || ''), String(w.type || ''),
-      String(w.stem || ''), JSON.stringify(w.options || {}), String(w.correctAnswer || ''),
+      String(w.stem || ''), JSON.stringify(row.options || {}), String(row.effectiveAnswer || row.correctAnswer || ''),
       String(w.analysis || ''), Number(w.wrongCount || 0), Number(w.box || 0),
       Number(w.consecutive || 0), w.mastered ? 1 : 0, Number(w.lastAt || 0),
       String(w.source || ''), String(w.exam || ''), String(w.year || ''),

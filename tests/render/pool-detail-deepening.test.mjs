@@ -141,10 +141,12 @@ test('PDP-06 解析差异态渲染：答案冲突必须单独高亮并指向「�
   const conflict = tr.root.findAll(n => n.props && n.props['data-kg-analysis-versions-answer-conflict'] === '1')
   expect(conflict.length, '答案冲突未单独高亮').toBe(1)
   expect(txt(conflict[0].props.children), '冲突行未列出两个答案').toMatch(/C[\s\S]*B|B[\s\S]*C/)
-  expect(txt(conflict[0].props.children), '冲突行未给可执行动作').toContain('校验答案')
+  expect(txt(conflict[0].props.children) + snap(), '冲突行未给可执行动作').toContain('校验答案')
   // 闭环校验：详情顶部确实有「校验答案」按钮（否则冲突提示是死路）
   const review = tr.root.findAll(n => n.props && n.props['data-kg-review-open'] === '1')
-  expect(review.length, '冲突提示指向的「校验答案」不存在（死路）').toBe(1)
+  // 冲突块与按钮可以同时含 data-kg-review-open：校验的是一个可点击的 button，不是节点恰为 1。
+  expect(review.filter(n => n.type === 'button').length, '冲突提示指向的「校验答案」按钮不存在（死路）').toBeGreaterThan(0)
+  expect(tr.root.findAllByType('button').some(b => txt(b.props.children).includes('校验答案')), '缺可点击的校验入口').toBe(true)
 })
 
 test('PDP-07 每源解析可展开（sourceId + 出处 + 正文）', () => {

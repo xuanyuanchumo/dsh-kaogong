@@ -12,6 +12,8 @@
  * 为何是 .tsx 而不是 .ts：client/views/ 只收 .tsx（client-arch C24-04 守卫：
  * 「views/ 只放组件」）——本文件虽零 JSX，但 props 契约属于视图层，与视图同族同目录。
  */
+import { kgNormalizeOptions } from '../../shared/kernel.js'
+
 /** props（窄口径——父层只给 api 与可选初始模块） */
 export interface NativePoolViewProps {
   api: (p: string, opts?: any) => Promise<any>
@@ -57,25 +59,8 @@ export function poolTime(iso: any): string {
 /** 指标条（value/total；total 缺失时只显 value） */
 
 
-/** 选项防御式归一：d.options 可能是对象 / JSON 字符串 / 数组，统一成 {A:文本,...} */
-export function poolOptionsOf(raw: any): Record<string, string> {
-  if (!raw) return {}
-  let o = raw
-  if (typeof raw === 'string') { try { o = JSON.parse(raw) } catch { return { raw: String(raw).slice(0, 600) } } }
-  if (Array.isArray(o)) {
-    const out: Record<string, string> = {}
-    o.forEach((x: any, i: number) => {
-      const k = String((x && (x.key || x.label)) || String.fromCharCode(65 + i))
-      out[k] = String((x && (x.text || x.label || x.html)) || '')
-    })
-    return out
-  }
-  if (typeof o === 'object') {
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(o)) out[k] = String(v ?? '')
-    return out
-  }
-  return {}
-}
+/** 选项展示归一：与服务器/错题快照/深度题库共用内核 kgNormalizeOptions，不在 UI 保留第二套算法。
+ * combo 合并器只遍历本地声明（不解析 standalone re-export），显式绑定函数才能导出给各视图使用。 */
+export function poolOptionsOf(raw: any): Record<string, string> { return kgNormalizeOptions(raw) }
 
 /** 加入错题本按钮（真组件化：hook 在本组件内，走 /api/history/entries 真实补录契约） */

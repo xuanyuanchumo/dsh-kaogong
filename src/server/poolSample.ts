@@ -22,6 +22,8 @@
  *   L0/L1 的确定性下限语义（IMG-04「⌈n/2⌉ 必带图」）与 BL-ALGO-01「L2/L3 兜底补足」保持不变。
  */
 import { quotaPlan } from '../shared/kernel.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
+import { kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
 
 export function makePoolSampler(ctx: any): any {
   const { requireDb, getCachedStats, errFields, rowToQuestion } = ctx
@@ -149,9 +151,12 @@ export function makePoolSampler(ctx: any): any {
     const layerQuery = (extraWhere: string, limitN: number, extraArgs: any[] = []): any[] => {
       if (limitN <= 0) return []
       try {
-        return db.prepare(
+        // 多取少量候选：人工裁决修正为无效的题在最后过滤，不能占掉配额。
+        const rows = db.prepare(
           `SELECT ${SELECT_COLS} FROM question ${joinWhereSafe(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
-        ).all(...args, ...extraArgs, limitN)
+        ).all(...args, ...extraArgs, Math.min(500, limitN + 8))
+        return applyEffectiveReview(db, rows).filter((r: any) => !r.effectiveAnswer ||
+          kgIsSingleChoiceAnswerable({ stem: 'not-placeholder', answer: r.effectiveAnswer })).slice(0, limitN)
       } catch (e: any) {
         console.error('[pool-layer] 层查询失败:', (e && e.message || '').slice(0, 80))
         return []
