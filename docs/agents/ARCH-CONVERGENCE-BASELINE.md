@@ -1,7 +1,7 @@
 ---
 title: 架构收敛基线（cycle-49 起 · cycle-61 v9 收口）
 status: current
-updated: 2026-11-26
+updated: 2026-12-29
 ---
 # 架构收敛基线（cycle-49 起 · cycle-61 v9 收口）
 
@@ -84,6 +84,10 @@ updated: 2026-11-26
 - 注册表：`poolSources.ts:85-172`（**10 源**，可扩展枢纽，新增源零改主流程）。
 - 已入池 10/16 源；未入池：AdministrativeAptitudeTest（PDF，决策只做 L1 登记）、kaogongzhentizhengliu（疑被 naoku 覆盖）、sakib/developer2gwy 等纯文档仓（只登记 asset）。
 - 潜在 bug：`incrementalRebuild`（`poolIngest.ts:99-114`）指纹用 `.naoku.db` mtime，meta 指纹却是「题数:关系数」（`:82-83`）→ 增量几乎永不命中。
+
+> UI-35（研究 60，仅草稿 `feature/UI-35-obs-manual-refresh`）：可观测面板手动刷新原位走本观察者的重取，
+> 不让父路由换key导致busy/lastAt写已卸载实例；同步锁与500ms完成计时只归本挂载实例，卸载撤销、迟到拒写，
+> 保留当前筛选/排序，重进不继承旧反馈。仅屏端本地交互生命周期，不更改后台入库轮询或正式updater。
 
 ### 1.3 运行期直读外源残留（**历史收敛清单 · 已全部完成，勿按此段现状动手**）
 > ⚠️ 以下「待收敛项」是 cycle-49 的**起点快照**，全部已在 cycle-50~62 完成，保留仅为决策轨迹。
