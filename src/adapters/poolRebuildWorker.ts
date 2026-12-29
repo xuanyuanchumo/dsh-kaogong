@@ -45,6 +45,7 @@ async function main(): Promise<void> {
   parentPort?.on('message', (m: any) => { if (m && m.type === 'cancel') ac.abort(new DOMException('重建已取消', 'AbortError')) })
   let mod: any = null
   post({ type: 'ready', at: t0 })
+  let terminal: any = null
   try {
     // 动态 import：worker 启动即加载重模块会拖慢线程创建；且 node:sqlite 需延迟加载（旧 Node 兼容）
     mod = await import('./poolIngest.js')
@@ -57,13 +58,15 @@ async function main(): Promise<void> {
       ? await mod.incrementalRebuild(input.repoRoot, input.dataDir, opts)
       : await mod.rebuildPool(input.repoRoot, input.dataDir, { ...opts, rebuild: true })
     await chunkYield()
-    post({ type: 'done', result, elapsedMs: Date.now() - t0 })
+    terminal = { type: 'done', result, elapsedMs: Date.now() - t0 }
   } catch (e: any) {
-    post({ type: 'failed', canceled: e?.name === 'AbortError' || ac.signal.aborted, error: String((e && e.message) || e), elapsedMs: Date.now() - t0 })
+    terminal = { type: 'failed', canceled: e?.name === 'AbortError' || ac.signal.aborted, error: String((e && e.message) || e), elapsedMs: Date.now() - t0 }
   } finally {
     // 所有早退、失败、取消与成功路径都由 worker 关闭自己打开的连接；不触碰主线程连接。
     try { mod?.resetPoolDb?.() } catch { /* 线程回收由 terminate 兜底 */ }
   }
+  // 只有本线程的写连接已关闭才交付结果；成功提交仍保留真实 done，不被迟到的终止请求改写。
+  if (terminal) post(terminal)
 }
 
 void main()

@@ -270,7 +270,20 @@ import { NativeTuxingView } from './study-tuxing.js'
         setQ(dq)
         setSel(null)
         setResult(null)
-        if (dq) remember(dq, dq.module || '')
+        if (dq) {
+          const m = String(dq.module || '').trim()
+          // 选择页的判据是 !module：显式进入已有题目的考点练习，而非再要求用户先选择模块。
+          // 旧快照缺 module 时按合法默认进入，题卡不回落到全空模块，用户仍可换模块退出。
+          if (m) setModule(m)
+          else if (!module) setModule('判断推理')
+          setEmptyInfo(null)
+          remember(dq, m || module || '判断推理')
+        } else if (kadBootData) {
+          const kd: any = kadBootData
+          setEmptyInfo({ hint: kd.hint || kd.error || '该考点暂无可用题目', ingesting: !!kd.ingesting })
+          // 空/未就绪明确进入有去路的空态，不把用户困在模块选择器或旧题中。
+          setModule(initialModule || '判断推理')
+        }
       }, [kadBootData])
 
       const submit = async () => {

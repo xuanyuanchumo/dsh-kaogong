@@ -106,6 +106,19 @@ export function PoolImageSearch({ api, onHits }: any) {
   const alive = React.useRef(true)
 
   React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // 模型清单每次切换都属于一代请求；旧代理的响应或错误不得写回当前 provider 与共享模型记忆。
+  const pickRef: any = React.useRef({ generation: 0, active: false, abort: null })
+  React.useEffect(() => {
+    const state = pickRef.current
+    state.active = true
+    return () => {
+      state.active = false
+      state.generation++
+      const ctl = state.abort
+      state.abort = null
+      try { if (ctl) ctl.abort() } catch { /* 已取消仍由generation拒旧 */ }
+    }
+  }, [])
 
   /**
    * 选 provider 后拉该 provider 的模型。v1.38：
@@ -113,11 +126,21 @@ export function PoolImageSearch({ api, onHits }: any) {
    * · 自动选/恢复后都写回记忆——切换 provider 的记忆即时生效，无需用户再点一次模型。
    */
   const pickProvider = React.useCallback(async (p: string, restoreModel: string = '') => {
+    const state = pickRef.current
+    const generation = ++state.generation
+    const ctl = state.abort
+    state.abort = null
+    try { if (ctl) ctl.abort() } catch { /* 新选择替换旧请求，旧结果拒写 */ }
+    const live = () => state.active && state.generation === generation
     setProvider(p); setModel(''); setModels([])
     if (!p) { poolWriteModelMem('', ''); return }
+    const own = typeof AbortController !== 'undefined' ? new AbortController() : null
+    state.abort = own
     try {
-      const d = await api('/img-search/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: p }) })
-      if (!alive.current) return
+      const opts: any = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: p }) }
+      if (own) opts.signal = own.signal
+      const d = await api('/img-search/models', opts)
+      if (!live()) return
       const ms = Array.isArray(d && d.models) ? d.models : []
       setModels(ms)
       const saved = restoreModel && ms.find((m: any) => m.id === restoreModel)
@@ -125,7 +148,8 @@ export function PoolImageSearch({ api, onHits }: any) {
       const picked = vision ? String(vision.id) : ''
       if (picked) setModel(picked)
       poolWriteModelMem(p, picked)   // provider 有效即落记忆；model 取回退值也记下（白名单以服务端为准）
-    } catch (e: any) { if (alive.current) setMsg(String((e && e.message) || e)) }
+    } catch (e: any) { if (live()) setMsg(String((e && e.message) || e)) }
+    finally { if (state.abort === own) state.abort = null }
   }, [api])
 
   // provider 清单（挂载即取；无模型服务时诚实降级）

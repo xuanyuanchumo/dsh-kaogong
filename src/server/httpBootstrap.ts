@@ -31,7 +31,9 @@ import { resolve, dirname } from 'node:path'
 import { CAPABILITIES } from '../shared/manifest.js'
 import { isDeclaredEndpoint, recordFinished } from './telemetry.js'
 import { statusForPayload } from './httpSupport.js'
-import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, applySecurityHeaders } from './httpTransport.js'
+import { cacheControlFor, sendBody, readBody, KG_MAX_BODY_BYTES, KG_NO_STORE_CACHE_CONTROL, applySecurityHeaders } from './httpTransport.js'
+import { poolDbPath } from '../adapters/poolDb.js'
+import { errFields } from '../shared/errors.js'
 import { dispatchMediaEndpoint } from './httpMedia.js'
 import { prewarmPaperIndex } from '../adapters/paperData.js'
 import { createHttpScope, closeNodeServer, type HttpScope } from './httpScope.js'
@@ -70,6 +72,9 @@ export interface HttpBootstrapDeps {
   /** 登记当前代的独立端口/同源路由，用于有界卸载而非只调用同步 close。 */
   onServer?: (server: any) => void
   onRouteDrain?: (drain: () => Promise<boolean>) => (() => void) | void
+  /** 测试注入：probePort 的假 fetch / 假状态响应（缺省用全局 fetch） */
+  probeFetch?: typeof fetch
+  probeStatus?: any
 }
 
 let deps: HttpBootstrapDeps | null = null
@@ -106,18 +111,28 @@ function needDeps(): HttpBootstrapDeps {
  *   任一不符 → 视为「不是我的实例」，继续逐端口受控绑定（不 adopt、不抢占）。
  */
 export function probePort(port: any) {
-  const { dataDir, appName } = needDeps()
-  return fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) })
-    .then(r => r.json())
+  const { dataDir, appName, probeFetch, probeStatus } = needDeps()
+  const fetchFn = probeFetch || fetch
+  const request = probeStatus !== undefined
+    ? Promise.resolve(probeStatus)
+    : fetchFn(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(700) }).then(r => r.json())
+  return request
     .then((j: any) => {
       if (!j || j.app !== appName) return null
-      // ① 数据根一致：dbPath 位于本进程的数据根下（dbPath 可能为 null = 未打开库 → 用 repoRoot 兜底不判）
-      const dbp = j.dbPath ? String(j.dbPath) : ''
-      if (dbp) {
-        let same = false
-        try { same = resolve(dirname(dbp)) === resolve(dataDir) } catch { same = false }
-        if (!same) return null
-      }
+      /**
+       * AUDIT-04：adopt 必须**同时证明同一数据根**。
+       * dbPath 缺失/为空/非字符串（库未打开、旧实现状态、伪造响应）不再是「跳过校验」，
+       * 而是「证明不了 → 不 adopt」（继续逐端口受控绑定，不抢占）。
+       * 对照本进程目标库路径（dataDir 下的统一库），而不是仅比父目录——防路径穿越/同目录别名。
+       */
+      const dbp = typeof j.dbPath === 'string' ? j.dbPath : ''
+      if (!dbp) return null
+      let same = false
+      try {
+        const localDbPath = poolDbPath(dataDir)
+        same = resolve(dbp) === resolve(localDbPath) && resolve(dirname(dbp)) === resolve(dataDir)
+      } catch { same = false }
+      if (!same) return null
       // ② 版本一致：跨版本 adopt = 「装了新版却跑旧代码」（历史事故形态）
       if (j.version && String(j.version) !== String(CAPABILITIES.plugin.version)) return null
       return j
@@ -177,24 +192,27 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
   const ports = Array.from({ length: 5 }, (_, i) => preferredPort + i)
   let candidate: any = null
   const disposed = options.signal
-  if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+  const isAborted = () => Boolean(disposed?.aborted)
+  // 兼容既有调用契约：probe 前取消返回结构化取消；一旦进入绑定，取消也返回受控终态，
+  // 不让 Host 的 startServer(...).catch 把正常停止记成启动失败。
+  if (isAborted()) return { server: null, port: 0, adopted: false, cancelled: true }
   // 取消等待中的 bind 由 tryListen 的 AbortSignal 竞争收敛；已绑定的句柄由 catch/后续 shutdown 关闭。
   try {
   for (const port of ports) {
-    if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+    if (isAborted()) return { server: null, port: 0, adopted: false, cancelled: true }
     const beacon = await probePort(port)
-    if (disposed?.aborted) throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+    if (isAborted()) return { server: null, port: 0, adopted: false, cancelled: true }
     if (beacon) { logLifecycle('server-adopt', { port, pid: beacon.pid }); return { server: null, port, adopted: true } }
     // 构造器就是本模块的 buildHttpServer：startServer 与它同属「进程引导」，不需要再绕一层注入
     const server = buildHttpServer(port)
     candidate = server
     try {
       await tryListen(server, port, disposed)
-      if (disposed?.aborted) {
+      if (isAborted()) {
         candidate = null
         await closeNodeServer(server, (server as any).__kgScope, 500)
         try { server.closeAllConnections?.() } catch {}
-        throw disposed.reason || new DOMException('server start aborted', 'AbortError')
+        return { server: null, port: 0, adopted: false, cancelled: true }
       }
       candidate = null
       if (publishRuntime) writeRuntime({ port, pid: process.pid })
@@ -203,7 +221,7 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
       // smoke 传 prewarm:false 关闭——避免预热与 R-P-03 快照实验互踩（预热会把缓存热好，耗时断言失真）。
       if (prewarm) prewarmPaperIndex(getRepoRoot())
       const scope = (server as any).__kgScope as HttpScope
-  const owned: { shutdown: (graceMs?: number) => Promise<{ closed: boolean, timedOut: boolean, alreadyClosed?: boolean }>, retired?: boolean } = {
+      const owned: { shutdown: (graceMs?: number) => Promise<{ closed: boolean, timedOut: boolean, alreadyClosed?: boolean }>, retired?: boolean } = {
     shutdown: async (graceMs = 1500) => {
       if (owned.retired) return { closed: await confirmQuiet(server, scope, Math.min(150, graceMs)), timedOut: false, alreadyClosed: true }
       const r = await closeNodeServer(server, scope, graceMs)
@@ -212,17 +230,66 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
       return r
     },
   }
+  // 与统一 shutdown 的协作取消保持一致：直接 close 通过旧 API 调用 startServer 时，
+  // 也应走有界排空/主动释放 keepalive，不再依赖无回调的同步 close。
+  const onEarlyAbort = () => { void owned.shutdown(240).catch(() => {}) }
+  if (isAborted()) onEarlyAbort()
+  else disposed?.addEventListener('abort', onEarlyAbort, { once: true })
   needDeps().onServer?.(owned)
-  return { server, port, adopted: false, scope, shutdown: owned.shutdown }
+  return { server, port, adopted: false, scope, shutdown: async (graceMs?: number) => {
+    disposed?.removeEventListener('abort', onEarlyAbort)
+    const r = await owned.shutdown(graceMs)
+    return r
+  } }
     } catch (e) {
-      if (candidate === server) { candidate = null; try { await closeNodeServer(server, (server as any).__kgScope, 80) } catch { try { server.closeAllConnections?.() } catch {} } }
-      if (disposed?.aborted) throw disposed.reason || e
+      if (candidate === server) {
+        candidate = null
+        if (isAborted() && !server.listening) {
+          // tryListen 错误/取消竞争可能先于 listen 的 listening 事件交付；补关此时排队/半绑的句柄。
+          // Node close() 也安全于尚未 listen 的 server；若以后才 listening，需同样确认真正 closed才称成功。
+          try { server.close() } catch { /* 仍未进入绑定 */ }
+        } else {
+          try { await closeNodeServer(server, (server as any).__kgScope, 80) } catch { try { server.closeAllConnections?.() } catch {} }
+        }
+      }
+      if (isAborted()) {
+        try { server.closeAllConnections?.() } catch { /* 旧 Node */ }
+        return { server: null, port: 0, adopted: false, cancelled: true }
+      }
       if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') continue
       throw e
     }
   }
   throw Object.assign(new Error('端口区间不可用'), { code: 'NO_PORT' })
-  } finally { /* tryListen 每次自行摘除 abort listener；不留跨启动钩子。 */ }
+  } finally { /* 启动处理器由返回的 shutdown 负责撤除；tryListen 每次自行摘除 abort listener。 */ }
+}
+
+/**
+ * AUDIT-04：两条通道统一的严格 JSON 请求体解析（空体 → {}；仅允许普通对象）。
+ * 语法错误、非对象（数组/null/原始值）、尾随垃圾都返回 null（→ HTTP 400 BAD_REQUEST）。
+ */
+export function parseJsonObjectBody(raw: string): Record<string, any> | null {
+  let parsed: any
+  try { parsed = JSON.parse(raw) } catch { return null }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  return parsed
+}
+
+/** 传输层错误体：机器码 + 可行动指引，绝不携带内部异常原文 */
+function badJsonBody() {
+  return JSON.stringify({
+    error: '请求体不是有效 JSON',
+    ...errFields('BAD_REQUEST', '请求体必须是 JSON 对象（允许空体）；检查语法与 Content-Type: application/json'),
+  })
+}
+
+/** 内部异常唯一出口：server 日志保留诊断细节，客户端只拿受控 500 INTERNAL */
+function internalErrorBody(channel: string, e: any) {
+  console.error(`[dsh-kaogong][${channel}] 未捕获内部异常:`, e)
+  return JSON.stringify({
+    error: '服务内部错误（未捕获异常）',
+    ...errFields('INTERNAL', '查看服务端日志定位原因；服务仍可用，可稍后重试该请求'),
+  })
 }
 
 /**
@@ -250,6 +317,8 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     const params = url.searchParams
     const wsRaw = params.get('ws') || undefined
     const finish = (status: any, type: any, body: any) => {
+      // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
+      if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
       sendBody(res, status, type, body, req)
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
@@ -284,15 +353,21 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
       // 图片端点走二进制流（T-018），不进 JSON 链路
       if (dispatchMediaEndpoint(rel, params, res, getDomains())) return
       scope.track(readBody(req).then(async ({ body, tooLarge }) => {
-        if (scope.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', retryable: true })); return }
-        if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
+        // 排空期间已读取的请求不再执行；沿用版本/缓存头与结构化错误码。
+        if (scope.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
+        if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+        // AUDIT-04：严格 JSON 解析在 try 外——语法/非对象错误是客户端问题，不能被内部异常兜底
+        const post = body ? parseJsonObjectBody(body) : {}
+        if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
         try {
-          const post = body ? JSON.parse(body) : {}
-          finish(200, 'application/json; charset=utf-8', JSON.stringify(await handleApi(rel, params, post, req.method, wsRaw, 0)))
+          const payload = await handleApi(rel, params, post, req.method, wsRaw, 0)
+          // AUDIT-04：同源通道也走 statusForPayload（405/404/413 与独立端口同口径）
+          const status = statusForPayload(payload)
+          finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
         } catch (e) {
-          finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
+          finish(500, 'application/json; charset=utf-8', internalErrorBody('same-origin', e))
         }
-      }).catch(() => { finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止' })) }))
+      }).catch(() => { if (!res.writableEnded) finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止', ...errFields('INTERNAL', '稍后重试该请求') })) }))
       return
     }
     finish(404, 'text/plain; charset=utf-8', 'Not found')
@@ -369,6 +444,7 @@ export function buildHttpServer(port: any) {
       const t0 = Date.now()
       // AUDIT-02：独立端口同样在入口写统一安全头（与同源通道共用 applySecurityHeaders）
       applySecurityHeaders(res)
+      // applySecurityHeaders 含 DENY/nosniff/no-referrer，先于任何早期出口。
       const url = new URL(req.url || '/', `http://127.0.0.1:${port}`)
       // 独立端口也接受带挂载前缀（/kaogong/...）的路径：同源改写的图片 URL 在两种通道下通用
       const rawPath = url.pathname
@@ -448,6 +524,8 @@ export function buildHttpServer(port: any) {
         return
       }
       const finish = (status: any, type: any, body: any) => {
+        // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
+        if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
         sendBody(res, status, type, body, req)
         /**
          * BL-ERR-02：记账收敛到 `recordFinished`（与同源通道同一个实现）。
@@ -467,19 +545,21 @@ export function buildHttpServer(port: any) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
         if (dispatchMediaEndpoint(path, params, res, getDomains())) return
         void scope?.track(readBody(req).then(async ({ body, tooLarge }) => {
-          if (scope?.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', retryable: true })); return }
-          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限' })); return }
+          if (scope?.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
+          if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
           try {
-            const post = body ? JSON.parse(body) : {}
+            // AUDIT-04：两通道共用 parseJsonObjectBody（非法 JSON / null / 数组 / 原始值 → 400）
+            const post = body ? parseJsonObjectBody(body) : {}
+            if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
             const payload = await handleApi(path, params, post, req.method, wsRaw, port)
             // cycle-76 BL-ERR-01：状态码映射已外提为纯函数 `statusForPayload`
             //（读机器码优先、文案兜底；见该函数注释）
             const status = statusForPayload(payload)
             finish(status, 'application/json; charset=utf-8', JSON.stringify(payload))
           } catch (e) {
-            finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: (e as Error).message }))
+            finish(500, 'application/json; charset=utf-8', internalErrorBody('standalone', e))
           }
-        }).catch(() => { finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止' })) }))
+        }).catch(() => { if (!res.writableEnded) finish(500, 'application/json; charset=utf-8', JSON.stringify({ error: '请求已中止', ...errFields('INTERNAL', '稍后重试该请求') })) }))
         return
       }
       finish(404, 'text/plain; charset=utf-8', 'Not found')

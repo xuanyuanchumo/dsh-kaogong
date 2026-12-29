@@ -1,14 +1,14 @@
 ---
 title: dsh-kaogong 数据流向与交互业务图
 status: current
-updated: 2026-11-26
+updated: 2026-12-29
 ---
 # dsh-kaogong 数据流向与交互业务图
 
 > status: current · updated: 2026-11-21 · 适用版本：v1.31.0+（含 cycle-43 材料保真 / cycle-44 前端组件化）
 >
 > 本文回答两个问题：① 抽题是否已统一从 `.kaogong.db` 获取？② 前端是否全部经服务端与数据库交互？
-> 结论先行：**是的，前端零直连文件系统（I4 守卫固化）；抽题主链路已池化，仅剩「真题卷整卷浏览」与「方法论原文」两个保留直读面（均为设计决策，见 §4）**。
+> **当前基线（2026-12-29 · v1.54.1 + AUDIT-04）**：前端零直连文件系统（I4 守卫固化）；题目、真题卷、图推与知识/方法论的**运行期读路径统一走 `.kaogong.db`**，外源目录/`.naoku.db` 只由适配层摄入时读取（I-DB-1）。下面 §2.2/§4 旧版直读矩阵保留作阶段 1 历史轨迹，凡与 I-DB-1 现行声明冲突处以当前代码为准。
 
 ---
 
@@ -25,7 +25,8 @@ updated: 2026-11-26
                                 │ 独立端口 8400-8404 兜底（信标发现）
 ┌───────────────────────────────▼─────────────────────────────────────────┐
 │  服务端域层（src/server/http.ts handleApi 总路由 + 各域 Api）             │
-│  崩溃安全纪律：任何异常收敛 {error}（HTTP 200），不向路由层冒泡           │
+│  崩溃安全纪律：域内校验/业务拒绝保留结构化载荷；路由方法/未知路径按真实   │
+│  4xx（405/404/400/413）返回；未捕获异常受控 500 INTERNAL 不回显原文       │
 │  遥测：recordRequest（未声明路径只进 __unmatched__ 桶）                   │
 ├───────────────┬───────────────┬───────────────┬─────────────────────────┤
 │ 统一池域       │ 真题卷域       │ 深度题库域     │ 方法论域 / 数据域 / …   │
@@ -89,17 +90,18 @@ GET /api/questions?module=&count=&sort=srs
 | 专项刷题 / SRS 回炉 | `/api/questions` | `.kaogong.db`（池优先） | ✅ 已池化 |
 | 统一检索 | `/api/pool/search` | `.kaogong.db` FTS5 trigram | ✅ 纯池 |
 | 关系图谱 | `/api/pool/graph` `/api/pool/relations` | `.kaogong.db` relation 表 | ✅ 纯池 |
-| 深度题库专项 | `/api/naoku/*` | `.naoku.db`（上游投影只读） | ⚠️ 独立库（见 §4） |
-| 真题卷整卷/专题/模考 | `/api/paper*` | `loadPaper()` 直读 gwy-zhenti md | ⚠️ 直读（见 §4） |
-| 方法论 | `/api/huasheng13/*` | 语料 md + BM25 索引快照 | ⚠️ 直读（语料本体，见 §4） |
-| 知识搜索/方法参考 | `/api/search` `/api/method` | `searchKnowledge`/`getMethodRef` 直读 md | ⚠️ 直读 |
+| 深度题库专项 | `/api/pool/kadians` `/api/pool/by-kadian` `/api/pool/papers-by-kadian` | `.kaogong.db` 池读层 | ✅ 已池化（旧 `/api/naoku/*` 读端点退役） |
+| 真题卷整卷/专题/模考 | `/api/paper*` `/api/topics` | `poolPaper` / `poolTopics` 读池表 | ✅ 已池化（gwy-zhenti md 仅摄入） |
+| 方法论 | `/api/huasheng13/*` | 数据根语料 + 索引快照 | ✅ 语料是知识资产，非题库文件直读 |
+| 知识搜索/方法参考 | `/api/search` `/api/method` | `knowledge` / `knowledge_fts` | ✅ 已池化（旧 `src/ui` SPA 已删除） |
 | 错题本/统计/记忆/补录 | `/api/wrong` `/api/stats` `/api/memory` `/api/history/*` | `progress/<ws>.json`（per-ws 隔离写路径） | ✅ 进度文件（自有数据） |
 
 ### 2.3 用户态数据（与题目数据分离）
 
 - **写路径唯一面**：判分/进度/错题本/记忆/补录 → `loadProgress/saveProgress` 原子写 → 用户数据根 `~/.dsh/kaogong/progress/<slug>-<hash8>.json`
 - 双写：`study_event` 流水进 `.kaogong.db`（统计快照仍以 progress 为权威——cycle-38 阶段 2 契约）
-- 学习事件写入后 `invalidateStatsCache('review-write')` 失效统计快照
+- 人工答案裁决是例外边界：`question_review` 是 `.kaogong.db` 内的用户态事实（重建不清）；写入后 `invalidateStatsCache('review-write')` + `broadcast('question')` 刷新派生缓存。`/api/stats` 与 `review` 派生参考不混为一谈。
+- 浏览器传输缓存：**默认 `no-store`**；仅纯内容只读白名单 `GET /api/papers`、`/api/paper`、`/api/plan`、`/api/essay/list` 可 `private, max-age=30`。进度/错题/判分后重读不得命中旧缓存；响应 gzip + `Vary` 合并不覆盖独立端口 Origin（AUDIT-04）。
 
 ---
 

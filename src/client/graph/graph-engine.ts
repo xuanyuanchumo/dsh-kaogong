@@ -45,6 +45,9 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       let W = 640, H = 420
       let zoom = 1, panX = 0, panY = 0
       let alpha = 1, raf: any = null, sized = false, autoFitted = false
+      // 生命周期只属于这一代闭包：销毁后即使已取出的旧帧迟到、底层取消失败或外部仍持 API，
+      // 也不能写旧画布、重启动画或触碰重建后的新引擎；正常使用时 disposed 恒 false。
+      let disposed = false
       let userAdjusted = false   // 用户是否手动缩放过/平移过（决定了 resize 时要不要重新 fit）
       let layoutMode = 'force'
       let hoverId: any = null, selectedId: any = null
@@ -86,6 +89,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
             W/H 引擎原语赋值与首次收敛/适配编排留在本闭包 ── */
       function resize() {
         try {
+          if (disposed) return
           const ms = graphMeasureSize(wrap, canvas)
           W = ms.w
           H = ms.h
@@ -155,7 +159,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       }
 
       /* ── 帧循环：alpha 稳定后自动停 rAF（省电）；过渡/脉冲期间按需续帧 ── */
-      function frame(ts: any) {
+      function frameRun(ts: any) {
         raf = null
         const now = (typeof ts === 'number' && isFinite(ts)) ? ts : nowFn()
         let busy = false
@@ -196,8 +200,19 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
         // cycle-15：流动粒子开启期间持续 rAF（即使无物理/hover）；关闭即自然停帧（省电）
         if (busy || hoverId || selectedId || flowOn) schedule()
       }
-      function schedule() { if (!raf) { try { raf = rafFn(frame) } catch { raf = null } } }
-      function kick(boost: any) { autoFitted = false; alpha = Math.max(alpha, typeof boost === 'number' ? boost : 0.6); schedule() }
+      // frame 入口先拒已销毁代次：取消后才排到的旧回调不能进入物理或绘制。
+      function frame(ts: any) {
+        if (disposed) return
+        frameRun(ts)
+      }
+      function schedule() {
+        if (disposed || raf) return
+        try { raf = rafFn(frame) } catch { raf = null }
+      }
+      function kick(boost: any) {
+        if (disposed) return
+        autoFitted = false; alpha = Math.max(alpha, typeof boost === 'number' ? boost : 0.6); schedule()
+      }
       // W2b 修复：requestDraw 语义 = 「只重绘一帧」。原实现 kick(0) 会顺带把 autoFitted
       // 清回 false —— 冷却结束的 fit() 内部调 requestDraw 又把 autoFitted 打回 false，
       // 下一帧再触发布局后自适应 → 无限 60fps 重绘循环（交互结束后 CPU 常驻高占用）。
@@ -208,6 +223,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       /* ── 视图适配/聚焦 ── */
       function fit() {
         try {
+          if (disposed) return
           userAdjusted = false
           const list = simNodes.filter((n: any) => nodeVisible(n, view, focusSet))
           if (!list.length) { zoom = 1; panX = W / 2; panY = H / 2; requestDraw(); return }
@@ -227,6 +243,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       }
       function reset() {
         try {
+          if (disposed) return
           trans.active = false   // 重置走确定性路径，进行中的过渡作废
           // 重置 = 回到确定性初值再预收敛（不是把力模拟重新烧一遍；初值段外提 graph-physics.ts）
           graphResetInitialCoords(simNodes, BASE_R)
@@ -239,6 +256,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       }
       function focusNode(id: any) {
         try {
+          if (disposed) return
           const n = byId[id]
           if (!n) return
           zoom = Math.max(zoom, 0.9)
@@ -253,6 +271,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
        *  用户接管语义：标记 userAdjusted（resize 不再强制 fit），并终止进行中的过渡。 */
       function panTo(wx: any, wy: any) {
         try {
+          if (disposed) return
           if (!isFinite(wx) || !isFinite(wy)) return
           trans.active = false            // 手动接管视口 → 过渡态作废
           panX = W / 2 - wx * zoom
@@ -264,6 +283,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       /** 受控缩放：以画布中心为锚点乘性缩放（键盘 +/− 快捷键；f≈1.25 一档） */
       function zoomBy(f: any) {
         try {
+          if (disposed) return
           const k = Number(f)
           if (!isFinite(k) || k <= 0 || k === 1) return
           applyZoomAt(zoom * k, W / 2, H / 2)
@@ -304,6 +324,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
        */
       function setLayout(mode: any) {
         try {
+          if (disposed) return
           // cycle-15：三布局——force（FR 力导向）/ layered（Kahn 分层）/ circular（语义环形）
           const target = mode === 'layered' ? 'layered' : mode === 'circular' ? 'circular' : 'force'
           const V = simNodes.length
@@ -341,6 +362,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
        */
       function setView(v: any) {
         try {
+          if (disposed) return
           if (!v) return
           // 过滤/开关字段级合并外提 graph-transition.ts（只写 view 堆对象属性）
           graphMergeViewFilters(view, v)
@@ -354,6 +376,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       }
       function setPath(ids: any) {
         try {
+          if (disposed) return
           if (!ids || !ids.length) { pathNodeSet = null; pathEdgeSet = null; requestDraw(); return }
           pathNodeSet = new Set(ids)
           // 路径边集计算段外提 graph-physics.ts（纯读，ids/simEdges/indexById 同名穿线）
@@ -364,6 +387,7 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
       }
       function setFocus(id: any) {
         try {
+          if (disposed) return
           if (!id) { focusSet = null; requestDraw(); return }
           // 1 跳邻域集计算段外提 graph-physics.ts（纯读，遍历顺序固定 → 确定性）
           focusSet = graphNeighborSet(id, simNodes, simEdges)
@@ -524,9 +548,20 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
         kick: kick,
         requestDraw: requestDraw,
         destroy() {
+          if (disposed) {
+            // 上次底层取消失败时保留句柄：后续幂等销毁重试它，入口 guard 始终拦截旧回调。
+            if (raf != null) {
+              try { cafFn(raf); raf = null } catch { /* 仍由入口 guard 兜底 */ }
+            }
+            return
+          }
+          disposed = true
           try {
-            if (raf != null) cafFn(raf)
-            raf = null
+            if (raf != null) {
+              try { cafFn(raf); raf = null } catch { /* 入口 guard 拒迟到帧，取消抛错不能阻断解绑 */ }
+            }
+          } catch { /* 清理动作不得破坏返回句柄或阻断后续解绑 */ }
+          try {
             canvas.removeEventListener('pointerdown', onDown)
             canvas.removeEventListener('pointermove', onMove)
             canvas.removeEventListener('pointerup', onUp)
@@ -537,8 +572,17 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
             // 小地图解绑（与装配成对；多余解绑对未绑定的监听是安全 no-op）
             graphUnbindMiniMap(miniCanvas, { onMiniDown, onMiniMove, onMiniUp })
             if (ro && ro.disconnect) ro.disconnect()
+            ro = null
             if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('resize', resize)
           } catch {}
+          pointers.clear()
+          hoverId = null; selectedId = null; hoverPos = null
+          drag = null; pan = null; pinch = null; downPt = null
+          focusSet = null; pathNodeSet = null; pathEdgeSet = null
+          trans.active = false
+          alpha = 0; flowOn = false
+          colorModel = null; masteryMap = null
+          miniCtx = null
         },
         setLayout: setLayout,
         setView: setView,
@@ -554,4 +598,4 @@ import { graphMeasureSize, graphApplyCanvasSize, graphSetCursor, graphBindMiniMa
         panTo: panTo,               // 受控平移（世界点 → 画布中心）
         zoomBy: zoomBy,             // 受控缩放（画布中心锚点，键盘 +/−）
       }
-    }
+    }

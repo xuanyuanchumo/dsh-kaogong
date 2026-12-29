@@ -110,6 +110,10 @@ src/
 
 **`progress.json` 是权威，库内表是镜像**。写失败不阻断用户操作，但必须计数可查。
 
+**v10 个人人工答案裁决是库内用户态（AUDIT-04）**：`question_review` 在 `USER_TABLES`，按 `canonical_id` 在同一数据根跨重建保留；`review` 仍是上游派生参考。读取统一走 `adapters/questionReview.ts` 投影，不手写第二套答案优先级或富选项归一。详情/服务端投影约定见研究 63、STORAGE-LAYER §3.3。
+
+**AUDIT-05 一致性边界**：判分、主动入错题、后台错题入队、进度镜像与错题/进度回读按本机有效答案投影；旧 JSON 可保留历史值但不是更高权威。富选项只走 `kgNormalizeOptions`（普通 UI 畸形输入回 `{}`），`poolOptionsOf` 必须保留显式本地函数以便 combo 合入。客户端单题按题键隔离、校验成功先同步显示后重取；分层抽题新 `qs` 引用清题号/统计与旧判分代次。详见研究 64。
+
 其他硬约束：
 - 迁移**只追加不修改**（已发布版本的列变更记录是历史事实）。
 - 迁移必须幂等（`IF NOT EXISTS` + 逐列探测后 `ALTER`）。
@@ -143,8 +147,9 @@ src/
   模块级可变状态 + effect cleanup 是热重载竞态源。
 - 热重载重复注册会抛错 → 600ms 重试一次（等旧 cleanup 落地）。
 - 子进程 spawn 必须 `windowsHide: true`（否则 Windows 每次 clone 闪黑窗）。
-- **收尾不是同步 `close()`**：`src/host/index.ts` 的 `ctx.effect` 返回幂等异步 `stopInstance`，由 `src/server/http.ts` 的 `shutdown()` 在共享截止线内排空；`httpScope.ts` 管路由/端口/在途请求，`safeProcessTree.ts` 管本代 git 进程树，`poolRebuild.ts`/`poolRebuildWorker.ts` 管协作取消与线程回收，`dataRetirement.ts` 管按域摄入收敛。只停本代令牌，adopt 不关；超时逐组件落 `cleanup-timeout`，不伪装成功。
-- **用户态与派生库事务分开**：写队列按数据根 owner 排空/丢弃，旧代超时不得清除新代入队；`withTx/withTxAsync` 异步根事务按连接排队，COMMIT 失败和内层失败不得吞。数据库 open 有代际，`resetPoolDb` 后晚到 `await import` 不得回填；worker 的所有退出路径 `finally` 关自己的连接。超时不重新武装模块，成功清理后才允许同模块实例再次挂载并恢复作业接纳。
+- **收尾不是同步 `close()`**：`src/host/index.ts` 的 `ctx.effect` 返回幂等异步 `stopInstance`，由 `src/server/http.ts` 的 `shutdown()` 在共享预算 1500 ms 内排空；`httpScope.ts` 管路由/端口/在途请求，`safeProcessTree.ts` 管本代 git 进程树，`poolRebuild.ts`/`ownedWorker.ts`/`poolRebuildWorker.ts` 管同步与异步任务的协作取消、真实退出和线程回收，`dataRetirement.ts` 管按域摄入收敛。只停本代令牌，adopt 不关；超时逐组件落 `cleanup-timeout`，不伪装成功。线程结果可先交付，`stopped` 只在真实 exit 后兑现，定时器不产生释放证据。
+- **用户态与派生库事务分开**：写队列按数据根 owner 排空/丢弃，旧代超时不得清除新代入队；活跃 job 只在同步调用返回时清槽，丢弃按幂等账本只记一次。`withTx/withTxAsync` 异步根事务按连接排队，COMMIT 失败和内层失败不得吞。数据库 open 有代际，`resetPoolDb` 后晚到 `await import` 不得回填；worker 所有退出路径 `finally` 关自己的连接，先关后交付 done/failed。超时不重新武装模块，成功清理后才允许同模块实例再次挂载并恢复作业接纳。
+- **桌面升级不是热重载**：`app.asar` 外壳要求 10 s 内干净退出、零退出码、且收到 `shutdown-complete`；Host 的 5 s 到期是 `process.exit(0)` 硬退，与 ack 不互换。不要用 `setImmediate` 把活连接的 SQLite `close()` 推到 disposer 返还之后；不要修改宿主或为插件调用全局 `process.exit()`，详细取证与边界见研究 65。
 - **生命周期资产属于 fiber，不属于数据根**：HTTP 的 server/route drains 在换根时保留所有权，最终 shutdown 收齐。镜像/摄入的取消不能伪造已提交结果为失败。运行态证据：`tests/unit/lifecycle-*`、`tests/e2e/lifecycle.test.mjs`（用原生 Node 核验原生 Cordis 模块身份，不能仅靠 Vitest 转换器）。
 
 ### 2.6 数据根与升级安全

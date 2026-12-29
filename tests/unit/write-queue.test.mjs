@@ -149,9 +149,11 @@ test('WRITEQ-07 负向守卫：三条静默路径不得退回「无计数」形�
    */
   const CANDIDATES = ['src/adapters/poolWriteQueue.ts', 'src/adapters/poolDb.ts']
   const src = CANDIDATES.map(p => stripComments(readSrc(p))).join('\n')
-  // ① 失败分支必须带计数（旧形态是裸 catch + 注释）
-  expect(/catch \{ writeQueueStats\.failed\+\+ \}/.test(src), '单条失败计数被移除（静默吞错复辟）').toBe(true)
+  // ① 失败分支必须带计数，且与正常记账同受幂等门控制（旧形态是裸 catch + 无计数）。
+  expect(src, '单条失败计数被移除（静默吞错复辟）').toMatch(/catch\s*\{\s*if\s*\(\s*!entry\.discarded\s*\)\s*writeQueueStats\.failed\+\+\s*\}/)
   expect(!/catch \{ \/\* 单条失败不影响队列 \*\/ \}/.test(src), '旧的无计数 catch 注释形态复辟').toBe(true)
+  expect(src, '活跃写提前清槽会让等待方误判静止').toMatch(/finally\s*\{\s*if\s*\(\s*activeWrite === entry\s*\)\s*activeWrite = null\s*\}/)
+  expect(src, '丢弃活跃同步写不得抹掉 activeWrite').not.toMatch(/if\s*\(pumping && activeWrite\?.owner[^\n]*\)\s*\{\s*activeWrite = null/)
   // ② 溢出必须同时计数
   expect(src.includes('writeQueueStats.dropped += overflow'), '溢出丢弃计数被移除').toBe(true)
   // ③ 入队必须计数

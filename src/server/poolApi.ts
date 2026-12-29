@@ -25,6 +25,7 @@ import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, 
 import { weightedPickIndex, weaknessWeight } from '../shared/kernel.js'
 // cycle-76 BL-ERR-01：统一错误码（rror/hint 文案不变，只追加可编程字段）
 import { errFields } from '../shared/errors.js'
+import { saveQuestionReview, normalizeReviewedAnswer } from '../adapters/questionReview.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
 import { poolHealth, REL_TYPE_META } from './poolObservability.js'
@@ -40,9 +41,9 @@ import { handlePoolSearch } from './poolSearch.js'
 // 重建作业编排 + Worker 执行 + 轮询（态与读写它的代码必须同文件，见 poolRebuild.ts 头注释）
 import { handlePoolRebuild, handlePoolRebuildStatus, shutdownPoolRebuild, resetPoolRebuildHistory, rebuildStatusSnapshot } from './poolRebuild.js'
 // ── BL-SPLIT-03（AUDIT-03）：纯投影族与抽题器已外提，本文件保留同名再导出（消费方零改动）──
-import { questionToLegacyRow, poolRowToQuestion, poolQuestionDetail } from './poolProjection.js'
+import { questionToLegacyRow, poolRowToQuestion, poolQuestionDetail, normalizeOptions } from './poolProjection.js'
 import { makePoolSampler } from './poolSample.js'
-export { poolRowToQuestion, poolQuestionDetail }
+export { poolRowToQuestion, poolQuestionDetail, normalizeOptions }
 
 
 /**
@@ -274,7 +275,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       if (!id) return { error: '缺少题目 id（?id=canonical_id）', ...errFields('BAD_REQUEST', '从检索结果点开题目即可') }
       const d = poolQuestionDetail(db, id)
       if (!d) return { error: '题目不存在: ' + id, ...errFields('QUESTION_MISSING', '该题可能已随题库更新移除，请重新检索') }
-      return d
+      return { ...d, answerSource: d.reviewed ? 'manual' : 'upstream' }
     }
 
     /* ── GET /api/pool/relations ── */
@@ -412,23 +413,22 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = requireDb()
       if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
       const canonicalId = String((post && post.canonicalId) || '').trim()
-      const verifiedAnswer = String((post && post.verifiedAnswer) || '').trim()
+      const verifiedAnswer = normalizeReviewedAnswer(post && post.verifiedAnswer)
       if (!canonicalId) return { error: '缺少 canonicalId', ...errFields('BAD_REQUEST', '从检索结果点开题目后再校验') }
       if (!verifiedAnswer) return { error: '缺少 verifiedAnswer', ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
-      const at = new Date().toISOString()
-      try {
-        db.prepare(
-          `INSERT INTO review(canonical_id,official_answer,verified_answer,status,at) VALUES(?,?,?,?,?)
-           ON CONFLICT(canonical_id) DO UPDATE SET verified_answer=excluded.verified_answer, status=excluded.status, at=excluded.at`,
-        ).run(canonicalId, String((post && post.officialAnswer) || ''), verifiedAnswer, String((post && post.status) || 'confirmed'), at)
-        // cycle-36 O1：review 写入也变更数据 → 统计快照失效（口径新鲜）
-        invalidateStatsCache('review-write')
-        // v9：人工校验改变题目事实 → 广播（图谱/检索/统计等派生缓存级联失效）
-        broadcast('question', 'review-write')
-        return { ok: true, canonicalId, verifiedAnswer, at }
-      } catch (e: any) {
-        return { error: '写入失败: ' + (e && e.message ? e.message : String(e)), ...errFields('POOL_QUERY_FAILED', '稍后重试；校验记录不会丢失已有数据') }
+      // v10：本机用户裁决写 question_review（跨 rebuild 持久），不再写会被重建重灌的上游参考表。
+      const saved = saveQuestionReview(db, { canonicalId, verifiedAnswer, status: post && post.status })
+      if (!saved.ok) {
+        if (saved.code === 'BAD_REQUEST') return { error: saved.error, ...errFields('BAD_REQUEST', '请填写人工核对后的答案') }
+        if (saved.code === 'POOL_NOT_READY') return { error: saved.error, ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
+        if (saved.code === 'QUESTION_MISSING') return { error: saved.error, ...errFields('QUESTION_MISSING', '该题可能已随题库更新移除，请重新检索') }
+        return { error: saved.error, ...errFields('POOL_QUERY_FAILED', '检查数据根写入权限或磁盘空间后重试；若持续失败可查看「可观测」存储状态') }
       }
+      // cycle-36 O1：review 写入也变更数据 → 统计快照失效（口径新鲜）
+      invalidateStatsCache('review-write')
+      // v9：人工校验改变题目事实 → 广播（图谱/检索/统计等派生缓存级联失效）
+      broadcast('question', 'review-write')
+      return { ok: true, ...saved.record }
     }
 
     return undefined
@@ -458,6 +458,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const db = poolDb()
       if (!db) return []
       const out: any[] = []
+      // 卷级批量一次取，避免逐题重复查询；顺序保持与传入 ids 一致。
       for (const id of (Array.isArray(ids) ? ids : [])) {
         const key = String(id || '').trim()
         if (!key) continue
@@ -476,7 +477,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       disposed = true
       shutdown.abort(new DOMException('插件卸载', 'AbortError'))
       closing = (async () => {
-        const r = await shutdownPoolRebuild()
+        const r = await shutdownPoolRebuild(900, shutdown.signal)
         resetPoolRebuildHistory()
         return r
       })()

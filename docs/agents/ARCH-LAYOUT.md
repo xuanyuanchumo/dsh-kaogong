@@ -1,7 +1,7 @@
 ---
 title: 架构与目录布局规范（ARCH-LAYOUT）
 status: current
-updated: 2026-12-27
+updated: 2026-12-30
 ---
 
 # 架构与目录布局规范（ARCH-LAYOUT）
@@ -41,6 +41,7 @@ src/
 │   ├── http.ts         ★ 装配层：域工厂/换根/域链（不实现端点；模块级单例持有者）
 │   ├── httpCoreApi.ts  本层核心端点（status/questions/check/progress/search/graph/capabilities）
 │   ├── httpBootstrap.ts 进程引导（信标 adopt/端口/两条传输通道 startServer+attachWebRoute）
+│   ├── httpScope.ts    请求/响应账本、在途有界排空和独立端口关闭（已替代退役的 httpRuntimeState）
 │   ├── httpTransport.ts 传输原语（cacheControlFor/readBody/sendBody/KG_*）
 │   ├── httpMedia.ts    二进制媒体（/api/*-img 四判据）· httpSupport.ts statusForPayload
 │   ├── lifecycleLog.ts 生命周期环形日志 · graphSnapshot.ts 图谱快照（注入式）
@@ -52,8 +53,10 @@ src/
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
 │   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
 │   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
+│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）· 人工裁决投影在 adapters/questionReview.ts
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
+│   ├── ownedWorker.ts 一次性线程的所有权：结果交付、取消、真实退出分离，不把超时报为回收
 │   ├── historyApi.ts   历史补录域 · poolNaoku.ts/poolPaper.ts/poolTopics.ts 池读层
 │   ├── planSchedule.ts 学习计划排程（确定性纯函数）
 │   ├── graphQuery.ts   图谱查询（纯函数，参数注入）
@@ -82,7 +85,8 @@ src/
 │   ├── naoku.ts / naokuImage.ts      深度题库（node:sqlite）
 │   ├── tuxing.ts       图推
 │   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
-│   ├── pool*.ts        统一池摄入/去重/源实现
+│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移
+│   ├── questionReview.ts 人工答案本机裁决（question_review 用户态）+ 统一有效答案投影 + 重建回放
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META
 │   └── types.ts        共享类型
@@ -91,7 +95,7 @@ src/
 
 `src/ui/` 旧独立 SPA 已于 v1.45.0 移除；根路径由 `server/http.ts` 返回 JSON API 指引。
 `server/httpScope.ts`（在途请求排空）、`safeProcessTree.ts`（自有 git 进程树终止）、
-`dataRetirement.ts`（按域摄入有界收敛）与 `poolRebuildWorker.ts`（每任务独立连接、所有退出路径 `finally` 清理）
+`dataRetirement.ts`（按域摄入有界收敛）、`ownedWorker.ts`（线程归属与退出证据）与 `poolRebuildWorker.ts`（每任务独立连接、所有退出路径 `finally` 清理，关闭后才交付终态）
 属于当前资源生命周期边界。客户端由 `bundle-client.mjs` 按实际依赖拓扑合并为 combo；模块数看构建输出，不在本基线手写易漂移的常数。
 
 ### 分层禁区（违反即事故）
@@ -122,9 +126,7 @@ dsh-kaogong/
 ├── AGENTS.md             AI agent 事实基线（当前规则；事故簿见 docs/agents/INCIDENTS.md）
 ├── CONTRIBUTING.md       贡献规范契约（分支/提交/PR/连带义务）
 ├── LICENSE
-├── smoke.test.mjs        ★ E2E 冒烟（真实 server + 真实数据）
-├── render.test.mjs       ★ 渲染测试（真实 React 18 + 真实 client.js）
-├── loader.test.mjs       ★ 真实 Loader 入口（BL-TEST-01；三层隔离 BL-SEC-01）
+├── tests/e2e/loader.test.mjs ★ 真实 Loader 入口（三层隔离）；tests/unit|smoke|render/ 为分域门禁
 ├── screenshots.json      市场截图清单
 ├── icon.svg / assets/    图标与截图（**不含任何题库数据**）
 ├── locale/               {zh,en}.json 双语元数据

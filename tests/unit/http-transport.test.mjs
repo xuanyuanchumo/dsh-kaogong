@@ -11,7 +11,8 @@
  * ── 本文件锁什么 ──
  *   A. `sendBody` 协商语义（有/无 Accept-Encoding、阈值、只压 JSON、Vary 头）
  *   B. `readBody` 上限语义（超限标记、不 destroy 连接、正常体透传）
- *   C. 静态守卫：no-store 不得无条件复辟、客户端不得再用 `_=1` 破坏缓存
+ *   C. 静态守卫：两条通道共用 cacheControlFor，默认 no-store、仅白名单 GET 可缓存，
+ *      客户端不得再用 `_=1` 破坏缓存
  *
  * 运行：npx vitest run tests/unit/http-transport.test.mjs
  */
@@ -124,24 +125,43 @@ test('TRANSPORT-09 readBody 上限是 1MB 量级（够判分/补录，挡得住�
 
 /* ══ C. 静态守卫（防回退）══ */
 
-test('TRANSPORT-10 负向：两个通道都不得退回无条件 no-store（缓存层会被重新关掉）', () => {
+test('TRANSPORT-10 两条通道共用 cacheControlFor：默认 no-store，仅白名单 GET 可缓存', () => {
   // BL-SPLIT-01 形态同步：意图是「两条通道共用同一缓存策略函数」，与文件位置无关
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
   const src = readFamily('http')
-  // 只允许出现在三元表达式里（GET → private, 其它 → no-store）
-  // ⚠️ BL-SEC-04 起新增一处**合法**的裸 no-store：Host 白名单拒绝分支（403 早退），
-  // 那是安全错误响应，不是「把 GET 缓存关掉」，不属于本守卫要拦的形态。
-  // 判据因此收紧为「不得出现在正常响应路径」——按行号排除 403 早退块。
+  const code = strip(src)
+  // ① 两条通道入口都必须由同一事实源派生，禁止各自写死 max-age 或直接关缓存
+  const sharedCalls = code.match(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*cacheControlFor\(/g) || []
+  expect(sharedCalls.length, '两条通道入口都应调用 cacheControlFor 派生 Cache-Control').toBeGreaterThanOrEqual(2)
+  expect(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"][^'"]*max-age/.test(code),
+    '禁止绕过 cacheControlFor 手写 max-age').toBe(false)
+  // ② 正常响应路径不得直接退回裸 no-store。唯一合法的裸 no-store 是 Host 白名单拒绝分支
+  //（BL-SEC-04 403 早退：安全错误响应必须不缓存）；其它正常出口一律走共用函数。
   const lines = src.split(/\r?\n/)
   const offenders = []
   for (let i = 0; i < lines.length; i++) {
-    if (!/setHeader\('Cache-Control',\s*'no-store'\)/.test(lines[i])) continue
-    // 向上找 8 行内是否有 403 / writeHead(403) 的安全拒绝语境
+    if (!/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"]no-store['"]\s*\)/.test(lines[i])) continue
     const near = lines.slice(Math.max(0, i - 8), i + 2).join('\n')
     if (/403/.test(near)) continue          // 安全拒绝分支：允许
     offenders.push('line ' + (i + 1) + ': ' + lines[i].trim())
   }
-  expect(offenders, '无条件 no-store 复辟（GET 响应将无法被缓存）').toEqual([])
-  expect(/private, max-age=/.test(src), '缺 GET 缓存策略').toBe(true)
+  expect(offenders, '正常响应不得绕过共用策略直接关缓存（否则白名单内容永远不可缓存）').toEqual([])
+  // ③ 策略语义（文件拆分后仍在 http 职责族内）：白名单精确且仅含纯内容只读端点；
+  //    默认分支必须 no-store、仅白名单 GET 返回 private max-age=30。
+  const transport = strip(readSrc('src/server/httpTransport.ts'))
+  const allowBlock = /export const KG_CACHEABLE_CONTENT_PATHS[^=]*=\s*Object\.freeze\(new Set\(\[([\s\S]*?)\]\)\)/.exec(transport)
+  expect(allowBlock, '缺少可缓存端点的显式白名单（不能退回黑名单 no-store）').not.toBeNull()
+  const allowPaths = [...allowBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1])
+  expect(allowPaths, '白名单只能是纯内容只读端点，不得混入用户态/状态/作业端点').toEqual([
+    '/api/papers', '/api/paper', '/api/plan', '/api/essay/list',
+  ])
+  const fn = /\bexport function cacheControlFor\([\s\S]*?\n\}/.exec(transport)
+  expect(fn, '缺少共用缓存策略函数').not.toBeNull()
+  expect(fn[0], '非 GET 必须 no-store').toMatch(/if\s*\(\s*m\s*!==\s*'GET'\s*\)\s*return\s+KG_NO_STORE_CACHE_CONTROL/)
+  expect(fn[0], '默认分支必须 no-store（白名单外一律拒绝）').toMatch(/if\s*\(\s*!KG_CACHEABLE_CONTENT_PATHS\.has\(pathname\)\s*\)\s*return\s+KG_NO_STORE_CACHE_CONTROL/)
+  expect(fn[0], '仅白名单 GET 允许 30s 私有缓存').toMatch(/return\s+KG_PRIVATE_CACHE_CONTROL/)
+  expect(transport, '缺 private max-age=30 策略常量').toMatch(/KG_PRIVATE_CACHE_CONTROL\s*=\s*'private,\s*max-age=30'/)
+  expect(transport, '缺默认 no-store 策略常量').toMatch(/KG_NO_STORE_CACHE_CONTROL\s*=\s*'no-store'/)
 })
 
 test('TRANSPORT-11 负向：客户端不得再用 `_=1` 伪参数破坏缓存', () => {

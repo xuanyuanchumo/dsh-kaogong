@@ -90,6 +90,7 @@ export const FAMILIES = {
     'src/server/httpSupport.ts',
     'src/server/httpBootstrap.ts',
     'src/server/httpScope.ts',
+    'src/server/ownedWorker.ts',
     'src/server/safeProcessTree.ts',
     'src/server/dataRetirement.ts',
     'src/server/httpTransport.ts',

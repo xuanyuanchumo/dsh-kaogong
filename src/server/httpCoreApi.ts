@@ -37,7 +37,7 @@ import {
   putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot,
   withWriteOwner,
 } from '../adapters/poolDb.js'
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgDayKey } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
 import { dataEventSubscribers } from './dataEvents.js'
 import { upsertWrongEntry } from './reviewStore.js'
@@ -46,6 +46,7 @@ import { auditDomains } from '../shared/domains.js'
 import { poolFresh } from './poolNaoku.js'
 import { dataLocationReport } from './dataRoot.js'
 import { makeImageSearchApi } from './imageSearchApi.js'
+import { effectiveQuestionForReview } from '../adapters/questionReview.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface CoreApiDeps {
@@ -163,8 +164,11 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     return out
   }
   if (path === '/api/check' && method === 'POST') {
-    const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    const rawQ = post && post.question
+    if (!rawQ || typeof rawQ !== 'object') return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    // 判分权威优先：同一题的旧页面/JSON 快照或错题回放可能仍带旧答案。
+    const q: any = effectiveQuestionForReview(poolDb(), rawQ)
+    if (!q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)
@@ -194,7 +198,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     mb.answered++
     if (isCorrect) mb.correct++
     progress.history = progress.history || []
-    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
+    progress.history.push({ date: kgDayKey(new Date()), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null

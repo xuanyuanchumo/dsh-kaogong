@@ -1,7 +1,7 @@
 ---
 title: 架构收敛基线（cycle-49 起 · cycle-61 v9 收口）
 status: current
-updated: 2026-11-26
+updated: 2026-12-29
 ---
 # 架构收敛基线（cycle-49 起 · cycle-61 v9 收口）
 
@@ -244,3 +244,8 @@ updated: 2026-11-26
 | cycle-54 | 大文件拆分（cycle-13 固定拆法）+ 摄入元数据补齐（P1 真题卷入池） | 高 |
 
 每轮闭环：`npm run build` + `npm run test:all`（Loader 17 + vitest 全绿）。
+
+> UI-37（研究 62，仅草稿 `feature/UI-37-repo-browse-cancel`）：原生题库管理的目录浏览由每实例 browseRef 持有代次
+> 和 AbortController；打开/切仓/同目录重入替换旧请求，关闭给出闭合代次并撤控制，卸载失活并取消。旧成功或旧
+> 错误不得重开已关闭浏览或污染新目录；后台仓库轮询、安装/删除/配置/筛查后端与本修改无关，不将屏端取消
+> 等同于服务端文件系统取消或整体更新验收。

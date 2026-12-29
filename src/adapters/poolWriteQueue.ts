@@ -37,7 +37,7 @@
  *   · 任何异常静默丢弃（镜像失败不影响主链路——既有纪律）。
  */
 type QueuedWrite = () => void
-interface WriteEntry { owner: symbol | null, run: QueuedWrite }
+interface WriteEntry { owner: symbol | null, run: QueuedWrite, discarded?: boolean }
 /** null owner 是模块公共测试入队；带 owner 的任务只由本代排空/丢弃。 */
 const writeQueue: WriteEntry[] = []
 let currentOwner: symbol | null = null
@@ -136,11 +136,19 @@ function pumpWrites(): void {
     const entry = writeQueue.shift()
     if (!entry) { pumping = false; activeWrite = null; notifyDrained(); return }
     activeWrite = entry
-    // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知
-    if (activeWrite === entry) {
-      try { entry.run(); writeQueueStats.done++ } catch { writeQueueStats.failed++ }
+    // 退役 owner 的未执行兼容任务在真正运行前也必须失效，避免旧根镜像在新根已启用后提交。
+    if (entry.owner != null && revokedOwners.has(entry.owner)) {
+      if (!entry.discarded) { entry.discarded = true; writeQueueStats.dropped++ }
       if (activeWrite === entry) activeWrite = null
+      notifyDrained()
+      setImmediate(step)
+      return
     }
+    // 单条失败不影响队列（纪律不变），但**必须计数**——否则「错题写不进库」无人可知。
+    // 丢弃记账以 entry 为幂等门；即使 job 在同步执行中重入取消，也不会同时计 done 与 dropped。
+    try { entry.run(); if (!entry.discarded) writeQueueStats.done++ }
+    catch { if (!entry.discarded) writeQueueStats.failed++ }
+    finally { if (activeWrite === entry) activeWrite = null }
     notifyDrained()
     // 让出事件循环再取下一条（关键：否则队列本身成了一次新阻塞）
     setImmediate(step)
@@ -190,6 +198,7 @@ export function pendingWritesFor(owner: WriteOwner): number {
 export function drainOwnedWrites(owner: WriteOwner, timeoutMs = 500): Promise<{ drained: boolean, remaining: number }> {
   const busy = () => pumping && (owner == null ? activeWrite !== null : activeWrite?.owner === owner)
   if (!pendingWritesFor(owner) && !busy()) return Promise.resolve({ drained: true, remaining: 0 })
+  const deadline = Date.now() + Math.max(0, timeoutMs)
   return new Promise((resolve) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -197,7 +206,8 @@ export function drainOwnedWrites(owner: WriteOwner, timeoutMs = 500): Promise<{ 
       if (settled) return
       const n = pendingWritesFor(owner)
       // 旧代自己的同步任务若仍在栈中，即使尚未执行队列为空也不等于已收敛。
-      if (n === 0 && !busy()) {
+      // 若等待跨过预算才被同步段唤醒，迟到的静止不是预算内 drain；必须如实失败。
+      if (n === 0 && !busy() && Date.now() <= deadline) {
         settled = true
         if (timer) clearTimeout(timer)
         drainWaiters.delete(check)
@@ -209,7 +219,7 @@ export function drainOwnedWrites(owner: WriteOwner, timeoutMs = 500): Promise<{ 
       if (settled) return
       settled = true
       drainWaiters.delete(check)
-      resolve({ drained: pendingWritesFor(owner) === 0 && !busy(), remaining: pendingWritesFor(owner) })
+      resolve({ drained: false, remaining: pendingWritesFor(owner) })
     }, Math.max(0, timeoutMs))
   })
 }
@@ -219,14 +229,19 @@ export function discardOwnedWrites(owner: WriteOwner): number {
     if (owner == null || writeQueue[i].owner === owner || writeQueue[i].owner === null) { writeQueue.splice(i, 1); dropped++ }
   }
     if (dropped) writeQueueStats.dropped += dropped
-    if (pumping && activeWrite?.owner === owner) {
-      // 正在执行的同步任务不可抢占；已过截止线后从记账上归为丢弃，完成后不重复计 done。
-      activeWrite = null
-      writeQueueStats.dropped++
-      notifyDrained()
-    }
+  if (pumping && activeWrite?.owner === owner && !activeWrite.discarded) {
+    // 正在执行的同步任务不可抢占；只改幂等账本，保持 activeWrite 直到真实返回，
+    // 否则排空等待方会把仍在执行的任务误判成已静止。
+    activeWrite.discarded = true
+    writeQueueStats.dropped++
+  }
   notifyDrained()
   return dropped
+}
+
+/** owner 退役后移除判定符号，避免长期重载只增删的 Set 保留闭合资源引用。 */
+export function forgetWriteOwner(owner: WriteOwner): void {
+  if (owner != null) revokedOwners.delete(owner)
 }
 
 /** 卸载超时后的受控丢弃：旧代剩余 job 不再执行，按既有记账口径计入 dropped。 */

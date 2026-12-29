@@ -11,7 +11,7 @@ import { request } from 'node:http'
 import { Worker } from 'node:worker_threads'
 import { createHttpScope, closeNodeServer } from '../../dist/server/httpScope.js'
 import { terminateProcessTree } from '../../dist/server/safeProcessTree.js'
-import { drainWriteQueue, discardQueuedWrites, enqueueUserWrite, resetWriteQueueStats, writeQueueSnapshot, openPoolDb, poolDb, resetPoolDb, withTx, withTxAsync, createWriteOwner, withWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../../dist/adapters/poolDb.js'
+import { drainWriteQueue, discardQueuedWrites, enqueueUserWrite, resetWriteQueueStats, writeQueueSnapshot, openPoolDb, poolDb, resetPoolDb, withTx, withTxAsync, createWriteOwner, revokeWriteOwner, forgetWriteOwner, withWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../../dist/adapters/poolDb.js'
 import { collectText, createAiBridge } from '../../dist/host/ai-bridge.js'
 
 const dirs = []
@@ -174,6 +174,20 @@ describe('真实任务取消与资源回收', () => {
     expect(await drainOwnedWrites(late, 100)).toEqual({ drained: true, remaining: 0 })
     expect(lateRan).toBe(11) // 旧代 >55ms 同步 task 完成后累计自增一次，再 +10 来自新代
   })
+  test('丢弃活跃同步写只记一次 dropped，真实执行结束后不重复计 done 或 failed', async () => {
+    resetWriteQueueStats()
+    const o = createWriteOwner()
+    let observed = null, finished = false
+    withWriteOwner(o, () => enqueueUserWrite(() => {
+      // 在运行中的 job 重入 discard 的边界：模拟其他调用路径已判定旧代超时。
+      observed = discardOwnedWrites(o)
+      finished = true
+    }))
+    await drainOwnedWrites(o, 400)
+    expect(finished).toBe(true)
+    expect(observed).toBe(0)
+    expect(writeQueueSnapshot()).toMatchObject({ enqueued: 1, done: 0, failed: 0, dropped: 1, depth: 0 })
+  })
   test('两域同一数据库的异步事务严格串行，不共享根事务：前者回滚不拖掉后者', async () => {
     const dir = temp(); resetPoolDb()
     const { db } = await openPoolDb(dir)
@@ -195,6 +209,34 @@ describe('真实任务取消与资源回收', () => {
     expect(await second).toBe('b-ok')
     expect(order).toEqual(['a-start', 'a-rollback', 'b-start'])
     expect(db.prepare('SELECT k FROM kg_domain_probe').all().map(x => x.k)).toEqual(['b'])
+  })
+  test('写队列超时：阻塞超过预算后才返回时不能以迟到静止报告 drained:true', async () => {
+    resetWriteQueueStats()
+    const owner = createWriteOwner()
+    withWriteOwner(owner, () => enqueueUserWrite(() => {
+      const until = Date.now() + 90
+      while (Date.now() < until) { /* 同步 SQLite/磁盘段不能被中断 */ }
+    }))
+    const r = await drainOwnedWrites(owner, 20)
+    expect(r.drained).toBe(false)
+    expect(writeQueueSnapshot().done).toBe(1) // 实际完成应如实计 done，早先时钟到点不等于取消它
+    forgetWriteOwner(owner)
+  })
+  test('旧 owner revoke 之后队列中未执行任务不得继续写；不误伤新一代', async () => {
+    resetWriteQueueStats()
+    const old = createWriteOwner(), fresh = createWriteOwner()
+    let oldLate = 0, freshRan = 0
+    withWriteOwner(old, () => {
+      enqueueUserWrite(() => { /* pump 当前同步任务，下面立即排队 */ })
+      for (let i = 0; i < 3; i++) enqueueUserWrite(() => { oldLate++ })
+    })
+    revokeWriteOwner(old) // 在 pump 下一个 setImmediate 前发退役
+    withWriteOwner(fresh, () => enqueueUserWrite(() => { freshRan++ }))
+    expect(await drainOwnedWrites(fresh, 400)).toEqual({ drained: true, remaining: 0 })
+    expect(oldLate).toBe(0)
+    expect(freshRan).toBe(1)
+    expect(writeQueueSnapshot().dropped).toBeGreaterThanOrEqual(3)
+    forgetWriteOwner(old)
   })
   test('数据库晚到 open：reset 后旧的 await import 不得回填新代句柄或漏 fd', async () => {
     const dir = temp()

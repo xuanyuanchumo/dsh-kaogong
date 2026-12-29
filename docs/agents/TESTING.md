@@ -1,16 +1,15 @@
 ---
 title: 测试与发布
 status: current
-updated: 2026-12-27
+updated: 2026-12-30
 ---
 # 测试与发布
 
-> **当前测试事实入口（2026-12-27）**：以下早期 cycle 记录中的断言计数为历史快照，不作为当前门禁。
+> **当前测试事实入口（2026-12-30）**：以下早期 cycle 记录中的断言计数为历史快照，不作为当前门禁。
 > `npm run test:all` 的 build → 原生 Cordis Loader → Vitest 是当前执行口径。LIFE-03 另有
 > `tests/unit/lifecycle-teardown.test.mjs`（真实 Node HTTP/进程树/worker/队列/事务/DB 代际/AI 桥，含跨代写队列、双域并发事务），
 > `tests/unit/lifecycle-loader-gate.test.mjs`（调用原生 Node 的 `tests/e2e/lifecycle.test.mjs`：真实 Loader 两次挂载/卸载、写队列自然完成、端口和 DB 释放、审计落盘）。
-> 资源收尾用真实返回值、端口/句柄与落盘证据验证，不拿断言数量代替结果；独立 CLI 沙箱 HMR 禁用→再启用记录见
-> [LIFE-03 研究记录](../research/44-LIFE-03有界生命周期与资源收尾.md)。
+> 资源收尾用真实返回值、端口/句柄与落盘证据验证，不拿断言数量代替结果。研究 44 的 12-27 沙箱日志是**旧基线 6a75264** 的历史证据，不作为当前合并版本或桌面 updater 的验收。新增 `worker-ownership-protocol.test.mjs` 和 `exit-evidence.test.mjs`，核查真实退出与结果分离、预算与宿主边界；合并后运行证据见 [研究 65](../research/65-升级退出异常与真实收尾闭环.md)。
 
 ## 一、测试金字塔
 

@@ -104,6 +104,7 @@ export {
   discardQueuedWrites,
   createWriteOwner,
   revokeWriteOwner,
+  forgetWriteOwner,
   withWriteOwner,
   drainOwnedWrites,
   discardOwnedWrites,

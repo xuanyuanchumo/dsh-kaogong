@@ -84,8 +84,9 @@ test('C49-B2: 仪表盘薄弱模块/空态一键开练 + 计划日跳计划', ()
 test('C49-B3: 统一库数据链打通（未就绪题库管理，单题练知识点/模块）', () => {
   const p = readViewFamily('pool')
   expect(p.includes("onGo('repos')"), '库未就绪「去题库管理」出口缺失').toBe(true)
-  expect(p.includes("onGo('practice', { kadian: d.kadian })"), '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 深链改 practice）').toBe(true)
-  expect(p.includes("onGo('practice', { module: d.module })"), '单题「练此模块」出口缺失').toBe(true)
+  // 详情视图按规范化投影 view 渲染，人工校验后即时更新；深链仍必须带当前题知识点/模块。
+  expect(p, '单题「练此知识点」出口缺失（cycle-63：deepbank 分区删除 深链改 practice）').toMatch(/onGo\('practice', \{ kadian: (?:view|d)\.kadian \}\)/)
+  expect(p, '单题「练此模块」出口缺失').toMatch(/onGo\('practice', \{ module: (?:view|d)\.module \}\)/)
   // practice 消费 initialKadian 深链（cycle-63：原 deepbank 能力下沉）
   const s = readViewFamily('study')
   expect(s.includes('initialKadian'), 'practice 未消费 kadian 深链').toBe(true)

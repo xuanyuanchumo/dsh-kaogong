@@ -32,7 +32,7 @@ test('PAPER-SCHEMA-01 新库：paper/paper_material + question 卷级列 + v9 �
   expect(tables).toContain('paper_material')
   // v9：管理域实体表（题库/刷题/错题/补录）+ 控制面台账 + 派生快照
   for (const t of ['practice_session', 'import_batch', 'import_item', 'ingest_job',
-    'app_setting', 'migration', 'entity_attr', 'search_event', 'snapshot', 'knowledge_fts']) {
+    'app_setting', 'migration', 'entity_attr', 'search_event', 'snapshot', 'knowledge_fts', 'question_review']) {
     expect(tables, '缺 v9 表 ' + t).toContain(t)
   }
   const cols = db.prepare('PRAGMA table_info(question)').all().map(r => r.name)
@@ -49,7 +49,7 @@ test('PAPER-SCHEMA-01 新库：paper/paper_material + question 卷级列 + v9 �
   for (const c of ['health', 'last_ingest_at', 'last_ingest_ms', 'question_count']) {
     expect(srcCols, '源表缺列 ' + c).toContain(c)
   }
-  expect(poolDbMod.POOL_SCHEMA_VERSION).toBe(9)
+  expect(poolDbMod.POOL_SCHEMA_VERSION).toBe(10)
   poolDbMod.resetPoolDb()
 })
 
@@ -89,4 +89,6 @@ test('PAPER-SCHEMA-03 POOL_TABLES 口径：派生表入、用户态不入', () =
   expect(t).toContain('paper_material')
   expect(t).not.toContain('wrong_book')
   expect(t).not.toContain('user_kv')
+  expect(poolDbMod.USER_TABLES).toContain('question_review')
+  expect(t).not.toContain('question_review')
 })

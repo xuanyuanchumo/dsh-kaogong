@@ -1,7 +1,7 @@
 ---
 title: BACKLOG · dsh-kaogong 唯一未完成清单
 status: current
-updated: 2026-11-26
+updated: 2026-12-30
 ---
 
 # BACKLOG · dsh-kaogong 唯一未完成清单
@@ -73,6 +73,28 @@ BL-<域>-<两位序号>
 
 ## 5. 条目清单
 
+### 5.3c 升级退出闭环与生命周期合入（2026-12-30）
+
+| 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
+|---|---|---|---|---|
+| **BL-LIFE-03** | `feature/LIFE-03-graceful-teardown` 原基于 v1.54.1 未入 develop，与已发布的 v1.55.0/1 有 7 处合并冲突；旧 worker 超时/终止报告不等真实退出，同步重建不在关闭册，同步活跃写丢弃记账可重复 | 不发布 npm/tag；不将旧基线的运行日志冒充新版验收，不更改宿主或主力数据 | 保留 AUDIT-04/05/UI-42 契约合入开发线；`ownedWorker` 结果/退出分离、服务关闭含同步任务、队列幂等账本；类型/构建、专项、全量与隔离沙箱证据记录于[研究 65](../research/65-升级退出异常与真实收尾闭环.md) | 🟡 开发线复核中 |
+| **BL-LIFE-10** | 原事故猜测及机制互相混淆：10 s 外壳宽限、5 s 进程硬退、异步 disposer 的 ack、状态与失败码；不清楚 WAL/close 与 `setImmediate` 的真实后果 | 无 12-23 同次 update.jsonl/CPU trace，不能单因证明是 kaogong 关库；不主动触发用户安装器 | [研究 65](../research/65-升级退出异常与真实收尾闭环.md) 给出只读取证与隔离毫秒测量，明确未认证边界。下一次升级保留 journal/ack/插件清理阶段证据后再归因 | 🟡 研究完成，现场因果待复现 |
+
+### 5.3b v1.55.0 发布验收跟进（2026-12-29）
+
+| 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
+|---|---|---|---|---|
+| **BL-UI-42** | v1.55.0 官方 npm 包在真实浏览器重载时，宿主冷首包 `/kaogong/api/status` 偶发晚于 `useChannel` 的 1.2s 门槛，主动取消后扫描 8400–8404；遇到另一 DSH 的 8400 产生 CORS 控制台噪音或短暂连接降级。直接同源复测 5–7ms、较新会话可成功恢复，非持久白屏、非数据丢失；原 UI-28 的 fixture 只断言取消语义，未覆盖真实慢首包 | 无未完成依赖；热修同源等待 5s、保留 abort/代次/3s 退避/端口兜底，不改服务端聚合算法与端口范围；属于 v1.55.1 发布补充，不重写 v1.55.0 已发布历史证据 | `R-UI28-07` 真实 1.5s 延迟仍为 same-origin 且无额外端口请求；旧构建预跑红（R-UI28-06/07），热修后 UI28 7/7、相关状态机/详情/架构 89/89 绿。全量与 v1.55.1 发布后的真交付沙箱/真机另见研究 64 §5 和后续交付记录 | ✅ |
+
+### 5.3a AUDIT-05 完成条目（2026-12-29）
+
+| 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
+|---|---|---|---|---|
+| **BL-DATA-10** | 人工裁决后旧进度镜像、后台迟到错题写入、错题回读/回炉或旧客户端 `/api/check` 仍可能使用旧答案；根因见研究 64 §2 | 无未完成依赖；缺 `question_review` 的最小旧夹具保留原镜像语义，真实旧 v9 库由现有打开迁移建表；历史快照不改写，排期字段不重置 | 隔离临时 v10 库真实 `saveQuestionReview` 后检查各 ws 库行/JSON fallback/迟到 upsert/镜像回读与判分投影；REVIEWAPI-10 经真实 HTTP 证明旧客户端不能按旧答案判对；`audit05-review-coherence` 3/3 绿 | ✅ |
+| **BL-DATA-11** | 富数组选项在深库/错题/回炉/进度回读/客户端投影形状不一致，畸形 JSON 兜底口径不同；根因见研究 64 §2 | 无未完成依赖；保留服务端旧 `normalizeOptions` 畸形原文兜底 API，不代表普通 UI 应展示原始 JSON；不入新表、不改上游题目 | `kgNormalizeOptions` 单源；`poolRowToNaoku`/错题库/回炉/镜像/客户端实际读取富数组输出 `{A:文本,B:文本}` 且入参不可变；REVIEW-PROJ-01、NAOKU-MAP-02/03 与 AUDIT05-REVIEW-01..03 通过，真实组合加载 `poolOptionsOf` 5/5 组件行为绿 | ✅ |
+| **BL-UI-40** | 单题详情的旧人工判定/展开子面板随切题串到另一题；校验成功后仍先看见旧答案，迟到刷新/取消旧代可能回退或卡在看板；证据见研究 64 §2 | 无未完成依赖；同题重取仍保留当前子面板，重新检索异题才重建；本轮为真实构建组件回归，未宣称为新的浏览器旅程 | AUDIT05-DETAIL-01..03 和 PARENT-01 共 5 条组件行为测试：成功先显示 C（人工校验）、失败/旧详情不回退、切题不继承旧判定/展开、失败重开再请求、成功收起复用、迟到/卸载拒写、token 不锁新题、关闭取消、旧详情不覆盖且关闭后不复活；PDP-08、CLOSURE 系列保持通过 | ✅ |
+| **BL-UI-41** | 分层练习换较短新卷仍保留旧 `idx` 整卡消失，旧卷判分迟到可污染新卷；父详情关闭没有统一取消归属；同实例切题旧校验锁可能挡新提交；证据见研究 64 §2 | 无未完成依赖；新 `qs` 引用即新卷重置，无题集使用稳定空引用；未扩展无关抽题器；只以真实组件/行为测试验证 | AUDIT05-PRACTICE-01 从第 3/3 题换 1/1 题显示新题干、已答 0 且放行旧判分不更新；PARENT-01 关闭后迟到详情不复活；DETAIL-03 切题旧锁不挡新提交且旧响应不混成功文案；PP38-01..03、pool-practice/closure 与 file-size 4/4 通过 | ✅ |
+
 ### 5.1 P0（阻断）
 
 | 编号 | 事项 | 现状 | 为何暂缓 | 验收标准 | 状态 |
@@ -124,6 +146,17 @@ BL-<域>-<两位序号>
 | **BL-API-09** | 统一检索 kadian provider 恒空（AUDIT-01 P0-1） | `searchRegistry.ts:130` kadian provider 直取 `ctx.pool.handle`，而 `http.ts:111-135` 装配的域对象只有 `poolApi` 键（无 `pool`）→ TypeError 被 `search()` 的 catch 静默收敛为 `{total:0}`；`C60-RT-02` 只测信封形状，全绿掩盖恒空（v9「同一数据两条路一条恒空」事故复发） | — | ① kadian provider 复用 `poolOf()` 唯一解析点 + 句柄缺失显式 error（不静默 0）；② `C61-RT-01b` 直连有结果 ⇒ 统一入口 total>0 真值断言（已修正：直连响应无 count 字段，用 total/list 判定，避免假跳过）；③ 静态守卫锚定 kadian 注册块禁 `ctx.pool.handle`；④ **负向验证实证**：注入 `ctx.pool` → 2 断言变红（runtime total=0 + 静态 poolOf 缺失），恢复后全绿；⑤ 真机 8400（pid 20384）热重载后 `/api/search/unified?provider=kadian&q=图形推理` total=3/results=3/provider=kadian | ✅ |
 | **BL-API-10** | SRS 五箱「间隔档」未落地（AUDIT-01 P0-2） | 研究03/27 定义 box 1-5 → 1/2/3/7/15 天与 `srs_due_at` 物化（`poolDb.ts:255,446` 索引），但 `srs.ts:113-114` 回炉只按 lastAt FIFO、`http.ts:649` `srsDueAt=lastAt` 无间隔偏移；回炉读 JSON、错题本读库，双源分裂 | — | ① `dueAt(lastAt,box)=lastAt+[1,2,3,7,15][box-1]×DAY` 单一事实源；② 回炉改库优先 + `due_at≤now` 过滤（无到期题才 FIFO 降级）；③ 答错/升箱写入 srsDueAt 按间隔函数；④ 负向验证 + 沙箱间隔断言（入本 +1 天、升箱递增）；⑤ 研究33 的 16 条验收断言 | ✅ |
 | **BL-API-11** | 练习主链路 `/api/questions` 无 source/kadian 参数 + 守卫锚点错位（AUDIT-01 P1-3） | `http.ts:573-585` 只解析 `module`/`count`/`sort`；`source` 仅在 `/api/pool/questions`（`poolApi.ts:230`）；研究12 的 `SMOKE-POOL-03` 实为 `/api/pool/questions` 断言，却表述为「抽题接口」，误导为练习链路支持按源/考点抽题 | 研究12 已按真实端点澄清口径；功能扩展需评审（抽题语义变更） | ① 研究12 已注明「仅统一池端点」（本轮完成）；② 若决定扩展：`/api/questions?source=&kadian=` 透传 `sampleQuestions` + 真值断言；③ 守卫更名对准真实端点 | 🟡 |
+| **BL-API-28** | 人工校验答案写派生表、重建清空且读路径未消费（P1） | `POST /api/pool/review` 只写 `review`，真实 53 行全凭上游重灌；详情/题库/回炉不投影个人裁决，失败仍可能 `ok` | 取决于 v10 用户态表及读层接线（本轮已闭合） | 成功写 `question_review`（用户态、跨重建）、同事务同步答案标记/错题快照；统一投影；失败语义明确、UI 同页刷新并防重入；REVIEWAPI-01..09/REVIEW-PROJ/CLOSURE-01 通过 | ✅ |
+| **BL-DATA-08** | naoku 富数组选项未归一，练习/回炉可渲染 `[object Object]`（P1） | 真库可作答单选 naoku 27,135/27,135 行 options 为 JSON 富数组；`questionToLegacyRow` 直传数组，QwOptions 以 `Object.entries` 错键 | 取决于服务器出站归一（本轮已闭合） | `normalizeOptions`/`questionToLegacyRow`/`poolRowToQuestion` 统一 `{A:文本}`；REVIEW-PROJ-01/02 及真实只读行校验通过 | ✅ |
+| **BL-DATA-09** | `history.date` UTC 写与 streak 本地日历计算双口径（P1） | `/api/check` 用 `toISOString().slice(0,10)`；`/api/stats` 用本地日；Asia/Shanghai 00:00–08:00 可少一天或归零 | 取决于内核日键与写入侧同源（本轮已闭合） | 内核 `kgDayKey`/`kgPreviousDayKey`；写入/补录/连击同源；REVIEW-PROJ-03/04 冻结时钟回归 | ✅ |
+| **BL-SEC-08** | GET 默认 30s 私有缓存覆盖用户态，写后读回旧值；Vary 覆盖 Origin（P1） | `cacheControlFor` 旧黑名单漏 progress/wrong/stats/pool/repos；gzip `Vary` 单值覆盖 | 取决于白名单反转与 Vary 合并（本轮已闭合） | 默认 `no-store`，仅 4 条纯内容 GET 白名单；合并 Vary；20 条缓存/传输测试 + 沙箱实测写后立读 200/no-store | ✅ |
+| **BL-SEC-09** | 同源 405/404 伪装 200、坏 JSON 500 原文外泄（P1） | `attachWebRoute` 无条件 finish(200...) 与 `(e as Error).message`；独立端口同样把 parse error 当 500 | 取决于两通道共享解析与受控异常（本轮已闭合） | 共享 `parseJsonObjectBody`，两通道真实 400/405/404/413/脱敏 500；audit04-http-hardening/bootstrap-errors 实测；沙箱同源三探针通过 | ✅ |
+| **BL-SEC-10** | adopt 在 `dbPath` 为空时跳过数据根校验（P1） | 池未打开/打开失败的其他 profile 可能被判同 app/版本而误复用并串库 | 取决于同库全路径判据（本轮已闭合） | `probePort` 必校验非空 dbPath 指向本数据根 `.kaogong.db` 且同父路径；audit04-adopt-signal 缺路径/异根/别名/成功用例全过 | ✅ |
+| **BL-LIFE-08** | 热卸载/重载未取消在途重建 worker，迟到启动复活旧端口/池连接（P1） | `runRebuildInWorker` 仅自身 settle 时 terminate；host cleanup 只关当时 server/DB；旧代/新代可能双写，旧代回调清新代缓存 | 取决于代次隔离、取消代次与资源归属（本轮已闭合） | `cancelActiveRebuilds`/`resetPoolRebuild` + epoch；`httpRuntimeState`/串行 `bootPoolDb`；host cleanup 先取消；audit04-rebuild-cancel/adopt-signal（37 条服务端新测）通过；Loader 21/21 | ✅ |
+| **BL-API-29** | 考点深链 `/pool/by-kadian` 返回题后仍停在模块选择页（P1） | `NativePracticeView` 未设置 module；`if (!module)` 早退覆盖抽到的题 | 取决于路由和组件状态映射（本轮已闭合） | 命中以题面 module/默认模块进入题卡，空结果进入可换模块/重试/去题库说明；CLOSURE-04 真组件旅程通过 | ✅ |
+| **BL-UI-38** | 分层练习把判分业务错误伪装成答错并计分；迟到回包写新题（P1） | `/api/check` HTTP200 `{error}` 无 isCorrect；catch 静默；next/reset 无代次取消 | 取决于真实判分判别与请求归属（本轮已闭合） | 仅布尔 isCorrect 揭示/统计；generation/AbortController 绑定作答代次；next/reset/卸载清 busy 且旧回包不揭示；保留输入并显示可重试锚点；CLOSURE-02/03 通过 | ✅ |
+| **BL-API-30** | 统一题库详情获取存在旧响应覆盖新题，校验成功后父层不刷新（P2） | `pick` 无代次/取消；PoolReviewBtn 仅按钮内改文案不刷新父层 | 取决于详情获取代次与同题刷新（本轮已闭合） | `pick` generation/仅撤旧请求 + 刷新闭包；成功提示并保留修改入口、错误锚点；CLOSURE-01 与 pool-detail tests 通过 | ✅ |
+| **BL-UI-39** | 9 个独立 UI 草稿未合入集成分支，与重试/轮询契约冲突（P1） | UI-24/28..36 只有远端草稿；UI-24 reset 与 UI-31 timer scheduler 两套语义，合并会假绿或冲突 | 取决于统一 scheduler/观察者契约与回归（本轮已闭合） | 合入 9 个源码修复与测试；统一 active=false 暂停保留计数、显式 reset；poolRebuildWatch+scope+observe 的统一终态/预算；UI28..37/恢复旅程/13+15 文件回归全绿 | ✅ |
 
 
 | **BL-API-01** | 深度题库双端点冗余（`/api/naoku/*` 与 `/api/pool/*` 同源） | v9 统一数据层改造后，`/api/naoku/*` 六端点的数据层已完全是统一池（`poolNaoku` 读层，源码级「只有一条读路径，绝不直读 `.naoku.db`」）→ 同一能力两套端点：能力对账要维护两份声明、消费方无从判断该走哪套、白盒面板有双源假漂移风险 | — | ① 池新增 3 个补齐缺失语义的端点（`kadians` / `by-kadian` / `papers-by-kadian`）+ `?has=` 过滤；② 6 个 `/api/naoku/*` 端点**物理删除**（仅保留 `naoku-img` 图片服务——媒体引用非题目事实）；③ 客户端 8 处消费点改池端点；④ 端点 82 → **79**；⑤ 守卫同步 7 处（含 `C60-FRESH-03` 重写为收敛后形态）；⑥ 全量 54 文件 / 435 断言绿 + 对账零漂移 | ✅ |
@@ -299,6 +332,10 @@ BL-<域>-<两位序号>
 | **BL-API-11**（复核） | 2026-12-26 | — | 复核后**决策不改**：练习主链路 cycle-46 已切到 `/api/pool/questions`（支持 source/kadian/category/has）；`/api/questions` 仅剩兼容 + SRS 回炉（sort=srs）无实际扩展消费方；研究 12 口径已澄清。保留为兼容面，不做无消费方的扩展 | 🟡 已决策 |
 
 | **BL-UI-23** | 2026-12-27 | hotfix/GRAPH-01-graph-layout（1.54.1） | **交互图谱页布局嵌套错位（用户真机反馈「紧急图谱页有问题」）**：AUDIT-02/03 期间拆分 `graph-view.tsx`（459 行）把三段叠加提示合并成 `GraphCanvasOverlays` 时，漏掉了「画布容器 `h('div', {ref: wrapRef …})`」的闭合 `),`；文件末尾另有一个孤立的 `)` 把括号数凑平 → `tsc` 全绿、CI 122 文件全绿，但运行时把指标条（8 个 Stat 的 grid）、度分布卡、PageRank top8、中介 top8、我的考点掌握卡全塞进「画布 + 抽屉」那一行 `flexDirection:'row'` 的直接子节点 → 画布被挤到 103px 宽、每张卡片压成 ~100px 竖条，图谱页完全不可读（本地 8400 真机与沙箱 18450 双复现）。修法：补回画布容器闭合 `),` 并删掉文末多余 `)`；新增 `tests/render/graph-journey.test.mjs` 的 **RENDER-G-18** 结构守卫（画布行直接子节点只能有画布 wrapper；指标条/度分布/PageRank/中介/我的考点掌握均不得是横向 flex 行后代，且 Stat grid 直接挂在图谱根容器下）；**变异验证**：还原旧缺陷形态 → RENDER-G-18 红（「实际 7 个子节点」），恢复 → 9/9 绿；沙箱 Playwright 实测画布 1120×602、卡片整宽恢复、0 console error；12 个 tab 回归扫描 0 窄条面板。根因教训：JSX 嵌套错位会被文件尾部凑平衡的括号「静默通过类型检查」，渲染测试必须断言**结构层级**（谁是谁的后代），不能只断言文本/可见性。 | ✅ |
+| **BL-UI-37** | 2026-12-29 | 草稿 feature/UI-37-repo-browse-cancel（研究 62） | **仓库目录浏览请求归属**：真实编译React+延迟API基线5条中4失败，正常打开/下钻/上级对照通过。旧目录/错误回包可重开已关闭抽屉或替换后来选中的仓库目录；每实例 browseRef 代次与当前 AbortSignal，关闭/切仓/重入/卸载使旧代拒写并取消自己请求，迟到回调不得写展示或错误。仅屏端，不改 repoManager/git/配置，独立草稿未合并未发布。 |
+| **BL-AUDIT-04** | 2026-12-29 | feature/AUDIT-04-closure-hardening（研究 63；PR #78） | **全量闭环审计与加固**：修人工校验持久化/统一投影（schema v10）、富选项归一、本地日键、缓存默认拒绝、两通道 HTTP 语义、adopt 同根、重建/启动生命周期、考点深链、分层练习失败/代次、详情刷新并合入 9 个未合并 UI 修复草稿。发布 PR 的 UTC CI 暴露本地日键测试受 runner 时区影响，测试改为真实 `TZ=Asia/Shanghai` 独立子进程+运行器无关日历断言，显式 UTC/东八区两条均 4/4；最终实跑与证据见研究 63、64 与发布 PR。 |
+| **BL-AUDIT-05** | 2026-12-29 | feature/AUDIT-04-closure-hardening（研究 64） | **答案快照与视图生命周期一致性**：收口人工答案跨镜像/迟到写入/回读/判分的有效投影；富选项跨端同源归一；单题按题隔离、关闭/卸载/切题取消、成功先显示与错误真正重试；新短卷回第一题并拒旧判分。细项 BL-DATA-10/11、BL-UI-40/41。`npm run test:all` 实跑 143 文件/1161 测试 + Loader 21/21、build 73 模块 combo OK、文档四闸全过；完整证据见研究 64。未 push、未发版。 |
+| **BL-REL-04 / BL-UI-42** | 2026-12-29 | v1.55.0 正常发布（PR #78/#79/#80/#81 · 研究 63/64）→ hotfix BL-UI-42 | **发布与发布后修复**：AUDIT-04/05 统一交付 v1.55.0 到 main/tag/npm/GitHub Release，隔离真包 Chromium/真机桌面 1.54.1→1.55.0/schema 9→10 取证；关闭 19 个旧草稿并标注已集成/未采纳边界。发现同源首包慢响应跨端口探测后，hotfix 将原生等待 5s 并补真实 1.5s 延迟回归，v1.55.1 重走发布验证。详见研究 64 §5、v1.55.1 发行说明与 GitHub。 |
 ---
 ## 7. 维护约定
 

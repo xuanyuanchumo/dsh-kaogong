@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2026-12-27
+updated: 2026-12-30
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -10,7 +10,9 @@ updated: 2026-12-27
 
 ## 阅读矩阵（按需求选路）
 
-> 更新日志：**[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md)** 记录插件卸载/升级、多代写队列与事务、端口/worker/子进程和取消边界；BL-AUDIT-04 / BL-UI-24 / BL-API-28 的只读全栈审计项登记于 [BACKLOG](../agents/BACKLOG.md)，尚未作为已修功能交付。
+> 更新日志：**[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md)** 记录插件卸载/升级、多代写队列与事务、端口/worker/子进程和取消边界。AUDIT-04/05 及后续 v1.55.1 已发布；LIFE-03 当前仅合入开发线，验收与未认证范围见研究 44。未完成项登记于 [BACKLOG](../agents/BACKLOG.md)。
+>
+> **升级退出专题**：[65 · 升级退出异常与真实收尾闭环](65-升级退出异常与真实收尾闭环.md) 分开核对桌面外壳 `requireGraceful` 三条件、Host 5 s 硬退出、插件预算与大小库/WAL 实测；给出 `setImmediate` 延迟关库不安全的依据及 `ownedWorker` 结果/退出分离约束。
 
 | 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
 |---|---|---|---|---|
@@ -59,6 +61,11 @@ updated: 2026-12-27
 | **数模/算法闭环审计** | [41-数模算法闭环审计.md](41-数模算法闭环审计.md) | 43 项数学核验（33 正确 / 6 真缺陷）+ 14 条缺口（P0×2 P1×4 P2×8）+ 能力空转 3 处 + 撤回 2 条被并发修复的误报 + 9 项诚实边界 | `shared/graph-algorithms.ts` `client/graph/graph-analytics.ts` `client/views/graph-view.tsx` `server/srs.ts` `server/poolApi.ts` `server/cache.ts` | ✅ 已落地（只读审计，未改源码） |
 | **全栈闭环与 DSH 官方规范对齐（AUDIT-02）** | [42-AUDIT-02全栈对齐审计.md](42-AUDIT-02全栈对齐审计.md) | DSH 0.4 升级指南逐条核对（3 项 Cordis 变更零命中；tools.md exec.signal 真实缺口）+ 工具取消转发 82ms 收敛 + 4 个统一响应安全头 + UI-GUIDE 文档损伤修复 + 3 条恒真假绿守卫根治 | `src/host/index.ts` `src/server/httpTransport.ts` `src/shared/media.ts` `docs/agents/UI-GUIDE.md` | ✅ 已落地 |
 | **AUDIT-03 深度闭环与发布对齐** | [43-AUDIT-03深度闭环与发布对齐.md](43-AUDIT-03深度闭环与发布对齐.md) | BL-SPLIT-03 naoku.ts 死代码清理（260→24 有效行）+ poolApi.ts 职责拆分（576→297，外提 poolProjection/poolSample）+ CI/Release workflow Node 22→24 对齐 engines.node（EBADENGINE 根治） | `src/adapters/naoku.ts` `src/server/poolProjection.ts` `src/server/poolSample.ts` `.github/workflows/ci.yml` | ✅ 已落地 |
+
+| **UI-37 仓库管理目录浏览的代次与关闭归属** | [62-UI-37仓库管理目录浏览的代次与关闭归属.md](62-UI-37仓库管理目录浏览的代次与关闭归属.md) | 旧目录/错误回包重开已关闭抽屉或覆盖新仓目录；实例内代次+可取消signal绑定，关闭/切仓/重入/卸载拒旧写，保留正常下钻/上级 | `client/views/repos-view.tsx` | ✅ 已合入集成分支（AUDIT-04） |
+| **AUDIT-04 全量闭环审计：答案裁决、数据投影与生命周期** | [63-AUDIT-04全量闭环审计.md](63-AUDIT-04全量闭环审计.md) | 人工裁决写用户态并统一生效；富选项归一；日历日同源；HTTP 默认拒绝缓存/严格状态；沙箱/热重载代次释放；非法回包拒写 | `adapters/questionReview.ts` `server/poolProjection.ts` `shared/kernel.ts` `server/httpTransport.ts` `host/index.ts` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
+| **AUDIT-05 答案快照与视图生命周期的一致性** | [64-AUDIT-05答案快照与视图生命周期的一致性.md](64-AUDIT-05答案快照与视图生命周期的一致性.md) | 人工答案覆盖镜像/迟到入队/回读/判分，富选项跨端归一；单题/短卷/关闭取消生命周期与旧回包拒写 | `adapters/questionReview.ts` `adapters/poolProgressMirror.ts` `shared/kernel.ts` `server/reviewStore.ts` `server/httpCoreApi.ts` `client/views/pool-detail.tsx` `client/views/pool-view.tsx` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
+| **升级退出异常与真实收尾闭环** | [65-升级退出异常与真实收尾闭环.md](65-升级退出异常与真实收尾闭环.md) | 安装包 `requireGraceful` 三条件 + dispose/退出/ack 分离 + worker 归属协议 + 隔离 SQLite/WAL 实测 | `server/ownedWorker.ts` `server/poolRebuild.ts` `adapters/poolWriteQueue.ts` `host/index.ts` | 🟡 开发线验证中 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 
