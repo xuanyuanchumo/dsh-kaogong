@@ -52,3 +52,11 @@ updated: 2026-12-29
 - 影响：人工校验/错题/回炉/深度题库列表和客户端单题/分层练习生命周期；不修改题库摄入、上游、版本、API schema 或发布包。`package.json` 仍 1.54.1、未打 tag/push/npm 发布。
 - `BL-DATA-07` 上游漂移复核、`BL-UI-04` Obs/Papers 拆分、`BL-UI-13` 判别联合/虚拟化、`BL-REL-03` 发布与市场更新仍未纳入本轮；图片自有长期缓存继续是独立媒体例外。
 - 本轮未对主力运行实例写库或热重载，没有声称新构建已在主力桌面包长期运行或浏览器全旅程通过。AUDIT-04 的隔离 Cordis/浏览器证据保留在研究 63，不与本轮组件夹具证据混用。
+
+## 5. 发布后取证：v1.55.0 真交付与 v1.55.1 热修
+
+- **交接状态**：上文研究 64 的“未 push、未发版”是 AUDIT-05 提交时的历史状态，后续已经交付。PR #78（AUDIT-04/05 + CI 时区修正 `10226e7`）squash `e03051a`；版本准备 PR #79 经受保护流程 `8e8066f`；发布 PR #80 以双亲 merge `0dc4536` 进入 main，annotated tag `v1.55.0` 指 `8e8066f`，npm 官方包 SHA1 `8c248c53802b7002955faa3b023cf90d88f85bd6`，Release workflow success。回灌 PR #81 merge `e69e7ea` 保持 main⊂develop。19 个旧草稿已逐条注明归属关闭（11 个已集成、8 个未采纳，保留分支），开放 PR 0。
+- **真实发布包沙箱**：从 `registry.npmjs.org` 拉取并校验 `dsh-kaogong@1.55.0` tarball；全新独立 `DSH_HOME`/profile、隔离 `KG_DATA_DIR`/`KG_REPOS_DIR`、使用真实 CLI 0.3.0-rc.2，Host 日志 `Host 插件已加载 (1.55.0)`，仅 3 篇上游样本的部分重建得到 16 道真实题。真实 Chromium 点击原生左栏面板，检索“粮食”开题，A→C 人工校验后同页出现 C（人工校验），服务回读 `answer=C reviewed=true`；加入错题本得 `correctAnswer=C` 与规范 A/B/C/D 选项，`/api/wrong` 与 `/api/pool/search` 均为 `no-store`。同隔离宿主重启后 C 人工裁决/错题仍在；旧客户端按 A 判分返回 `isCorrect=false correctAnswer=C`，SRS 回炉带 C、答 C 升 box2/promoted。以上核心流程是**实际浏览器操作**，不是只以组件夹具替代。
+- **真机更新**：用桌面原生 `plugin_manager` 替换真实 profile 的 `dsh-kaogong` 副本由官方 npm 1.55.0 安装；宿主 pid 9992 启动时间保持，GET `/api/status` 返回 version=1.55.0/pid=9992，真实池由 schema9 **自动迁移**至 schema10，86,668 题/571,434 关系/53 上游 reviews 与累计 121 次作答、27 错题（12 未掌握、15 已掌握）保持一致。升级前 `VACUUM INTO` 只读快照备份（1,318,825,984 字节，quick_check ok，86,668/571,434/27/53）以及旧插件副本 1.54.1 + profile 元数据/进度保存在 `TEMP/kg-v155-release-verify/real-backups`，未对主力写任何学习数据、未手工改主库。
+- **发布后发现的独立缺陷（BL-UI-42）**：同一发布件再次在隔离浏览器重载时，`/kaogong/api/status` 首包在旧 1.2s 门槛被客户端取消，`useChannel` 退化为扫描 8400–8404；此时 8400 是另一 DSH 主力进程，读到 CORS 报错/短暂连接态。后续直接测同源状态服务仅 5–7ms，多个新会话仍可恢复（不是持久崩溃），但冷/重载首包的偶发慢响应不该触发跨实例探测。对应原 UI-28 的取消测试只证明取消正确，未限定慢首包必须等多久；这不是数据丢失或答案失效，也不是本草稿原始提交的问题。
+- **热修实现**：同源 5s 超时，仍用 fetch signal 真正取消，超时前不并行扫描端口，保持三秒退避/卸载代次/兜底端口语义。`R-UI28-07` 用真实 1.5s 延迟的成功同源响应验证留在原生路径；旧构建预跑 2 项红，恢复后 reload 定向 7/7；显式 `TZ=UTC` 的正确性、恢复状态机/详情组合回归均通过。v1.55.1 的最终构建、全量与本机沙箱/真机再次安装由发布流水及交付消息补充，不以旧夹具替代。

@@ -50,10 +50,13 @@ export function useChannel() {
             controller.signal.addEventListener('abort', onAbort, { once: true })
         })
         const discover = async () => {
+            // 同源是宿主原生主通道；宿主首次进入面板时聚合状态/仓库统计偶尔超过旧 1.2s。
+            // 用 5s 只等慢首包：超时由 signal 真正取消，期间不扫描其它端口（避免跨沙箱误认 8400）。
+            const sameOriginMs = 5000
             while (!cancelled()) {
                 const attempt = generation
                 try {
-                    const j = await fetchStatus(`${MOUNT_PATH}/api/status`, 1200, controller.signal)
+                    const j = await fetchStatus(`${MOUNT_PATH}/api/status`, sameOriginMs, controller.signal)
                     if (!cancelled() && attempt === generation && j && j.app === APP_NAME) {
                         setChannel({ kind: 'same-origin', base: MOUNT_PATH })
                         return
