@@ -31,6 +31,7 @@ import {
   withTxAsync, POOL_SCHEMA_VERSION,
 } from './poolDb.js'
 import { backfillContentFpFamilies } from './poolUpsert.js'
+import { reapplySavedQuestionReviews } from './questionReview.js'
 import { ingestAll, registrySnapshot, sourceFingerprints, SOURCE_REGISTRY, type IngestProgress, type IngestFailure } from './poolSources.js'
 export { stripHtmlKeepImg, extractImages } from './poolSourceImpls.js'
 
@@ -129,6 +130,8 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       } catch { /* 清理失败不阻塞重建 */ }
       // content_fp 家族富字段回填（必须在 FTS rebuild 之前：FTS 基于最终 kadian/stem 文本）
       const enrichedRows = backfillContentFpFamilies(db)
+      // 个人人工裁决属于用户态；清表/重灌后重新投影答案标记，避免被原始答案覆盖为不可作答。
+      const reviewsApplied = reapplySavedQuestionReviews(db)
       // FTS 重建（外部内容表模式）
       rebuildFts(db)
       // USES_METHOD 边生产必须在 FTS rebuild 之后（特征短语经 question_fts 反查命中题）
@@ -147,7 +150,7 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       catch { /* 指纹写失败 → 下次增量保守全量 */ }
       const totalQ = Object.values(out).reduce((s: number, x: any) => s + ((x && x.questions) || 0), 0)
       setMeta(db, 'pool_size', String(totalQ) + ':' + String(stats.relations))
-      return { out, stats, orphanSrc, enrichedRows, failures }
+      return { out, stats, orphanSrc, enrichedRows, reviewsApplied, failures }
     })
 
     // ⑤ 事务已提交 → 才广播失效（提交前广播会让别的读者去重算「尚未可见」的新数据）
@@ -160,6 +163,7 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       ok: true, schemaVersion: POOL_SCHEMA_VERSION, elapsedMs: Date.now() - t0,
       sources: sources.out, stats: sources.stats,
       orphanCleaned: sources.orphanSrc, enrichedRows: sources.enrichedRows,
+      reviewsApplied: sources.reviewsApplied,
     }
   } catch (e: any) {
     // 事务已整体回滚 → 旧数据完好（这是与旧实现最本质的区别）

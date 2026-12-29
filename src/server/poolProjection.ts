@@ -17,6 +17,9 @@
  *     （tests/_harness/src-scan.mjs），凡锚定本文件函数的断言应读族而不是单文件。
  */
 
+import { applyEffectiveReview } from '../adapters/questionReview.js'
+import { kgIsSingleChoiceAnswerable, kgNormalizeOptions } from '../shared/kernel.js'
+
 /**
  * 出处链归一（cycle-64 · 用户要求「来源要细到具体外源题库」）。
  *
@@ -70,6 +73,12 @@ export function mergeSources(rows: any): any[] {
 export function questionToLegacyRow(d: any): any {
   const s0 = (d.sources && d.sources[0]) || {}
   const seq = Number(s0.seq || 0) || Number(d.seq || 0) || 0
+  // 人工校验是题目的统一答案投影；options/dims 等均来自池同一映射，不用版本分叉。
+  const effective = String(d.effectiveAnswer || d.answer || '').trim()
+  const singleChoice = d.reviewed ? kgIsSingleChoiceAnswerable({ stem: d.stem, options: d.options, answer: effective }) : true
+  // naoku 在池中存富选项数组；这里统一为 QwOptions 可稳定消费的 {A:文本}，
+  // 不能把下标 0/1/2/3 当选项字母，也不能把对象 stringify 成 [object Object]。
+  const options = normalizeOptionsObject(d.options)
   return {
     // 旧形状兼容字段（/api/check 与 question-kit 消费面）
     id: d.canonicalId,
@@ -97,8 +106,8 @@ export function questionToLegacyRow(d: any): any {
     paperFile: d.paper || '',
     qid: d.qid || '',
     stem: d.stem || '',
-    options: d.options || {},
-    correctAnswer: String(d.answer || '').trim().toUpperCase(),
+    options,
+    correctAnswer: effective.toUpperCase(),
     analysis: d.analysis || '',
     dims: d.dims,
     groupMaterial: d.groupMaterial || '',
@@ -106,7 +115,26 @@ export function questionToLegacyRow(d: any): any {
     materialRef: d.materialRef || '',
     // 池富字段保留：canonicalId 供 study_event 双写
     canonicalId: d.canonicalId,
+    // 仅在本机人工裁决覆盖原始答案时出现；普通题不带多余字段。
+    ...(d.reviewed && effective ? { answer: effective, reviewed: true } : {}),
+    // 人工裁决的非单选答案（如多选/多词）仍可读，但不能进入单选题抽题池。
+    ...(d.reviewed ? { isSingleChoice: singleChoice, answerable: singleChoice } : {}),
   }
+}
+
+/** 富选项/JSON 字符串/普通对象 → 规范的 {A: 文本}。输出端与错题快照同源，避免 UI 拿到裸数组。 */
+/** 纯归一函数：不改入参，对象保留键/值，数组按 key 转成 {A:文本}。 */
+export function normalizeOptions(raw: any): Record<string, string> {
+  // API 兼容：畸形 JSON 的原文可解释兜底只留服务端出站函数；内核/UI/错题按"无可用选项"降级。
+  if (typeof raw === 'string' && raw.trim()) {
+    try { JSON.parse(raw) } catch { return { raw: raw.slice(0, 600) } }
+  }
+  return kgNormalizeOptions(raw)
+}
+
+/** 内层归一：已由 poolQuestionDetail 解过 JSON 的数组/对象，不重解析富选项 inner JSON。 */
+function normalizeOptionsObject(raw: any): Record<string, string> {
+  return raw && typeof raw === 'object' ? kgNormalizeOptions(raw) : {}
 }
 
 /**
@@ -153,7 +181,8 @@ export function poolRowToQuestion(r: any): any {
       }
     } catch { options = { raw: rawOpt } }
   }
-  const answer = String(r.answer || '').trim()
+  const reviewed = !!(r.effectiveAnswer || r.reviewedAnswer) // 调用方先经 applyEffectiveReview（SRS 回炉走反序列化快照）
+  const answer = String(r.effectiveAnswer || r.answer || '').trim()
   // 源名回填：池内 source_id 是上游仓库名（naoku/xingcezhenti/gk-tuxing…）
   const srcId = String(r.source_id || '').trim()
   const source = srcId && srcId !== 'pool' ? srcId : 'xingcezhenti'
@@ -181,8 +210,10 @@ export function poolRowToQuestion(r: any): any {
     paperFile: String(r.paper || ''),
     qid: String(r.qid || ''),
     stem: String(r.stem || ''),
-    options,
+    options: normalizeOptionsObject(options),
     correctAnswer: answer,
+    // 必带方可得答案（/api/check 校验 correctAnswer）；不能只放 reviewed 布尔。
+    ...(reviewed ? { answer, reviewed: true, answerable: kgIsSingleChoiceAnswerable({ stem: r.stem, options, answer }) } : {}),
     analysis: String(r.analysis || ''),
     dims: Object.keys(dims).length ? dims : undefined,
     groupMaterial: String(r.group_material || ''),
@@ -198,13 +229,15 @@ export function poolRowToQuestion(r: any): any {
  */
 export function poolQuestionDetail(db: any, canonicalId: string): any {
   try {
-    const q = db.prepare(
+    const raw = db.prepare(
       `SELECT canonical_id, qid, fp, source_id, local_key, module, category, kadian, qtype, ask_model,
         stem, options, answer, analysis, reasoning, fastest, pitfalls, mother, doubt, related,
         group_material, group_material_no, material_ref, images, has_image, freq, paper, region, year, seq
        FROM question WHERE canonical_id = ?`,
     ).get(canonicalId)
-    if (!q) return null
+    if (!raw) return null
+    // 所有调用此函数的池视图/练习/回炉/试卷读层都经同一有效答案投影。
+    const [q] = applyEffectiveReview(db, [raw]) as any[]
     const sources = db.prepare(
       'SELECT source_id, local_key, paper, region, year, seq FROM question_source WHERE canonical_id = ? ORDER BY source_id, paper',
     ).all(canonicalId)
@@ -215,10 +248,13 @@ export function poolQuestionDetail(db: any, canonicalId: string): any {
     try { images = JSON.parse(String(q.images || '[]')) } catch { images = [] }
     let options: any = {}
     try { options = JSON.parse(String(q.options || '{}')) } catch { options = { raw: String(q.options || '') } }
+    const normalizedOptions = normalizeOptionsObject(options)
     return {
       canonicalId: q.canonical_id, qid: q.qid, fp: q.fp,
       module: q.module, category: q.category, kadian: q.kadian, qtype: q.qtype,
-      stem: q.stem, options, answer: q.answer, analysis: q.analysis,
+      stem: q.stem, options: normalizedOptions, answer: String(q.effectiveAnswer || q.answer || ''),
+      ...(q.effectiveAnswer ? { reviewed: true, isSingleChoice: kgIsSingleChoiceAnswerable({ stem: q.stem, options: normalizedOptions, answer: q.effectiveAnswer }),
+        answerable: kgIsSingleChoiceAnswerable({ stem: q.stem, options: normalizedOptions, answer: q.effectiveAnswer }) } : {}), analysis: q.analysis,
       /**
        * 五维标注（cycle-62 修复）：原 dims 缺 `analysis` 槽位 —— 消费方
        * `QwAnswerDims` 先读 `d.analysis`，缺了才回落到平铺 `q.analysis`。

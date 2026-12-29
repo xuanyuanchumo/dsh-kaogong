@@ -46,7 +46,7 @@ export const pageRank: typeof kernelPageRank = kernelPageRank
 export { CONSUMER_LAYERS, SHELL_CONSUMERS, MEDIA_CONSUMER_PREFIX, consumerLayer } from './consumer-vocab.js'
 
 export const CAPABILITIES = {
-  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.54.1', mode: 'offline-first' },
+  plugin: { id: 'kaogong', name: 'dsh-kaogong', version: '1.55.0', mode: 'offline-first' },
 
   // 宿主 UI 双入口（client 半注册；图谱与可观测面板消费此声明）
   entries: [
@@ -224,7 +224,7 @@ export const CAPABILITIES = {
     { method: 'POST', path: '/api/pool/rebuild', label: '统一池重建(异步作业)', consumers: ['ui:pool'], desc: '?mode=full|incremental&async=false → 作业化重建(默认异步返 jobId)' },
     { method: 'GET', path: '/api/pool/rebuild/status', label: '统一池重建作业轮询', consumers: ['ui:pool'], desc: '?jobId= → {state,elapsedMs,result}；无参返回 running+history' },
     { method: 'GET', path: '/api/pool/migration', label: '迁移台账 + 模块分类覆盖率', consumers: ['ui:observability'], desc: 'cycle-75：{migration[], moduleCoverage{total,inSixModules,ratio,staleSubjectName,byModule}}——staleSubjectName>0 表示存量「行测」桶回填未完成（装题库后重启自动修正）' },
-    { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入 official→verified 答案校验（review 表）' },
+    { method: 'POST', path: '/api/pool/review', label: '统一池人工校验', consumers: ['ui:pool'], desc: '写入本机人工裁决（question_review 用户态，跨重建保留）；有效答案即时投影到详情、练习/图推/真题卷与错题快照' },
     { method: 'GET', path: '/api/graph', label: '图谱数据', consumers: ['ui:graph'] },
     // v1.8 交互式图谱三端点 + 生命周期状态机（白盒链路：client 视图消费）
     { method: 'GET', path: '/api/graph/neighborhood', label: '图谱·k跳邻域', consumers: ['ui:graph'] },

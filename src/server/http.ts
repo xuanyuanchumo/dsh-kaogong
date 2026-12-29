@@ -59,6 +59,7 @@ import { configureGraphSnapshot, graphSnapshot } from './graphSnapshot.js'
 import { graphQuery } from './graphQuery.js'
 import { configureCoreApi, coreApi, makeImgSearchDomain } from './httpCoreApi.js'
 import { configureHttpBootstrap, attachWebRoute, startServer } from './httpBootstrap.js'
+import { activateHttpRuntime, disposeHttpRuntime, currentHttpGeneration, isHttpDisposed } from './httpRuntimeState.js'
 import {
   KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES, cacheControlFor, readBody, sendBody,
 } from './httpTransport.js'
@@ -87,6 +88,54 @@ const MIGRATION = migratePkgData()
 // > 开发态上级目录（含任一登记仓库）> 托管默认 data/repos/。
 // 数据根变更（换根/安装/删除）→ rebuildDomains()：域工厂重建 + 缓存失效，各域文件零改动。
 let domains: any = null
+/** AUDIT-04：库启动串行队列 + 已触发启动的代次（防旧代迟到复活；每代只启动一次） */
+let poolBootTail: Promise<void> = Promise.resolve()
+let bootGeneration = -1
+
+/** 串行化的库启动：每代先检查自己是否仍有效，迟到完成自行关闭 */
+function bootPoolDb(root: string, epoch: number, onDataChanged: (entity: string, reason: string) => void): void {
+  bootGeneration = epoch
+  const run = async () => {
+    if (isHttpDisposed() || epoch !== currentHttpGeneration()) return
+    const ok = await initPoolDb(DATA_DIR)
+    // 卸载发生在 initPoolDb 途中：open 的迟到结果立刻关掉；串行队列保证新代随后重新打开
+    if (isHttpDisposed() || epoch !== currentHttpGeneration()) { try { resetPoolDb() } catch {} ; return }
+    if (ok) await runModuleBackfill(DATA_DIR, { onDataChanged, repoRoot: root })
+  }
+  poolBootTail = poolBootTail.then(run, run).catch(() => {})
+}
+
+/**
+ * AUDIT-04：新代挂载入口（host.apply 调用）。重新激活运行时并按当前代次重新打开统一库；
+ * 同一代重复调用不重复启动；卸载后同模块实例热挂载也能恢复。
+ */
+export function reviveHttpPool(): void {
+  activateHttpRuntime()
+  getRepoRoot()
+  const epoch = currentHttpGeneration()
+  if (bootGeneration !== epoch) bootPoolDb(domains.root, epoch, (e, r) => emitDataChanged(e as any, r))
+}
+
+/** 当前代次（测试/生命周期观测用） */
+export function httpBootStatus(): { disposed: boolean, generation: number } {
+  return { disposed: isHttpDisposed(), generation: currentHttpGeneration() }
+}
+
+/** 卸载清理：先标记已卸载（阻断迟到启动），再作废代次并关闭统一库 */
+export function cleanupHttpRuntime(): void {
+  disposeHttpRuntime()
+  try { resetPoolDb() } catch {}
+  try { resetPaperIndex() } catch {}
+}
+
+/** 立即激活新代并返回其代次（host 新代 apply 时调用，令旧代迟到回调/启动失效） */
+export function beginHttpGeneration(): number {
+  activateHttpRuntime()
+  // 同模块实例热重载：上一次卸载已 dispose → activate 会换代；若未卸载则强制换代（新 apply 即新代）
+  disposeHttpRuntime()
+  activateHttpRuntime()
+  return currentHttpGeneration()
+}
 /**
  * 阶段 4（issue #4）：宿主 AI 能力桥。由 startServer/attachWebRoute 的 options 注入，
  * 本模块闭包持有（本代 fiber 一致）；server 层不 import 任何宿主包（依赖反转）。
@@ -149,9 +198,8 @@ function buildDomains(root: string) {
    * （`runModuleBackfill` 内部先查快路径：库里没有「行测」桶即秒回，不加载卷解析器）。
    * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
    */
-  initPoolDb(DATA_DIR)
-    .then(ok => (ok ? runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => emitDataChanged(e as any, r), repoRoot: root }) : null))
-    .catch(() => {})
+  // AUDIT-04：不再让旧代在 resetPoolDb 后复活连接或开回填（由 bootPoolDb 串行守卫）
+  bootPoolDb(root, currentHttpGeneration(), (e, r) => emitDataChanged(e as any, r))
   return d
 }
 export function getRepoRoot(): string {

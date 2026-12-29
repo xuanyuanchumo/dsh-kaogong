@@ -50,13 +50,56 @@ export function useGraphNarrow(wrapRef: any, setNarrow: any) {
 }
 
 /**
+ * 每个已挂载图谱的导出会话。toBlob 的完成回调是异步的，不能把「点击那一刻还存在」
+ * 当作可以写下载链接的依据；URL 的延迟释放也只归发起它的会话，由卸载统一提前归还。
+ */
+export function graphExportSession() {
+  let disposed = false
+  let seq = 0
+  const jobs = new Map<number, any>()
+  const release = (job: any) => {
+    const url = job.url
+    job.url = null
+    if (url) { try { URL.revokeObjectURL(url) } catch { /* 已释放或不可用 */ } }
+  }
+  const drop = (job: any) => {
+    if (job.timer != null) { try { clearTimeout(job.timer) } catch { /* 已触发 */ }; job.timer = null }
+    release(job)
+    jobs.delete(job.id)
+  }
+  return {
+    activate() { disposed = false },
+    dispose() {
+      disposed = true
+      for (const job of [...jobs.values()]) drop(job)
+    },
+    begin() {
+      if (disposed) return null
+      const job: any = { id: ++seq, url: null, timer: null }
+      jobs.set(job.id, job)
+      return job
+    },
+    owns(job: any) { return !disposed && !!job && jobs.get(job.id) === job },
+    // 正常下载后保留3秒；只有仍然属于本挂载会话的URL才会被延迟释放，重挂载不得接管旧回调。
+    later(job: any) {
+      if (!this.owns(job)) return
+      job.timer = setTimeout(() => {
+        job.timer = null
+        if (this.owns(job)) drop(job)
+      }, 3000)
+    },
+    drop(job: any) { if (job) drop(job) },
+  }
+}
+
+/**
  * 交互处理器工厂：返回 { toggleType, toggleEdge, pickSearchResult, onSearchKey, exportPNG,
  * onCanvasKey, renderColorLegend }。全部只依赖传入的 setter / ref / 派生值。
  */
 export function graphViewHandlers(ctx: any) {
   const {
     setHiddenTypes, setHiddenEdges, setSearchQ, setSearchHit, locate, searchHit, searchMatches,
-    canvasRef, metrics, engineRef, setLayout, setSelected, setFocusId, paint, colorMode, radiusBoost,
+    canvasRef, metrics, engineRef, setLayout, setSelected, setFocusId, paint, colorMode, radiusBoost, exportSession,
   } = ctx
   const kgNextLayout = ctx.kgNextLayout
 
@@ -91,23 +134,33 @@ export function graphViewHandlers(ctx: any) {
       /* ── W2b：导出 PNG（主 canvas 原生分辨率 + 已含白底 → 直接 toBlob；
             失败静默降级：不抛错、不 role=alert） ── */
       function exportPNG() {
+        let job: any = null
         try {
           const cv = canvasRef.current
-          if (!cv || typeof cv.toBlob !== 'function') return
+          if (!exportSession || !cv || typeof cv.toBlob !== 'function') return
+          job = exportSession.begin()
+          if (!job) return
           cv.toBlob((blob: any) => {
             try {
-              if (!blob || typeof document === 'undefined') return
+              if (!exportSession.owns(job)) return
+              if (!blob || typeof document === 'undefined') { exportSession.drop(job); return }
               const url = URL.createObjectURL(blob)
+              job.url = url
               const a = document.createElement('a')
-              a.href = url
-              a.download = 'kaogong-graph-' + metrics.V + 'x' + metrics.E + '.png'
-              document.body.appendChild(a)
-              a.click()
-              a.remove()
-              setTimeout(() => { try { URL.revokeObjectURL(url) } catch {} }, 3000)
-            } catch {}
+              let attached = false
+              try {
+                a.href = url
+                a.download = 'kaogong-graph-' + metrics.V + 'x' + metrics.E + '.png'
+                document.body.appendChild(a)
+                attached = true
+                a.click()
+              } finally {
+                if (attached) { try { a.remove() } catch { /* 清理由会话负责 */ } }
+              }
+              exportSession.later(job)
+            } catch { exportSession.drop(job) }
           }, 'image/png')
-        } catch {}
+        } catch { if (exportSession) exportSession.drop(job) }
       }
       /* ── W2b：键盘快捷键（容器 tabIndex=0；目标不是输入控件时才生效）──
          +/= 放大 · − 缩小 · 0/f 适配画布 · l 切换布局 · Esc 清除选中/退出聚焦。

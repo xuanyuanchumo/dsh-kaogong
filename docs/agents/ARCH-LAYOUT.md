@@ -1,7 +1,7 @@
 ---
 title: 架构与目录布局规范（ARCH-LAYOUT）
 status: current
-updated: 2026-11-20
+updated: 2026-12-29
 ---
 
 # 架构与目录布局规范（ARCH-LAYOUT）
@@ -41,6 +41,7 @@ src/
 │   ├── http.ts         ★ 装配层：域工厂/换根/域链（不实现端点；模块级单例持有者）
 │   ├── httpCoreApi.ts  本层核心端点（status/questions/check/progress/search/graph/capabilities）
 │   ├── httpBootstrap.ts 进程引导（信标 adopt/端口/两条传输通道 startServer+attachWebRoute）
+│   ├── httpRuntimeState.ts 启动代次/卸载标记（http 与 bootstrap 共用的零依赖边界）
 │   ├── httpTransport.ts 传输原语（cacheControlFor/readBody/sendBody/KG_*）
 │   ├── httpMedia.ts    二进制媒体（/api/*-img 四判据）· httpSupport.ts statusForPayload
 │   ├── lifecycleLog.ts 生命周期环形日志 · graphSnapshot.ts 图谱快照（注入式）
@@ -52,6 +53,7 @@ src/
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
 │   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
 │   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
+│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）· 人工裁决投影在 adapters/questionReview.ts
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── historyApi.ts   历史补录域 · poolNaoku.ts/poolPaper.ts/poolTopics.ts 池读层
@@ -82,13 +84,12 @@ src/
 │   ├── naoku.ts / naokuImage.ts      深度题库（node:sqlite）
 │   ├── tuxing.ts       图推
 │   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
-│   ├── pool*.ts        统一池摄入/去重/源实现
+│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移
+│   ├── questionReview.ts 人工答案本机裁决（question_review 用户态）+ 统一有效答案投影 + 重建回放
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META
 │   └── types.ts        共享类型
-└── ui/            零依赖 SPA（兜底通道）
-    ├── index.html
-    └── app.css
+└── （旧零依赖 SPA 已移除；仅宿主原生 React 面板与独立端口 JSON API）
 ```
 
 ### 分层禁区（违反即事故）
@@ -119,9 +120,7 @@ dsh-kaogong/
 ├── AGENTS.md             AI agent 事实基线（当前规则；事故簿见 docs/agents/INCIDENTS.md）
 ├── CONTRIBUTING.md       贡献规范契约（分支/提交/PR/连带义务）
 ├── LICENSE
-├── smoke.test.mjs        ★ E2E 冒烟（真实 server + 真实数据）
-├── render.test.mjs       ★ 渲染测试（真实 React 18 + 真实 client.js）
-├── loader.test.mjs       ★ 真实 Loader 入口（BL-TEST-01；三层隔离 BL-SEC-01）
+├── tests/e2e/loader.test.mjs ★ 真实 Loader 入口（三层隔离）；tests/unit|smoke|render/ 为分域门禁
 ├── screenshots.json      市场截图清单
 ├── icon.svg / assets/    图标与截图（**不含任何题库数据**）
 ├── locale/               {zh,en}.json 双语元数据

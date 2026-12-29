@@ -31,6 +31,8 @@ import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewS
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
 import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolApi.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
+import { kgDayKey } from '../shared/kernel.js'
 import { ensureDomain } from './dataGate.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
@@ -48,7 +50,7 @@ function normStem(s: string): string {
 }
 
 /** 本地今日（ISO 日期，与 /api/check 同口径） */
-function today(): string { return new Date().toISOString().slice(0, 10) }
+function today(): string { return kgDayKey(new Date()) }
 
 export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, repoRoot?: string, dataCtx?: { repoRoot: string, dataDir: string } }) {
   const { loadProgress, saveProgress } = store
@@ -165,7 +167,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
     for (const row of rows) {
       if (list.length >= limit) break
       if (module && module !== 'all' && row.module !== module) continue
-      const item = poolRowToQuestion(row)
+      const item = poolRowToQuestion(applyEffectiveReview(pdb, [row])[0])
       if (!item) continue
       const stem = String(item.stem || '').replace(/【图:kgimg:\/\/[^\]】]+】/g, '')
       if (!normStem(stem).includes(normStem(kw))) continue

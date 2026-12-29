@@ -34,6 +34,16 @@ export function kgClamp01(v: any): number {
   return Math.min(1, Math.max(0, n))
 }
 
+/** 日历时区契约：日键与连击一律用本地自然日，避免 UTC+8 凌晨写入落到前一天。 */
+export function kgDayKey(dt: Date): string {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
+/** 读取本地日历的前一天（用 Date 构造处理跨月/闰年/夏令时，避免固定减 86400000）。 */
+export function kgPreviousDayKey(dt: Date): string {
+  return kgDayKey(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - 1, 12))
+}
+
 /** 定点小数（2 位）——遥测/评分展示口径统一 */
 export function kgRound2(v: any): number {
   const n = Number(v)
@@ -443,6 +453,41 @@ export function kgIsSingleChoiceAnswerable(q: any): boolean {
   if (kgIsPlaceholderQuestion(q)) return false
   const ans = String(q.answer == null ? '' : q.answer).trim().toUpperCase()
   return /^[A-D]$/.test(ans)
+}
+
+/**
+ * 选项展示归一（跨端单一事实源，纯函数、不修改入参）。
+ * 上游富数组 `{key,label,html}`、JSON 字符串与对象统一为 `{键:文本}`；畸形 JSON 按不可用选项回 `{}`。
+ * 服务端旧 normalizeOptions 出站 API 的 raw 截断兜底不在内核；嵌套 alias 只剥一层。
+ */
+export function kgNormalizeOptions(raw: any): Record<string, string> {
+  if (raw == null || raw === '') return {}
+  let obj: any = raw
+  if (typeof obj === 'string') {
+    try { obj = JSON.parse(obj) } catch { return {} }
+  }
+  const out: Record<string, string> = {}
+  if (typeof obj === 'string') return {}
+  if (Array.isArray(obj)) {
+    obj.forEach((item: any, i: number) => {
+      if (item == null) return
+      if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
+      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
+      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
+      out[key] = String(value == null ? '' : value)
+    })
+    return out
+  }
+  if (typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        // 兼容 {'A': {key:'A', label:'A', html:'...'}} 这种嵌套 alias。
+        const alias: any = v
+        out[k] = String(alias.html ?? alias.label ?? alias.text ?? alias.value ?? '')
+      } else out[k] = String(v == null ? '' : v)
+    }
+  }
+  return out
 }
 
 /**

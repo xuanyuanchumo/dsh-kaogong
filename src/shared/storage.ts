@@ -29,8 +29,10 @@ export const POOL_DB_NAME = '.kaogong.db'
  *   v9 统一数据层收口：管理域实体化（practice_session/import_batch/import_item/ingest_job
  *      /app_setting/migration/entity_attr/search_event）+ 派生快照入表（snapshot）
  *      + knowledge_fts（方法论检索零外源直读）+ wrong_book 实体化列 + source 健康列
+ *   v10 人工校验与上游派生分离：review 仍是按源重建的派生物；
+ *      question_review 保存本机用户裁决（跨重建保留、全工作区一致生效）
  */
-export const POOL_SCHEMA_VERSION = 9
+export const POOL_SCHEMA_VERSION = 10
 
 /** 表分组：派生数据（rebuild 清空） */
 export const POOL_TABLES = [
@@ -41,6 +43,8 @@ export const POOL_TABLES = [
 /** 表分组：用户态数据（ws 隔离；rebuild 永不清理） */
 export const USER_TABLES = [
   'wrong_book', 'user_kv', 'study_event', 'practice_session', 'import_batch', 'import_item',
+  // 个人答案裁决是同一数据根内的用户事实（非单个工作区的练习进度）：按 canonical_id 全局生效。
+  'question_review',
 ] as const
 
 /** 表分组：控制面/台账（随库持久；rebuild 保留——历史事实不可重建） */
