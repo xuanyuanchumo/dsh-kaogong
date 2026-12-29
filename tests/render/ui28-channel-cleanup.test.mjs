@@ -23,7 +23,7 @@ const state = {
 let view = null
 const answer = (port, app = 'dsh-kaogong') => ({ ok: true, status: 200, json: async () => ({ app, port }) })
 const latest = () => state.renders.at(-1) || null
-const probeTimers = () => state.timers.filter(t => [900, 1200, 3000].includes(t.delay))
+const probeTimers = () => state.timers.filter(t => [900, 5000, 3000].includes(t.delay))
 const liveProbeTimers = () => probeTimers().filter(t => !t.cancelled && !t.fired && !(t.signal && t.signal.aborted))
 const networkUrls = () => state.fetches.map(f => f.url)
 const refused = () => new TypeError('UI28 synthetic refused probe')
@@ -47,7 +47,8 @@ async function unmount() {
   await act(async () => { target.unmount(); await pause(15) })
 }
 async function waitUntil(predicate, label) {
-  for (let i = 0; i < 80; i++) {
+  // 冷首包回归要真实等到 1.5s；旧 1.2s 超时若提前触发，会先在断言处被抓到。
+  for (let i = 0; i < 400; i++) {
     await act(async () => { await pause(5) })
     if (predicate()) return
   }
@@ -93,6 +94,16 @@ beforeAll(() => {
     }
     if (u !== '/kaogong/api/status') throw new Error('unexpected UI28 URL: ' + u)
     if (state.mode === 'same-origin') return answer(0)
+    if (state.mode === 'slow-same-origin') {
+      // 真宿主冷首包实测可超过旧 1.2s：保留同一原生响应，仅在 abort 时取消等待。
+      return await new Promise((resolve, reject) => {
+        const signal = opts.signal
+        if (!signal) { reject(new Error('missing cancel signal')); return }
+        if (signal.aborted) { reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); return }
+        const timer = origSetTimeout(() => resolve(answer(0)), 1500)
+        signal.addEventListener('abort', () => { origClearTimeout(timer); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })) }, { once: true })
+      })
+    }
     if (state.mode === 'port') return answer(0, 'another-app')
     if (state.mode === 'unreachable') return answer(0, 'another-app')
     if (state.mode === 'hang-same-origin') return aborted(opts.signal)
@@ -188,8 +199,8 @@ test('R-UI28-05 兼容回退：首个端口失败继续、唯一可用端口成�
 test('R-UI28-06 同源超时真实中止其信号并回退端口，成功后不再持计时器', async () => {
   state.mode = 'hang-then-port'
   await mount()
-  await waitUntil(() => state.timers.some(t => t.delay === 1200), '同源超时排程')
-  const timeout = state.timers.find(t => t.delay === 1200)
+  await waitUntil(() => state.timers.some(t => t.delay === 5000), '同源超时排程')
+  const timeout = state.timers.find(t => t.delay === 5000)
   state.firstTimeoutSeen = true
   await act(async () => { timeout.fire(); await pause(20) })
   await waitUntil(() => latest()?.kind === 'port', '超时后的端口回退')
@@ -197,4 +208,14 @@ test('R-UI28-06 同源超时真实中止其信号并回退端口，成功后不�
   expect(latest()).toEqual({ kind: 'port', base: 'http://127.0.0.1:8403' })
   expect(liveProbeTimers()).toEqual([])
   await unmount(); expect(liveProbeTimers()).toEqual([])
+})
+
+test('R-UI28-07 同源冷首包超过旧 1.2s 仍留在原生通道，不提前取消或扫描其它端口', async () => {
+  state.mode = 'slow-same-origin'
+  await mount()
+  await waitUntil(() => latest()?.kind === 'same-origin', '慢同源响应')
+  expect(networkUrls()).toEqual(['/kaogong/api/status'])
+  expect(state.sameOriginAborted, '慢首包被过早取消').toBe(false)
+  expect(liveProbeTimers()).toEqual([])
+  await unmount()
 })
