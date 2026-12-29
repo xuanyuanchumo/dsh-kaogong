@@ -27,7 +27,7 @@ test('REVIEW-PROJ-01 富数组选项归一（对象、JSON、naoku 投影同一�
   expect(normalizeOptions({ A: { key: 'A', label: 'A', html: '甲' }, B: '乙' })).toEqual({ A: '甲', B: '乙' })
   const row = { canonical_id: 'q:rich', options: JSON.stringify(rich), answer: 'B', seq: 7 }
   expect(poolRowToQuestion(row).options).toEqual({ A: '【图:kgimg://x.png】', B: '乙' })
-  expect(poolRowToNaoku({ ...row, id: 1 }).options).toEqual(rich)
+  expect(poolRowToNaoku({ ...row, id: 1 }).options).toEqual({ A: '【图:kgimg://x.png】', B: '乙' })
 })
 
 test('REVIEW-PROJ-02 详情与池投影真实 SQLite：合法裁决覆盖所有别名/图推并保持单选资格', () => {

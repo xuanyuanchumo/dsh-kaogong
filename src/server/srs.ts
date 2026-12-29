@@ -12,11 +12,13 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgDayKey, kgPreviousDayKey } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgDayKey, kgPreviousDayKey, kgNormalizeOptions } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
+import { poolDb } from '../adapters/poolDb.js'
+import { effectiveQuestionForReview } from '../adapters/questionReview.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -149,7 +151,7 @@ function upsertWrong(progress: any, q: any) {
     // cycle-21 出处标注：错题入库时快照题库出处（回炉时随题透出，UI 显示来源）
     // cycle-43（材料保真）：快照补 groupMaterial/groupMaterialNo——资料分析题没有材料
     // 不可复现作答语境（回炉重做时「根据材料作答」无从谈起）；字段可选，旧快照缺失降级不报错
-    item = { sig, module: q.module || '未知', type: q.type || '', stem: q.stem, options: q.options, correctAnswer: q.correctAnswer, analysis: q.analysis, wrongCount: 0, box: 1, consecutive: 0, mastered: false, lastAt: Date.now(),
+    item = { sig, module: q.module || '未知', type: q.type || '', stem: q.stem, options: kgNormalizeOptions(q.options), correctAnswer: q.correctAnswer, analysis: q.analysis, wrongCount: 0, box: 1, consecutive: 0, mastered: false, lastAt: Date.now(),
       source: q.source || null, exam: q.exam || null, year: q.year || null, paperFile: q.paperFile || null,
       /**
        * cycle-64 架构收敛：快照记 **canonicalId + 出处链 + 卷内序号**，
@@ -350,8 +352,8 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
               srsDueAt: w.srsDueAt == null ? null : Number(w.srsDueAt),
               srsIntervalDays: kgSrsIntervalDays(w.box) }
             if (live) return { ...live, ...srsExtra }
-            return { ...srsExtra, number: Number(w.seq || 0) || 0,
-              no: Number(w.seq || 0) || 0, type: w.type, module: w.module, stem: w.stem, options: w.options, correctAnswer: w.correctAnswer, analysis: w.analysis,
+            return { ...srsExtra, canonicalId: w.canonicalId || undefined, number: Number(w.seq || 0) || 0,
+              no: Number(w.seq || 0) || 0, type: w.type, module: w.module, stem: w.stem, options: kgNormalizeOptions(w.options), correctAnswer: w.correctAnswer, analysis: w.analysis,
           // cycle-21 出处标注：错题回炉继承入库时的题库出处（旧数据无 source 时按 module 推断显示）
               source: w.source || null, exam: w.exam || null, year: w.year || null, paperFile: w.paperFile || null,
               // 出处链：快照记了多源就透出（徽章逐个列外源库）；旧快照 → 空数组，单值 source 兜底
@@ -503,8 +505,10 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
      * 复用 `upsertWrong`（与判分链路同一实现），不另造箱位逻辑。
      */
     if (path === '/api/wrong' && method === 'POST') {
-      const q = post && post.question
-      if (!q || !q.stem) return { error: '缺少题目对象（需含 stem）' }
+      const rawQ = post && post.question
+      if (!rawQ || !rawQ.stem) return { error: '缺少题目对象（需含 stem）' }
+      // 手动标记与练习使用同一有效答案；旧详情/旧客户端不得把已核对的题重新收成旧答案。
+      const q: any = effectiveQuestionForReview(poolDb(), rawQ)
       const p = loadProgress(wsRaw)
       const sig = upsertWrong(p, {
         module: q.module || '未分类',

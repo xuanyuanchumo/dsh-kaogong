@@ -14,7 +14,7 @@
 import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
-import { kgLikeContains } from '../shared/kernel.js'
+import { kgLikeContains, kgNormalizeOptions } from '../shared/kernel.js'
 import { applyEffectiveReview } from '../adapters/questionReview.js'
 
 /**
@@ -39,8 +39,8 @@ function q(db: any, sql: string, ...args: any[]): any[] {
 
 /** 题行 → 深度题库同形题目（与 naokuQuestions 输出对齐，供 /api/naoku/questions|practice 消费） */
 export function poolRowToNaoku(r: any): any {
-  let options: any = r.options
-  try { if (typeof options === 'string') options = JSON.parse(options) } catch { options = {} }
+  // 所有投影出口（含旧深度题库映射）返回 QwOptions 可消费的 {A:文本}；不再仅在入口处归一。
+  const options = kgNormalizeOptions(r.options || {})
   let images: any[] = []
   try { if (typeof r.images === 'string' && r.images) images = JSON.parse(r.images) } catch { images = [] }
   return {

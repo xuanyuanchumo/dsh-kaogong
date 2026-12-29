@@ -55,6 +55,19 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
   const [jobHint, setJobHint] = React.useState('')
   const aliveRef = React.useRef(true)
   const [rebuildScope] = React.useState(poolRebuildScope)
+  // 详情获取/关闭/卸载共用同一个归属槽：迟到的 fetch 不得重新打开已关闭抽屉。
+  const pickSeqRef = React.useRef({ generation: 0, abort: null as any })
+  const cancelPick = React.useCallback(() => {
+    const state = pickSeqRef.current
+    state.generation++
+    const prev = state.abort
+    state.abort = null
+    try { if (prev) prev.abort() } catch { /* 旧详情请求已取消 */ }
+  }, [])
+  const closeDetail = React.useCallback(() => {
+    cancelPick()
+    setDetail(null)
+  }, [cancelPick])
 
   const load = React.useCallback(async (options: { preserveError?: boolean } = {}) => {
     try {
@@ -73,9 +86,10 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     aliveRef.current = true
     return () => {
       aliveRef.current = false
+      cancelPick()
       rebuildScope.abort()
     }
-  }, [])
+  }, [cancelPick, rebuildScope])
   // api/load 引用更新只重新取主状态；真正卸载才中止本实例自己的作业观察。
   React.useEffect(() => { load() }, [load])
 
@@ -206,8 +220,7 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     }
   }, [api, load, rebuildScope])
 
-  const pickSeqRef = React.useRef({ generation: 0, abort: null as any })
-  const pick = React.useCallback(async (canonicalId: string) => {
+  const pick = React.useCallback(async (canonicalId: string, options: { preserveDetail?: boolean } = {}) => {
     const state = pickSeqRef.current
     const generation = ++state.generation
     const prev = state.abort
@@ -219,9 +232,9 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     try {
       const d = await api('/pool/question?id=' + encodeURIComponent(canonicalId), ctl ? { signal: ctl.signal } : undefined)
       if (!live()) return
-      if (d && d.error) { setErr(String(d.hint || d.error)); setDetail(null); return }
+      if (d && d.error) { setErr(String(d.hint || d.error)); if (!options.preserveDetail) setDetail(null); return }
       // 父层持有刷新入口：人工校验成功后重新取同题并保序，不关闭详情也不让旧响应覆盖新答案。
-      setDetail({ ...d, refresh: () => void pick(canonicalId) })
+      setDetail({ ...d, refresh: () => void pick(canonicalId, { preserveDetail: true }) })
     } catch (e: any) { if (live()) setErr(String((e && e.message) || e || '题目详情加载失败')) }
     finally { if (state.abort === ctl) state.abort = null }
   }, [api])
@@ -289,11 +302,12 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
           <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginBottom: 6 }}>
             候选 {sampled.candidates ?? '—'} 题 · 策略：{sampled.strategy || '—'}（权重复用 SRS 的 1/(rate+0.15)，与错题本同源）
           </div>
+          {/* 新抽出的一批题是新卷：按身份重置练习会话；抽到同一数组对象不会重置。 */}
           <PoolSamplePractice questions={sampled.questions} api={api} onPickDetail={pick} />
         </Card>
       ) : null}
 
-      {detail ? <PoolDetail d={detail} onClose={() => setDetail(null)} onGo={onGo} api={api} /> : null}
+      {detail ? <PoolDetail key={String(detail.canonicalId || detail.id || '')} d={detail} onClose={closeDetail} onGo={onGo} api={api} /> : null}
 
       <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', lineHeight: 1.7 }}>
         统一题库是**派生层**：全部内容可从上游重建（上游仓库只读，永不修改）。

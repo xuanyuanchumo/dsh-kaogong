@@ -145,22 +145,59 @@ test('REVIEWAPI-08 真实报表：人工裁决修改 is_single_choice，物化�
   expect(src.includes("withTx(db, () =>"), '裁决与物化资格须在同一事务中').toBe(true)
 })
 
+test('REVIEWAPI-10 旧客户端仍按上游答案判分时服从人工裁决；返回答案/回炉/错题镜像一致', async () => {
+  const q0 = await h.JW('/api/pool/questions?module=' + encodeURIComponent('判断推理') + '&count=1')
+  const item = q0.questions?.[0]
+  expect(item, '前置：需要有可抽的题').toBeTruthy()
+  const id = item.canonicalId || item.id
+  const old = String(item.correctAnswer || '').toUpperCase()
+  const next = old === 'A' ? 'B' : 'A'
+  const saved = await h.PW('/api/pool/review', { canonicalId: id, verifiedAnswer: next })
+  expect(saved.ok).toBe(true)
+  // 旧页面捕获的 correctAnswer=old；判分必须覆盖到最新已存裁决 next，不把旧 JSON 当权威。
+  const stale = { ...item, correctAnswer: old, answer: old, canonicalId: id }
+  const wrongIfOld = await h.PW('/api/check', { question: stale, answer: old })
+  expect(wrongIfOld.isCorrect, '旧客户端按旧答案提交不应判对').toBe(false)
+  expect(wrongIfOld.correctAnswer, '判分返回答案未采用人工裁决').toBe(next)
+  const marked = await h.PW('/api/wrong', { question: stale })
+  expect(marked.ok).toBe(true)
+  const wb = await h.JW('/api/wrong')
+  const row = wb.wrong.find(w => w.sig === marked.sig)
+  expect(row.correctAnswer, '迟到错题快照覆盖人工答案').toBe(next)
+  expect(row.options, '错题回读选项形状未归一').toEqual(expect.objectContaining({ A: expect.any(String) }))
+  // 回炉快照有 canonicalId/真池补全或旧快照回放，两条路径都须显示人工裁决与新答案。
+  const srs = await h.JW('/api/questions?module=all&count=1&sort=srs')
+  expect(srs.mode).toBe('retry')
+  const live = srs.questions.find(x => x.canonicalId === id)
+  if (live) {
+    expect(live.correctAnswer).toBe(next)
+    const rightNow = await h.PW('/api/check', { question: { ...live, correctAnswer: old, canonicalId: id }, answer: next })
+    expect(rightNow.isCorrect, '回炉旧答案再次判分应服从当前人工答案').toBe(true)
+    expect(rightNow.wrongEvent?.type).toBe('promoted')
+    expect(rightNow.wrongEvent?.box).toBe(2)
+  }
+  const again = await h.JW('/api/wrong')
+  const after = again.wrong.find(w => w.sig === marked.sig)
+  expect(after.correctAnswer).toBe(next); expect(after.options).toEqual(row.options)
+})
+
 test('REVIEWAPI-09 重建不清个人裁决，并按新答案重算单选资格（独立 SQLite fixture）', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   const { saveQuestionReview, readQuestionReview } = await import('../../dist/adapters/questionReview.js')
   const db = new DatabaseSync(':memory:')
   db.exec(`CREATE TABLE question(canonical_id TEXT PRIMARY KEY, stem TEXT, options TEXT, answer TEXT, is_placeholder INTEGER, is_single_choice INTEGER);
     CREATE TABLE review(canonical_id TEXT PRIMARY KEY, official_answer TEXT, verified_answer TEXT, status TEXT, at TEXT);
-    CREATE TABLE wrong_book(ws TEXT, sig TEXT, canonical_id TEXT, correct_answer TEXT, srs_due_at INTEGER);
+    CREATE TABLE wrong_book(ws TEXT, sig TEXT, canonical_id TEXT, options TEXT, correct_answer TEXT, srs_due_at INTEGER);
     CREATE TABLE question_review(canonical_id TEXT PRIMARY KEY, official_answer TEXT, verified_answer TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'confirmed', at TEXT NOT NULL);`)
   db.prepare('INSERT INTO question VALUES(?,?,?,?,?,?)').run('q:fixture-review', '题干', '{"A":"甲","B":"乙"}', '', 0, 0)
-  db.prepare('INSERT INTO wrong_book VALUES(?,?,?,?,?)').run('PROJ', 'w1', 'q:fixture-review', '', null)
+  db.prepare('INSERT INTO wrong_book VALUES(?,?,?,?,?,?)').run('PROJ', 'w1', 'q:fixture-review', '[{"key":"A","label":"A","html":"甲"}]', '', null)
   const r = saveQuestionReview(db, { canonicalId: 'q:fixture-review', verifiedAnswer: 'b' })
   expect(r.ok).toBe(true)
   expect(r.record.officialAnswer).toBe('')
   expect(readQuestionReview(db, 'q:fixture-review')?.verifiedAnswer).toBe('B')
   expect(db.prepare("SELECT is_single_choice s, is_placeholder p FROM question WHERE canonical_id='q:fixture-review'").get()).toEqual({ s: 1, p: 0 })
   expect(db.prepare("SELECT correct_answer c FROM wrong_book WHERE sig='w1'").get().c).toBe('B')
+  expect(JSON.parse(db.prepare("SELECT options o FROM wrong_book WHERE sig='w1'").get().o)).toEqual({ A: '甲' })
   // 模拟全量重灌 question 与上游参考表（旧 state 从未写 review），用户态表保持。
   db.exec("DELETE FROM question; DELETE FROM review; INSERT INTO question VALUES('q:fixture-review','题干','{\"A\":\"甲\",\"B\":\"乙\"}','',0,0)")
   expect(db.prepare('SELECT COUNT(*) c FROM question_review').get().c).toBe(1)

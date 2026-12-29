@@ -20,7 +20,8 @@
  *   是这对映射的唯一有效验证方式，改动任一侧都要跑它。
  */
 
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgNormalizeOptions } from '../shared/kernel.js'
+import { hasQuestionReviewTable, applyEffectiveReview } from './questionReview.js'
 
 /**
  * ══ cycle-60 管理数据镜像写（双写期：progress.json 仍是读侧权威）══
@@ -43,6 +44,16 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   if (!db || !progress || typeof progress !== 'object') return out
   const key = String(ws || 'default')
   const now = new Date().toISOString()
+  // 人工裁决覆盖旧 JSON 错题快照；旧最小化夹具可无该表 → 退回原 SQL。
+  const canUseReview = hasQuestionReviewTable(db)
+  const protectedAnswerSql = canUseReview
+    ? `CASE
+         WHEN LENGTH(COALESCE(wrong_book.canonical_id, excluded.canonical_id, '')) > 0 THEN
+           COALESCE((SELECT verified_answer FROM question_review
+             WHERE canonical_id = COALESCE(wrong_book.canonical_id, excluded.canonical_id)
+               AND LENGTH(trim(verified_answer)) > 0), excluded.correct_answer)
+         ELSE excluded.correct_answer END`
+    : 'excluded.correct_answer'
   try {
     db.exec('BEGIN')
     /**
@@ -78,7 +89,9 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(ws, sig) DO UPDATE SET
            module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
-           correct_answer=excluded.correct_answer, analysis=excluded.analysis,
+           -- 个人人工裁决是有效答案：旧 progress JSON 快照不得把它覆盖回去。
+           correct_answer=${protectedAnswerSql},
+           analysis=excluded.analysis,
            wrong_count=excluded.wrong_count, box=excluded.box, consecutive=excluded.consecutive,
            mastered=excluded.mastered, last_at=excluded.last_at, source=excluded.source,
            exam=excluded.exam, year=excluded.year, paper_file=excluded.paper_file,
@@ -97,12 +110,14 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
            origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
-      for (const w of progress.wrongBook) {
+      // 新插入的行不在 ON CONFLICT 分支内，也须先应用有效裁决，不能把旧值写进新镜像行。
+      const incoming = canUseReview ? applyEffectiveReview(db, progress.wrongBook) as any[] : progress.wrongBook
+      for (const w of incoming) {
         if (!w || typeof w !== 'object') continue
         try {
           ins.run(
             key, String(w.sig || ''), String(w.module || ''), String(w.type || ''),
-            String(w.stem || ''), JSON.stringify(w.options || {}), String(w.correctAnswer || ''), String(w.analysis || ''),
+            String(w.stem || ''), JSON.stringify(kgNormalizeOptions(w.options || {})), String(w.effectiveAnswer || w.correctAnswer || ''), String(w.analysis || ''),
             Number(w.wrongCount || 0), Number(w.box || 0), Number(w.consecutive || 0), w.mastered ? 1 : 0,
             Number(w.lastAt || 0), String(w.source || ''), String(w.exam || ''), String(w.year || ''),
             String(w.paperFile || ''), String(w.groupMaterial || ''), Number(w.groupMaterialNo || 0), now,
@@ -207,15 +222,14 @@ export function readProgressFromDb(db: any, ws: string): any {
     // 错题本（wrong_book 全字段还原为 progress.wrongBook 形态）
     const wb = db.prepare(
       `SELECT sig, module, type, stem, options, correct_answer, analysis, wrong_count, box,
-        consecutive, mastered, last_at, source, exam, year, paper_file, group_material, group_material_no
+        consecutive, mastered, last_at, source, exam, year, paper_file, group_material, group_material_no, canonical_id
        FROM wrong_book WHERE ws=? ORDER BY last_at`,
     ).all(key) as any[]
-    out.wrongBook = wb.map(w => {
-      let options: any = {}
-      try { if (w.options) options = JSON.parse(String(w.options)) } catch { options = {} }
+    out.wrongBook = (hasQuestionReviewTable(db) ? applyEffectiveReview(db, wb) as any[] : wb).map(w => {
+      const options = kgNormalizeOptions(w.options || {})
       return {
         sig: w.sig, module: w.module, type: w.type, stem: w.stem, options,
-        correctAnswer: w.correct_answer, analysis: w.analysis,
+        correctAnswer: String(w.effectiveAnswer || w.correct_answer || ''), analysis: w.analysis,
         wrongCount: Number(w.wrong_count || 0), box: Number(w.box || 0),
         consecutive: Number(w.consecutive || 0), mastered: !!w.mastered,
         lastAt: Number(w.last_at || 0), source: w.source || null, exam: w.exam || null,

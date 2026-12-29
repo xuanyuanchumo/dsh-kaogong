@@ -89,8 +89,9 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 
 - `question_review(canonical_id PK, official_answer, verified_answer NOT NULL, status, at)`：本机用户人工校验答案。属于 `USER_TABLES`，`rebuildPool/clearPoolTables` **不清**；同一数据根按 canonical_id 在一台用户机器上全局生效，上游仓库继续只读。
 - `review` 保持派生参考语义，上游 `review_verified` 重建只写该表；读路径统一经 `adapters/questionReview.applyEffectiveReview` 以个人裁决优先，不回写或覆盖上游 `question.answer`。
-- 写口事务：裁决 upsert → 按有效答案重算 `is_placeholder` / `is_single_choice` → 同步已有 `wrong_book.correct_answer`；重建尾部 `reapplySavedQuestionReviews` 只重放派生标记，个人裁决不丢。
-- 读取投影覆盖详情、练习出站、深度题库、图推、真题卷与错题搜索；富选项数组统一归一为 `{A:文本}` 供单选 UI；旧 SQLite 库打开时自动 `CREATE TABLE IF NOT EXISTS`，无需清库或重写存量。
+- 写口事务：裁决 upsert → 按有效答案重算 `is_placeholder` / `is_single_choice` → 同步各 `ws` 已有 `wrong_book.correct_answer`/规范化选项，缺失 `srs_due_at` 才补，不改既有排期；重建尾部 `reapplySavedQuestionReviews` 只重放派生标记，个人裁决不丢。
+- 读取投影覆盖详情、练习出站、深度题库、图推、真题卷、错题搜索与回炉；`/api/check` 判分和 `/api/wrong` 主动标记先按 canonicalId 读有效答案，不信任旧页面/旧 JSON 的 `correctAnswer`；后台 `upsertWrongEntry` 执行时重读权威，整本进度镜像的新行/冲突更新同样保护人工答案，但保留派生增强列/SRS 语义。实际镜像库快照是兼容回退数据，不当作比 `question_review` 更高的权威。
+- `readWrongBook`/`readProgressFromDb` 回读以人工答案覆盖返回视图而不改旧镜像原文；缺 `question_review` 的旧最小夹具沿用原 SQL，正式旧库打开由现有 v10 迁移建表。富选项数组统一由 `shared/kernel.kgNormalizeOptions` 投影到服务端/错题库/镜像/客户端，畸形 JSON 普通 UI 回 `{}`、服务端旧 `normalizeOptions` API 保留可解释截断兜底。
 
 ### 3.1 canonical_id 派生（统一口径）
 

@@ -456,6 +456,41 @@ export function kgIsSingleChoiceAnswerable(q: any): boolean {
 }
 
 /**
+ * 选项展示归一（跨端单一事实源，纯函数、不修改入参）。
+ * 上游富数组 `{key,label,html}`、JSON 字符串与对象统一为 `{键:文本}`；畸形 JSON 按不可用选项回 `{}`。
+ * 服务端旧 normalizeOptions 出站 API 的 raw 截断兜底不在内核；嵌套 alias 只剥一层。
+ */
+export function kgNormalizeOptions(raw: any): Record<string, string> {
+  if (raw == null || raw === '') return {}
+  let obj: any = raw
+  if (typeof obj === 'string') {
+    try { obj = JSON.parse(obj) } catch { return {} }
+  }
+  const out: Record<string, string> = {}
+  if (typeof obj === 'string') return {}
+  if (Array.isArray(obj)) {
+    obj.forEach((item: any, i: number) => {
+      if (item == null) return
+      if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
+      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
+      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
+      out[key] = String(value == null ? '' : value)
+    })
+    return out
+  }
+  if (typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        // 兼容 {'A': {key:'A', label:'A', html:'...'}} 这种嵌套 alias。
+        const alias: any = v
+        out[k] = String(alias.html ?? alias.label ?? alias.text ?? alias.value ?? '')
+      } else out[k] = String(v == null ? '' : v)
+    }
+  }
+  return out
+}
+
+/**
  * SQL 正片段：判定「可进单选题池」的行（物化列 `is_single_choice = 1` 的生成依据）。
  * 与 `kgIsSingleChoiceAnswerable` 同义（单字母 A-D 且非占位）。
  */

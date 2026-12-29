@@ -14,6 +14,8 @@ import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwPaperMode, QwZoomHost } from '../question/question-kit.js'
 import { poolOptionsOf } from './pool-shared.js'
 
+/** 缺省无题集的稳定引用：效果依赖 qs 不得每次渲染造新数组。 */
+const POOL_SAMPLE_NO_QUESTIONS: any[] = []
 
 /**
  * 🃏 分层抽题练习卡（v1.38b）：**抽题结果的唯一呈现**——与卡片融合，不再「列表 + 练习区」两块重复。
@@ -24,7 +26,7 @@ import { poolOptionsOf } from './pool-shared.js'
  * · 主观题（无选项）诚实降级并给「跳过此题」出口（C32 教训：降级≠死路）。
  */
 export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
-  const qs = Array.isArray(questions) ? questions : []
+  const qs = Array.isArray(questions) ? questions : POOL_SAMPLE_NO_QUESTIONS
   const [idx, setIdx] = React.useState(0)
   const [sel, setSel] = React.useState(null as any)
   const [result, setResult] = React.useState(null as any)
@@ -47,11 +49,9 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
   React.useEffect(() => {
     supersede()
     setBusy(false)
+    // 新题集是一张新卷：必须回第 1 题；只清结果不清 idx，会让短于旧卷的新卷整张卡消失。
+    setIdx(0); setSel(null); setResult(null); setStat({ done: 0, right: 0 })
     return () => supersede()
-  }, [idx, qs, supersede])
-  React.useEffect(() => {
-    supersede()
-    setResult(null); setStat({ done: 0, right: 0 })
   }, [qs, supersede])
 
   const submit = React.useCallback(async () => {

@@ -45,6 +45,7 @@ import { auditDomains } from '../shared/domains.js'
 import { poolFresh } from './poolNaoku.js'
 import { dataLocationReport } from './dataRoot.js'
 import { makeImageSearchApi } from './imageSearchApi.js'
+import { effectiveQuestionForReview } from '../adapters/questionReview.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface CoreApiDeps {
@@ -152,8 +153,11 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     return out
   }
   if (path === '/api/check' && method === 'POST') {
-    const q = post.question
-    if (!q || !q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    const rawQ = post && post.question
+    if (!rawQ || typeof rawQ !== 'object') return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
+    // 判分权威优先：同一题的旧页面/JSON 快照或错题回放可能仍带旧答案。
+    const q: any = effectiveQuestionForReview(poolDb(), rawQ)
+    if (!q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
     const answer = (post.answer || '').toUpperCase().trim()
     const isCorrect = answer === q.correctAnswer
     const progress = domains.store.loadProgress(wsRaw || undefined)

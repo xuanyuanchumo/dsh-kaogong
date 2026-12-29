@@ -112,6 +112,8 @@ src/
 
 **v10 个人人工答案裁决是库内用户态（AUDIT-04）**：`question_review` 在 `USER_TABLES`，按 `canonical_id` 在同一数据根跨重建保留；`review` 仍是上游派生参考。读取统一走 `adapters/questionReview.ts` 投影，不手写第二套答案优先级或富选项归一。详情/服务端投影约定见研究 63、STORAGE-LAYER §3.3。
 
+**AUDIT-05 一致性边界**：判分、主动入错题、后台错题入队、进度镜像与错题/进度回读按本机有效答案投影；旧 JSON 可保留历史值但不是更高权威。富选项只走 `kgNormalizeOptions`（普通 UI 畸形输入回 `{}`），`poolOptionsOf` 必须保留显式本地函数以便 combo 合入。客户端单题按题键隔离、校验成功先同步显示后重取；分层抽题新 `qs` 引用清题号/统计与旧判分代次。详见研究 64。
+
 其他硬约束：
 - 迁移**只追加不修改**（已发布版本的列变更记录是历史事实）。
 - 迁移必须幂等（`IF NOT EXISTS` + 逐列探测后 `ALTER`）。

@@ -60,6 +60,7 @@ updated: 2026-12-29
 
 | **UI-37 仓库管理目录浏览的代次与关闭归属** | [62-UI-37仓库管理目录浏览的代次与关闭归属.md](62-UI-37仓库管理目录浏览的代次与关闭归属.md) | 旧目录/错误回包重开已关闭抽屉或覆盖新仓目录；实例内代次+可取消signal绑定，关闭/切仓/重入/卸载拒旧写，保留正常下钻/上级 | `client/views/repos-view.tsx` | ✅ 已合入集成分支（AUDIT-04） |
 | **AUDIT-04 全量闭环审计：答案裁决、数据投影与生命周期** | [63-AUDIT-04全量闭环审计.md](63-AUDIT-04全量闭环审计.md) | 人工裁决写用户态并统一生效；富选项归一；日历日同源；HTTP 默认拒绝缓存/严格状态；沙箱/热重载代次释放；非法回包拒写 | `adapters/questionReview.ts` `server/poolProjection.ts` `shared/kernel.ts` `server/httpTransport.ts` `host/index.ts` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
+| **AUDIT-05 答案快照与视图生命周期的一致性** | [64-AUDIT-05答案快照与视图生命周期的一致性.md](64-AUDIT-05答案快照与视图生命周期的一致性.md) | 人工答案覆盖镜像/迟到入队/回读/判分，富选项跨端归一；单题/短卷/关闭取消生命周期与旧回包拒写 | `adapters/questionReview.ts` `adapters/poolProgressMirror.ts` `shared/kernel.ts` `server/reviewStore.ts` `server/httpCoreApi.ts` `client/views/pool-detail.tsx` `client/views/pool-view.tsx` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

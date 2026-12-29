@@ -112,10 +112,11 @@ describe('BL-API-26 关系子图接线纪律', () => {
 
   it('点击收起后重新展开不得重复请求（state 复用）', () => {
     /**
-     * 判据：`open_()` 只在 `state === 'idle'` 时调用——
-     * 若改成无条件调用，每次展开都重发请求（render PDP-08 会红）。
+     * 判据：`open_()` 只在无数据可复用（idle）或失败后（err）时调用——
+     * 已成功（done）收起再展开复用数据不重发；失败重开必须真正重试，不能恢复旧错误。
+     * 行为红线由 AUDIT05-DETAIL-02 的失败→重试与成功→复用双向验证。
      */
-    expect(body, 'toggle 未按 state 门控加载').toMatch(/if \(state === 'idle'\) void open_\(\)/)
+    expect(body, 'toggle 未按 state 门控加载').toMatch(/if \(state === 'idle' \|\| state === 'err'\) void open_\(\)/)
   })
 })
 

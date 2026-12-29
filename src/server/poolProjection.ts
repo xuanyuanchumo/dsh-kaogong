@@ -18,7 +18,7 @@
  */
 
 import { applyEffectiveReview } from '../adapters/questionReview.js'
-import { kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
+import { kgIsSingleChoiceAnswerable, kgNormalizeOptions } from '../shared/kernel.js'
 
 /**
  * 出处链归一（cycle-64 · 用户要求「来源要细到具体外源题库」）。
@@ -125,48 +125,16 @@ export function questionToLegacyRow(d: any): any {
 /** 富选项/JSON 字符串/普通对象 → 规范的 {A: 文本}。输出端与错题快照同源，避免 UI 拿到裸数组。 */
 /** 纯归一函数：不改入参，对象保留键/值，数组按 key 转成 {A:文本}。 */
 export function normalizeOptions(raw: any): Record<string, string> {
-  if (raw == null || raw === '') return {}
-  let obj: any = raw
-  if (typeof obj === 'string') {
-    try { obj = JSON.parse(obj) } catch { return { raw: obj.slice(0, 600) } }
+  // API 兼容：畸形 JSON 的原文可解释兜底只留服务端出站函数；内核/UI/错题按"无可用选项"降级。
+  if (typeof raw === 'string' && raw.trim()) {
+    try { JSON.parse(raw) } catch { return { raw: raw.slice(0, 600) } }
   }
-  const out: Record<string, string> = {}
-  if (Array.isArray(obj)) {
-    obj.forEach((item: any, i: number) => {
-      if (item == null) return
-      if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
-      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
-      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
-      out[key] = String(value == null ? '' : value)
-    })
-    return out
-  }
-  if (typeof obj === 'object') {
-    for (const [k, v] of Object.entries(obj)) {
-      if (v && typeof v === 'object' && !Array.isArray(v)) {
-        // 兼容 {'A': {key:'A', label:'A', html:'...'}} 这种旧客户端永远渲染不出来的形态。
-        const alias: any = v
-        out[k] = String(alias.html ?? alias.label ?? alias.text ?? alias.value ?? '')
-      } else out[k] = String(v == null ? '' : v)
-    }
-  }
-  return out
+  return kgNormalizeOptions(raw)
 }
 
 /** 内层归一：已由 poolQuestionDetail 解过 JSON 的数组/对象，不重解析富选项 inner JSON。 */
 function normalizeOptionsObject(raw: any): Record<string, string> {
-  if (Array.isArray(raw)) {
-    const out: Record<string, string> = {}
-    raw.forEach((item: any, i: number) => {
-      if (item == null) return
-      if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
-      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
-      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
-      out[key] = String(value == null ? '' : value)
-    })
-    return out
-  }
-  return raw && typeof raw === 'object' ? normalizeOptions(raw) : {}
+  return raw && typeof raw === 'object' ? kgNormalizeOptions(raw) : {}
 }
 
 /**

@@ -8,7 +8,7 @@
  * 不修改上游 review_verified，也不回写第三方仓库；这是本机数据根的持久事实。
  */
 import { withTx } from './poolWriteQueue.js'
-import { kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable, kgSrsDueAt } from '../shared/kernel.js'
+import { kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable, kgSrsDueAt, kgNormalizeOptions } from '../shared/kernel.js'
 
 export interface QuestionReviewRecord {
   canonicalId: string
@@ -16,6 +16,12 @@ export interface QuestionReviewRecord {
   verifiedAnswer: string
   status: string
   at: string
+}
+
+/** 旧数据夹具/只读降级可能不含此表；正式库打开后必由 schema v10 创建。 */
+export function hasQuestionReviewTable(db: any): boolean {
+  try { return !!db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name='question_review'").get() }
+  catch { return false }
 }
 
 /** 统一答案格式（判分侧同样会 trim+upper；保留最多 32 字符防异常大值）。 */
@@ -70,6 +76,17 @@ export function applyEffectiveReview<T extends Record<string, any>>(db: any, row
 }
 
 /**
+ * 判分/错题收集同样服从本机有效答案，而不是信任旧快照/旧客户端里的 correctAnswer。
+ * 只覆盖传入的题目副本，绝不改调用方对象；找不到裁决时原样返回。
+ */
+export function effectiveQuestionForReview<T extends Record<string, any>>(db: any, q: T): T {
+  if (!q || typeof q !== 'object') return q
+  const rec = readQuestionReview(db, q.canonicalId || q.id)
+  if (!rec) return q
+  return { ...q, correctAnswer: rec.verifiedAnswer, answer: rec.verifiedAnswer, reviewed: true }
+}
+
+/**
  * 写入人工裁决（事务：裁决 + 可作答标记 + 既有错题答案快照同步）。
  * @returns {{ok:true, record:QuestionReviewRecord}|{ok:false, code:string, error:string}}
  */
@@ -99,8 +116,12 @@ export function saveQuestionReview(db: any, input: { canonicalId: any, verifiedA
         .run(kgIsPlaceholderQuestion(probe) ? 1 : 0, kgIsSingleChoiceAnswerable(probe) ? 1 : 0, canonicalId)
       // 已有错题快照的答案与实时投影一致，避免错题本/回炉仍显示/判分旧值。
       // 仅改答案；已有错题的排期由 SRS 推进，缺失 due 的行才补默认间隔。
-      db.prepare('UPDATE wrong_book SET correct_answer = ?, srs_due_at = COALESCE(srs_due_at, ?) WHERE canonical_id = ?')
-        .run(verifiedAnswer, kgSrsDueAt(Date.now(), 1), canonicalId)
+      // 同题可能在多个工作区留有错题快照：个人裁决在同一数据根全局生效。
+      // 同时把旧的富数组/JSON 选项规范成展示对象，现有面试/回炉 UI 无需各自兜底。
+      for (const w of db.prepare('SELECT ws, sig, options FROM wrong_book WHERE canonical_id = ?').all(canonicalId) as any[]) {
+        db.prepare('UPDATE wrong_book SET correct_answer = ?, options = ?, srs_due_at = COALESCE(srs_due_at, ?) WHERE ws = ? AND sig = ?')
+          .run(verifiedAnswer, JSON.stringify(kgNormalizeOptions(w.options || {})), kgSrsDueAt(Date.now(), 1), w.ws, w.sig)
+      }
     })
     return { ok: true, record: { canonicalId, officialAnswer, verifiedAnswer, status, at } as QuestionReviewRecord }
   } catch (e: any) {
