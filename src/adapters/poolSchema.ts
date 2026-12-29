@@ -254,6 +254,19 @@ CREATE TABLE IF NOT EXISTS review (
   verified_answer TEXT, status TEXT, at TEXT
 );
 
+-- v10 · 本机人工校验答案（用户态，重建不清）。
+-- 与上面的 review 严格分工：
+--   review          = 按上游 review_verified 重建的派生参考，全量重建会重灌；
+--   question_review = 用户此刻的裁决，跨重建保留，并在答案投影 / 判分前生效。
+-- canonical_id 唯一：个人裁决随数据根隔离，但在同一用户的多个会话/工作区共享。
+CREATE TABLE IF NOT EXISTS question_review (
+  canonical_id TEXT PRIMARY KEY,
+  official_answer TEXT,
+  verified_answer TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'confirmed',
+  at TEXT NOT NULL
+);
+
 -- ══ cycle-60 管理数据表（题库管理 / 刷题管理 / 错题管理）══
 -- 设计纪律（ARCH-CONVERGENCE-BASELINE §1 / STORAGE-LAYER §8）：
 --   · 只读整合的上游题库放 question/relation/asset（可由 rebuild 重建）；

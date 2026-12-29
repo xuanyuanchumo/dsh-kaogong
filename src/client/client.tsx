@@ -202,7 +202,7 @@ function KaogongMainPanel(props: any) {
         // cycle-46（用户确认项①·路由对齐）：manifest 声明 id 是 observability，路由键曾用 obs
         //（三方对账假漂移第三形态：同名异键）——统一为 manifest 口径；旧 'obs' 键保留一行
         // 别名分发（localStorage kg-native-view 可能存着旧键，读到了也能渲染）。
-        observability: { comp: NativeObsView, key: t => 'o' + t, props: () => ({ api, onGo: go, onReload: () => setTick((t: any) => t + 1) }) },
+        observability: { comp: NativeObsView, key: t => 'o' + t, props: () => ({ api, onGo: go }) },
         papers: { comp: NativePapersView, key: t => 'pp' + t + JSON.stringify(viewParams), props: () => ({ api, onGo: go, initialSubject: viewParams.subject || '' }) },
         // cycle-深链融合：exam 改为 papers + mode 深链的别名路由（消灭重复实现）。
         // 保留 exam 键兼容 localStorage 旧键、导航入口、onGo 出口；无 paperId 时进入卷列表，

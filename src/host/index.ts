@@ -10,13 +10,14 @@
  * 能力声明唯一来源：shared/manifest.js（UI/可观测/文档三方共用）。
  */
 
-import { startServer, attachWebRoute } from '../server/http.js'
+import { startServer, attachWebRoute, cleanupHttpRuntime, reviveHttpPool, beginHttpGeneration } from '../server/http.js'
 import { resetPoolDb } from '../adapters/poolDb.js'
 import { resetNaoku } from '../adapters/naoku.js'
 import { resetPaperIndex } from '../adapters/paperData.js'
 import { resetDataEvents } from '../server/dataEvents.js'
 import { resetGateState } from '../server/dataGate.js'
 import { resetMethodologyIndex } from '../server/methodologyApi.js'
+import { cancelActiveRebuilds, resetPoolRebuild } from '../server/poolRebuild.js'
 import { CAPABILITIES } from '../shared/manifest.js'
 // 阶段 4（issue #4 图片搜题）：宿主 AI 能力桥，经 options 注入 server 层（依赖反转，server 零宿主包依赖）
 import { createAiBridge } from './ai-bridge.js'
@@ -35,6 +36,30 @@ const PREFERRED_PORT = Number.isInteger(KG_PORT_RAW) && KG_PORT_RAW >= 1 && KG_P
   : 8400
 const MOUNT_PATH = '/kaogong'   // 宿主同源路由前缀（与 client 半的契约）
 const runtime: any = { port: null, server: null, adopted: false, boot: 'pending', tools: 0, mounted: false }
+/**
+ * AUDIT-04：宿主生命周期的卸载信号（跨热重载代次仍共享同一模块实例时也有效）。
+ * cleanup 同步 abort → 在途 startServer 在 probe/listen 后立刻收敛、不再回写 runtime/开回填。
+ */
+let activeLifecycle: AbortController | null = null
+/** 代次号：新代 apply 后旧代 cleanup/迟到回调不得再动全局态 */
+let applyGeneration = 0
+
+/**
+ * 取消在途启动与重建、关闭本代自建 server、释放统一库/只读连接。
+ * 供 host cleanup 调用；返回是否完成了卸载动作（幂等）。
+ */
+export function cleanupHostRuntime(options: { server?: any, adopted?: boolean, resetDb?: boolean, lifecycle?: AbortController } = {}): void {
+  const ctrl = options.lifecycle
+  try { ctrl?.abort(Object.assign(new Error('宿主插件已卸载'), { code: 'HOST_DISPOSED' })) } catch { /* 已取消 */ }
+  // 先终止重建 worker（同步 terminate），再关库——避免旧线程在 reset 之后继续写文件
+  try { resetPoolRebuild('宿主插件已卸载，重建已取消') } catch {}
+  try { cancelActiveRebuilds('宿主插件已卸载') } catch {}
+  try { if (options.server && !options.adopted) options.server.close() } catch {}
+  if (options.resetDb !== false) {
+    try { resetPoolDb() } catch {}
+  }
+  try { cleanupHttpRuntime() } catch {}
+}
 
 // 工具输出契约：canonical JSON {text} → 模型内容块
 // cycle-19 R-OUT-1（dsh-ops host-contract 技巧落地）：统一「正文 + 标记行」结构化卡片。
@@ -169,6 +194,19 @@ export const name = CAPABILITIES.plugin.name
 export const inject = ['tools']
 
 export function apply(ctx: any) {
+  // AUDIT-04：每代独立生命周期（disposed 标志 + abort 信号 + 代次号）。
+  // 旧代被 cleanup 后，它的 startServer .then 与 buildDomains 回填不得再写 runtime/开连接。
+  let disposed = false
+  const lifecycle = new AbortController()
+  const generation = ++applyGeneration
+  // 开启新运行时代次：上一代迟到回调/启动结果全部失效（同一模块实例热挂载也生效）
+  try { beginHttpGeneration() } catch {}
+  // 清理上一代可能遗留的在途 worker/作业态，再登记本代
+  try { resetPoolRebuild('宿主新一代挂载：清理旧代重建') } catch {}
+  activeLifecycle = lifecycle
+  // 新代恢复统一库启动（旧代关闭的可读连接按新代代次重新打开；迟到旧启动由代次守卫丢弃）
+  try { reviveHttpPool() } catch {}
+  const isCurrent = () => !disposed && !lifecycle.signal.aborted && generation === applyGeneration
   // 阶段 4（issue #4）：宿主 AI 能力桥（llm 已 inject，attachments 延迟取）——
   // 本代闭包持有；服务缺失时 bridge=null，server 层诚实降级，绝不拖垮插件加载。
   const aiBridge = createAiBridge(ctx)
@@ -181,13 +219,19 @@ export function apply(ctx: any) {
   ctx.inject(['webServer'], (injected: any) => {
     const ws = injected.get('webServer')
     if (!ws?.register) return
+    if (disposed || lifecycle.signal.aborted) return
     try {
-      const unmount = attachWebRoute(ws, MOUNT_PATH, { aiBridge })
+      const unmount = attachWebRoute(ws, MOUNT_PATH, { aiBridge, signal: lifecycle.signal })
       runtime.mounted = true
       console.log(`[dsh-kaogong]  宿主同源路由已挂载: ${MOUNT_PATH}/*`)
       return () => {
         try { unmount() } catch {}
         runtime.mounted = false
+        // 同源路由卸载也同步清理在途重建（幂等；新代挂载会重建自己的生命周期）
+        if (generation === applyGeneration) {
+          disposed = true
+          cleanupHostRuntime({ resetDb: false, lifecycle })
+        }
       }
     } catch (e) {
       // 受控降级：独立端口兜底仍在；绝不击杀宿主
@@ -198,8 +242,13 @@ export function apply(ctx: any) {
   // ── 兜底通道：独立端口（Electron 无 webServer / 测试 / 降级）──
   // cycle-48 strictNullChecks：null 初始化显式类型（赋值后为 Server/boolean/number）
   let myServer: any = null, myAdopted: any = false
-  startServer(PREFERRED_PORT, { aiBridge })
+  startServer(PREFERRED_PORT, { aiBridge, signal: lifecycle.signal })
     .then(({ server, port, adopted }) => {
+      if (disposed || !isCurrent()) {
+        // 卸载后才到达的启动结果：若刚 bind 了自有 server 立刻关闭；不回写 runtime、不预热/回填
+        try { if (server && !adopted) server.close() } catch {}
+        return
+      }
       myServer = server; myAdopted = adopted
       runtime.server = server
       runtime.port = port
@@ -208,6 +257,8 @@ export function apply(ctx: any) {
       console.log(`[dsh-kaogong]  学习平台就绪: ${base()} (${adopted ? 'adopt 既有实例' : '新绑定'})`)
     })
     .catch((e) => {
+      if (disposed || !isCurrent()) return
+      if (e && e.code === 'HOST_DISPOSED') { runtime.boot = 'cancelled'; return }
       runtime.boot = 'failed'
       console.error(`[dsh-kaogong] 服务启动失败(${e.code || 'ERR'}): ${e.message}`)
     })
@@ -494,12 +545,24 @@ export function apply(ctx: any) {
   // 闭包捕获本代 myServer（R7：模块级 runtime 跨代共享，不可用于清理判定）。
   if (ctx.effect) {
     ctx.effect(() => () => {
+      // AUDIT-04：cleanup 第一件事同步标记 disposed + abort：此后任何迟到回调都不属于本代
+      disposed = true
+      try { if (generation === applyGeneration) runtime.boot = 'disposed' } catch {}
+      if (generation === applyGeneration) {
+        if (activeLifecycle === lifecycle) activeLifecycle = null
+        cleanupHostRuntime({ resetDb: false, lifecycle })
+      } else {
+        // 旧代迟到 cleanup：只释放自己拥有的资源，不碰新代的取消域/重建态
+        try { lifecycle.abort(Object.assign(new Error('宿主插件已卸载'), { code: 'HOST_DISPOSED' })) } catch {}
+      }
       try { if (myServer && !myAdopted) myServer.close() } catch {}
       // cycle-35（句柄泄漏修复）：插件卸载必须同时关统一库连接——
       // 否则 Windows 上 `.kaogong.db` 句柄随宿主进程存活（handle.exe 实证 PID 26104
       // 在 set_plugin disabled 后仍持有 db/-wal/-shm 三句柄），
       // 任何其它进程的 rebuild（先删后建）都会 EPERM——重建语义被锁死。
       // naoku.db 同理（resetNaoku 是幂等的，重复调用无害）。
+      // AUDIT-04：先取消/重置重建 worker 与作业态（terminate 活跃线程），再关统一库
+      try { resetPoolRebuild() } catch {}
       try { resetPoolDb() } catch {}
       try { resetNaoku() } catch {}
       /**

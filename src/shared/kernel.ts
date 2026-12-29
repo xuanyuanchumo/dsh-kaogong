@@ -34,6 +34,16 @@ export function kgClamp01(v: any): number {
   return Math.min(1, Math.max(0, n))
 }
 
+/** 日历时区契约：日键与连击一律用本地自然日，避免 UTC+8 凌晨写入落到前一天。 */
+export function kgDayKey(dt: Date): string {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
+/** 读取本地日历的前一天（用 Date 构造处理跨月/闰年/夏令时，避免固定减 86400000）。 */
+export function kgPreviousDayKey(dt: Date): string {
+  return kgDayKey(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - 1, 12))
+}
+
 /** 定点小数（2 位）——遥测/评分展示口径统一 */
 export function kgRound2(v: any): number {
   const n = Number(v)

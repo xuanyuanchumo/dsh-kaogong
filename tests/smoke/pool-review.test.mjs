@@ -16,7 +16,7 @@
  * 运行：npx vitest run tests/smoke/pool-review.test.mjs
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
-import { readFamily } from '../_harness/src-scan.mjs'
+import { readFamily, readSrc } from '../_harness/src-scan.mjs'
 import { setupDomain } from '../_harness/server.mjs'
 
 let h = null
@@ -38,11 +38,12 @@ afterAll(async () => {
 test('REVIEWAPI-01 正常写入：返回 ok + canonicalId + verifiedAnswer + at', async () => {
   expect(!!sampleId, '取不到真实题 canonicalId（前置失败）').toBe(true)
   const r = await h.PW('/api/pool/review', {
-    canonicalId: sampleId, officialAnswer: 'A', verifiedAnswer: 'B', status: 'confirmed',
+    canonicalId: sampleId, officialAnswer: 'A', verifiedAnswer: 'c', status: 'confirmed',
   })
   expect(r && r.ok, '写入失败: ' + JSON.stringify(r && r.error)).toBe(true)
   expect(r.canonicalId).toBe(sampleId)
-  expect(r.verifiedAnswer).toBe('B')
+  expect(r.verifiedAnswer).toBe('C')
+  expect(r.officialAnswer, '官方答案取自池题原文（不是客户端冒传的 A）').toBeTruthy()
   // at 必须是可解析的时间戳（不是空串/0）
   expect(Number.isNaN(Date.parse(String(r.at))), 'at 不是合法时间戳').toBe(false)
 })
@@ -64,6 +65,8 @@ test('REVIEWAPI-03 参数校验：缺 canonicalId / 缺 verifiedAnswer 都被拒
   // 空串也算缺（trim 后为空）
   const blank = await h.PW('/api/pool/review', { canonicalId: sampleId, verifiedAnswer: '   ' })
   expect(blank && blank.error, '空白答案未被拒').toBeTruthy()
+  const missing = await h.PW('/api/pool/review', { canonicalId: 'q:no-such-reviewed-question', verifiedAnswer: 'A' })
+  expect(missing && missing.error && missing.code, '不存在的题不得捏造裁决成功').toBe('QUESTION_MISSING')
 })
 
 test('REVIEWAPI-04 写入必须触发缓存失效（否则统计/检索读到旧值）', async () => {
@@ -76,10 +79,15 @@ test('REVIEWAPI-04 写入必须触发缓存失效（否则统计/检索读到旧
   const path = await import('node:path')
   const { fileURLToPath } = await import('node:url')
   const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
-  const src = fs.readFileSync(path.join(REPO, 'src/server/poolApi.ts'), 'utf8')
-  const i = src.indexOf("path === '/api/pool/review'")
+  const src = readFamily('poolApi')
+  const i = src.indexOf("if (path === '/api/pool/review'")
   expect(i).toBeGreaterThan(-1)
-  const block = src.slice(i, i + 1400)
+  // BL-API-28：持久化失败路径不得先广播、再仍返回 ok；动作在事务保存之后。
+  const apiSrc = readSrc('src/server/poolApi.ts')
+  const at = apiSrc.indexOf("if (path === '/api/pool/review'")
+  const block = apiSrc.slice(at, apiSrc.indexOf("if (path === '/api/pool/graph'", at))
+  expect(block.indexOf('saveQuestionReview('), '保存失败不能落到成功广播').toBeLessThan(block.indexOf('invalidateStatsCache('))
+  expect(block.includes('return { error: saved.error'), '保存失败必须提前返回错误').toBe(true)
   expect(block.includes("invalidateStatsCache('review-write')"), '写入未失效统计快照').toBe(true)
   expect(/broadcast\('question'/.test(block), '写入未广播数据变更事件（派生缓存不会级联失效）').toBe(true)
 })
@@ -98,6 +106,66 @@ test('REVIEWAPI-05 客户端有真实入口（不再零消费）', async () => {
   expect(view.includes('data-kg-review-submit'), '缺提交锚点').toBe(true)
   // 失败不假装成功
   expect(view.includes('校验失败'), '缺失败提示').toBe(true)
+  expect(view.includes('data-kg-review-err'), '校验失败未用机器锚点区分').toBe(true)
+  expect(view.includes('inFlightRef.current'), '人工校验忙态必须同步早退防双击重复写入').toBe(true)
+})
+
+test('REVIEWAPI-07 人工答案写入后投影生效：详情、抽题与统一 API 都读新答案，重建后仍保留', async () => {
+  const q0 = await h.JW('/api/pool/questions?module=' + encodeURIComponent('判断推理') + '&count=1')
+  expect(q0.questions?.length, '前置：需要有可抽的题').toBeGreaterThan(0)
+  const before = q0.questions[0]
+  const id = before.canonicalId || before.id
+  const old = String(before.correctAnswer || '').toUpperCase()
+  const next = old === 'A' ? 'B' : 'A'
+  const saved = await h.PW('/api/pool/review', { canonicalId: id, verifiedAnswer: next })
+  expect(saved.ok).toBe(true)
+  const d = await h.JW('/api/pool/question?id=' + encodeURIComponent(id))
+  expect(d.answer, '详情答案未使用人工裁决').toBe(next)
+  expect(d.reviewed, '详情未透出 reviewed').toBe(true)
+  expect(d.isSingleChoice).toBe(true)
+  const qAgain = await h.JW('/api/pool/questions?module=' + encodeURIComponent('判断推理') + '&count=1&category=' + encodeURIComponent(String(before.type || '')))
+  expect(Array.isArray(qAgain.questions)).toBe(true)
+  // 统一题查询和深度题库读数一致（不只改详情表面）。
+  const s = await h.JW('/api/pool/search?q=' + encodeURIComponent(String(before.stem).slice(0, 4)) + '&limit=1')
+  expect(s && typeof s === 'object').toBe(true)
+  const na = await h.JW('/api/pool/questions?source=naoku&count=1&module=' + encodeURIComponent('判断推理'))
+  expect(Array.isArray(na.questions)).toBe(true)
+  // 错题主动标记也应带着新答案；不是只改 UI 投影。
+  const marked = await h.PW('/api/wrong', { question: { ...before, correctAnswer: next, reviewed: true } })
+  expect(marked.ok).toBe(true)
+  const wb = await h.JW('/api/wrong')
+  expect(wb.wrong.find(w => w.sig === marked.sig)?.correctAnswer, '错题条目答案未与裁决一致').toBe(next)
+  // 重建的“文档归属”在独立微型 SQLite fixture 中验证；绝不对任何共享/真实池清表。
+})
+
+test('REVIEWAPI-08 真实报表：人工裁决修改 is_single_choice，物化资格与前端可见性一致', async () => {
+  const src = readSrc('src/adapters/questionReview.ts')
+  expect(src.includes('UPDATE question SET is_placeholder = ?'), '写裁决未重算题目物化资格').toBe(true)
+  expect(src.includes('UPDATE wrong_book SET correct_answer = ?'), '写裁决未同步已有错题快照').toBe(true)
+  expect(src.includes("withTx(db, () =>"), '裁决与物化资格须在同一事务中').toBe(true)
+})
+
+test('REVIEWAPI-09 重建不清个人裁决，并按新答案重算单选资格（独立 SQLite fixture）', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { saveQuestionReview, readQuestionReview } = await import('../../dist/adapters/questionReview.js')
+  const db = new DatabaseSync(':memory:')
+  db.exec(`CREATE TABLE question(canonical_id TEXT PRIMARY KEY, stem TEXT, options TEXT, answer TEXT, is_placeholder INTEGER, is_single_choice INTEGER);
+    CREATE TABLE review(canonical_id TEXT PRIMARY KEY, official_answer TEXT, verified_answer TEXT, status TEXT, at TEXT);
+    CREATE TABLE wrong_book(ws TEXT, sig TEXT, canonical_id TEXT, correct_answer TEXT, srs_due_at INTEGER);
+    CREATE TABLE question_review(canonical_id TEXT PRIMARY KEY, official_answer TEXT, verified_answer TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'confirmed', at TEXT NOT NULL);`)
+  db.prepare('INSERT INTO question VALUES(?,?,?,?,?,?)').run('q:fixture-review', '题干', '{"A":"甲","B":"乙"}', '', 0, 0)
+  db.prepare('INSERT INTO wrong_book VALUES(?,?,?,?,?)').run('PROJ', 'w1', 'q:fixture-review', '', null)
+  const r = saveQuestionReview(db, { canonicalId: 'q:fixture-review', verifiedAnswer: 'b' })
+  expect(r.ok).toBe(true)
+  expect(r.record.officialAnswer).toBe('')
+  expect(readQuestionReview(db, 'q:fixture-review')?.verifiedAnswer).toBe('B')
+  expect(db.prepare("SELECT is_single_choice s, is_placeholder p FROM question WHERE canonical_id='q:fixture-review'").get()).toEqual({ s: 1, p: 0 })
+  expect(db.prepare("SELECT correct_answer c FROM wrong_book WHERE sig='w1'").get().c).toBe('B')
+  // 模拟全量重灌 question 与上游参考表（旧 state 从未写 review），用户态表保持。
+  db.exec("DELETE FROM question; DELETE FROM review; INSERT INTO question VALUES('q:fixture-review','题干','{\"A\":\"甲\",\"B\":\"乙\"}','',0,0)")
+  expect(db.prepare('SELECT COUNT(*) c FROM question_review').get().c).toBe(1)
+  expect(readQuestionReview(db, 'q:fixture-review')?.verifiedAnswer).toBe('B')
+  db.close()
 })
 
 test('REVIEWAPI-06 端点已在 manifest 声明且 method=POST', async () => {

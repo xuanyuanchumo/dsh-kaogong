@@ -58,7 +58,8 @@ updated: 2026-12-29
 | **全栈闭环与 DSH 官方规范对齐（AUDIT-02）** | [42-AUDIT-02全栈对齐审计.md](42-AUDIT-02全栈对齐审计.md) | DSH 0.4 升级指南逐条核对（3 项 Cordis 变更零命中；tools.md exec.signal 真实缺口）+ 工具取消转发 82ms 收敛 + 4 个统一响应安全头 + UI-GUIDE 文档损伤修复 + 3 条恒真假绿守卫根治 | `src/host/index.ts` `src/server/httpTransport.ts` `src/shared/media.ts` `docs/agents/UI-GUIDE.md` | ✅ 已落地 |
 | **AUDIT-03 深度闭环与发布对齐** | [43-AUDIT-03深度闭环与发布对齐.md](43-AUDIT-03深度闭环与发布对齐.md) | BL-SPLIT-03 naoku.ts 死代码清理（260→24 有效行）+ poolApi.ts 职责拆分（576→297，外提 poolProjection/poolSample）+ CI/Release workflow Node 22→24 对齐 engines.node（EBADENGINE 根治） | `src/adapters/naoku.ts` `src/server/poolProjection.ts` `src/server/poolSample.ts` `.github/workflows/ci.yml` | ✅ 已落地 |
 
-| **UI-37 仓库管理目录浏览的代次与关闭归属** | [62-UI-37仓库管理目录浏览的代次与关闭归属.md](62-UI-37仓库管理目录浏览的代次与关闭归属.md) | 旧目录/错误回包重开已关闭抽屉或覆盖新仓目录；实例内代次+可取消signal绑定，关闭/切仓/重入/卸载拒旧写，保留正常下钻/上级 | `client/views/repos-view.tsx` | ✅ 草稿分支 |
+| **UI-37 仓库管理目录浏览的代次与关闭归属** | [62-UI-37仓库管理目录浏览的代次与关闭归属.md](62-UI-37仓库管理目录浏览的代次与关闭归属.md) | 旧目录/错误回包重开已关闭抽屉或覆盖新仓目录；实例内代次+可取消signal绑定，关闭/切仓/重入/卸载拒旧写，保留正常下钻/上级 | `client/views/repos-view.tsx` | ✅ 已合入集成分支（AUDIT-04） |
+| **AUDIT-04 全量闭环审计：答案裁决、数据投影与生命周期** | [63-AUDIT-04全量闭环审计.md](63-AUDIT-04全量闭环审计.md) | 人工裁决写用户态并统一生效；富选项归一；日历日同源；HTTP 默认拒绝缓存/严格状态；沙箱/热重载代次释放；非法回包拒写 | `adapters/questionReview.ts` `server/poolProjection.ts` `shared/kernel.ts` `server/httpTransport.ts` `host/index.ts` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

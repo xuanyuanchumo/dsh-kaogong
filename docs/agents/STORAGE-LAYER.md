@@ -1,7 +1,7 @@
 ---
 title: 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 status: current
-updated: 2026-11-26
+updated: 2026-12-29
 ---
 # 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 
@@ -68,9 +68,11 @@ L1 数据源层（Source）  16 个第三方仓库（只读，永不修改）
 
 ---
 
-## 3. Schema（`POOL_SCHEMA_VERSION = 1`）
+## 3. Schema（`POOL_SCHEMA_VERSION = 10`）
 
-```
+> **AUDIT-04 校准**：下面保留 v1 最初设计的十张基座表作为结构示意；当前版本号与表清单的单一事实源为 `src/shared/storage.ts`（`POOL_TABLES` / `USER_TABLES` / `META_TABLES` 与 `src/adapters/poolSchema.ts`）。不要从本节示例推断当前迁移版本。
+
+```text
 meta(k,v)                       —— schema_version / built_at / source_fingerprint / ingest_stats / source_registry
 source(id,tier,upstream_url,…)  —— 源目录（只读登记）
 asset(id,source_id,rel_path,…)  —— L1 资产账本（文件级引用，不复制）
@@ -80,8 +82,15 @@ relation(rel_type,src_*,dst_*,weight,evidence)  —— 统一边表（10 种 rel
 material(mid UNIQUE,…)          —— 共享材料实体
 question_fts                    —— FTS5 trigram（content='question' 外部内容表）
 study_event(…)                  —— 用户态学习事件
-review(canonical_id PK,…)       —— 人工校验
+review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌，不承载个人裁决）
 ```
+
+### 3.3 v10 用户态人工裁决
+
+- `question_review(canonical_id PK, official_answer, verified_answer NOT NULL, status, at)`：本机用户人工校验答案。属于 `USER_TABLES`，`rebuildPool/clearPoolTables` **不清**；同一数据根按 canonical_id 在一台用户机器上全局生效，上游仓库继续只读。
+- `review` 保持派生参考语义，上游 `review_verified` 重建只写该表；读路径统一经 `adapters/questionReview.applyEffectiveReview` 以个人裁决优先，不回写或覆盖上游 `question.answer`。
+- 写口事务：裁决 upsert → 按有效答案重算 `is_placeholder` / `is_single_choice` → 同步已有 `wrong_book.correct_answer`；重建尾部 `reapplySavedQuestionReviews` 只重放派生标记，个人裁决不丢。
+- 读取投影覆盖详情、练习出站、深度题库、图推、真题卷与错题搜索；富选项数组统一归一为 `{A:文本}` 供单选 UI；旧 SQLite 库打开时自动 `CREATE TABLE IF NOT EXISTS`，无需清库或重写存量。
 
 ### 3.1 canonical_id 派生（统一口径）
 

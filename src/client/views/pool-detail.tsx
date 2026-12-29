@@ -224,32 +224,50 @@ function PoolReviewBtn({ d, api }: any) {
   const [val, setVal] = React.useState('')
   const [state, setState] = React.useState('idle')  // idle | busy | done | err
   const [msg, setMsg] = React.useState('')
+  const [saved, setSaved] = React.useState(null)   // 成功后保留已校验值，供父层立即刷新与展示
+  // 同步闸防同一帧双击相互覆盖（state 更新要到下一渲染才体现在闭包里）。
+  const inFlightRef = React.useRef(false)
   const cur = String((d && (d.answer || d.correctAnswer)) || '')
-  const start = () => { setVal(cur); setMsg(''); setOpen(true) }
+  // 同一详情实例刷新后使用服务端已归一的新值；失败重开仍保留上一成功确认（如有），不把未生效输入当已提交。
+  const start = () => { setVal(String((d && d.answer) || (saved && saved.verifiedAnswer) || cur)); setMsg(''); setOpen(true) }
   const submit = React.useCallback(async () => {
+    if (state === 'busy' || inFlightRef.current) return
     const v = String(val || '').trim()
     if (!v) { setState('err'); setMsg('答案不能为空'); return }
+    if (!/^[A-D]$/i.test(v)) { setState('err'); setMsg('当前仅支持单选 A/B/C/D；多选或主观题请保留原答案'); return }
     if (!d || !d.canonicalId) { setState('err'); setMsg('缺少 canonicalId，无法校验'); return }
+    inFlightRef.current = true
     setState('busy')
     try {
       const out = await api('/pool/review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ canonicalId: d.canonicalId, officialAnswer: cur, verifiedAnswer: v, status: 'confirmed' }),
+        body: JSON.stringify({ canonicalId: d.canonicalId, verifiedAnswer: v, status: 'confirmed' }),
       })
-      if (out && out.ok) { setState('done'); setMsg('已校验为 ' + v); setOpen(false) }
+      if (out && out.ok) {
+        setSaved(out)
+        setState('done'); setMsg('已校验为 ' + out.verifiedAnswer + '，已同步到题目与错题本'); setOpen(false)
+        // 保持父层 detail 与真实后端一致；卡片答案行立即显示新值，不要求用户重新搜索。
+        if (typeof d.refresh === 'function') d.refresh()
+        else if (typeof d.onReviewed === 'function') d.onReviewed(out)
+      }
       else { setState('err'); setMsg(String((out && out.error) || '校验失败')) }
     } catch (e: any) { setState('err'); setMsg(String((e && e.message) || e)) }
-  }, [api, d, val, cur])
-  if (state === 'done') return <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span>
-  if (!open) return <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{'校验答案'}</button>
-  return (
+    finally { inFlightRef.current = false }
+  }, [api, d, val, cur, state])
+  if (!open) return (
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      <button style={KV_BTN} data-kg-review-open="1" onClick={start}>{state === 'done' ? '修改答案校验' : '校验答案'}</button>
+      {state === 'done' ? <span data-kg-review-done="1" style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: '#059669' }}>{msg}</span> : null}
+    </span>
+  )
+  return (
+    <span data-kg-review-open="1" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <input value={val} onChange={(e: any) => setVal(e.target.value)} placeholder="人工核对后的答案"
         data-kg-review-input="1"
         style={{ fontSize: 11, width: 120, padding: '3px 6px', borderRadius: 6, border: '1px solid rgba(148,163,184,.4)' }} />
       <button style={KV_BTN} disabled={state === 'busy'} data-kg-review-submit="1" onClick={submit}>{state === 'busy' ? '提交中…' : '确认'}</button>
       <button style={KV_BTN} onClick={() => { setOpen(false); setState('idle'); setMsg('') }}>{'取消'}</button>
-      {state === 'err' ? <span style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
+      {state === 'err' ? <span data-kg-review-err="1" style={{ fontSize: 9.5, color: C_AMBER }}>{msg}</span> : null}
     </span>
   )
 }
@@ -369,11 +387,15 @@ function PoolAnalysisVersionsBtn({ d, api }: any) {
            * 答案分歧是比解析差异更硬的信号（解析措辞不同很常见，答案不同则是数据冲突）。
            * 单独一行、更高优先级，并直接指向可执行的「校验答案」。
            */}
-          {answers.size > 1 ? (
-            <div data-kg-analysis-versions-answer-conflict="1" style={{ fontSize: 10.5, color: '#dc2626', marginBottom: 6, fontWeight: 700 }}>
-              {'答案冲突：' + [...answers].join(' / ') + ' —— 请用上方「校验答案」裁决'}
-            </div>
-          ) : null}
+      {answers.size > 1 && !(d && d.reviewed) ? (
+        <div data-kg-analysis-versions-answer-conflict="1" style={{ fontSize: 10.5, color: '#dc2626', marginBottom: 6, fontWeight: 700 }}>
+          {'答案冲突：' + [...answers].join(' / ') + ' —— 请用上方「校验答案」裁决'}
+        </div>
+      ) : answers.size > 1 ? (
+        <div data-kg-analysis-versions-answer-conflict="1" data-kg-review-resolved="1" style={{ fontSize: 10.5, color: '#047857', marginBottom: 6, fontWeight: 700 }}>
+          {'各来源答案冲突：' + [...answers].join(' / ') + ' —— 已按人工校验采用 ' + String(d.answer) + '（可修改校验）'}
+        </div>
+      ) : null}
           {versions.map((v: any, i: number) => (
             <details key={i} style={{ marginBottom: 3 }} data-kg-analysis-version={String((v && v.sourceId) || i)}>
               <summary style={{ fontSize: 10.5, color: '#0369a1', cursor: 'pointer' }}>
@@ -453,7 +475,7 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
         </div>
       ) : null}
       {/* ⑤ 答案 */}
-      {answer ? <div style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>正确答案：{answer}</div> : null}
+      {answer ? <div data-kg-pool-answer="1" style={{ fontSize: 11, marginBottom: 8, padding: '5px 9px', background: 'rgba(16,185,129,.09)', borderRadius: 8, color: '#047857' }}>正确答案：{answer}{d.reviewed ? '（人工校验）' : ''}</div> : null}
       {/* ⑥ 解析（放宽到 3000 字） */}
       {d.analysis ? (
         <details style={{ marginBottom: 8 }}>

@@ -186,6 +186,9 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
    * 现由 useAutoRetry 提供退避重试 + 可见计数 + 立即重试入口（三件套缺一不可）。
    */
   const auto = useAutoRetry(!!err, load)
+  React.useEffect(() => {
+    if (!err && data) auto.reset()
+  }, [err, data, auto.reset])
 
   React.useEffect(() => {
     aliveRef.current = true

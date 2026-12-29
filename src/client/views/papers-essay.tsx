@@ -37,14 +37,34 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
   // T-021：材料-题目联动（点关联段号 → 滚动并高亮；若目标材料处于折叠态先自动展开）
   const [hlNo, setHlNo] = React.useState(0)
   const matRefs = React.useRef({})
+  // 延时滚动的计划与计时器只归当前已挂载观察者；换题、重复定位或卸载不得执行旧回调。
+  const jumpPlanRef: any = React.useRef(null)
+  const cancelMaterialJump = () => {
+    const plan = jumpPlanRef.current
+    if (!plan) return
+    jumpPlanRef.current = null
+    try { clearTimeout(plan.timer) } catch { /* 已触发，代次仍保证拒旧 */ }
+    plan.disposed = true
+  }
+  React.useEffect(() => {
+    const plan = jumpPlanRef.current
+    if (plan) plan.disposed = false
+    return cancelMaterialJump
+  }, [])
   const jumpToMaterial = (no: number) => {
+    cancelMaterialJump()
     setShowMaterials(true)
     setCollapsedMats((m: any) => (m[no] ? { ...m, [no]: false } : m))   // 折叠中的关联材料自动展开，否则滚过去看不到正文
     setHlNo(no)
-    setTimeout(() => {
+    const plan: any = { disposed: false, timer: null, no }
+    plan.timer = setTimeout(() => {
+      if (jumpPlanRef.current !== plan || plan.disposed) return
+      jumpPlanRef.current = null
+      plan.timer = null
       const el = matRefs.current[no]
       if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, 160)
+    jumpPlanRef.current = plan
   }
   /** 把「材料 1、材料 3」解析成段号数组 */
   const parseMatNos = (txt: string): number[] => {
@@ -145,7 +165,7 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
     return (
       <div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <button style={KV_BTN} onClick={() => { setCur(null); setAnswer('') }}>{'返回题目列表'}</button>
+          <button style={KV_BTN} onClick={() => { cancelMaterialJump(); setCur(null); setAnswer('') }}>{'返回题目列表'}</button>
           <span style={KV_TAG}>{cur.year + ' ' + cur.exam + ' ' + cur.paperType}</span>
           {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cur.score + ' 分'}</span> : null}
         </div>
@@ -286,6 +306,7 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
             key={i}
             style={{ padding: '9px 11px', borderRadius: 9, marginBottom: 5, background: 'rgba(148,163,184,.06)', cursor: 'pointer', fontSize: 12.5, lineHeight: 1.65 }}
             onClick={() => {
+            cancelMaterialJump()
             setCur(q); setAnswer(readDraft(q)); setResult(null); setPaperDetail(null); setShowMaterials(true); setCollapsedMats({})
             api('/paper?id=' + encodeURIComponent(q.paperId)).then((d: any) => setPaperDetail(d)).catch(() => setPaperDetail({ materials: [] }))
           }}

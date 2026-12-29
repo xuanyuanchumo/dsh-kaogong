@@ -29,31 +29,76 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
   const [sel, setSel] = React.useState(null as any)
   const [result, setResult] = React.useState(null as any)
   const [busy, setBusy] = React.useState(false)
+  const [submitErr, setSubmitErr] = React.useState('')
   const [stat, setStat] = React.useState({ done: 0, right: 0 })
+  // 作答属于这一题+这张卷；切换题/重练/新题集后旧请求即使迟到也不能揭示或计分。
+  const attemptRef = React.useRef({ generation: 0, abort: null as any })
   const q = qs[idx] || null
   const options = q ? poolOptionsOf(q.options || q.answer) : {}
   const hasOptions = Object.keys(options).length > 0
+  const supersede = React.useCallback(() => {
+    const cur = attemptRef.current
+    cur.generation++
+    const ctl = cur.abort
+    cur.abort = null
+    try { if (ctl && typeof ctl.abort === 'function') ctl.abort() } catch { /* 忽略已取消 */ }
+    setSubmitErr('')
+  }, [])
+  React.useEffect(() => {
+    supersede()
+    setBusy(false)
+    return () => supersede()
+  }, [idx, qs, supersede])
+  React.useEffect(() => {
+    supersede()
+    setResult(null); setStat({ done: 0, right: 0 })
+  }, [qs, supersede])
 
   const submit = React.useCallback(async () => {
     if (!q || !sel || busy) return
-    setBusy(true)
+    setSubmitErr('')
+    const state = attemptRef.current
+    const generation = ++state.generation
+    const live = () => state.generation === generation
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    state.abort = ctl
+    setBusy(true); setResult(null)
     try {
       const r = await api('/check', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
+        ...(ctl ? { signal: ctl.signal } : {}),
         body: JSON.stringify({ question: q, answer: sel }),
       })
+      if (!live()) return
+      // 业务错误仍是 HTTP200；没有真实布尔判分不得揭示为“回答错误”或计入已答。
+      if (!r || typeof r.isCorrect !== 'boolean') {
+        setResult(null)
+        setSubmitErr(String((r && (r.hint || r.error)) || '判分服务未返回结果，请重试'))
+        return
+      }
       setResult(r)
-      setStat((s: any) => ({ done: s.done + 1, right: s.right + (r && r.isCorrect ? 1 : 0) }))
-    } catch { /* 判分失败保留作答态，用户可重试 */ }
-    finally { setBusy(false) }
+      setStat((s: any) => ({ done: s.done + 1, right: s.right + (r.isCorrect ? 1 : 0) }))
+    } catch (e: any) {
+      if (live()) {
+        // 保留选择与题面；显示可重试原因，不能静默当作提交成功。
+        setSubmitErr(String((e && e.message) || e || '判分请求失败，请重试'))
+      }
+    } finally {
+      if (state.abort === ctl) state.abort = null
+      if (live()) setBusy(false)
+    }
   }, [q, sel, busy, api])
 
   const next = React.useCallback(() => {
+    supersede()
+    setBusy(false)
     setIdx((i: number) => Math.min(i + 1, qs.length - 1))
     setSel(null); setResult(null)
-  }, [qs.length])
+  }, [qs.length, supersede])
 
-  const reset = React.useCallback(() => { setIdx(0); setSel(null); setResult(null); setStat({ done: 0, right: 0 }) }, [])
+  const reset = React.useCallback(() => {
+    supersede(); setBusy(false); setIdx(0); setSel(null); setResult(null); setStat({ done: 0, right: 0 })
+  }, [supersede])
 
   if (!q) return null
   const answered = !!result
@@ -82,7 +127,7 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
             correctAnswer: qq.correctAnswer || qq.answer,
           }))}
           current={idx}
-          onJump={(i: number) => { if (i >= 0 && i < qs.length) { setIdx(i); setSel(null); setResult(null) } }}
+          onJump={(i: number) => { supersede(); if (i >= 0 && i < qs.length && i !== idx) { setIdx(i); setSel(null); setResult(null) }; setBusy(false) }}
           paperMeta={{ subject: q.module || '分层抽题' }}
           selected={sel || undefined}
           right={rightAnswer || undefined}
@@ -109,6 +154,12 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
             : <button style={{ ...KV_BTN, marginLeft: 10 }} onClick={reset}>本轮完成 · 再来一轮</button>}
         </div>
       )}
+      {submitErr ? (
+        <div role="alert" data-kg-practice-error="1" style={{ fontSize: 11.5, color: C_AMBER, marginTop: 8 }}>
+          {'判分未完成：' + submitErr}
+          {!busy && sel ? <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={submit}>重试判分</button> : null}
+        </div>
+      ) : null}
     </div>
   )
 }

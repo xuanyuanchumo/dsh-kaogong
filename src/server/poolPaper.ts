@@ -17,6 +17,7 @@ import { poolDb } from '../adapters/poolDb.js'
 import { errFields } from '../shared/errors.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全部真题卷）
 import { kgLikeContains } from '../shared/kernel.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
 
 /**
  * cycle-60 R9：方法论参考从 knowledge 表读（替代 getMethodRef 的 md 直读）。
@@ -154,12 +155,13 @@ export function poolLoadPaper(paperId: string): any {
       material_mid, qtype, module, canonical_id
       FROM question WHERE paper_id=? ORDER BY q_no`).all(paperId) as any[]
   } catch { rows = [] }
-  const questions = rows.map(r => {
+  const questions = applyEffectiveReview(db, rows).map(r => {
     let options: any = {}
     try { if (typeof r.options === 'string' && r.options) options = JSON.parse(r.options) } catch { options = {} }
     return {
       no: Number(r.no || 0), stem: String(r.stem || ''), type: String(r.qtype || ''), options,
-      correctAnswer: String(r.correct_answer || ''),
+      correctAnswer: String(r.effectiveAnswer || r.correct_answer || ''),
+      ...(r.effectiveAnswer ? { reviewed: true } : {}),
       score: r.score == null ? null : Number(r.score),
       requirement: String(r.requirement || ''), relatedMaterials: String(r.relatedMaterials || ''),
       reference: String(r.reference || ''), analysis: String(r.analysis || ''),

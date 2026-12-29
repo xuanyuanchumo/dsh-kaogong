@@ -15,6 +15,7 @@ import { poolDb } from '../adapters/poolDb.js'
 import { computeFreshness } from './poolObservability.js'
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
 import { kgLikeContains } from '../shared/kernel.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
 
 /**
  * 整库数据质量门（仍有独立用途：白盒提示「旧库建议重建」）。
@@ -61,8 +62,9 @@ export function poolRowToNaoku(r: any): any {
     paper: r.paper || '',
     stem: r.stem || '',
     options: options || {},
-    answer: r.answer || '',
-    correctAnswer: r.answer || '',
+    answer: r.effectiveAnswer || r.answer || '',
+    correctAnswer: r.effectiveAnswer || r.answer || '',
+    ...(r.effectiveAnswer ? { reviewed: true } : {}),
     analysis: r.analysis || '',
     reasoning: r.reasoning || '',
     fastest: r.fastest || '',
@@ -124,7 +126,7 @@ export function makePoolNaokuReader() {
     if (opts.kadian) { where.push("(kadian = ? OR kadian LIKE ? ESCAPE '\\')"); args.push(opts.kadian, kgLikeContains(opts.kadian)) }
     const order = opts.random === false ? 'id' : 'RANDOM()'
     const rows = q(db, `SELECT * FROM question WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`, ...args, Math.min(100, Math.max(1, opts.count || 1)))
-    return rows.map(poolRowToNaoku)
+    return applyEffectiveReview(db, rows).map(poolRowToNaoku)
   }
 
   function kadian(query: string, limit = 20): any[] {

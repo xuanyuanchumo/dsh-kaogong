@@ -12,7 +12,7 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgDayKey, kgPreviousDayKey } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
@@ -383,7 +383,7 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     return picked
   }
 
-  function statsSnapshot(wsRaw: any) {
+  function statsSnapshot(wsRaw: any, now: Date = new Date()) {
     const p = loadProgress(wsRaw)
     // cycle-21（issue #3）统计隔离：补录条目（source==='import'）是**历史**练习——
     // 不进「今日新刷/打卡/趋势」（否则整批历史算成今天新刷），只体现在错题本与累计量。
@@ -397,12 +397,22 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     }
     const days = entries(byDay).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-14)
       .map(([date, v]) => ({ date, ...v, rate: v.answered ? Math.round(v.correct / v.answered * 100) : 0 }))
-    const localDay = (dt: any) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+    // 与写入方使用同一个本地日历日键（显式本地 Y-M-D，不依赖 UTC toISOString 偏移）。
+    const noonOfLocalKey = (key: string): Date => {
+      const [y, m, d] = key.split('-').map(Number)
+      return new Date(y, m - 1, d, 12)
+    }
+    const localDay = (dt: any) => kgDayKey(dt)
     const set = new Set(Object.keys(byDay))
     let streak = 0
-    const cur = new Date()
-    if (!set.has(localDay(cur))) cur.setDate(cur.getDate() - 1) // 今天没学不打断昨天前的连击
-    for (; streak < 60;) { if (!set.has(localDay(cur))) break; streak++; cur.setDate(cur.getDate() - 1) }
+    // 今天未学习仍允许从昨天续算（今天尚未结束）；昨天也没有则连击自然为 0。
+    let cursor = localDay(now)
+    if (!set.has(cursor)) cursor = kgPreviousDayKey(noonOfLocalKey(cursor))
+    for (; streak < 60;) {
+      if (!set.has(cursor)) break
+      streak++
+      cursor = kgPreviousDayKey(noonOfLocalKey(cursor))
+    }
     const mastery: any = {}
     for (const [m, s] of entries(p.byModule || {})) {
       const rate = s.answered ? s.correct / s.answered : 0

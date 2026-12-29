@@ -21,7 +21,8 @@
  *   新增模式时必须在响应里透出 `available`（候选池大小），让可达性可观测。
  */
 
-import { moduleWeakness, kgIsPlaceholderQuestion, kgLikeContains } from '../shared/kernel.js'
+import { moduleWeakness, kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable, kgLikeContains } from '../shared/kernel.js'
+import { applyEffectiveReview } from '../adapters/questionReview.js'
 
 export function handlePoolQuestions(ctx: any, query: any): any {
   const { requireDb, loadProgress, getCachedStats, questionToLegacyRow, poolQuestionDetail, weaknessOf, weightedPick } = ctx
@@ -175,7 +176,12 @@ export function handlePoolQuestions(ctx: any, query: any): any {
       if (!ids.has(cid)) { cand.push({ canonical_id: cid, module: r.module, stem: '' }); ids.add(cid); added++ }
     }
   }
-  if (!cand.length) return { questions: [], count: 0, fallback: false, hint: '统一池内无匹配题（放宽 module/kadian 过滤）' }
+  if (!cand.length) return {
+    questions: [], count: 0, requested, capped, available: 0, fallback: false,
+    hint: '统一池内无匹配题（放宽 module/kadian 过滤）',
+    // 保持既有提示形状：业务空集不是调用参数错误；仅补错误码方便前端分流。
+    code: 'QUESTION_MISSING', retryable: false,
+  }
 
   // 权重：按模块弱点（SRS 同源 1/(rate+0.15)）× 同题多出处加成（跨源聚合优先）
   const prog = loadProgress(wsRaw)
@@ -214,7 +220,33 @@ export function handlePoolQuestions(ctx: any, query: any): any {
     const dimBoost = Number(r.dim_len || 0) > 0 ? 1.5 : 1
     return w0 * (1 + (multi - 1) * 0.25) * dimBoost
   })
-  const picked = weightedPick(cand, weights, count)
+  // 候选窗口的原始值可能被本机裁决改为无效（多选），也可能把此前不可抽的题改正为有效单选。
+  let eligibleCand: any[] = []
+  let eligibleWeights: number[] = []
+  // 一次批量投影，勿按候选逐题查 question_review（500 行时会放大成 500 条 SQL）。
+  const reviewedCand = applyEffectiveReview(db, cand) as any[]
+  reviewedCand.forEach((reviewed, i) => {
+    const r: any = cand[i]
+    if (!reviewed || !reviewed.effectiveAnswer || kgIsSingleChoiceAnswerable({ stem: 'not-placeholder', answer: reviewed.effectiveAnswer })) {
+      eligibleCand.push(r); eligibleWeights.push(weights[i] || 1)
+    }
+  })
+  if (eligibleCand.length < cand.length) {
+    try {
+      const reviewedRows = applyEffectiveReview(db, db.prepare(
+        `SELECT q.canonical_id, q.qid, q.source_id, q.module, q.kadian, q.paper, q.stem, q.options, q.answer,
+                LENGTH(q.reasoning) AS dim_len
+         FROM question q JOIN question_review r ON r.canonical_id=q.canonical_id
+         ${w ? w + ' AND ' : 'WHERE '}r.canonical_id NOT IN (SELECT canonical_id FROM question WHERE is_placeholder=0 AND is_single_choice=1)
+         LIMIT 500`,
+      ).all(...args) as any[])
+      for (const r of reviewedRows) {
+        if (!kgIsSingleChoiceAnswerable({ stem: r.stem, options: r.options, answer: r.effectiveAnswer })) continue
+        eligibleCand.push(r); eligibleWeights.push(1)
+      }
+    } catch { /* 补入失败时保留仍有效的候选项 */ }
+  }
+  const picked = weightedPick(eligibleCand, eligibleWeights, count)
   const ids = picked.map((r: any) => String(r.canonical_id))
   // cycle-46（用户确认项②·抽题器收敛）：poolQuestionDetail 形状是**池原生**（correctAnswer
   // 缺失/id=canonicalId/source=paper 等）——practice 卡片与 /api/check 消费旧形状
@@ -226,6 +258,12 @@ export function handlePoolQuestions(ctx: any, query: any): any {
     const d = poolQuestionDetail(db, id)
     return d ? questionToLegacyRow(d) : null
   }).filter(Boolean)
+  // 最终补足只接受有效单选答案（人工裁决投影后）。
+  for (let i = questions.length - 1; i >= 0; i--) {
+    if (!kgIsSingleChoiceAnswerable({ stem: questions[i].stem || 'not-placeholder', answer: questions[i].correctAnswer })) {
+      questions.splice(i, 1)
+    }
+  }
   // cycle-42 结果层确定性配额（IMG-04 根治第二步）：加权池稀释使带图行实际命中
   // 不可控（补捞 10 行进 510 池期望命中 0.2）——**结果层补足**：带图题不足 ⌈count/2⌉
   // 时从带图层直查 poolQuestionDetail 补入头部（与 sampleQuestions L1 同构；
@@ -250,8 +288,11 @@ export function handlePoolQuestions(ctx: any, query: any): any {
           // cycle-46：补足题也过同族映射（原生形状混入 = correctAnswer 缺失 → /check 报错）
           // cycle-64：改调**唯一映射函数**（原为逐字段手抄第二份 → 与主路径必然漂移）
           if (d && String(d.stem || '').includes('kgimg://')) {
-            questions.unshift(questionToLegacyRow(d) as any)
-            have.add(cid); imgNeed--
+            const row = questionToLegacyRow(d)
+            if (kgIsSingleChoiceAnswerable({ stem: row.stem || 'not-placeholder', answer: row.correctAnswer })) {
+              questions.unshift(row as any)
+              have.add(cid); imgNeed--
+            }
           }
         }
       }

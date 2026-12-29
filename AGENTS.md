@@ -110,6 +110,8 @@ src/
 
 **`progress.json` 是权威，库内表是镜像**。写失败不阻断用户操作，但必须计数可查。
 
+**v10 个人人工答案裁决是库内用户态（AUDIT-04）**：`question_review` 在 `USER_TABLES`，按 `canonical_id` 在同一数据根跨重建保留；`review` 仍是上游派生参考。读取统一走 `adapters/questionReview.ts` 投影，不手写第二套答案优先级或富选项归一。详情/服务端投影约定见研究 63、STORAGE-LAYER §3.3。
+
 其他硬约束：
 - 迁移**只追加不修改**（已发布版本的列变更记录是历史事实）。
 - 迁移必须幂等（`IF NOT EXISTS` + 逐列探测后 `ALTER`）。

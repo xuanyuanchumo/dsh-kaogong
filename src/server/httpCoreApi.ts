@@ -36,7 +36,7 @@ import {
   putStudyEvent, poolDb, poolDbReady, poolDbStatus,
   putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot,
 } from '../adapters/poolDb.js'
-import { kgSrsDueAt } from '../shared/kernel.js'
+import { kgSrsDueAt, kgDayKey } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
 import { dataEventSubscribers } from './dataEvents.js'
 import { upsertWrongEntry } from './reviewStore.js'
@@ -183,7 +183,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     mb.answered++
     if (isCorrect) mb.correct++
     progress.history = progress.history || []
-    progress.history.push({ date: new Date().toISOString().slice(0, 10), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
+    progress.history.push({ date: kgDayKey(new Date()), module: qModule, type: q.type, userAnswer: answer, correctAnswer: q.correctAnswer, isCorrect })
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null
