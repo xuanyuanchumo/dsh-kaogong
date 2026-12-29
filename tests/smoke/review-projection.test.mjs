@@ -1,6 +1,7 @@
 /** 本机答案校验的完整投影链：富选项归一、SRS 有效日期、校验后立即生效。纯临时 SQLite fixture。 */
 import { test, expect, vi, afterEach } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
+import { spawnSync } from 'node:child_process'
 import { normalizeOptions, poolQuestionDetail, poolRowToQuestion } from '../../dist/server/poolApi.js'
 import { questionToLegacyRow } from '../../dist/server/poolProjection.js'
 import { poolRowToNaoku } from '../../dist/server/poolNaoku.js'
@@ -63,10 +64,23 @@ test('REVIEW-PROJ-02 详情与池投影真实 SQLite：合法裁决覆盖所有�
 })
 
 test('REVIEW-PROJ-03 本地日键在 UTC+8 凌晨不倒退，闰年/跨月一致', () => {
-  const dayAt = (s) => new Date(s.replace(' ', 'T') + ':00+08:00')
-  const localNoon = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12)
-  expect(kgDayKey(localNoon(dayAt('2026-12-30 01:00')))).toBe('2026-12-30')
-  expect(kgPreviousDayKey(localNoon(dayAt('2026-12-30 01:00')))).toBe('2026-12-29')
+  // 上一版把东八区 01:00 的时刻转回运行器本地日历取日期：GitHub runner 为 UTC，
+  // 该时刻在 UTC 仍是 12-29，测到的是运行器时区而不是东八区的凌晨口径。
+  // 用真实 Asia/Shanghai 子进程运行构建内核，在 Windows/Linux 上都能独立复验。
+  const kernelUrl = new URL('../../dist/shared/kernel.js', import.meta.url).href
+  const dayScript = [
+    `import { kgDayKey, kgPreviousDayKey } from ${JSON.stringify(kernelUrl)};`,
+    "const d = new Date('2026-12-30T01:00:00+08:00');",
+    "console.log(JSON.stringify([kgDayKey(d), kgPreviousDayKey(d), d.getHours()]));",
+  ].join(' ')
+  const clockChild = spawnSync(process.execPath, ['--input-type=module', '-e', dayScript], {
+    env: { ...process.env, TZ: 'Asia/Shanghai' }, encoding: 'utf8',
+  })
+  expect(clockChild.status, '隔离时区的子进程应正常执行：' + String(clockChild.stderr || '')).toBe(0)
+  expect(JSON.parse(String(clockChild.stdout).trim().split(/\r?\n/).pop())).toEqual(['2026-12-30', '2026-12-29', 1])
+  // 运行器无关的本地日历断言：在任意 TZ 下，本地凌晨的 Date 仍属于本地当天。
+  expect(kgDayKey(new Date(2026, 11, 30, 1, 0, 0))).toBe('2026-12-30')
+  expect(kgPreviousDayKey(new Date(2026, 11, 30, 1, 0, 0))).toBe('2026-12-29')
   expect(kgPreviousDayKey(new Date(2028, 3 - 1, 1, 12))).toBe('2028-02-29')
   expect(kgPreviousDayKey(new Date(2027, 1 - 1, 1, 12))).toBe('2026-12-31')
 })
