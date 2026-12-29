@@ -1,7 +1,7 @@
 ---
 title: BACKLOG · dsh-kaogong 唯一未完成清单
 status: current
-updated: 2026-11-26
+updated: 2026-12-29
 ---
 
 # BACKLOG · dsh-kaogong 唯一未完成清单
@@ -294,6 +294,7 @@ BL-<域>-<两位序号>
 | **BL-API-11**（复核） | 2026-12-26 | — | 复核后**决策不改**：练习主链路 cycle-46 已切到 `/api/pool/questions`（支持 source/kadian/category/has）；`/api/questions` 仅剩兼容 + SRS 回炉（sort=srs）无实际扩展消费方；研究 12 口径已澄清。保留为兼容面，不做无消费方的扩展 | 🟡 已决策 |
 
 | **BL-UI-23** | 2026-12-27 | hotfix/GRAPH-01-graph-layout（1.54.1） | **交互图谱页布局嵌套错位（用户真机反馈「紧急图谱页有问题」）**：AUDIT-02/03 期间拆分 `graph-view.tsx`（459 行）把三段叠加提示合并成 `GraphCanvasOverlays` 时，漏掉了「画布容器 `h('div', {ref: wrapRef …})`」的闭合 `),`；文件末尾另有一个孤立的 `)` 把括号数凑平 → `tsc` 全绿、CI 122 文件全绿，但运行时把指标条（8 个 Stat 的 grid）、度分布卡、PageRank top8、中介 top8、我的考点掌握卡全塞进「画布 + 抽屉」那一行 `flexDirection:'row'` 的直接子节点 → 画布被挤到 103px 宽、每张卡片压成 ~100px 竖条，图谱页完全不可读（本地 8400 真机与沙箱 18450 双复现）。修法：补回画布容器闭合 `),` 并删掉文末多余 `)`；新增 `tests/render/graph-journey.test.mjs` 的 **RENDER-G-18** 结构守卫（画布行直接子节点只能有画布 wrapper；指标条/度分布/PageRank/中介/我的考点掌握均不得是横向 flex 行后代，且 Stat grid 直接挂在图谱根容器下）；**变异验证**：还原旧缺陷形态 → RENDER-G-18 红（「实际 7 个子节点」），恢复 → 9/9 绿；沙箱 Playwright 实测画布 1120×602、卡片整宽恢复、0 console error；12 个 tab 回归扫描 0 窄条面板。根因教训：JSX 嵌套错位会被文件尾部凑平衡的括号「静默通过类型检查」，渲染测试必须断言**结构层级**（谁是谁的后代），不能只断言文本/可见性。 | ✅ |
+| **BL-UI-37** | 2026-12-29 | 草稿 feature/UI-37-repo-browse-cancel（研究 62） | **仓库目录浏览请求归属**：真实编译React+延迟API基线5条中4失败，正常打开/下钻/上级对照通过。旧目录/错误回包可重开已关闭抽屉或替换后来选中的仓库目录；每实例 browseRef 代次与当前 AbortSignal，关闭/切仓/重入/卸载使旧代拒写并取消自己请求，迟到回调不得写展示或错误。仅屏端，不改 repoManager/git/配置，独立草稿未合并未发布。 |
 ---
 ## 7. 维护约定
 

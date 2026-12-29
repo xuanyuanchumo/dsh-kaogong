@@ -154,6 +154,19 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
   const aliveRef = React.useRef(true)
   const pollRef = React.useRef(null)
   const batchRef = React.useRef(null)
+  // 目录浏览有独立的观察者代次：关闭、切仓、重入或卸载后，旧回包不得重建/覆盖抽屉。
+  const browseRef = React.useRef({ active: false, generation: 0, abort: null })
+  React.useEffect(() => {
+    const state = browseRef.current
+    state.active = true
+    return () => {
+      state.active = false
+      state.generation++
+      const ctl = state.abort
+      state.abort = null
+      try { if (ctl) ctl.abort() } catch { /* 即使未响应取消，后到的回包仍被代次拒绝 */ }
+    }
+  }, [])
 
   const load = React.useCallback(async () => {
     try {
@@ -230,10 +243,31 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
     post('/repos/remove', { key })
   }
   const doBrowse = async (key: string, sub: string) => {
+    const state = browseRef.current
+    if (!state.active) return
+    const generation = ++state.generation
+    const previous = state.abort
+    state.abort = null
+    try { if (previous) previous.abort() } catch { /* 新浏览请求替换旧请求 */ }
+    const live = () => state.active && state.generation === generation
+    const own = typeof AbortController !== 'undefined' ? new AbortController() : null
+    state.abort = own
     try {
-      const d = await api('/repos/browse?key=' + encodeURIComponent(key) + (sub ? '&sub=' + encodeURIComponent(sub) : ''))
+      const d = own
+        ? await api('/repos/browse?key=' + encodeURIComponent(key) + (sub ? '&sub=' + encodeURIComponent(sub) : ''), { signal: own.signal })
+        : await api('/repos/browse?key=' + encodeURIComponent(key) + (sub ? '&sub=' + encodeURIComponent(sub) : ''))
+      if (!live()) return
       setBrowse(Object.assign({ key, sub }, d))
-    } catch (e: any) { setBrowse({ key, sub, error: String((e && e.message) || e), items: [] }) }
+    } catch (e: any) { if (live()) setBrowse({ key, sub, error: String((e && e.message) || e), items: [] }) }
+    finally { if (state.abort === own) state.abort = null }
+  }
+  const closeBrowse = () => {
+    const state = browseRef.current
+    state.generation++   // 留出闭合代次：即使已关闭，迟到成功/失败也永远不能重新打开
+    const ctl = state.abort
+    state.abort = null
+    try { if (ctl) ctl.abort() } catch { /* 同一组件仍可再次打开，只撤当前请求 */ }
+    setBrowse(null)
   }
 
   /* ── 数据未达/空态骨架（先过完全部 hooks 再降级返回） ── */
@@ -460,7 +494,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
               {!it.dir && it.size != null ? <span style={{ color: 'var(--text-faint)', fontSize: 10 }}>{it.size > 1048576 ? (it.size / 1048576).toFixed(1) + 'MB' : it.size > 1024 ? (it.size / 1024).toFixed(1) + 'KB' : it.size + 'B'}</span> : null}
             </div>)}
             {browse.truncated ? <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 4 }}>{'仅显示 ' + (browse.items || []).length + ' / ' + (browse.total || 0) + ' 项（服务端上限 ' + (browse.limit || (browse.items || []).length) + '）'}</div> : null}
-            <div style={{ marginTop: 6 }}>{btn('关闭', false, () => setBrowse(null))}</div>
+            <div style={{ marginTop: 6 }}>{btn('关闭', false, closeBrowse)}</div>
           </Card>
         : null}
 
