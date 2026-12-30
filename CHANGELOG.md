@@ -13,9 +13,16 @@
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
 - **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS，作为单次 `url.*` 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。
 
+## [1.56.2] - 2026-12-31
+
+### 修复
+
+- **BL-LIFE-10 / 按需域摄入不再阻塞宿主主线程**：真实规模 `gwy-zhenti` 首次按需入库时，解析与 SQLite/FTS 写入原本在 Host 主线程同步执行；沙箱实测官方更新 `update-tasks` 被阻塞 **70,598 ms** 并触发 10 s 控制请求超时。现新增受管 [`domainIngestWorker.ts`](src/adapters/domainIngestWorker.ts)，在独立线程与连接内原子执行该域源摄入及 FTS 重建，先关连接再交付终态；[`dataGate.ts`](src/server/dataGate.ts) 主线程只保留单飞、冷却、代际守卫、成功后广播与真实回收等待，`resetGateState` 取消并等待受管 worker。修复后真实规模复测 `update-tasks` **1 ms** 响应，主线程状态探针 p95 **4 ms**、最大 **817 ms**；官方确认后 Host 正常 `shutdown-complete → exit 0`（总 1,529 ms）并到 NSIS 启动前拦截。
+- **验证与边界**：新增 [`domain-ingest-worker.test.mjs`](tests/unit/domain-ingest-worker.test.mjs) 验证真实落库/FTS/广播、单飞、主线程心跳、取消与代际回收；`npm run test:all` 150 文件 / 1,212 测试通过（显式只读 `KG_REPOS_DIR` 纠正隔离测试根缺失）。不改公开 API、schema、用户数据格式，不新增运行时依赖。**沙箱修复验证不等于官方按钮真实安装到 rc2 的验收，也不宣称已覆盖 J 旧 Profile 特定 5 秒强退的全部条件；真实安装仍 0.3.0-rc.5，BL-DATA-13 删除 EPERM 仍开放。** 证据见[研究 67 §16](docs/research/67-rc5到rc2沙箱退出与包级升级验证.md)。
+
 ## [1.56.1] - 2026-12-30
 
-**Windows 仓库删除瞬时占用的有界重试（BL-DATA-13）**：真实已安装 1.56.0 删除专用验收根新克隆时反复 EPERM；现在只对已经校验在数据根内的已登记单仓做有限瞬时错误重试，耗尽仍保留错误/目录，不影响其他仓库或用户数据。不改公开 API、schema 或运行时依赖。发布、桌面实际安装范围和证据见[研究 66 §5](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)与[发行说明](docs/release/v1.56.1.md)。
+**Windows 仓库删除瞬时占用的有界重试（BL-DATA-13，仍未修）**：真实已安装 1.56.0 删除专用验收根新克隆时反复 EPERM；新增只对已校验在数据根内的已登记单仓有限瞬时错误重试，耗尽仍保留错误/目录，不影响其他仓库或用户数据。不改公开 API、schema 或运行时依赖。**真实已装 1.56.1 复验仍 EPERM，删除缺陷开放，勿视作此版已解决；** 发布、桌面范围及证据见[研究 66 §5](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)与[发行说明](docs/release/v1.56.1.md)。
 
 ## [1.56.0] - 2026-12-30
 

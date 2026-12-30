@@ -75,13 +75,14 @@ BL-<域>-<两位序号>
 
 ### 5.3c 升级退出闭环与生命周期合入（2026-12-30）
 
-| **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 已修并隔离验证；未完整抓包/不是永久镜像 SLA；未更新用户真实桌面或发布 | `githubTransport`/`gitHttpsRunner`/`repoManager` HTTPS-only、路径/错误/UI 草稿、真实浏览器 clone/pull/取消、真实 CLI HMR、全量 149 文件/1206 测试见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | ✅ 开发线候选验证，待发布 |
-| **BL-DATA-13** | 真实已装 1.56.0 在专用验收根删除新克隆仓库返回 Windows EPERM；未稳定单因（文件占用/扫描时序），复刻只读 pack 一次性删除成功，不能盲称只读属性主因 | 仅在已登记且无活跃作业的单仓施行有限重试，严格保留错误；不改根或用户其他仓库，关闭描述留诊断 | `repoCleanup.removeOwnedRepository` + `DREM-01/02` 回归；1.56.1 发布及真实已装版删除复验结果追加见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | 🟡 修复/验证中 |
+| **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 已发布并隔离/真机验证传输与取消；未完整抓包/不是永久镜像 SLA；桌面壳真机升版待用户动作 | `githubTransport`/`gitHttpsRunner`/`repoManager` HTTPS-only、路径/错误/UI 草稿、真实浏览器与隔离 CLI HMR；v1.56.0/1.56.1 官方发布 + 实际安装 Host 多轮 clone/pull/cancel；详见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) §5 | ✅ 传输交付与真机验收（壳待升） |
+| **BL-DATA-13** | 真实已装 1.56.0 删除新克隆仓 EPERM；1.56.1 有界重试后实机仍 EPERM。复刻只读 pack 属性删除成功；桌面 Electron44/Node24.22.3 原生重试也失败，工具 Node26 同自有路径后到成功；未能归因为单一只读属性 | 1.56.1 已发布并被实际加载，但失败补丁不能当已修；保留错误/目录、只在验收自有目录兜底清理，未对用户真实仓库执行删除或修改 ACL/安全软件 | `repoCleanup` + `DREM-01/02` 回归已验证重试库本身；已装 1.56.1 复验失败，需进一步获得占用句柄/系统事件因果并从 develop 再修；见[研究 66 §5](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | 🔴 未关闭/补丁不足 |
 
 | 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
 |---|---|---|---|---|
 | **BL-LIFE-03** | `feature/LIFE-03-graceful-teardown` 原基于 v1.54.1 未入 develop，与已发布的 v1.55.0/1 有 7 处合并冲突；旧 worker 超时/终止报告不等真实退出，同步重建不在关闭册，同步活跃写丢弃记账可重复 | 不发布 npm/tag；不将旧基线的运行日志冒充新版验收，不更改宿主或主力数据 | 保留 AUDIT-04/05/UI-42 契约合入开发线；`ownedWorker` 结果/退出分离、服务关闭含同步任务、队列幂等账本；类型/构建、专项、全量与隔离沙箱证据记录于[研究 65](../research/65-升级退出异常与真实收尾闭环.md) | 🟡 开发线复核中 |
 | **BL-LIFE-10** | 原事故猜测及机制互相混淆：10 s 外壳宽限、5 s 进程硬退、异步 disposer 的 ack、状态与失败码；不清楚 WAL/close 与 `setImmediate` 的真实后果 | 无 12-23 同次 update.jsonl/CPU trace，不能单因证明是 kaogong 关库；不主动触发用户安装器 | [研究 65](../research/65-升级退出异常与真实收尾闭环.md) 给出只读取证与隔离毫秒测量，明确未认证边界。下一次升级保留 journal/ack/插件清理阶段证据后再归因 | 🟡 研究完成，现场因果待复现 |
+| **BL-LIFE-10 · 2026-12-30 沙箱补证** | 真实 rc5 桌面副本在线下载验签 rc2 到 `ready`；C 首次官方确认复现 `stop-failed / ack=false / exit0 / 未超时`；J 自有 rc5 Host 退出栈实证官方 `profile-boot` 5000ms 计时器 `forceExitOnce → process.exit(0)` 未发 `shutdown-complete`，考公自身清理到强退前约 89ms 才开始、88ms 成功。干净自有 Profile 原生 `--cpu-prof` 连续 9 轮正常，混版存储警告对照也正常；真实规模 `gwy-zhenti` 只读副本首次入库时复现项目侧按需摄入同步占主线程，官方 `update-tasks` 被阻塞 70,598 ms 超时（v1.56.2 前）。**修复**：`domainIngestWorker.ts` 受管 worker + `dataGate` 单飞/代际/广播/真实回收；修复后同规模复测 `update-tasks` 1 ms、状态探针 p95 4 ms/最大 817 ms、官方确认后正常 `shutdown-complete → exit 0`（1,529 ms）并到 NSIS 启动前拦截；全量 150 文件 / 1,212 测试通过。证据见研究 67 §16、`evidence-large2/`、`evidence-large3/` | 已发布 v1.56.2 修复按需入库阻塞项目侧问题；仍不宣称已覆盖 J 旧 Profile 特定 5 秒强退全部条件或官方按钮真实安装到 rc2 验收；真实安装仍 rc5，BL-DATA-13 仍开放 | 研究 67 §8–16、v1.56.2 发行说明 | 🟢 按需摄入主线程阻塞已修并沙箱复验；官方真装 rc2 验收/旧 Profile 特定条件仍保留边界 |
 
 ### 5.3b v1.55.0 发布验收跟进（2026-12-29）
 

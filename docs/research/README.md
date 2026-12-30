@@ -15,6 +15,8 @@ updated: 2026-12-30
 > **升级退出专题**：[65 · 升级退出异常与真实收尾闭环](65-升级退出异常与真实收尾闭环.md) 分开核对桌面外壳 `requireGraceful` 三条件、Host 5 s 硬退出、插件预算与大小库/WAL 实测；给出 `setImmediate` 延迟关库不安全的依据及 `ownedWorker` 结果/退出分离约束。
 >
 > **GitHub HTTPS 专题**：[66 · GitHub HTTPS 连接与克隆传输治理](66-GitHub-HTTPS连接与克隆传输治理.md) 复现 github.com:443 超时与 HTTPS 镜像可达差异，以项目内隔离 HTTPS Git 策略、预算、错误码与 staging 提升贯穿题库下载；开发者 SSH remote 不进入下载子进程。
+>
+> **rc5→rc2 升级沙箱专题**：[67 · rc5→rc2 沙箱退出对照与包级升级验证](67-rc5到rc2沙箱退出与包级升级验证.md) 以官方 rc5 Host 同款 IPC 做无/有考公项目三组成对退出对照，并在独立 CLI 包沙箱核对 rc2 实际启动和考公 1.56.1 加载；不替代桌面 GUI 升级验收。
 
 | 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
 |---|---|---|---|---|
@@ -69,6 +71,7 @@ updated: 2026-12-30
 | **AUDIT-05 答案快照与视图生命周期的一致性** | [64-AUDIT-05答案快照与视图生命周期的一致性.md](64-AUDIT-05答案快照与视图生命周期的一致性.md) | 人工答案覆盖镜像/迟到入队/回读/判分，富选项跨端归一；单题/短卷/关闭取消生命周期与旧回包拒写 | `adapters/questionReview.ts` `adapters/poolProgressMirror.ts` `shared/kernel.ts` `server/reviewStore.ts` `server/httpCoreApi.ts` `client/views/pool-detail.tsx` `client/views/pool-view.tsx` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
 | **升级退出异常与真实收尾闭环** | [65-升级退出异常与真实收尾闭环.md](65-升级退出异常与真实收尾闭环.md) | 安装包 `requireGraceful` 三条件 + dispose/退出/ack 分离 + worker 归属协议 + 隔离 SQLite/WAL 实测 | `server/ownedWorker.ts` `server/poolRebuild.ts` `adapters/poolWriteQueue.ts` `host/index.ts` | 🟡 开发线验证中 |
 | **GitHub HTTPS 连接与克隆传输治理** | [66-GitHub-HTTPS连接与克隆传输治理.md](66-GitHub-HTTPS连接与克隆传输治理.md) | Canonical HTTPS + 镜像单次 url.* 重写 + 最小环境/预算/错误分类 + staging 提升与回收 | `server/githubTransport.ts` `server/gitHttpsRunner.ts` `server/repoManager.ts` `.github/workflows/ci.yml` | 🟡 开发线验证中 |
+| **rc5→rc2 沙箱退出对照与按需域摄入 worker 修复** | [67-rc5到rc2沙箱退出与包级升级验证.md](67-rc5到rc2沙箱退出与包级升级验证.md) | 官方 rc5/rc2 收尾对照 + J 5s forceExit 实证 + 九轮原生采样 + 混版存储警告排除 + 真实规模首次入库 70,598 ms 阻塞与受管 worker 修复验证（1 ms） | `adapters/domainIngestWorker.ts` `server/dataGate.ts` `server/ownedWorker.ts` | 🟢 项目侧按需摄入阻塞已修；官方真装验收边界见文 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

@@ -25,12 +25,11 @@
  *   `ensureDomain`：这个域的数据在不在库里（按域、结构、驱动按需摄入）。
  *   两者由不同守卫锚定，不可互相替代（见 shared/domains.ts 注释）。
  */
-import { poolDb, invalidateStatsCache, withTxAsync } from '../adapters/poolDb.js'
-import { ingestAll } from '../adapters/poolSources.js'
-import { rebuildFts } from '../adapters/poolDb.js'
+import { poolDb, invalidateStatsCache } from '../adapters/poolDb.js'
 import { findDomain, DOMAINS, type DomainId } from '../shared/domains.js'
 import { emitDataChanged, type DataEntity } from './dataEvents.js'
 import { errFields } from '../shared/errors.js'
+import { startOwnedWorker, type OwnedWorkerTask } from './ownedWorker.js'
 
 /**
  * 域 → 变更实体（失效图的源域）。
@@ -92,9 +91,13 @@ export function allDomainStatus(db: any = poolDb()): any[] {
 
 /** 单飞表：域 id → 进行中的 Promise */
 const inflight = new Map<string, Promise<any>>()
-/** 活跃摄入的取消令牌：reset 时通知编排器在源边界停止并回滚，而不只是清空 Map 引用。 */
-const inflightAbort = new Map<string, AbortController>()
-const ingestsByEpoch = new Map<number, number>()
+/** 受管域摄入 worker：任务结果与真实线程退出分开记账，reset/卸载只取消、不伪造回收。 */
+interface OwnedDomainIngest {
+  task: OwnedWorkerTask<any>
+  epoch: number
+  domain: string
+}
+const ownedIngests = new Set<OwnedDomainIngest>()
 /** 冷却表：域 id → 上次摄入完成时刻（防止「源不可用」时每个请求都重试摄入） */
 /** 逐数据根的冷却表：切换后不能沿用旧根的失败冷却。 */
 const lastAttempt = new Map<string, number>()
@@ -165,44 +168,63 @@ export async function ensureDomain(
     return { ready: false, ingested: false, domain: key, hint: hintOf(spec.label, spec.sources) }
   }
 
-  const task = (async () => {
-    const ac = new AbortController()
-    ingestsByEpoch.set(epoch, (ingestsByEpoch.get(epoch) || 0) + 1)
-    inflightAbort.set(key, ac)
-    try {
-      const db = poolDb()
-      if (!db) return { ok: false, error: '统一库未就绪（node:sqlite 不可用）', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
-      // 只摄该域的源（不重跑全库——这是「按域供数」与「全量重建」的关键区别）
-      // 按域的多个源与 FTS 在同一事务提交；取消/中断沿外层回滚，不把半个域留在库里。
-      const out = await withTxAsync(db, async () => {
-        const result = await ingestAll({ repoRoot: ctx.repoRoot, dataDir: ctx.dataDir, db, opts: {}, signal: ac.signal }, spec.sources, { signal: ac.signal })
-        if (ac.signal.aborted) ac.signal.throwIfAborted()
-        // FTS 与数据必须共事务；重建失败时由引擎异常触发整体回滚而非留下搜索半成品。
-        rebuildFts(db)
-        if (ac.signal.aborted) ac.signal.throwIfAborted()
-        return result
+  // 源解析与 SQLite 写入都是同步 API。迁入受管 worker，主线程只做单飞、代际和广播；
+  // 否则 gwy-zhenti 首次入库会独占宿主事件循环，阻塞桌面更新控制消息（update-tasks/shutdown）。
+  const ownedTask: OwnedWorkerTask<any> = startOwnedWorker<any>({
+    async spawn(owner) {
+      if (!owner.active) return null
+      const { Worker } = await import('node:worker_threads')
+      if (!owner.active) return null
+      return new Worker(new URL('../adapters/domainIngestWorker.js', import.meta.url), {
+        workerData: { domain: key, sources: [...spec.sources], repoRoot: ctx.repoRoot, dataDir: ctx.dataDir },
+        resourceLimits: { maxOldGenerationSizeMb: 768 },
       })
-      if (epoch !== gateEpoch || ac.signal.aborted) return { ok: false, canceled: true, error: '数据根更新：本次摄入已取消，未广播' }
+    },
+    onMessage(message, owner) {
+      if (!message || typeof message !== 'object') return
+      if (message.type === 'done') owner.finish(message.result)
+      else if (message.type === 'failed') owner.finish({
+        ok: false,
+        canceled: owner.cancelRequested || !!message.canceled,
+        error: String(message.error || '按需域摄入失败'),
+      })
+    },
+    onFailure(reason) { return { ok: false, canceled: ownedTask.cancelRequested, error: reason } },
+    cancelMessage(reason) { return { type: 'cancel', reason } },
+    hardCancel(reason) { return { ok: false, canceled: true, error: reason + '（已请求终止线程；未确认退出时以清理报告为准）' } },
+  })
+  const owned: OwnedDomainIngest = { task: ownedTask, epoch, domain: key }
+  ownedIngests.add(owned)
+  void ownedTask.stopped.then(() => { ownedIngests.delete(owned) })
+  let task: Promise<any> | undefined
+  task = (async () => {
+    try {
+      if (!poolDb()) {
+        ownedTask.cancel('统一库未就绪')
+        return { ok: false, error: '统一库未就绪（node:sqlite 不可用）', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
+      }
+      const result = await ownedTask.promise
+      if (epoch !== gateEpoch || ownedTask.cancelRequested || result?.canceled) {
+        return { ok: false, canceled: true, error: '数据根更新：本次摄入已取消，未广播' }
+      }
+      if (!result?.ok) return result
       // v9：**单一失效触发点**——按域摄入后广播「这些实体变了」，缓存门面沿失效图级联清理，
       // 各模块本地快照（统计/方法论索引/模块分布）经订阅者一并清空。
       // 纪律：写入路径不允许各自手写失效（漏一处 = 面板撒谎），只允许调本函数。
       const ent = ENTITY_OF_DOMAIN[key] || 'question'
       try { emitDataChanged(ent, 'domain-ingest:' + key) } catch { /* 失效失败降级为重算 */ }
       invalidateStatsCache('domain-ingest:' + key)
-      return { ok: true, sources: out }
+      return result
     } catch (e: any) {
-      const canceled = ac.signal.aborted || epoch !== gateEpoch || e?.name === 'AbortError'
+      const canceled = epoch !== gateEpoch || ownedTask.cancelRequested || e?.name === 'AbortError'
       return { ok: false, canceled, error: (canceled ? '本次摄入已取消并回滚：' : '') + ((e && e.message) || String(e)) }
     } finally {
-      const left = (ingestsByEpoch.get(epoch) || 1) - 1
-      if (left > 0) ingestsByEpoch.set(epoch, left)
-      else ingestsByEpoch.delete(epoch)
       // reset 已清空本代 registry；旧代 finally 不得误删新代同域的在途任务。
-      if (epoch === gateEpoch) inflight.delete(key)
-      if (inflightAbort.get(key) === ac) inflightAbort.delete(key)
+      if (inflight.get(key) === task) inflight.delete(key)
       if (epoch === gateEpoch) lastAttempt.set(cooldownKey, Date.now())
     }
   })()
+  if (task === undefined) throw new Error('按需域摄入任务未能启动')
   inflight.set(key, task)
 
   // 后台模式：不等待（但保留 single-flight，前端轮询期间不会重复启动）
@@ -231,14 +253,18 @@ function hintOf(label: string, sources: string[], ingesting = false): string {
 export function isIngesting(id: DomainId | string): boolean {
   return inflight.has(String(id))
 }
-export function isAnyIngesting(epoch: number = gateEpoch): boolean { return (ingestsByEpoch.get(epoch) || 0) > 0 }
+export function isAnyIngesting(epoch: number = gateEpoch): boolean {
+  for (const record of ownedIngests) if (record.epoch === epoch && record.task.active) return true
+  return false
+}
 export function currentGateEpoch(): number { return gateEpoch }
 
 /** 清空冷却与单飞状态（换根/测试隔离用；不触碰库数据） */
 export function resetGateState(): void {
   gateEpoch++
-  for (const ac of inflightAbort.values()) ac.abort(new DOMException('数据根更新/插件卸载', 'AbortError'))
-  inflightAbort.clear()
+  for (const record of ownedIngests) {
+    if (record.task.active) record.task.cancel('数据根更新/插件卸载', 200)
+  }
   inflight.clear()
   lastAttempt.clear()
 }
