@@ -255,7 +255,7 @@ export function apply(ctx: any) {
         if (rs) {
           const miss = rs.requiredMissing || []
           lines.push('', `### 题库数据：${rs.present ?? 0}/${rs.total ?? 0} 仓库就绪`)
-          if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
+  if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（仅用 HTTPS；直连不可达时可配置已验证的 HTTPS 镜像）`)
           else lines.push('必选/推荐数据齐备')
         } else {
           lines.push('', '### 题库数据：状态不可用（/api/repos 未返回 summary；可到「题库管理」查看）')

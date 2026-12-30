@@ -101,6 +101,13 @@ export const FAMILIES = {
     'src/server/graphQuery.ts',
     'src/server/telemetry.ts',
   ],
+  /** 题库下载边界：HTTPS 策略、Git 子进程驱动、管理器与其本地作业视图同族。 */
+  repoTransport: [
+    'src/server/repoManager.ts',
+    'src/server/githubTransport.ts',
+    'src/server/gitHttpsRunner.ts',
+    'src/shared/errors.ts',
+  ],
   /**
    * 花生十三体系方法论 HTTP 域（原 methodologyApi.ts 单一文件，已按端点职责拆分）。
    *

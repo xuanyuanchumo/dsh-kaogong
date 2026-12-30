@@ -75,8 +75,8 @@ export function readReposConfig(): any {
   return {}
 }
 
-/** 写持久化配置（原子写 tmp+rename；失败静默——配置写不进不影响读侧降级） */
-export function writeReposConfig(patch: any): any {
+/** 写持久化配置（临时文件 + rename；旧调用默认 best-effort，配置 API 传 throwOnError 显式失败）。 */
+export function writeReposConfig(patch: any, opts: { throwOnError?: boolean } = {}): any {
   const next = { ...readReposConfig(), ...patch }
   try {
     mkdirSync(USER_DATA_ROOT, { recursive: true })
@@ -84,7 +84,10 @@ export function writeReposConfig(patch: any): any {
     const tmp = target + '.tmp'
     writeFileSync(tmp, JSON.stringify(next, null, 2))
     renameSync(tmp, target)
-  } catch { /* 静默 */ }
+  } catch (error) {
+    if (opts.throwOnError) throw error
+    /* 既有调用方是 best-effort；API 配置写入传 throwOnError 并返回受控失败。 */
+  }
   return next
 }
 

@@ -5,13 +5,13 @@
  * 本模块提供「注册表 → 下载/更新/删除/浏览/自定义根/镜像代理」的完整闭环：
  *  - install(key)：目标目录无 → git clone --depth 1；有 .git → git pull --ff-only（更新）；
  *    有目录无 .git → 受控报错（提示先删除，绝不覆盖用户数据）
- *  - 镜像代理：mirrorPrefix 前缀拼接（如 https://gh-proxy.com/），对 clone/pull 同时生效
+ *  - 网络路由：HTTPS Git 直连或显式 HTTPS 镜像前缀；有界超时/重试在 gitHttpsRunner.ts
  *  - 作业模型：内存 Map<key, job>，spawn git 子进程流式收集日志（环形 80 行），
  *    全局并发上限 2（防带宽/进程爆炸），支持 cancel（kill 进程组）
  *  - 崩溃安全：spawn 'error' 事件必须接住（git 不存在/网络异常 → job failed，绝不冒泡）；
  *    任何校验失败返回 {error} + HTTP 200（与图查询端点同口径）
  *  - 安全：key 白名单（REPOS_META）；路径 isInside 防穿越；只执行固定 git 子命令
- * 零依赖（node:child_process/node:fs/node:path）。
+ * 运行时仅 Node 标准库；Git 子进程不继承用户 SSH/credential 覆写。
  */
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, statSync, rmSync, mkdirSync, writeFileSync, statfsSync } from 'node:fs'
@@ -22,12 +22,13 @@ import { REPOS_META, SELF_META } from '../shared/manifest.js'
 import { errFields } from '../shared/errors.js'
 import { readReposConfig, writeReposConfig, isInside, } from './dataRoot.js'
 import { terminateProcessTree } from './safeProcessTree.js'
+import { launchHttpsGitJob, type GitJobHandle, type GitJobOptions } from './gitHttpsRunner.js'
+import { canonicalGithubRepo, githubNetworkPolicy, transportReport, validateMirrorPrefix } from './githubTransport.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 
 const MAX_CONCURRENT = 2       // 同时最多 2 个 git 作业（带宽/进程护栏）
-const LOG_RING = 80            // 每作业保留尾部 80 行输出
 const BROWSE_LIMIT = 300       // 浏览单目录最多条目
 const JOB_HISTORY_MAX = 20     // cycle-20 G3：作业归档环形上限（跨重建保留失败原因/耗时）
 /** cycle-20 G1：未完成 clone 的判定——目录存在、无 .git、且顶层文件数 ≤2（半成品/空壳）。
@@ -84,9 +85,10 @@ function probeGit(): Promise<boolean | null> {
  * @param cfg.getRoot 当前生效数据根（动态读取——数据根热变更后安装目标随之变化）
  * @param cfg.onRootChanged 安装/删除/换根成功后的回调（失效上层缓存：paperIndex/naoku）
  */
-export function makeRepoManager({ getRoot, onRootChanged }: any) {
+export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = {}) {
   /** 作业表：repoKey → { state, action, startedAt, finishedAt, log[], error, proc } */
   const jobs = new Map<string, any>()
+  const runningJobs = new Map<string, GitJobHandle>()
   /** cycle-20 G3：作业归档（环形 20）——完成/失败的作业从 jobs 移出后仍可查失败原因与耗时 */
   const jobHistory: any[] = []
   /** cycle-20 G4：上一次生效数据根快照（切根时记录，供 UI 提示「旧根仍有 N 个仓库」） */
@@ -98,8 +100,11 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
   function archiveJob(key: string, j: any) {
     if (!j || j.archived) return
     j.archived = true
+    const transport: any = (() => { const r = transportReport(githubNetworkPolicy(), String(readReposConfig().mirror || '')); return { protocol: r.protocol, httpVersion: r.httpVersion, tlsVerify: r.tlsVerify } })()
     jobHistory.push({
       key, action: j.action, state: j.state, error: j.error || null,
+      code: j.code || null, retryable: !!j.retryable, hint: j.hint || null,
+      ...(j.transportAttempts?.length ? { transport, attempts: j.transportAttempts } : {}),
       startedAt: j.startedAt, finishedAt: j.finishedAt || Date.now(),
       elapsedSec: Math.round(((j.finishedAt || Date.now()) - j.startedAt) / 1000),
       logTail: Array.isArray(j.log) ? j.log.slice(-5) : [],
@@ -107,133 +112,31 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     while (jobHistory.length > JOB_HISTORY_MAX) jobHistory.shift()
   }
 
-  const runningCount = () => [...jobs.values()].filter((j: any) => j.state === 'running').length
+  const runningCount = () => runningJobs.size
 
-  /** 镜像前缀应用：mirror 存在且 url 未被镜像前缀包裹时拼接 */
-  function applyMirror(url: string, mirror: string): string {
-    if (!mirror) return url
-    if (url.startsWith(mirror)) return url
-    return mirror.replace(/\/+$/, '') + '/' + url
-  }
-
-  /** cycle-20 G1：clone 失败后自动清理本次新建的半成品目录，解除「非 git 目录拒绝覆盖」死锁。
-   *  安全边界：仅当 createdDir=true（作业前不存在）且 isHalfClone（无 .git、≤2 项）才删；
-   *  用户既有目录/非空数据绝不触碰。删除失败不影响作业结论（诚实留在日志）。 */
-  function cleanupHalfClone(j: any) {
-    if (!j || !j.createdDir || !j.target) return
-    try {
-      if (!isHalfClone(j.target)) return
-      rmSync(j.target, { recursive: true, force: true })
-      j.cleaned = true
-    } catch { /* 清理失败：保留现场，用户可从「浏览」查看或手动删除 */ }
-  }
-
-  /** 启动一个 git 作业（clone/pull）；同 key 在跑则拒绝；全局并发护栏。
-   *  cycle-31：opts.direct=true 时跳过镜像前缀（失败回落直连的强制通道，防 applyMirror 再包裹）。 */
+  /** 启动一个 Git HTTPS 作业；重试与写入归属由 runner 统一负责，不开放任意协议。 */
   function startJob(key: string, action: string, url: string, target: string, opts: any = {}) {
     if (retiring) return { error: '插件正在更新，暂时不能启动题库作业', ...errFields('REPO_JOB_RUNNING', '重新加载插件后重试') }
-    if (jobs.has(key) && jobs.get(key).state === 'running') {
+    if (jobs.has(key) && (jobs.get(key).state === 'running' || runningJobs.has(key))) {
       return { error: `仓库 ${key} 已有作业在运行（${jobs.get(key).action}），请等待或取消` }
     }
-    if (runningCount() >= MAX_CONCURRENT) {
+    if (runningJobs.size >= MAX_CONCURRENT) {
       return { error: `并发作业已满（${MAX_CONCURRENT}），请稍后再试或取消进行中的作业` }
     }
     const cfg = readReposConfig()
-    const mirror = (opts && opts.direct) ? '' : String(cfg.mirror || '')
-    const useUrl = applyMirror(url, mirror)
-    const args = action === 'clone'
-      ? ['clone', '--depth', '1', '--single-branch', useUrl, target]
-      : ['-C', target, 'pull', '--ff-only']
-    const job: any = { state: 'running', action, url: useUrl, target, startedAt: Date.now(), finishedAt: 0, log: [] as string[], error: null, proc: null, createdDir: false }
+    const mirror = String(cfg.mirror || '')
+    const job: any = { state: 'running', action, url, target, startedAt: Date.now(), finishedAt: 0, log: [] as string[], error: null, proc: null }
     jobs.set(key, job)
-    // cycle-20 G1：记录「本次作业前目标目录是否存在」——只有本次新建的半成品才允许失败后自动清理
-    job.createdDir = action === 'clone' && !existsSync(target)
-    let proc: any = null
-    try {
-      // windowsHide: true —— Windows 关键项：不加则每次 clone/pull 闪现黑色控制台窗口
-      // （「调用插件时命令窗口闪烁」问题的根因；宿主 GUI 环境必须静默执行子进程）
-      proc = spawn('git', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', 'GIT_CONFIG_NOSYSTEM': '1' } })
-    } catch (e: any) {
-      job.state = 'failed'; job.error = 'spawn 失败: ' + (e && e.message); job.finishedAt = Date.now()
-      cleanupHalfClone(job)
-      archiveJob(key, job)
-      return { ok: true, key, job: jobView(key) }
-    }
-    job.proc = proc
-    job.settled = false
-    job.exitNotified = false
-    job.exitWaiters = [] as Array<() => void>
-    job.settledPromise = new Promise<void>((resolve) => { job.resolveSettled = resolve })
-    const settleWaiters = () => {
-      if (job.exitNotified) return
-      job.exitNotified = true
-      job.settled = true
-      job.resolveSettled?.()
-      for (const done of (job.exitWaiters || []).splice(0)) done()
-    }
-    job.settleWaiters = settleWaiters
-    job.terminate = () => {
-      if (job.terminating || !job.proc) return
-      job.terminating = true
-      if (process.platform !== 'win32') { try { process.kill(-proc.pid as number, 'SIGTERM') } catch { /* 已退出 */ } }
-      void terminateProcessTree(job.proc).catch(() => {})
-    }
-    const push = (buf: any) => {
-      const lines = String(buf).split(/\r?\n/).filter(Boolean)
-      for (const l of lines) { job.log.push(l.slice(0, 300)); if (job.log.length > LOG_RING) job.log.shift() }
-    }
-    if (proc.stdout) proc.stdout.on('data', push)
-    if (proc.stderr) proc.stderr.on('data', push)   // git 进度输出走 stderr
-    proc.on('error', (e: any) => {
-      // 崩溃安全核心：git 不存在/权限问题等全部收敛为 job failed，绝不 uncaughtException
-      if (job.state !== 'canceled') job.state = 'failed'
-      job.error = e && e.message ? e.message : String(e)
-      if (proc.pid) {
-        // 已有 OS 进程时只记录错误并强制回收；在 close 事件前不得假称已经释放。
-        job.errored = true
-        try { void terminateProcessTree(proc).catch(() => {}) } catch { /* 已退出 */ }
-        return
-      }
-      job.finishedAt = Date.now(); job.proc = null
-      cleanupHalfClone(job)
-      archiveJob(key, job)
-      settleWaiters()
-    })
-    proc.on('close', (code: any) => {
-      job.proc = null
-      job.terminate = () => { /* 已 close；等待此事件的调用方可继续 */ }
-      if (job.errored) { job.state = 'failed'; job.finishedAt = Date.now(); cleanupHalfClone(job); archiveJob(key, job); settleWaiters(); return }
-      if (job.state === 'canceled') {
-        job.finishedAt = Date.now(); archiveJob(key, job)
-        settleWaiters()
+    const handle = launchHttpsGitJob({
+      job, key, action: action as 'clone' | 'pull', url, mirror, target,
+      onRootChanged: () => onRootChanged && onRootChanged(),
+      onSettled() {
+        runningJobs.delete(key)
+        archiveJob(key, job)
         try { onJobSettled(key) } catch { /* 队列补位失败不影响作业结论 */ }
-        return
-      }
-      if (code === 0) {
-        job.state = 'done'; job.finishedAt = Date.now()
-        try { if (onRootChanged) onRootChanged() } catch { /* 回调失败不影响作业结论 */ }
-      } else {
-        job.state = 'failed'; job.error = `git 退出码 ${code}`; job.finishedAt = Date.now()
-        cleanupHalfClone(job)
-        // cycle-31（T-028 清偿）：失败自动回落——镜像作业失败切直连重试一次（镜像不可用
-        // 是最常见的失败形态）；直连作业失败不无限重试（弱网场景交给用户手动或稍后再试）。
-        // 判据：job.url 含镜像前缀 → 原始 url 直连重跑同 action；重试作业复用 startJob 的
-        // 崩溃安全语义（递归一层，retryFrom 防环）。归档先行：用户在作业历史里能看到完整链路。
-        const mirror = String(readReposConfig().mirror || '')
-        const bareUrl = mirror && job.url.startsWith(mirror) ? job.url.slice(mirror.replace(/\/+$/, '').length + 1) : null
-        if (bareUrl && !job.retriedFrom) {
-          job.log.push('[auto-retry] 镜像失败，自动回落直连重试: ' + bareUrl)
-          const retry = startJob(key, action, bareUrl, target, { direct: true })
-          if (retry && retry.job) (jobs.get(key) || {}).retriedFrom = job.url
-          archiveJob(key, job)
-          settleWaiters()
-          return
-        }
-      }
-      archiveJob(key, job)
-      try { onJobSettled(key) } catch { /* 队列补位失败不影响作业结论 */ }
-      settleWaiters()
-    })
+      },
+    }, gitTransport as GitJobOptions | undefined)
+    runningJobs.set(key, handle)
     return { ok: true, key, job: jobView(key) }
   }
 
@@ -241,7 +144,8 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
   function jobView(key: string) {
     const j = jobs.get(key)
     if (!j) return null
-    return { state: j.state, action: j.action, url: j.url, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error, log: j.log.slice(-30), elapsedSec: Math.round(((j.finishedAt || Date.now()) - j.startedAt) / 1000) }
+    return { state: j.state, action: j.action, url: j.url, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error, log: j.log.slice(-30), elapsedSec: Math.round(((j.finishedAt || Date.now()) - j.startedAt) / 1000),
+      code: j.code || null, hint: j.hint || null, retryable: !!j.retryable, route: j.route || null, attempt: j.attempt || 0, attempts: j.transportAttempts || [], protocol: j.protocol || 'https-git', httpVersion: j.httpVersion || githubNetworkPolicy().httpVersion }
   }
 
   /**
@@ -295,8 +199,10 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     if (previousRoot && previousRoot !== root) {
       try { previousRootRepos = Object.keys(REPOS_META).filter(k => existsSync(join(previousRoot as string, k))).length } catch { /* 旧根不可读：0 即诚实 */ }
     }
+    const policy = githubNetworkPolicy()
     return {
       root, rootSource: cfg.root ? 'config' : 'auto', mirror: cfg.mirror || '',
+      transport: transportReport(policy, cfg.mirror || ''),
       previousRoot: previousRoot && previousRoot !== root ? previousRoot : null,
       previousRootRepos,
       self: SELF_META,   // 本插件自身元数据（面板「关于本项目」卡片消费；单一事实源在 manifest）
@@ -322,7 +228,8 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     const target = join(root, key)
     if (!isInside(root, target)) return { error: '安装路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，请到「题库管理」重置数据根') }
     if (!probeWritable(root)) return { error: `数据根不可写：${root}（请检查目录权限或在上方更换数据根）` }
-    if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(String(meta.upstream || ''))) {
+    const canonical = canonicalGithubRepo(meta.upstream)
+    if (!canonical) {
       return { error: `${key} 上游地址形状异常：${meta.upstream}` }
     }
     const hasGit = existsSync(join(target, '.git'))
@@ -337,7 +244,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
     }
     const action = hasGit ? 'pull' : 'clone'
     try { mkdirSync(root, { recursive: true }) } catch { /* 根目录创建失败交给 spawn 报错 */ }
-    return { action, target, url: meta.upstream + '.git', meta }
+    return { action, target, url: canonical, meta }
   }
 
   /** cycle-20 G2：批处理队列（一键安装全部必选）。
@@ -432,8 +339,8 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       const key = String((post && post.key) || '')
       const j = jobs.get(key)
       if (!j || j.state !== 'running') return { error: '无进行中的作业', ...errFields('REPO_JOB_FAILED', '作业可能已完成，刷新即可看到最新状态') }
-      j.state = 'canceled'
-      j.terminate?.()
+      j.cancelRequested = '用户已取消题库下载或更新'
+      j.terminate?.(j.cancelRequested)
       return { ok: true, key }
     }
     if (path === '/api/repos/remove' && method === 'POST') {
@@ -441,7 +348,7 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
       const meta: any = (REPOS_META as any)[key]
       if (!meta) return { error: '未知仓库 key', ...errFields('BAD_REQUEST', '请从题库管理的列表中选择') }
       const j = jobs.get(key)
-      if (j && j.state === 'running') return { error: '作业进行中，请先取消', ...errFields('REPO_JOB_RUNNING', '先点「取消」等作业停下，再执行删除') }
+      if (j && (j.state === 'running' || runningJobs.has(key))) return { error: '作业仍在取消或收尾，请等真实退出后再删除', ...errFields('REPO_JOB_RUNNING', '先点「取消」等作业停下，再执行删除') }
       const target = join(getRoot(), key)
       if (!isInside(getRoot(), target)) return { error: '删除路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，已阻止删除以保护数据') }
       if (!existsSync(target)) return { error: `${key} 不存在，无需删除` }
@@ -497,8 +404,6 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
         patch.root = null   // 清除自定义 → 回到自动解析
       }
       if (post && typeof post.mirror === 'string') {
-        const m = post.mirror.trim().slice(0, 200)
-        if (m && !/^https?:\/\/[^\s]+$/.test(m)) return { error: '镜像前缀须为 http(s) URL（如 https://gh-proxy.com/），留空=直连' }
         /**
          * BL-SEC-06：**拒绝保留域名与明显占位值**（2026-12-21 实测踩坑）。
          *
@@ -514,23 +419,15 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
          * 为什么在写入侧拦而不是在使用侧兜底：配置是「写下去就要能生效」的东西
          * （cycle-20 ㊺ 同名纪律）。放进来再兜底会让用户面对「配了但永远失败」的静默状态。
          */
-        if (m) {
-          let host = ''
-          try { host = new URL(m).hostname.toLowerCase() } catch { host = '' }
-          if (!host) return { error: '镜像前缀无法解析为有效 URL', ...errFields('MIRROR_INVALID', '填写完整 URL（含域名），或留空使用直连') }
-          const RESERVED = ['.test', '.invalid', '.example', '.localhost', '.local']
-          if (RESERVED.some(s => host === s.slice(1) || host.endsWith(s))) {
-            return { error: '镜像前缀指向保留域名（' + host + '），它永远不会解析——请填写真实镜像（如 https://gh-proxy.com/），留空=直连', ...errFields('MIRROR_INVALID', '该域名是 RFC 2606 保留域名，永远不可解析；留空即直连') }
-          }
-          // 协议头重复出现 = 畸形拼接的征兆（applyMirror 结果被再次传入），单/双斜杠都算
-          if (/\/https?:\/\//i.test(m)) return { error: '镜像前缀含重复协议头（形如 https://x/https://…），请只填前缀', ...errFields('MIRROR_INVALID', '只填前缀（如 https://gh-proxy.com/），不要带原始 URL') }
-        }
-        patch.mirror = m
+        const checked = validateMirrorPrefix(post.mirror)
+        if (!checked.ok) return { error: checked.error, ...errFields('MIRROR_INVALID', '填写不含凭据/查询串的 HTTPS 前缀，留空使用直接连接；或更换可达镜像后重试') }
+        patch.mirror = checked.value
       }
       if (!Object.keys(patch).length) return { error: '缺少 root/mirror 字段', ...errFields('BAD_REQUEST', '至少提供 root 或 mirror 之一') }
       // cycle-20 G4：切根前记录旧根快照（供 status 提示「旧根仍有 N 个仓库」）
       if (patch.root !== undefined) previousRoot = getRoot()
-      const saved = writeReposConfig(patch)
+      let saved: any
+      try { saved = writeReposConfig(patch, { throwOnError: true }) } catch { return { error: '配置未能持久化到数据根，请检查目录权限后重试', ...errFields('DATA_ROOT_INVALID', '确认用户数据根与磁盘可写；当前内存回显不代表配置已保存') } }
       try { if (onRootChanged) onRootChanged() } catch {}
       return { ok: true, config: saved, root: getRoot() }
     }
@@ -539,27 +436,26 @@ export function makeRepoManager({ getRoot, onRootChanged }: any) {
 
   return {
     handle, statusSnapshot, jobView,
-    /** 同模块实例再次激活：上一个 fiber 完全收尾后恢复新作业接纳，保留明确的终止态历史。 */
-    reopen() { if (![...jobs.values()].some(j => j.proc || j.settled === false)) { retiring = false; resetGitProbe() } },
+    /** 成功完全收尾后恢复新代；不在仍有旧子进程时重新接收下载。 */
+    reopen() { if (!runningJobs.size) { retiring = false; resetGitProbe() } },
     /** 卸载：先禁止新作业，再等待/有界终止本实例子进程直到 close（不把 quit 信号等同于已释放）。 */
     async close(timeoutMs = 300): Promise<{ closed: boolean, active: number }> {
-      const pending = () => [...jobs.values()].filter(j => j.proc || j.settled === false)
-      if (retiring) return { closed: pending().length === 0, active: pending().length }
+      if (retiring) return { closed: runningJobs.size === 0, active: runningJobs.size }
       retiring = true
       for (const batch of batches.values()) if (batch.state === 'running') batch.state = 'canceled'
-      const active = pending()
+      const active = [...runningJobs.values()]
       for (const j of active) {
-        j.state = 'canceled'; j.error = '插件卸载/数据根更新，作业已取消'; j.terminate?.()
+        try { j.cancel('插件卸载/数据根更新，作业已取消') } catch { /* 随真实 close 收尾 */ }
       }
       if (!active.length) return { closed: true, active: 0 }
       let timer: ReturnType<typeof setTimeout> | null = null
       await Promise.race([
-        Promise.all(active.map(j => j.settledPromise)),
+        Promise.all(active.map(j => j.settled)),
         new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.max(0, timeoutMs)) }),
       ])
       if (timer) clearTimeout(timer)
       // close 超时后仅拒绝下代使用旧闭包；已派生的清理监听会自行完成回滚/归档。
-      return { closed: pending().length === 0, active: pending().length }
+      return { closed: runningJobs.size === 0, active: runningJobs.size }
     },
   }
 }

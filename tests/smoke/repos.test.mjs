@@ -131,7 +131,10 @@ test('SMOKE-RP-05 静态守卫：数据根四级解析 + spawn 崩溃安全 + cl
   const drSrc = readSrc('src/server/dataRoot.ts')
   expect(drSrc.includes('KG_REPOS_DIR') && drSrc.includes('repos-config.json') && drSrc.includes('dev-parent') && drSrc.includes('managed-default')).toBe(true)
   const rmSrc = readSrc('src/server/repoManager.ts')
-  expect(/proc\.on\('error'/.test(rmSrc) && rmSrc.includes('GIT_TERMINAL_PROMPT')).toBe(true)
+  expect(rmSrc.includes('makeRepoManager') && rmSrc.includes('windowsHide: true')).toBe(true)
+  const runnerSrc = readSrc('src/server/gitHttpsRunner.ts')
+  const envSrc = readSrc('src/server/githubTransport.ts')
+  expect(/proc\.on\('error'/.test(runnerSrc) && envSrc.includes('GIT_TERMINAL_PROMPT')).toBe(true)
   expect(rmSrc.includes("const hasGit = existsSync(join(target, '.git'))") && rmSrc.includes("const action = hasGit ? 'pull' : 'clone'") && rmSrc.includes('拒绝覆盖')).toBe(true)
 })
 
