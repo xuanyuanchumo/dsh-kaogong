@@ -37,7 +37,7 @@ updated: 2026-11-20
 | 提交前验证 / 发布 | [TESTING.md](./agents/TESTING.md) | [BRANCHING-STRATEGY.md](./agents/BRANCHING-STRATEGY.md) §6 |
 | **准备开 PR（评审）** | [**REVIEW.md**](./agents/REVIEW.md) | [CONTRIBUTING.md](../CONTRIBUTING.md) §三 |
 | 踩到奇怪的坑 | [INCIDENTS.md](./agents/INCIDENTS.md) | [AGENTS.md](../AGENTS.md) 事故簿 |
-| **沙箱/真机验证会不会污染目录** | [**ISOLATION.md**](./agents/ISOLATION.md) | [TESTING.md](./agents/TESTING.md) §三 |
+| **沙箱/真机验证会不会污染目录** | [**ISOLATION.md**](./agents/ISOLATION.md) | [**SANDBOX-PLAYBOOK.md**](./SANDBOX-PLAYBOOK.md) · [TESTING.md](./agents/TESTING.md) §三 |
 | 登记未完成项 | [BACKLOG.md](./agents/BACKLOG.md) | — |
 | 市场投稿 | [MARKETPLACE-ENTRY.md](./agents/MARKETPLACE-ENTRY.md) | [marketplace/](./marketplace/) |
 
@@ -50,7 +50,7 @@ updated: 2026-11-20
 | [agents/](./agents/) | **agent 开发文档（事实基线层）** | 见下方清单 |
 | [design/](./design/) | 设计契约 | [unified-storage-architecture](./design/unified-storage-architecture.md) · [cycle-12-contract](./design/cycle-12-contract.md) |
 | [research/](./research/) | 研究文档（五段式：定义→代码落地→场景→价值→验证） | [README](./research/README.md)（48 篇） |
-| [release/](./release/) | 发行说明（版本级交付） | [v1.56.3](./release/v1.56.3.md) · [v1.56.2](./release/v1.56.2.md) · [v1.56.1](./release/v1.56.1.md) · [v1.56.0](./release/v1.56.0.md) · [v1.55.1](./release/v1.55.1.md) · [v1.55.0](./release/v1.55.0.md) · [v1.34.1](./release/v1.34.1.md) · [v1.34.0](./release/v1.34.0.md) · [v1.31.0](./release/v1.31.0.md) |
+| [release/](./release/) | 发行说明（版本级交付） | [v1.56.4](./release/v1.56.4.md) · [v1.56.3](./release/v1.56.3.md) · [v1.56.2](./release/v1.56.2.md) · [v1.56.1](./release/v1.56.1.md) · [v1.56.0](./release/v1.56.0.md) · [v1.55.1](./release/v1.55.1.md) · [v1.55.0](./release/v1.55.0.md) · [v1.34.1](./release/v1.34.1.md) · [v1.34.0](./release/v1.34.0.md) · [v1.31.0](./release/v1.31.0.md) |
 | [marketplace/](./marketplace/) | awesome-dsh-plugin 市场条目 | [xuanyuanchumo__dsh-kaogong.yml](./marketplace/xuanyuanchumo__dsh-kaogong.yml) |
 | [facts.json](./facts.json) | **文档事实源**（自动生成，勿手改） | 生成：`node scripts/docs/gen-facts.mjs` |
 | [DSH插件开发官方与生态.md](./DSH插件开发官方与生态.md) | DSH 官方插件开发规范与生态现状（宿主契约、市场规范） | 宿主能力/市场规则变更时 |

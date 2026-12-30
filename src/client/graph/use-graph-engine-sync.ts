@@ -39,28 +39,29 @@ export function useGraphEngineSync(engineRef: any, state: {
   flowOn: any
   pathState: any
   focusId: any
-}) {
+}, engineGeneration?: any) {
   const { layout, hiddenTypes, hiddenEdges, showOrphans, showLabels, selected, paint, radiusBoost, statsData, flowOn, pathState, focusId } = state
+  const generation = engineGeneration && typeof engineGeneration.current === 'number' ? engineGeneration.current : 0
       // 布局模式同步
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setLayout(layout) } catch {}
-      }, [layout])
+      }, [layout, generation])
 
       // 过滤/标签/选中同步
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setView({ hiddenTypes, hiddenEdges, showOrphans, showLabels, selected }) } catch {}
-      }, [hiddenTypes, hiddenEdges, showOrphans, showLabels, selected])
+      }, [hiddenTypes, hiddenEdges, showOrphans, showLabels, selected, generation])
 
       // W2b：着色模型 / 半径微调同步（引擎按字段级合并语义消费，不踩其他字段）
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setView({ colorModel: paint, radiusBoost }) } catch {}
-      }, [paint, radiusBoost])
+      }, [paint, radiusBoost, generation])
 
       // cycle-22 P1：掌握率表同步（tooltip 第三行；与「掌握度」着色模式同口径同数据源）
       React.useEffect(() => {
@@ -68,26 +69,26 @@ export function useGraphEngineSync(engineRef: any, state: {
         if (!e || !e.ok) return
         const mm = (statsData && statsData.mastery) || null
         try { e.setView({ masteryMap: mm }) } catch {}
-      }, [statsData])
+      }, [statsData, generation])
 
       // cycle-15：流动粒子开关同步（字段级合并语义；关闭即恢复省电停帧）
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setView({ flowParticles: flowOn }) } catch {}
-      }, [flowOn])
+      }, [flowOn, generation])
 
       // 路径高亮同步
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setPath(pathState.path || null) } catch {}
-      }, [pathState.path])
+      }, [pathState.path, generation])
 
       // 聚焦（1 跳邻域子图）同步
       React.useEffect(() => {
         const e = engineRef.current
         if (!e || !e.ok) return
         try { e.setFocus(focusId || null) } catch {}
-      }, [focusId])
+      }, [focusId, generation])
 }

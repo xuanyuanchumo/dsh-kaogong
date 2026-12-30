@@ -86,6 +86,7 @@ import { useGraphNarrow, graphViewHandlers, graphExportSession } from './graph-i
       const canvasRef = React.useRef(null)
       const wrapRef = React.useRef(null)
       const engineRef = React.useRef(null)
+      const engineGeneration = React.useRef(0)
       const searchRef = React.useRef(null)
       const miniRef = React.useRef(null)   // W2b：小地图 canvas（150100，DPR 感知由引擎负责）
       const aliveRef = React.useRef(true)
@@ -218,7 +219,7 @@ import { useGraphNarrow, graphViewHandlers, graphExportSession } from './graph-i
       }, [nodes, edges, nodeIndex])
       /* ── 引擎装配/拆卸已收进 useGraphEngineMount（graph/use-graph-engine-mount.ts） ── */
       const { activeNodes, activeEdges } = useGraphEngineMount(
-        { canvasRef, wrapRef, miniRef, engineRef, aliveRef, pathRequestRef },
+        { canvasRef, wrapRef, miniRef, engineRef, aliveRef, pathRequestRef, engineGeneration },
         { raw, subData, nodes, edges, nodeMeta, edgeMeta, setSelected, setCanvasOk },
       )
 
@@ -226,7 +227,7 @@ import { useGraphNarrow, graphViewHandlers, graphExportSession } from './graph-i
       useGraphEngineSync(engineRef, {
         layout, hiddenTypes, hiddenEdges, showOrphans, showLabels, selected, paint, radiusBoost,
         statsData, flowOn, pathState, focusId,
-      })
+      }, engineGeneration)
 
       /* ── 窄屏测量 + 交互处理器已外提 graph-interactions.ts（命令式逻辑与渲染结构分离） ── */
       useGraphNarrow(wrapRef, setNarrow)
