@@ -37,7 +37,7 @@ updated: 2026-11-20
 | 提交前验证 / 发布 | [TESTING.md](./agents/TESTING.md) | [BRANCHING-STRATEGY.md](./agents/BRANCHING-STRATEGY.md) §6 |
 | **准备开 PR（评审）** | [**REVIEW.md**](./agents/REVIEW.md) | [CONTRIBUTING.md](../CONTRIBUTING.md) §三 |
 | 踩到奇怪的坑 | [INCIDENTS.md](./agents/INCIDENTS.md) | [AGENTS.md](../AGENTS.md) 事故簿 |
-| **沙箱/真机验证会不会污染目录** | [**ISOLATION.md**](./agents/ISOLATION.md) | [TESTING.md](./agents/TESTING.md) §三 |
+| **沙箱/真机验证会不会污染目录** | [**ISOLATION.md**](./agents/ISOLATION.md) | [**SANDBOX-PLAYBOOK.md**](./SANDBOX-PLAYBOOK.md) · [TESTING.md](./agents/TESTING.md) §三 |
 | 登记未完成项 | [BACKLOG.md](./agents/BACKLOG.md) | — |
 | 市场投稿 | [MARKETPLACE-ENTRY.md](./agents/MARKETPLACE-ENTRY.md) | [marketplace/](./marketplace/) |
 
