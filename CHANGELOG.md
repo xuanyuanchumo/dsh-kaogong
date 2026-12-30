@@ -20,6 +20,13 @@
 - **BL-LIFE-10 / 按需域摄入不再阻塞宿主主线程**：真实规模 `gwy-zhenti` 首次按需入库时，解析与 SQLite/FTS 写入原本在 Host 主线程同步执行；沙箱实测官方更新 `update-tasks` 被阻塞 **70,598 ms** 并触发 10 s 控制请求超时。现新增受管 [`domainIngestWorker.ts`](src/adapters/domainIngestWorker.ts)，在独立线程与连接内原子执行该域源摄入及 FTS 重建，先关连接再交付终态；[`dataGate.ts`](src/server/dataGate.ts) 主线程只保留单飞、冷却、代际守卫、成功后广播与真实回收等待，`resetGateState` 取消并等待受管 worker。修复后真实规模复测 `update-tasks` **1 ms** 响应，主线程状态探针 p95 **4 ms**、最大 **817 ms**；官方确认后 Host 正常 `shutdown-complete → exit 0`（总 1,529 ms）并到 NSIS 启动前拦截。
 - **验证与边界**：新增 [`domain-ingest-worker.test.mjs`](tests/unit/domain-ingest-worker.test.mjs) 验证真实落库/FTS/广播、单飞、主线程心跳、取消与代际回收；`npm run test:all` 150 文件 / 1,212 测试通过（显式只读 `KG_REPOS_DIR` 纠正隔离测试根缺失）。不改公开 API、schema、用户数据格式，不新增运行时依赖。**沙箱修复验证不等于官方按钮真实安装到 rc2 的验收，也不宣称已覆盖 J 旧 Profile 特定 5 秒强退的全部条件；真实安装仍 0.3.0-rc.5，BL-DATA-13 删除 EPERM 仍开放。** 证据见[研究 67 §16](docs/research/67-rc5到rc2沙箱退出与包级升级验证.md)。
 
+## [1.56.3] - 2026-12-31
+
+### 修复
+
+- **BL-DATA-13 / Windows 只读 Git pack 删除 EPERM**：真实已装考公 1.56.2（Electron 44.11.5 / 内嵌 Node 24.22.3）在 Windows 删除刚克隆仓库时稳定 `REPO_JOB_FAILED / EPERM`；失败后仅剩 `.git` 骨架与只读 `100444` 的 `pack-*.{idx,pack,rev}`。最小对照：同一只读 pack 数据独立 Node 26.15.1 `rmSync` 成功、Electron24/Node24 失败；先 `chmodSync(file,0o666)` 后 Electron24 立即成功。根因是 **Node24 Windows `rmSync` 不处理只读属性（Node26 已修复）**，不是只读永远不可删或外部句柄。修复 [`repoCleanup.ts`](src/server/repoCleanup.ts)：仅在 Windows 对调用方已校验的已登记目标内遍历，跳过符号链接、不越界，清除只读普通文件只读位后再删除；保留有限瞬时重试、失败保留目录与受控错误。新增 DREM-01b 回归。
+- **验证**：`npm run build` 通过；`npx vitest run tests/unit/github-transport.test.mjs` 18 项通过；`KG_REPOS_DIR=D:\Projects\TraeProjects\kaogong\data npm run test:all`：Loader 通过，Vitest **150 文件 / 1,213 测试全部通过**。独立 Electron44/Node24 对修复后的 `dist/server/repoCleanup.js` 删除只读 pack 目录成功；自有 rc5 Host（考公 1.56.1 + 本地补丁）经官方 HTTPS clone（3 s done）→ `/api/repos/remove` 返回 `ok:true, removed:true`、目标目录消失、无 staging 残留。真实桌面壳未升级，真实 16 题库未改。证据见[研究 66 §6](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)；正式 npm/GitHub Release 与真实 Host 1.56.3 复验见 v1.56.3 发行说明。
+
 ## [1.56.1] - 2026-12-30
 
 **Windows 仓库删除瞬时占用的有界重试（BL-DATA-13，仍未修）**：真实已安装 1.56.0 删除专用验收根新克隆时反复 EPERM；新增只对已校验在数据根内的已登记单仓有限瞬时错误重试，耗尽仍保留错误/目录，不影响其他仓库或用户数据。不改公开 API、schema 或运行时依赖。**真实已装 1.56.1 复验仍 EPERM，删除缺陷开放，勿视作此版已解决；** 发布、桌面范围及证据见[研究 66 §5](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)与[发行说明](docs/release/v1.56.1.md)。
