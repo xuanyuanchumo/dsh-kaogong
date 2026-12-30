@@ -199,6 +199,11 @@ git status --short --branch
 | 删除新克隆仓库 EPERM | 例如 Electron44/Node24 在 Windows 的 `rmSync` 不处理只读 Git pack 属性（不同版本行为可能不同） | 查具体残留文件属性与运行时对照；按项目受控清理逻辑修复并复测 |
 | 测试通过但真实安装未变 | 把 `ready`、到达 NSIS 启动前或直接启动解出的载荷当安装成功 | 按 §5.4 四层证据验收；未执行安装就如实写未完成 |
 
+### 9.1 真实隔离目标不可用时的边界（本机 2026-12-31 实测）
+
+- 当前宿主为 Windows 10 专业版（Build 19045）。`Get-CimInstance Win32_OptionalFeature -Filter "Name='Containers-DisposableClientVM'"` 返回 `InstallState=2`（Disabled）；`WindowsSandbox.exe` 不在 `System32`，DISM 查询与 `Get-VM` 需要管理员权限；Docker Desktop 服务停止、`docker version` 无 Server、WSL 发行版 `docker-desktop` 为 Stopped；CUA 被会话策略阻断（`PRESET_SCOPE_BLOCKED`）。
+- 因此本机当前没有可用的“真正隔离 Windows 目标”来执行官方 NSIS 安装器。**不要**通过提权启用系统功能、修改安全设置、启动真实安装器、强停真实 Host，或把直接启动解出的官方载荷当作安装验收。可做的仍是自有副本沙箱（拦截在 NSIS 启动前）与真机只读/可恢复验证；真正安装 rc2 需用户在正常退出后授权官方真机更新，或提供真正隔离的 Windows 环境。
+
 ---
 
 ## 10. 本仓已验证案例索引（供对照，不作为通用版本保证）
