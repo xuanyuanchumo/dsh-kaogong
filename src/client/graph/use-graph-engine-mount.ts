@@ -24,7 +24,7 @@ import { graphEngineStub, graphReadPresetLayout, graphReadLayers } from './graph
  * 引擎句柄写回 engineRef，可用性写回 canvasOk。
  */
 export function useGraphEngineMount(refs: any, deps: any) {
-  const { canvasRef, wrapRef, miniRef, engineRef, aliveRef, pathRequestRef } = refs
+  const { canvasRef, wrapRef, miniRef, engineRef, aliveRef, pathRequestRef, engineGeneration } = refs
   const { raw, subData, nodes, edges, nodeMeta, edgeMeta, setSelected, setCanvasOk } = deps
 
       /* ── 引擎装配（数据变化即重建；canvas/wrap 缺失时静默降级） ──
@@ -53,6 +53,8 @@ export function useGraphEngineMount(refs: any, deps: any) {
           eng = graphEngineStub()
         }
         engineRef.current = eng
+        // 代次只增不减：数据/子图换源重建后，同步层据此把当前受控视图重放到新引擎。
+        if (engineGeneration) engineGeneration.current = (engineGeneration.current || 0) + 1
         setCanvasOk(!!(eng && eng.ok))
         return () => {
           aliveRef.current = false
