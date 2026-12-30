@@ -13,12 +13,12 @@
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
 - **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS，作为单次 `url.*` 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。
 
-## [1.56.2] - 2026-12-31
+## [1.56.4] - 2026-12-31
 
 ### 修复
 
-- **BL-LIFE-10 / 按需域摄入不再阻塞宿主主线程**：真实规模 `gwy-zhenti` 首次按需入库时，解析与 SQLite/FTS 写入原本在 Host 主线程同步执行；沙箱实测官方更新 `update-tasks` 被阻塞 **70,598 ms** 并触发 10 s 控制请求超时。现新增受管 [`domainIngestWorker.ts`](src/adapters/domainIngestWorker.ts)，在独立线程与连接内原子执行该域源摄入及 FTS 重建，先关连接再交付终态；[`dataGate.ts`](src/server/dataGate.ts) 主线程只保留单飞、冷却、代际守卫、成功后广播与真实回收等待，`resetGateState` 取消并等待受管 worker。修复后真实规模复测 `update-tasks` **1 ms** 响应，主线程状态探针 p95 **4 ms**、最大 **817 ms**；官方确认后 Host 正常 `shutdown-complete → exit 0`（总 1,529 ms）并到 NSIS 启动前拦截。
-- **验证与边界**：新增 [`domain-ingest-worker.test.mjs`](tests/unit/domain-ingest-worker.test.mjs) 验证真实落库/FTS/广播、单飞、主线程心跳、取消与代际回收；`npm run test:all` 150 文件 / 1,212 测试通过（显式只读 `KG_REPOS_DIR` 纠正隔离测试根缺失）。不改公开 API、schema、用户数据格式，不新增运行时依赖。**沙箱修复验证不等于官方按钮真实安装到 rc2 的验收，也不宣称已覆盖 J 旧 Profile 特定 5 秒强退的全部条件；真实安装仍 0.3.0-rc.5，BL-DATA-13 删除 EPERM 仍开放。** 证据见[研究 67 §16](docs/research/67-rc5到rc2沙箱退出与包级升级验证.md)。
+- **BL-UI-24 / 图谱引擎重建后受控状态重放**：数据或子图换源会重建图谱引擎并替换 `engineRef.current`，此前字段级同步 effect 只依赖状态值，字段未变时不会在新引擎上重放当前布局、过滤、着色/半径、掌握率、流动粒子、路径高亮与聚焦。新增 `engineGeneration` 代次：[`use-graph-engine-mount.ts`](src/client/graph/use-graph-engine-mount.ts) 每次装配递增、[`use-graph-engine-sync.ts`](src/client/graph/use-graph-engine-sync.ts) 七个同步 effect 依赖代次、[`graph-view.tsx`](src/client/views/graph-view.tsx) 传入同一 ref。原有 `useAutoRetry` 持续失败退避与 `pool-view`/`observePoolRebuild` 的 `canceled/failed/{error}`、15 分钟预算已由专项回归覆盖，本版关闭剩余图谱重放缺口。
+- **验证**：`npm run build` 通过；新增 [`graph-generation-replay.test.mjs`](tests/render/graph-generation-replay.test.mjs) 2 项真实 React 回归；精确变异（破坏 layout 代次依赖）确认回归变红、恢复后变绿。`KG_REPOS_DIR=D:\Projects\TraeProjects\kaogong\data npm run test:all`：Loader 通过，Vitest **151 文件 / 1,215 测试全部通过**。不改后端、API、schema、数据格式或依赖；正式 npm/GitHub Release 与真实 Host 1.56.4 复验见 v1.56.4 发行说明。
 
 ## [1.56.3] - 2026-12-31
 
@@ -26,6 +26,13 @@
 
 - **BL-DATA-13 / Windows 只读 Git pack 删除 EPERM**：真实已装考公 1.56.2（Electron 44.11.5 / 内嵌 Node 24.22.3）在 Windows 删除刚克隆仓库时稳定 `REPO_JOB_FAILED / EPERM`；失败后仅剩 `.git` 骨架与只读 `100444` 的 `pack-*.{idx,pack,rev}`。最小对照：同一只读 pack 数据独立 Node 26.15.1 `rmSync` 成功、Electron24/Node24 失败；先 `chmodSync(file,0o666)` 后 Electron24 立即成功。根因是 **Node24 Windows `rmSync` 不处理只读属性（Node26 已修复）**，不是只读永远不可删或外部句柄。修复 [`repoCleanup.ts`](src/server/repoCleanup.ts)：仅在 Windows 对调用方已校验的已登记目标内遍历，跳过符号链接、不越界，清除只读普通文件只读位后再删除；保留有限瞬时重试、失败保留目录与受控错误。新增 DREM-01b 回归。
 - **验证**：`npm run build` 通过；`npx vitest run tests/unit/github-transport.test.mjs` 18 项通过；`KG_REPOS_DIR=D:\Projects\TraeProjects\kaogong\data npm run test:all`：Loader 通过，Vitest **150 文件 / 1,213 测试全部通过**。独立 Electron44/Node24 对修复后的 `dist/server/repoCleanup.js` 删除只读 pack 目录成功；自有 rc5 Host（考公 1.56.1 + 本地补丁）经官方 HTTPS clone（3 s done）→ `/api/repos/remove` 返回 `ok:true, removed:true`、目标目录消失、无 staging 残留。真实桌面壳未升级，真实 16 题库未改。证据见[研究 66 §6](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)；正式 npm/GitHub Release 与真实 Host 1.56.3 复验见 v1.56.3 发行说明。
+
+## [1.56.2] - 2026-12-31
+
+### 修复
+
+- **BL-LIFE-10 / 按需域摄入不再阻塞宿主主线程**：真实规模 `gwy-zhenti` 首次按需入库时，解析与 SQLite/FTS 写入原本在 Host 主线程同步执行；沙箱实测官方更新 `update-tasks` 被阻塞 **70,598 ms** 并触发 10 s 控制请求超时。现新增受管 [`domainIngestWorker.ts`](src/adapters/domainIngestWorker.ts)，在独立线程与连接内原子执行该域源摄入及 FTS 重建，先关连接再交付终态；[`dataGate.ts`](src/server/dataGate.ts) 主线程只保留单飞、冷却、代际守卫、成功后广播与真实回收等待，`resetGateState` 取消并等待受管 worker。修复后真实规模复测 `update-tasks` **1 ms** 响应，主线程状态探针 p95 **4 ms**、最大 **817 ms**；官方确认后 Host 正常 `shutdown-complete → exit 0`（总 1,529 ms）并到 NSIS 启动前拦截。
+- **验证与边界**：新增 [`domain-ingest-worker.test.mjs`](tests/unit/domain-ingest-worker.test.mjs) 验证真实落库/FTS/广播、单飞、主线程心跳、取消与代际回收；`npm run test:all` 150 文件 / 1,212 测试通过（显式只读 `KG_REPOS_DIR` 纠正隔离测试根缺失）。不改公开 API、schema、用户数据格式，不新增运行时依赖。**沙箱修复验证不等于官方按钮真实安装到 rc2 的验收，也不宣称已覆盖 J 旧 Profile 特定 5 秒强退的全部条件；真实安装仍 0.3.0-rc.5，BL-DATA-13 删除 EPERM 仍开放。** 证据见[研究 67 §16](docs/research/67-rc5到rc2沙箱退出与包级升级验证.md)。
 
 ## [1.56.1] - 2026-12-30
 
