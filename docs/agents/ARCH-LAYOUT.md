@@ -57,6 +57,8 @@ src/
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── ownedWorker.ts 一次性线程的所有权：结果交付、取消、真实退出分离，不把超时报为回收
+│   ├── dataGate.ts 按需域摄入门：单飞/冷却/代际；源摄入与 FTS 重建在受管 domainIngestWorker 中执行
+│   ├── dataRetirement.ts 换根/卸载时等待旧代域摄入真实收敛
 │   ├── historyApi.ts   历史补录域 · poolNaoku.ts/poolPaper.ts/poolTopics.ts 池读层
 │   ├── planSchedule.ts 学习计划排程（确定性纯函数）
 │   ├── graphQuery.ts   图谱查询（纯函数，参数注入）
@@ -98,7 +100,7 @@ src/
 
 `src/ui/` 旧独立 SPA 已于 v1.45.0 移除；根路径由 `server/http.ts` 返回 JSON API 指引。
 `server/httpScope.ts`（在途请求排空）、`safeProcessTree.ts`（自有 git 进程树终止）、
-`dataRetirement.ts`（按域摄入有界收敛）、`ownedWorker.ts`（线程归属与退出证据）与 `poolRebuildWorker.ts`（每任务独立连接、所有退出路径 `finally` 清理，关闭后才交付终态）
+`dataRetirement.ts`（按域摄入有界收敛）、`ownedWorker.ts`（线程归属与退出证据）、`adapters/domainIngestWorker.ts`（按需域摄入独立连接与事务，先关连接再交付终态）与 `poolRebuildWorker.ts`（每任务独立连接、所有退出路径 `finally` 清理，关闭后才交付终态）
 属于当前资源生命周期边界。客户端由 `bundle-client.mjs` 按实际依赖拓扑合并为 combo；模块数看构建输出，不在本基线手写易漂移的常数。
 
 ### 分层禁区（违反即事故）
