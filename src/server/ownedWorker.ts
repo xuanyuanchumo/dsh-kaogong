@@ -34,9 +34,6 @@ export interface OwnedWorkerOptions<T> {
   onFailure(reason: string): T
   cancelMessage(reason: string): any
   hardCancel(reason: string): T
-  /** 正常交付或取消宽限到期后仍无退出确认；系统回收只关本任务自有句柄,不伪报已知提交/回滚。 */
-  graceReclaimMs?: number
-  reclaim?(worker: TerminableWorker): Promise<void>
 }
 
 export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTask<T> {
@@ -47,19 +44,16 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
   let stoppedFlag = false
   let worker: TerminableWorker | null = null
   let grace: ReturnType<typeof setTimeout> | null = null
-  let reclaimTimer: ReturnType<typeof setTimeout> | null = null
   let resolveOutcome: (result: T) => void = () => {}
   let resolveStopped: () => void = () => {}
   const promise = new Promise<T>((resolve) => { resolveOutcome = resolve })
   const stopped = new Promise<void>((resolve) => { resolveStopped = resolve })
 
   const clearGrace = () => { if (grace) { clearTimeout(grace); grace = null } }
-  const clearReclaim = () => { if (reclaimTimer) { clearTimeout(reclaimTimer); reclaimTimer = null } }
   const markStopped = () => {
     if (stoppedFlag) return
     stoppedFlag = true
     clearGrace()
-    clearReclaim()
     const held = worker
     worker = null
     try { held?.removeAllListeners?.() } catch { /* 已回收 */ }
@@ -71,18 +65,6 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
     try {
       Promise.resolve(held.terminate()).then(markStopped, () => { /* 仍等真实 exit；等待方会如实报超时 */ })
     } catch { /* 同上：不把请求失败伪装成线程已退出 */ }
-  }
-  const armReclaim = () => {
-    const held = worker
-    const ms = opts.graceReclaimMs ?? 0
-    const reclaimOwned = opts.reclaim
-    // 计时从“真实结果交付/宽限请求终止之后”开始，不能从任务启动时起算误杀正常长任务。
-    if (!held || !reclaimOwned || ms <= 0 || reclaimTimer || stoppedFlag) return
-    reclaimTimer = setTimeout(() => {
-      reclaimTimer = null
-      if (task.active && held.threadId != null) void reclaimOwned(held).catch(() => {})
-    }, ms)
-    reclaimTimer.unref?.()
   }
   const task: OwnedWorkerTask<T> = {
     promise, stopped,
@@ -96,7 +78,6 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
       resolveOutcome(result)
       // 结果已交付，但句柄仍由 stopped 负责；正常提交不被清理过程改写。
       requestTerminate()
-      armReclaim()
     },
     cancel(reason = '任务已取消', graceMs = 1500) {
       if (cancelFlag || outcomeSet) return

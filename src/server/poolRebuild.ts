@@ -7,7 +7,6 @@ import { poolDbBytes, poolDbStatus, getMeta } from '../adapters/poolDb.js'
 import { errFields as kgErrFields } from '../shared/errors.js'
 import { poolHealth, ingestDiagnostics } from './poolObservability.js'
 import { startOwnedWorker, type OwnedWorkerTask } from './ownedWorker.js'
-import { terminateProcessTree } from './safeProcessTree.js'
 
 const rebuildJobs = new Map<string, any>()
 const rebuildHistory: any[] = []
@@ -45,9 +44,6 @@ function runRebuildInWorker(
     onFailure(reason) { return { ok: false, canceled: task.cancelRequested, error: reason } },
     cancelMessage(reason) { return { type: 'cancel', reason } },
     hardCancel(reason) { return { ok: false, canceled: true, error: reason + '（已请求终止线程；未确认退出时以清理报告为准）' } },
-    graceReclaimMs: 280,
-    reclaim: (worker: any) => worker.threadId == null ? Promise.resolve()
-      : terminateProcessTree({ pid: worker.threadId, kill: () => { try { worker.terminate().catch(() => {}); return true } catch { return false } } }),
   })
   const record: OwnedRebuild = { task, owner }
   ownedTasks.add(record)
