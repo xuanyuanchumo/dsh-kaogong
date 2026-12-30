@@ -113,6 +113,8 @@ jobs:
 
       # ── 门禁 1：提交信息格式（BL-PROC-02）────────────────────────
       # 只在 PR 上校验新增提交，避免历史提交一次性阻断。
+      # GitHub squash 合并会自动追加 " (#NNN)"，使原本合规的 72 字符标题在
+      # release PR 的 base..head 中变成超长；剥离平台尾缀后再按项目规则校验。
       - name: Commit message gate
         if: github.event_name == 'pull_request'
         run: |
@@ -121,6 +123,7 @@ jobs:
           fail=0
           for sha in $(git rev-list "$base..$head"); do
             msg=$(git log -1 --pretty=%s "$sha")
+            msg=$(printf '%s' "$msg" | sed -E 's/ \(#[0-9]+\)$//')
             printf '%s\n' "$msg" > /tmp/cm.txt
             if ! node scripts/git-hooks/commit-msg.mjs /tmp/cm.txt >/dev/null 2>&1; then
               echo "::error::提交 $sha 信息不合规：$msg"
