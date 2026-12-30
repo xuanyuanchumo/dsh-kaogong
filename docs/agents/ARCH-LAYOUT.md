@@ -66,6 +66,7 @@ src/
 │   ├── repoManager.ts  题库注册状态/更新控制面；Git 策略、HTTPS runner 分职责（见研究 66）
 │   ├── githubTransport.ts  HTTPS-only 路由、镜像校验、最小 Git 环境/参数、分级错误与脱敏
 │   ├── gitHttpsRunner.ts   有界 Git 作业：真实 close、取消/回退、自有 staging 原子提升与清理
+│   ├── repoCleanup.ts       仅已登记目标的本机删除，原生 Windows EPERM/EBUSY 有限重试，不扩及兄弟目录
 │   └── ws.ts           工作区命名空间隔离
 ├── client/        Client 半 —— Web GUI 插件（combo factory 格式）
 │   ├── client.tsx      ★ 唯一 Client 入口；VIEW_ROUTES 视图注册表（唯一分发事实源）

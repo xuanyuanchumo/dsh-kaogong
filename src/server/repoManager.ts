@@ -24,6 +24,7 @@ import { readReposConfig, writeReposConfig, isInside, } from './dataRoot.js'
 import { terminateProcessTree } from './safeProcessTree.js'
 import { launchHttpsGitJob, type GitJobHandle, type GitJobOptions } from './gitHttpsRunner.js'
 import { canonicalGithubRepo, githubNetworkPolicy, transportReport, validateMirrorPrefix } from './githubTransport.js'
+import { removeOwnedRepository } from './repoCleanup.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -354,7 +355,8 @@ export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = 
       if (!isInside(getRoot(), target)) return { error: '删除路径越界', ...errFields('FORBIDDEN_PATH', '数据根配置异常，已阻止删除以保护数据') }
       if (!existsSync(target)) return { error: `${key} 不存在，无需删除` }
       try {
-        rmSync(target, { recursive: true, force: true })
+        // 真实 Windows 已装版复现：刚克隆仓库被扫描/写入短暂占用时立即 EPERM；有限重试同一目录。
+        removeOwnedRepository(target)
         jobs.delete(key)
         try { if (onRootChanged) onRootChanged() } catch {}
         return { ok: true, key, removed: true }
