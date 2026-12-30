@@ -10,6 +10,7 @@ updated: 2026-12-30
 > `tests/unit/lifecycle-teardown.test.mjs`（真实 Node HTTP/进程树/worker/队列/事务/DB 代际/AI 桥，含跨代写队列、双域并发事务），
 > `tests/unit/lifecycle-loader-gate.test.mjs`（调用原生 Node 的 `tests/e2e/lifecycle.test.mjs`：真实 Loader 两次挂载/卸载、写队列自然完成、端口和 DB 释放、审计落盘）。
 > 资源收尾用真实返回值、端口/句柄与落盘证据验证，不拿断言数量代替结果。研究 44 的 12-27 沙箱日志是**旧基线 6a75264** 的历史证据，不作为当前合并版本或桌面 updater 的验收。新增 `worker-ownership-protocol.test.mjs` 和 `exit-evidence.test.mjs`，核查真实退出与结果分离、预算与宿主边界；合并后运行证据见 [研究 65](../research/65-升级退出异常与真实收尾闭环.md)。
+> 题库 HTTPS 传输回归：`tests/unit/github-transport.test.mjs`（15）、`tests/render/data12-repos-https.test.mjs`（2），连同真实隔离 CLI/Chromium、真实 HMR、原生收尾压力与只读真机的证据范围见 [研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md)。网络现场/第三方镜像不是确定性 CI 门禁；CI 自身克隆也固定 HTTPS/HTTP1.1 并汇总子任务失败，不把某日可达镜像写进默认配置。
 
 ## 一、测试金字塔
 

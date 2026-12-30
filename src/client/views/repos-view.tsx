@@ -65,6 +65,7 @@ function rp2Size(mb: any): string {
 
 /** 状态徽章（present/isGit/job 三源合成） */
 function rpBadge(r: any) {
+  if (r.job && r.job.state === 'running' && r.job.cancelRequested) return { text: '取消中…', bg: 'rgba(245,158,11,.14)', fg: C_AMBER }
   if (r.job && r.job.state === 'running') return { text: r.job.action === 'clone' ? '下载中…' : '更新中…', bg: 'rgba(99,102,241,.14)', fg: '#4f46e5' }
   if (r.job && r.job.state === 'failed') return { text: '失败', bg: 'rgba(239,68,68,.12)', fg: '#dc2626' }
   if (r.job && r.job.state === 'canceled') return { text: '⏹ 已取消', bg: 'rgba(148,163,184,.15)', fg: 'var(--text-muted)' }
@@ -79,7 +80,7 @@ interface RpJobLogProps { job: any }
 function RpJobLog({ job }: RpJobLogProps) {
   const [open, setOpen] = React.useState(false)
   if (!job || (!job.log || !job.log.length) && !job.error) return null
-  const routeText = (job.attempts || []).map((a: any) => (a.route === 'mirror' ? 'HTTPS 镜像' : 'GitHub HTTPS') + (a.outcome ? '（' + a.outcome + (a.code ? ' / ' + a.code : '') + '）' : '')).join(' → ')
+  const routeText = (job.attempts || []).map((a: any) => (a.route === 'mirror' ? 'HTTPS 镜像' : 'GitHub HTTPS') + (a.outcome ? '（' + a.outcome + (a.code ? ' / ' + a.code : '') + '）' : '')).join('；回落 ')
   return (
     <div data-kg-job-log="https" style={{ marginTop: 6, fontSize: 11, color: job.state === 'failed' ? C_DANGER : 'var(--text-muted)' }}>
       {job.error ? <div role={job.state === 'failed' ? 'alert' : undefined} style={{ marginBottom: 3, whiteSpace: 'pre-wrap' }}>{String(job.error)}{job.hint ? ' · ' + String(job.hint) : ''}{routeText ? ' · 路径: ' + routeText : ''}</div> : null}
@@ -475,7 +476,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
                 : null}
               {rp2Ago(r.lastCommitAt) ? <span style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>{rp2Ago(r.lastCommitAt)}</span> : null}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                {running ? btn('⏹ 取消', false, () => doCancel(r.key)) : null}
+                {running ? btn(r.job.cancelRequested ? '取消中…' : '⏹ 取消', false, () => doCancel(r.key)) : null}
                 {!running ? btn(busyKey === r.key ? '…' : (r.present && r.isGit ? '更新' : '安装'), false, () => doInstall(r.key),
                   r.present && r.isGit ? {} : { background: 'rgba(99,102,241,.1)', color: '#4f46e5', borderColor: 'rgba(99,102,241,.4)', fontWeight: 700 }) : null}
                 {r.present ? btn('浏览', false, () => doBrowse(r.key, '')) : null}

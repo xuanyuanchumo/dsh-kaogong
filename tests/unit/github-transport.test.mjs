@@ -1,7 +1,7 @@
 /** GitHub HTTPS/Git 策略：纯参数、进程环境与错误解读，不触网。 */
 import { describe, test, expect, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -40,7 +40,7 @@ describe('HTTPS Git 策略与配置边界', () => {
   })
   test('DTRAN-02 镜像：只接受纯 HTTPS 前缀，回环也不降为 HTTP', () => {
     expect(validateMirrorPrefix('https://gh-proxy.com/')).toEqual({ ok: true, value: 'https://gh-proxy.com/' })
-    expect(validateMirrorPrefix('HTTPS://MIRROR.EXAMPLE-PROXY.COM/')).toEqual({ ok: true, value: 'HTTPS://MIRROR.EXAMPLE-PROXY.COM/' })
+    expect(validateMirrorPrefix('HTTPS://MIRROR.GH-LINK.ORG/')).toEqual({ ok: true, value: 'https://mirror.gh-link.org/' })
     expect(validateMirrorPrefix('http://127.0.0.1:8080/').ok).toBe(false)
     for (const u of ['http://gh-proxy.com', 'https://example-mirror.test/', 'https://u:p@mirror.net/', 'https://mirror.net?token=x', 'https://mirror.net#x', 'https://mirror.net/https://github.com/a/b', 'ftp://mirror.net', 'gh-proxy.com', 'https://a b.com', 'http://localhost.evil.test']) expect(validateMirrorPrefix(u).ok, u).toBe(false)
     expect(validateMirrorPrefix('')).toEqual({ ok: true, value: '' })
@@ -135,6 +135,7 @@ describe('Git HTTPS 作业驱动：真实归属/超时/回退/安全提升', () 
     let child; let kill = 0
     const handle = launchHttpsGitJob(input, { spawnGit: () => { child = new FakeProc(); child.pid = 888; mkdirSync(h.staging, { recursive: true }); writeFileSync(join(h.staging, 'partial'), 'x'); return child }, killTree: async () => { kill++; setTimeout(() => child.emit('close', null, 'SIGTERM'), 18) }, env: {}, policy })
     handle.cancel('用户取消'); handle.cancel('再来'); h.terminate()
+    expect(h.state).toBe('running'); expect(h.cancelRequested).toBeTruthy(); expect(h.terminating).toBe(true)
     let done = false; void settled.then(() => { done = true }); await pause(10); expect(done).toBe(false)
     await settled; expect(kill).toBe(1); expect(h.state).toBe('canceled'); expect(h.code ?? null).toBeNull(); expect(h.error).toBe('用户取消'); expect(h.retryable).toBe(false); expect(existsSync(input.target)).toBe(false)
     rmSync(dir, { recursive: true, force: true })
@@ -185,5 +186,39 @@ describe('Git HTTPS 作业驱动：真实归属/超时/回退/安全提升', () 
       launchHttpsGitJob(input, { spawnGit: () => { nun++; return new FakeProc() }, killTree: async () => {}, env: {}, policy }); await settled
       expect(nun).toBe(0); expect(h.state).toBe('failed'); expect(h.code).toBe('MIRROR_INVALID'); expect(JSON.stringify(h)).not.toContain('secret@')
     }
+  })
+  test('DTRAN-14 取消与异步 close 清理竞争：首个取消幂等且 settled 只在实际清理完成后兑现', async () => {
+    const { h, input, settled } = ambient()
+    let child, killed = 0
+    const handle = launchHttpsGitJob(input, { spawnGit: () => { child = new FakeProc(); child.pid = 234; child.stdout = new EventEmitter(); setTimeout(() => child.emit('close', null, 'SIGTERM'), 2); return child }, killTree: async () => { killed++ }, env: {}, policy })
+    handle.cancel('用户取消'); expect(h.state).toBe('running'); expect(h.cancelRequested).toBe('用户取消'); expect(killed).toBe(1)
+    let notify = false; void settled.then(() => { notify = true })
+    await settled; expect(notify).toBe(true); expect(h.state).toBe('canceled'); expect(h.terminating).toBe(false); expect(h.staging).toBeNull()
+    await handle.settled; void input; void child
+  })
+  test('DTRAN-15 自有目录清理无法确认时：有界收敛、不重试覆盖、不假称清理成功（删除拒绝故障注入）', async () => {
+    const dir = temp(); const target = join(dir, 'existing'); mkdirSync(target); writeFileSync(join(target, 'keep.txt'), 'user data')
+    const { h, input } = ambient(); input.target = target
+    let child; let locked = true
+    const handle = launchHttpsGitJob(input, { spawnGit: (_cmd, args) => {
+      child = new FakeProc(); child.pid = 300
+      mkdirSync(join(args.at(-1), '.git'), { recursive: true })
+      // 固定注入删除失败，模拟 Windows 杀软/remote helper 延后释放句柄；不以时间碰运气。
+      writeFileSync(join(args.at(-1), '.git', 'index.lock'), 'held-by-test')
+      child.stderr.emit('data', 'fatal: unable to access ... Recv failure: Connection was reset')
+      setTimeout(() => child.emit('close', 128, null), 2); return child
+    }, killTree: async () => {}, env: {}, policy, removeOwn: async (path) => { if (locked) { const e = new Error('simulated file lock'); e.code = 'EPERM'; throw e } rmSync(path, { recursive: true, force: true }) } })
+    let done = false; void handle.settled.then(() => { done = true })
+    try {
+      await pause(240); expect(done).toBe(false); expect(h.state).toBe('running') // 未有界清理完/记账前既不改归档终态也不假称 settled。
+      await handle.settled
+      expect(h.state).toBe('failed'); expect(h.cleanupPending).toBe(true); expect(h.retryable).toBe(false); expect(h.stagingPending).toBeTruthy(); expect(h.stagingPending).toBe(h.staging); expect(h.hint).toContain('自有临时目录')
+      expect(h.transportAttempts).toHaveLength(1); expect(h.error).toContain('暂未清理')
+      expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('user data')
+      expect(existsSync(h.stagingPending)).toBe(true) // 未确认删完只能诚实留诊断。
+      expect(statSync(join(target, 'keep.txt')).isFile()).toBe(true)
+      locked = false
+      rmSync(dir, { recursive: true, force: true })
+    } finally { locked = false; rmSync(dir, { recursive: true, force: true }) }
   })
 })

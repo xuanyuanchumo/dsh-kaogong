@@ -76,7 +76,7 @@ test('SMOKE-RM-07..09 静态守卫：失败清理/批处理队列/config 校验�
   const rmSrc = readSrc('src/server/repoManager.ts')
   const trSrc = readSrc('src/server/gitHttpsRunner.ts')
   expect(rmSrc.includes('launchHttpsGitJob') && /launchHttpsGitJob[\s\S]*?onSettled/.test(rmSrc), '正式下载须委托统一事务性 runner，不保留旧半成品清理路径').toBe(true)
-  expect(trSrc.includes('join(baseDir, `.kg-clone-') && trSrc.includes('renameSync(staging, target)') && trSrc.includes('rmSync(own'), '克隆须先落自有 staging，失败只清理自身').toBe(true)
+  expect(trSrc.includes('join(baseDir, `.kg-clone-') && trSrc.includes('renameSync(staging, target)') && trSrc.includes('rm(own, { recursive: true, force: true })'), '克隆须先落自有 staging，失败只清理自身').toBe(true)
   expect(rmSrc.includes('function startBatch') && rmSrc.includes('function pumpBatch') && rmSrc.includes('function onJobSettled')).toBe(true)
   expect(rmSrc.includes('previousRoot') && rmSrc.includes('diskFreeMB')).toBe(true)
 })

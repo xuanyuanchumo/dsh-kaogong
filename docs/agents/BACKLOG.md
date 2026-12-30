@@ -75,7 +75,7 @@ BL-<域>-<两位序号>
 
 ### 5.3c 升级退出闭环与生命周期合入（2026-12-30）
 
-| **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 当前网络环境只证实分层可达差异，未做完整抓包，第三方镜像非服务保证；不可直改用户 Git/配置与强制唯一镜像 | `githubTransport`/`gitHttpsRunner`/`repoManager` 接入 HTTPS-only、证明新区 `code/transport`、传真实镜像 clone/pull 与隔离沙箱、真机/全量最终证据见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | 🟡 实现/验证中 |
+| **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 已修并隔离验证；未完整抓包/不是永久镜像 SLA；未更新用户真实桌面或发布 | `githubTransport`/`gitHttpsRunner`/`repoManager` HTTPS-only、路径/错误/UI 草稿、真实浏览器 clone/pull/取消、真实 CLI HMR、全量 149 文件/1206 测试见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | ✅ 开发线候选验证，待发布 |
 
 | 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
 |---|---|---|---|---|

@@ -59,7 +59,7 @@ export function validateMirrorPrefix(input: any): { ok: true, value: string } | 
   if (reserved.some(s => host === s.slice(1) || host.endsWith(s))) {
     return fail('reserved-domain', '镜像前缀指向保留域名（' + host + '），它永远不会解析；请填可用 HTTPS 镜像或留空直连')
   }
-  return { ok: true, value: m.replace(/\/+$/, '') + '/' }
+  return { ok: true, value: url.origin + url.pathname.replace(/\/+$/, '') + '/' }
 }
 
 /** 规范公开 GitHub 仓库 URL（HTTPS、无凭据/userinfo/自定义端口/非 canonical owner）。 */

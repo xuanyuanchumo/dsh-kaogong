@@ -4,8 +4,10 @@
  * 克隆写入自有临时目录并原子提升，失败只清自己的目录，不破坏已有仓库。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { setTimeout as wait } from 'node:timers/promises'
+import { basename, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { terminateProcessTree } from './safeProcessTree.js'
 import {
@@ -14,6 +16,8 @@ import {
 } from './githubTransport.js'
 
 const RING = 80
+/** Git 主进程 close 后，Windows 上的 remote helper/杀毒扫描可能短暂持有文件句柄。 */
+const STAGING_CLEANUP_BUDGET_MS = 1200
 type SpawnGit = typeof spawn
 type KillTree = (child: any) => Promise<void>
 export interface GitJobStart {
@@ -32,6 +36,8 @@ export interface GitJobOptions {
   env?: Record<string, string | undefined>
   policy?: GitHubNetworkPolicy
   platform?: NodeJS.Platform
+  /** 可注入自有目录移除以实现故障测试；默认只删本作业自己的 staging。 */
+  removeOwn?: (path: string) => Promise<void>
 }
 export interface GitJobHandle { cancel(reason?: string): void; settled: Promise<void> }
 
@@ -40,15 +46,18 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
   const platform = options.platform || process.platform
   const policy = options.policy || githubNetworkPolicy(options.env || process.env)
   const spawnGit = options.spawnGit || spawn
+  const removeOwn = options.removeOwn || (async (own: string) => { await rm(own, { recursive: true, force: true }) })
   const killTree: KillTree = options.killTree || ((child: any) => terminateProcessTree(child))
   const env = buildGitEnvironment(options.env || process.env, platform)
   const baseDir = dirname(target)
   let finished = false
   let cancelIssued = false
+  let cancelReason = ''
   let child: any = null
   let attemptNo = 0
   let attemptLog = ''
   let staging: string | null = null
+  let cleanupPromise: Promise<boolean> | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let attemptStartedAt = 0
   let retryTick: ReturnType<typeof setImmediate> | null = null
@@ -62,19 +71,50 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
   const log = (line: string) => { job.log.push(scrubGitText(line).slice(0, 300)); if (job.log.length > RING) job.log.shift() }
   const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null } }
   const clearRetry = () => { if (retryTick) { clearImmediate(retryTick); retryTick = null } }
-  const removeStaging = () => {
+  /** 只移除本次作业创建的 staging；有界等待句柄释放。清理未确认必须记账，不能永久占住作业槽。 */
+  const removeStaging = (): Promise<boolean> => {
     const own = staging
-    staging = null
-    if (!own) return false
-    try { if (existsSync(own)) rmSync(own, { recursive: true, force: true }); return !existsSync(own) } catch { return false }
+    if (cleanupPromise) return cleanupPromise
+    if (!own) { job.staging = null; return Promise.resolve(true) }
+    cleanupPromise = (async () => {
+      const deadline = Date.now() + STAGING_CLEANUP_BUDGET_MS
+      for (;;) {
+        try { await removeOwn(own) } catch { /* 文件仍被短暂占用，核对后重试 */ }
+        // Windows 删除挂起时 existsSync 可能已为 false，但父目录项仍存在；必须核对目录项消失。
+        let visible = false
+        try { visible = readdirSync(baseDir).includes(basename(own)) } catch { visible = existsSync(own) }
+        if (!visible && !existsSync(own)) {
+          if (staging === own) staging = null
+          job.staging = null
+          cleanupPromise = null
+          return true
+        }
+        if (Date.now() >= deadline) { cleanupPromise = null; return false }
+        await wait(40)
+      }
+    })()
+    return cleanupPromise
   }
-  const finishRun = () => {
+  const finishRun = async () => {
     if (finished) return
     finished = true
     clearTimer(); clearRetry()
     child = null
     job.proc = null
     job.terminating = false
+    const ownRemoved = await removeStaging()
+    if (!ownRemoved) {
+      job.cleanupPending = true
+      job.retryable = false
+      job.hint = '自有临时目录暂未清理；确认数据根权限、磁盘或文件占用后再重试'
+      job.stagingPending = ownRemoved ? null : staging // 仅自有路径，供诊断；下一次终态取代此字段。
+      log(`[https] 自有临时目录待清理：${staging || '(未知)'}`)
+    }
+    // 主进程 close 后仍临时占用的目录也留下诊断；不把清理未确认冒充成无需操作的失败。
+    if (!ownRemoved && job.state !== 'canceled') job.error = String(job.error || '题库下载未能完成') + '（自有临时目录暂未清理；任务已结束，不自动覆盖或回退）'
+    // 终态只在真实 close、自有 staging 清理完成（或有界失败记账）之后发布。
+    // 取消中保持 running + cancelRequested，避免 UI/审计把“已请求取消”误读为已释放。
+    if (cancelIssued) { job.state = 'canceled'; job.code = null; job.error = cancelReason; job.hint = ownRemoved ? null : job.hint; job.retryable = false }
     job.finishedAt = Date.now()
     job.elapsedSec = Math.round((job.finishedAt - job.startedAt) / 1000)
     try { input.onSettled(job) } catch { /* 归档失败不改写资源已经回收的事实 */ }
@@ -85,7 +125,7 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
     clearTimer(); clearRetry()
     job.state = 'failed'; job.code = code; job.error = error; job.hint = hint; job.retryable = retryable
     log(`[https] ${error}；${hint}`)
-    finishRun()
+    void finishRun()
   }
   const progress = (label: string) => {
     if (job.state !== 'running' || finished) return
@@ -108,24 +148,22 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
     // 取消只发一次终止；外部重复点取消、关闭与取消竞争不得重复杀进程或覆盖首个原因。
     if (cancelIssued) return
     cancelIssued = true
+    cancelReason = reason
     clearTimer(); clearRetry()
-    job.state = 'canceled'; job.code = null; job.error = reason; job.hint = null; job.retryable = false
-    if (!job.proc) {
-      removeStaging()
-      job.finishedAt = Date.now(); job.elapsedSec = Math.round((job.finishedAt - job.startedAt) / 1000)
-      finishRun()
-      return
-    }
+    job.cancelRequested = reason
+    job.terminating = true
+    if (!job.proc) { void finishRun(); return }
     try { void killTree(child).catch(() => {}) } catch { /* close 兜底 */ }
   }
   job.terminate = (reason?: string) => cancel(reason)
 
   const plan = planHttpsAttempts(input.url, input.mirror)
-  const settleFailure = (attemptResult: GitAttempt, code: number | null, timed: boolean, signal?: string) => {
+  const settleFailure = (attemptResult: GitAttempt, code: number | null, timed: boolean, signal: string | undefined, stagingClean: boolean) => {
     const f = classifyGitFailure(attemptLog, code, timed, timeoutMs)
     const current = job.transportAttempts[job.transportAttempts.length - 1]
     if (current) Object.assign(current, { outcome: timed ? 'timeout' : f.code === 'REPO_JOB_FAILED' ? 'failed' : 'error', code: f.code, exitCode: code, elapsedMs: Date.now() - current.startedAt })
     log(`[https] ${attemptResult.route} 失败：${f.error}${signal ? '（signal=' + signal + '）' : ''}`)
+    if (!stagingClean) { failTerminal('REPO_JOB_FAILED', 'Git 失败后自有临时目录暂未清理', '确认数据根权限、磁盘或文件占用后重试；未保留目标半成品', false); return }
     const next = plan.ok ? plan.attempts[attemptNo + 1] : undefined
     const transient = f.code === 'REPO_NETWORK_FAILED' || f.code === 'REPO_TIMEOUT'
     const mirrorCanFallBack = attemptResult.route === 'mirror' && ['REPO_NETWORK_FAILED', 'REPO_TIMEOUT', 'REPO_TLS_FAILED', 'REPO_AUTH_FAILED'].includes(f.code)
@@ -160,7 +198,7 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
     try {
       proc = spawnGit('git', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env })
     } catch (error: any) {
-      removeStaging(); failTerminal('REPO_JOB_FAILED', '无法启动 git：' + scrubGitText(error?.message || error), '确认宿主机可执行 git --version；已安装的题库不受影响', false); return
+      failTerminal('REPO_JOB_FAILED', '无法启动 git：' + scrubGitText(error?.message || error), '确认宿主机可执行 git --version；已安装的题库不受影响', false); return
     }
     child = proc; job.proc = proc
     arm(policy.initialProgressTimeoutMs)
@@ -178,40 +216,40 @@ export function launchHttpsGitJob(input: GitJobStart, options: GitJobOptions = {
       if (child !== proc || finished) return
       spawnErrored = true
       log('[https] git 进程错误：' + scrubGitText(error?.message || error))
-      if (!proc.pid) { removeStaging(); failTerminal('REPO_JOB_FAILED', 'git 不可用或无法启动', '确认 git 已安装且可执行，然后重试', false) }
+      if (!proc.pid) { failTerminal('REPO_JOB_FAILED', 'git 不可用或无法启动', '确认 git 已安装且可执行，然后重试', false) }
       else { try { void killTree(proc).catch(() => {}) } catch { /* 等待 close */ } }
     })
-    proc.on('close', (code: number | null, signal?: string) => {
+    proc.on('close', async (code: number | null, signal?: string) => {
       if (child !== proc || finished) return
       clearTimer(); child = null; job.proc = null
-      if (job.state === 'canceled') {
-        removeStaging(); finishRun(); return
-      }
-      if (spawnErrored) { removeStaging(); failTerminal('REPO_JOB_FAILED', 'git 启动或进程通信失败', '查看脱敏日志确认 Git 是否可用后重试', false); return }
+      if (cancelIssued) { await finishRun(); return }
+      if (spawnErrored) { failTerminal('REPO_JOB_FAILED', 'git 启动或进程通信失败', '查看脱敏日志确认 Git 是否可用后重试', false); return }
       if (job.timedOut) {
-        removeStaging()
-        settleFailure(attempt, code, true, signal); job.timedOut = false; return
+        job.timedOut = false
+        const cleaned = await removeStaging()
+        if (cancelIssued || job.state !== 'running') { if (!finished && cancelIssued) await finishRun(); return }
+        settleFailure(attempt, code, true, signal, cleaned); return
       }
       if (code === 0 && job.state === 'running') {
         if (action === 'clone') {
           // 克隆结果只从本次临时目录提升；并发出现的用户目标绝不覆盖。
-          if (!staging || !existsSync(join(staging, '.git'))) { removeStaging(); failTerminal('REPO_JOB_FAILED', '克隆未生成有效 Git 仓库', '查看作业日志重试；不会将不完整目录标为完成', true); return }
-          if (existsSync(target)) { removeStaging(); failTerminal('REPO_JOB_FAILED', '目标目录在克隆期间已出现，未覆盖', '保留已有目录；核对目标后重新安装', false); return }
+          if (!staging || !existsSync(join(staging, '.git'))) { failTerminal('REPO_JOB_FAILED', '克隆未生成有效 Git 仓库', '查看作业日志重试；不会将不完整目录标为完成', true); return }
+          if (existsSync(target)) { failTerminal('REPO_JOB_FAILED', '目标目录在克隆期间已出现，未覆盖', '保留已有目录；核对目标后重新安装', false); return }
           try { renameSync(staging, target); staging = null; job.staging = null } catch (error: any) {
-            removeStaging(); failTerminal('REPO_JOB_FAILED', '克隆完成但无法提升到目标目录：' + scrubGitText(error?.message || error), '检查数据根权限与目录占用；可重试，不会破坏已有目录', true); return
+            failTerminal('REPO_JOB_FAILED', '克隆完成但无法提升到目标目录：' + scrubGitText(error?.message || error), '检查数据根权限与目录占用；可重试，不会破坏已有目录', true); return
           }
         }
         const rowDone = job.transportAttempts.at(-1); if (rowDone) Object.assign(rowDone, { outcome: 'ok', elapsedMs: Date.now() - rowDone.startedAt })
-        job.state = 'done'; job.code = null; job.error = null; job.hint = null; job.retryable = false
+        job.state = 'done'; job.code = null; job.error = null; job.hint = null; job.retryable = false; job.cancelRequested = null; job.terminating = false
         log(`[https] ${action} 完成 · route=${attempt.route}${timedLabel(job.timedOut)}`)
         try { input.onRootChanged?.() } catch { /* 上层刷新失败不推翻已核实的 Git 结果 */ }
-        finishRun(); return
+        await finishRun(); return
       }
-      if (job.state !== 'running') { removeStaging(); return }
-      // 失败重试可能换路由；不得遗留上一轮的半成品，成功路径已在 rename 时清空 staging。
-      removeStaging()
-      settleFailure(attempt, code, !!job.timedOut, signal)
-      job.timedOut = false
+      if (cancelIssued || job.state !== 'running') { if (!finished && cancelIssued) await finishRun(); return }
+      // 上一轮的 staging 真正清掉才允许回退路由；成功路径已在 rename 时清空 staging。
+      const cleaned = await removeStaging()
+      if (cancelIssued || job.state !== 'running') { if (!finished && cancelIssued) await finishRun(); return }
+      settleFailure(attempt, code, false, signal, cleaned)
     })
   }
   if (!plan.ok) {

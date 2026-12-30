@@ -42,10 +42,20 @@ test('D12R-01 工作台显示 HTTPS/证书策略与实际失败路径；错误�
   await act(async () => { view = TestRenderer.create(React.createElement(NativeReposView, { api })); await flush() })
   const text = plain(view.toJSON())
   expect(text).toContain('当前传输: HTTPS (HTTP/1.1)'); expect(text).toContain('证书校验开启'); expect(text).toContain('未配置镜像'); expect(text).toContain('留空直连')
+  expect(text).not.toContain('→')
   const alert = view.root.findAll(n => n.props?.role === 'alert').map(n => plain(n)).join(' ')
   expect(alert).toContain('Git HTTPS 连接或传输失败'); expect(alert).toContain('检查 HTTPS_PROXY/NO_PROXY'); expect(alert).toContain('GitHub HTTPS（error / REPO_NETWORK_FAILED）')
   await action(() => btn(view, '查看日志').props.onClick())
   expect(plain(view.toJSON())).toContain('[https] mirror 失败'); expect(plain(view.toJSON())).toContain('[https] direct 失败')
+  // 清理未确认同样显式可见，不能把终态 cancelled/failed 当无序残留。
+  state.calls.length = 0; let wrote = 0
+  api = async (p) => { if (p === '/repos') return { root: 'D:/synthetic-d12-repos', rootSource: 'config', mirror: '', transport: { mirrorConfigured: false, mirrorValid: true }, previousRoot: null, previousRootRepos: 0, diskFreeMB: 12000, recentJobs: [], self: {}, repos: [repo('sakib', 'optional', false, { ...failed, cleanupPending: true, hint: '自有临时目录暂未清理' })], summary: { total: 1, present: 0, requiredMissing: [], running: 0, health: { absent: 1 } } }; wrote++; return { error: 'unexpected-write-to-repos' } }
+  await action(async () => { view.unmount() }); view = null
+  await act(async () => { view = TestRenderer.create(React.createElement(NativeReposView, { api })); await flush() })
+  expect(view.root.findAll(n => n.props?.role === 'alert').map(n => plain(n)).join(' ')).toContain('自有临时目录暂未清理')
+  expect(plain(view.toJSON())).toContain('查看日志')
+  // 独立新 api 的 GET /repos 被调用；它不是写操作，旧 Api mock 的调用记录保持清零。
+  expect(wrote).toBeGreaterThanOrEqual(1); expect(state.calls).toEqual([])
 })
 test('D12R-02 配置保存失败保留用户草稿且不 reload；修正为纯 HTTPS 后成功回显规范化值', async () => {
   state.mirror = ''; state.calls = []

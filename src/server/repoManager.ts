@@ -103,7 +103,7 @@ export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = 
     const transport: any = (() => { const r = transportReport(githubNetworkPolicy(), String(readReposConfig().mirror || '')); return { protocol: r.protocol, httpVersion: r.httpVersion, tlsVerify: r.tlsVerify } })()
     jobHistory.push({
       key, action: j.action, state: j.state, error: j.error || null,
-      code: j.code || null, retryable: !!j.retryable, hint: j.hint || null,
+      code: j.code || null, retryable: !!j.retryable, hint: j.hint || null, cleanupPending: !!j.cleanupPending,
       ...(j.transportAttempts?.length ? { transport, attempts: j.transportAttempts } : {}),
       startedAt: j.startedAt, finishedAt: j.finishedAt || Date.now(),
       elapsedSec: Math.round(((j.finishedAt || Date.now()) - j.startedAt) / 1000),
@@ -145,7 +145,7 @@ export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = 
     const j = jobs.get(key)
     if (!j) return null
     return { state: j.state, action: j.action, url: j.url, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error, log: j.log.slice(-30), elapsedSec: Math.round(((j.finishedAt || Date.now()) - j.startedAt) / 1000),
-      code: j.code || null, hint: j.hint || null, retryable: !!j.retryable, route: j.route || null, attempt: j.attempt || 0, attempts: j.transportAttempts || [], protocol: j.protocol || 'https-git', httpVersion: j.httpVersion || githubNetworkPolicy().httpVersion }
+      cancelRequested: !!j.cancelRequested, terminating: !!j.terminating, cleanupPending: !!j.cleanupPending, code: j.code || null, hint: j.hint || null, retryable: !!j.retryable, route: j.route || null, attempt: j.attempt || 0, attempts: j.transportAttempts || [], protocol: j.protocol || 'https-git', httpVersion: j.httpVersion || githubNetworkPolicy().httpVersion }
   }
 
   /**
@@ -339,6 +339,7 @@ export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = 
       const key = String((post && post.key) || '')
       const j = jobs.get(key)
       if (!j || j.state !== 'running') return { error: '无进行中的作业', ...errFields('REPO_JOB_FAILED', '作业可能已完成，刷新即可看到最新状态') }
+      if (j.cancelRequested) return { ok: true, key, cancelRequested: true } // 请读 job 等真实终态，不重复发信号。
       j.cancelRequested = '用户已取消题库下载或更新'
       j.terminate?.(j.cancelRequested)
       return { ok: true, key }

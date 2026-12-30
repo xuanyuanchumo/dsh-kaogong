@@ -11,6 +11,7 @@
 - **诊断时钟与尾批审计**：`runtime.startedAt`、状态 uptime、遥测与图谱运行时归到同一个本代挂载时钟，同模块重挂后刷新而不沿用旧代；生命周期节流尾批由非阻塞补写 timer 自动持久化，force flush 清理 pending timer，阶段快照不把上一代 cleanup 误报为当前态。
 - 新增原生 Loader、真实 HTTP/进程树/worker/事务/队列/数据库竞态、可观测时钟与 AI 桥取消回归，已按职责族修正旧静态守卫；研究记录见[研究 44](docs/research/44-LIFE-03有界生命周期与资源收尾.md)。合并到当前开发线，未 bump 或发布。
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
+- **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS `/ 单次 url.* 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。未 bump/发布。
 
 ## [1.55.1] - 2026-12-29
 

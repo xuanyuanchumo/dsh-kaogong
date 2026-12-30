@@ -63,7 +63,9 @@ src/
 │   ├── telemetry.ts    遥测环形统计（ALERT_THRESHOLDS 单一事实源）
 │   ├── cache.ts        统一缓存门面（TTL/LRU/域级失效图）
 │   ├── dataRoot.ts     数据根四级解析（env > config > 开发态 > 托管默认）
-│   ├── repoManager.ts  题库克隆/更新作业控制面
+│   ├── repoManager.ts  题库注册状态/更新控制面；Git 策略、HTTPS runner 分职责（见研究 66）
+│   ├── githubTransport.ts  HTTPS-only 路由、镜像校验、最小 Git 环境/参数、分级错误与脱敏
+│   ├── gitHttpsRunner.ts   有界 Git 作业：真实 close、取消/回退、自有 staging 原子提升与清理
 │   └── ws.ts           工作区命名空间隔离
 ├── client/        Client 半 —— Web GUI 插件（combo factory 格式）
 │   ├── client.tsx      ★ 唯一 Client 入口；VIEW_ROUTES 视图注册表（唯一分发事实源）
