@@ -76,7 +76,7 @@ BL-<域>-<两位序号>
 ### 5.3c 升级退出闭环与生命周期合入（2026-12-30）
 
 | **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 已发布并隔离/真机验证传输与取消；未完整抓包/不是永久镜像 SLA；桌面壳真机升版待用户动作 | `githubTransport`/`gitHttpsRunner`/`repoManager` HTTPS-only、路径/错误/UI 草稿、真实浏览器与隔离 CLI HMR；v1.56.0/1.56.1 官方发布 + 实际安装 Host 多轮 clone/pull/cancel；详见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) §5 | ✅ 传输交付与真机验收（壳待升） |
-| **BL-DATA-13** | 真实已装 1.56.0 删除新克隆仓 EPERM；1.56.1 有界重试后实机仍 EPERM。复刻只读 pack 属性删除成功；桌面 Electron44/Node24.22.3 原生重试也失败，工具 Node26 同自有路径后到成功；未能归因为单一只读属性 | 1.56.1 已发布并被实际加载，但失败补丁不能当已修；保留错误/目录、只在验收自有目录兜底清理，未对用户真实仓库执行删除或修改 ACL/安全软件 | `repoCleanup` + `DREM-01/02` 回归已验证重试库本身；已装 1.56.1 复验失败，需进一步获得占用句柄/系统事件因果并从 develop 再修；见[研究 66 §5](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | 🔴 未关闭/补丁不足 |
+| **BL-DATA-13** | 真实已装 1.56.0/1.56.1 删除新克隆仓 EPERM；2026-12-31 真机 1.56.2 复现并定位：失败残留只读 pack `100444`；同数据独立 Electron44/Node24 `rmSync` EPERM、Node26 成功、先 chmod 后 Electron24 成功；根因是 Windows Node24 `rmSync` 不处理只读属性（非杀软/句柄/只读永不可删） | 已在 `repoCleanup.ts` 对已登记目标内只读文件清除只读位后再删（保留有限重试/错误保留/符号链接与越界防护），独立 Electron24 与自有 rc5 Host 官方 remove 链验证成功；正式发布与真机复验见 v1.56.3 发行说明 | `DREM-01/01b/02` + 自有 Host HTTPS clone→remove ok:true/removed:true/target false/staging0；真实 Host 1.56.2 复现证据 `_tmp/data12-verify/data13-diagnose.json`；详见[研究 66 §6](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | 🟢 根因已实证并修复（v1.56.3 发布/真机复验见发行说明） |
 
 | 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
 |---|---|---|---|---|
