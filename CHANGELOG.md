@@ -13,6 +13,13 @@
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
 - **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS，作为单次 `url.*` 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。
 
+## [1.56.5] - 2026-12-31
+
+### 修复
+
+- **BL-AUDIT-04 / 判分答案归一化单一事实源**：`/api/check` 原来只对用户输入 `toUpperCase().trim()`，标准答案 `q.correctAnswer` 未归一，导致标准答案 `'a'`/`' a '` 严格比较误判。新增 [`kgNormalizeAnswer`](src/shared/kernel.ts)（去首尾/内部空白、统一大写、空值归空串），`kgIsSingleChoiceAnswerable` 与 `/api/check` 两侧均复用；空答案不得判对。不改响应字段、进度存储形状或 API 契约。
+- **验证**：新增 [`check-answer-normalize.test.mjs`](tests/unit/check-answer-normalize.test.mjs) 3 项；精确变异（恢复严格比较）确认回归变红、恢复后变绿；`KG_REPOS_DIR=D:\Projects\TraeProjects\kaogong\data npm run test:all`：Loader 通过，Vitest **152 文件 / 1,218 测试全部通过**。仅本子项闭环，不宣称 BL-AUDIT-04 全部审计子项已修；正式 npm/GitHub Release 与真实 Host 1.56.5 复验见 v1.56.5 发行说明。
+
 ## [1.56.4] - 2026-12-31
 
 ### 修复
