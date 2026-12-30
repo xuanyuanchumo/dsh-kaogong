@@ -1,7 +1,7 @@
 /** GitHub HTTPS/Git 策略：纯参数、进程环境与错误解读，不触网。 */
 import { describe, test, expect, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync, statSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -108,6 +108,19 @@ describe('已登记仓库定向删除：Windows 瞬时占用有限重试', () =>
     writeFileSync(join(target, 'a.txt'), 'owned clone'); writeFileSync(join(other, 'keep.txt'), 'keep')
     removeOwnedRepository(target)
     expect(existsSync(target)).toBe(false); expect(readFileSync(join(other, 'keep.txt'), 'utf8')).toBe('keep')
+  })
+  test('DREM-01b Windows 只读 Git pack 文件在删除前恢复可写，目标外兄弟资料不动', () => {
+    if (process.platform !== 'win32') return
+    const dir = temp(); const root = join(dir, 'repos'); const target = join(root, 'sakib'), other = join(root, 'other')
+    mkdirSync(join(target, '.git', 'objects', 'pack'), { recursive: true }); mkdirSync(other, { recursive: true })
+    const pack = join(target, '.git', 'objects', 'pack', 'pack-test.pack')
+    writeFileSync(pack, 'readonly pack'); chmodSync(pack, 0o444)
+    writeFileSync(join(other, 'keep.txt'), 'keep')
+    const restored = []
+    removeOwnedRepository(target, { makeWritable: p => { restored.push(p); chmodSync(p, 0o666) } })
+    expect(restored).toContain(pack)
+    expect(existsSync(target)).toBe(false)
+    expect(readFileSync(join(other, 'keep.txt'), 'utf8')).toBe('keep')
   })
   test('DREM-02 EPERM 瞬时占用有限重试；非瞬时错误与预算耗尽立即上抛', () => {
     const calls = []
