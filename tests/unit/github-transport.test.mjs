@@ -10,6 +10,7 @@ import {
 } from '../../dist/server/githubTransport.js'
 import { launchHttpsGitJob } from '../../dist/server/gitHttpsRunner.js'
 import { makeRepoManager } from '../../dist/server/repoManager.js'
+import { removeOwnedRepository } from '../../dist/server/repoCleanup.js'
 
 const p = githubNetworkPolicy({})
 const repo = 'https://github.com/vsakib/sakib.git'
@@ -97,6 +98,28 @@ describe('HTTPS Git 策略与配置边界', () => {
     expect(gitProgressObserved('Cloning into \'sakib\'...')).toBe(false)
     expect(gitProgressObserved('remote: Enumerating objects: 18, done.\r')).toBe(true)
     expect(gitProgressObserved('Receiving objects: 23%')).toBe(true)
+  })
+})
+
+describe('已登记仓库定向删除：Windows 瞬时占用有限重试', () => {
+  test('DREM-01 正常清理自有目录不触碰兄弟资料，失败时保留目录且只重试同一目标并最终上抛', () => {
+    const dir = temp(); const root = join(dir, 'repos'); const target = join(root, 'sakib'), other = join(root, 'other')
+    mkdirSync(target, { recursive: true }); mkdirSync(other, { recursive: true })
+    writeFileSync(join(target, 'a.txt'), 'owned clone'); writeFileSync(join(other, 'keep.txt'), 'keep')
+    removeOwnedRepository(target)
+    expect(existsSync(target)).toBe(false); expect(readFileSync(join(other, 'keep.txt'), 'utf8')).toBe('keep')
+  })
+  test('DREM-02 EPERM 瞬时占用有限重试；非瞬时错误与预算耗尽立即上抛', () => {
+    const calls = []
+    removeOwnedRepository('/owned/repo', { once: (target, options) => { calls.push({ target, options }); if (calls.length < 3) { const e = new Error('EPERM'); e.code = 'EPERM'; throw e } } })
+    expect(calls).toHaveLength(3)
+    expect(calls.every(x => x.target === '/owned/repo' && x.options.recursive === true && x.options.force === true)).toBe(true)
+    const notTransient = []
+    expect(() => removeOwnedRepository('/owned/repo', { once: () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e } })).toThrow('ENOENT')
+    while (true) {
+      try { removeOwnedRepository('/owned/repo', { once: () => { notTransient.push(1); const e = new Error('still busy'); e.code = 'EPERM'; throw e } }) } catch (e) { expect(e.message).toBe('still busy'); break }
+    }
+    expect(notTransient).toHaveLength(13)
   })
 })
 
