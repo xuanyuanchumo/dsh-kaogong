@@ -451,8 +451,17 @@ export function kgIsPlaceholderQuestion(q: any): boolean {
 export function kgIsSingleChoiceAnswerable(q: any): boolean {
   if (!q) return false
   if (kgIsPlaceholderQuestion(q)) return false
-  const ans = String(q.answer == null ? '' : q.answer).trim().toUpperCase()
+  const ans = kgNormalizeAnswer(q.answer)
   return /^[A-D]$/.test(ans)
+}
+
+/**
+ * 判分答案归一化（单一事实源）：去首尾空白、折叠内部空白并统一大写。
+ * 标准答案（如 `'a'` / `' a '` / `'B '`）与用户输入经同一函数后再比较，
+ * 消除「标准答案非大写或带空格导致严格相等误判」；空值归一为空串。
+ */
+export function kgNormalizeAnswer(raw: any): string {
+  return String(raw == null ? '' : raw).trim().replace(/\s+/g, '').toUpperCase()
 }
 
 /**

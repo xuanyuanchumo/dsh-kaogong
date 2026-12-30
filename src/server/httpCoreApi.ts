@@ -37,7 +37,7 @@ import {
   putSearchEvent, searchEventStats, enqueueUserWrite, writeQueueSnapshot,
   withWriteOwner,
 } from '../adapters/poolDb.js'
-import { kgSrsDueAt, kgDayKey } from '../shared/kernel.js'
+import { kgSrsDueAt, kgDayKey, kgNormalizeAnswer } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
 import { dataEventSubscribers } from './dataEvents.js'
 import { upsertWrongEntry } from './reviewStore.js'
@@ -169,8 +169,8 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     // 判分权威优先：同一题的旧页面/JSON 快照或错题回放可能仍带旧答案。
     const q: any = effectiveQuestionForReview(poolDb(), rawQ)
     if (!q.correctAnswer) return { error: '缺少题目对象（需含 correctAnswer）', ...errFields('QUESTION_MISSING', '从刷题页或题库详情进入可自动带上题目') }
-    const answer = (post.answer || '').toUpperCase().trim()
-    const isCorrect = answer === q.correctAnswer
+    const answer = kgNormalizeAnswer(post.answer)
+    const isCorrect = answer !== '' && answer === kgNormalizeAnswer(q.correctAnswer)
     const progress = domains.store.loadProgress(wsRaw || undefined)
     // BL-DATA-04：label 有界（sec-audit 实测 900KB label 使 progress.json 91KB→1.09MB，
     // 而每次判分都整文件重写 → 写放大 + 环形/快照全部被拖累）。标签是短显示名，64 字符足够。
