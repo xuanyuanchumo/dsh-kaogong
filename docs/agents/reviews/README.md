@@ -33,3 +33,5 @@ updated: 2026-11-20
 | [2026-12-31-data13-readonly-cleanup.md](./2026-12-31-data13-readonly-cleanup.md) | Windows 只读 Git pack 仓库删除修复（v1.56.3，BL-DATA-13） | PASS（本地与自有沙箱；真实 Host 1.56.3 发布后复验见发行说明） | 0 |
 
 | [2026-12-31-ui24-graph-generation-replay.md](./2026-12-31-ui24-graph-generation-replay.md) | 图谱引擎重建受控状态重放（v1.56.4，BL-UI-24） | PASS（本地与全量可验证） | 0 |
+
+| [2026-12-31-audit04-answer-normalize.md](./2026-12-31-audit04-answer-normalize.md) | 判分答案归一化单一事实源（v1.56.5，BL-AUDIT-04 子项） | PASS（本地与全量可验证） | 0 |
