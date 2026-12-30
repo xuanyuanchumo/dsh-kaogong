@@ -44,6 +44,7 @@ export interface AiBridge {
     provider: string
     model: string
     hint?: string
+    signal?: AbortSignal
   }): Promise<string>
 }
 
@@ -98,6 +99,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
    * @returns 含 results[] 的信封（与 /api/search/unified 同形）。
    */
   search(q: string, opts: { limit: number; provider?: string; ws?: string }): Promise<{ results?: any[]; groups?: any[]; total?: number; took?: number }>
+  signal?: AbortSignal
 }) {
   /** 模型未配置时的诚实降级（不假装有 AI） */
   const unavailable = () => ({
@@ -107,6 +109,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
   })
 
   async function handle(path: string, params: URLSearchParams, post: any, method: string, wsRaw?: string): Promise<any> {
+    if (deps.signal?.aborted) return { ok: false, canceled: true, error: '插件正在更新，请稍后重试' }
     // GET /api/img-search/models
     if (path === '/api/img-search/models' && method === 'GET') {
       if (!bridge) return { ok: false, providers: [] }
@@ -170,7 +173,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
         return { ok: false, error: '模型清单校验失败：' + (e as Error).message, ...errFields('AI_UNAVAILABLE', '到设置里确认模型服务可用后重试') }
       }
       try {
-        const raw = await bridge.analyze({ imageBase64: image, mediaType, kind, provider, model, hint: (post && post.hint) || undefined })
+        const raw = await bridge.analyze({ imageBase64: image, mediaType, kind, provider, model, hint: (post && post.hint) || undefined, signal: deps.signal })
         const extraction = parseExtraction(raw)
         // 不回显原始模型输出：它可能含 OCR 出的题目文本，泄露到客户端日志/网络面板无必要
         if (!extraction) return { ok: false, error: '模型输出无法解析为结构化结果（输出长度 ' + raw.length + '）', ...errFields('AI_UNAVAILABLE', '换一个支持结构化输出的模型，或关闭模型改用关键词检索') }
@@ -197,6 +200,7 @@ export function makeImageSearchApi(bridge: AiBridge | null, deps: {
       const maxHits = Math.min(150, limit * 5)
       try {
         const env = await deps.search(q, { limit, provider: (post && post.provider) || undefined, ws: wsRaw })
+        if (deps.signal?.aborted) return { ok: false, canceled: true, hit: [], hits: [] }
         const rows = (env && env.results) || []
         // 命中统一池 provider 时 hit.id 即 canonicalId（searchRegistry pool provider 映射）；
         // 补出 canonicalId 字段让前端能直接复用 PoolDetail 完整详情渲染 + 加入错题本。

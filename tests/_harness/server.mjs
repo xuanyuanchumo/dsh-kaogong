@@ -53,7 +53,13 @@ export async function getTestServer(portBase = +(process.env.KG_PORT || 8495)) {
 
 /** 关闭共享 server（测试文件 afterEach/afterAll 调用；幂等） */
 export async function closeTestServer() {
-  if (_server) { try { _server.close() } catch { /* 已关闭 */ } }
+  const http = await import('../../dist/server/http.js')
+  if (_server) {
+    try {
+      const r = await http.shutdown(1500)
+      if (r.timedOut) throw new Error('测试服务收尾超过预算: ' + JSON.stringify(r))
+    } catch (e) { console.warn('[harness] close: ' + String(e)) }
+  }
   _server = null
   _base = null
 }

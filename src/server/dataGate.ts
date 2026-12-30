@@ -25,7 +25,7 @@
  *   `ensureDomain`：这个域的数据在不在库里（按域、结构、驱动按需摄入）。
  *   两者由不同守卫锚定，不可互相替代（见 shared/domains.ts 注释）。
  */
-import { poolDb, invalidateStatsCache } from '../adapters/poolDb.js'
+import { poolDb, invalidateStatsCache, withTxAsync } from '../adapters/poolDb.js'
 import { ingestAll } from '../adapters/poolSources.js'
 import { rebuildFts } from '../adapters/poolDb.js'
 import { findDomain, DOMAINS, type DomainId } from '../shared/domains.js'
@@ -92,8 +92,13 @@ export function allDomainStatus(db: any = poolDb()): any[] {
 
 /** 单飞表：域 id → 进行中的 Promise */
 const inflight = new Map<string, Promise<any>>()
+/** 活跃摄入的取消令牌：reset 时通知编排器在源边界停止并回滚，而不只是清空 Map 引用。 */
+const inflightAbort = new Map<string, AbortController>()
+const ingestsByEpoch = new Map<number, number>()
 /** 冷却表：域 id → 上次摄入完成时刻（防止「源不可用」时每个请求都重试摄入） */
+/** 逐数据根的冷却表：切换后不能沿用旧根的失败冷却。 */
 const lastAttempt = new Map<string, number>()
+let gateEpoch = 0
 /** 冷却时长：源不可用时 60s 内不再重试（用户装好题库后最多等 1 分钟，或点「立即重建」绕过） */
 const COOLDOWN_MS = 60_000
 
@@ -134,6 +139,7 @@ export async function ensureDomain(
   opts: { force?: boolean, wait?: boolean } = {},
 ): Promise<EnsureResult> {
   const key = String(id)
+  const epoch = gateEpoch
   const spec = findDomain(key)
   if (!spec) return { ready: false, ingested: false, domain: key, hint: `未知数据域：${key}` }
 
@@ -153,19 +159,30 @@ export async function ensureDomain(
   }
 
   // 冷却：刚失败过就不要每个请求都撞一次（保护事件循环；force 可绕过）
-  const last = lastAttempt.get(key) || 0
+  const cooldownKey = (ctx.repoRoot || '') + '\u0000' + key
+  const last = lastAttempt.get(cooldownKey) || 0
   if (!opts.force && Date.now() - last < COOLDOWN_MS) {
     return { ready: false, ingested: false, domain: key, hint: hintOf(spec.label, spec.sources) }
   }
 
   const task = (async () => {
+    const ac = new AbortController()
+    ingestsByEpoch.set(epoch, (ingestsByEpoch.get(epoch) || 0) + 1)
+    inflightAbort.set(key, ac)
     try {
       const db = poolDb()
       if (!db) return { ok: false, error: '统一库未就绪（node:sqlite 不可用）', ...errFields('POOL_NOT_READY', '到「统一题库」重建') }
       // 只摄该域的源（不重跑全库——这是「按域供数」与「全量重建」的关键区别）
-      const out = await ingestAll({ repoRoot: ctx.repoRoot, dataDir: ctx.dataDir, db, opts: {} }, spec.sources)
-      // 知识域与题域都要刷新对应 FTS（外部内容表必须显式 rebuild 才与内容一致）
-      try { rebuildFts(db) } catch { /* FTS 重建失败不阻塞供数（检索降级为 LIKE） */ }
+      // 按域的多个源与 FTS 在同一事务提交；取消/中断沿外层回滚，不把半个域留在库里。
+      const out = await withTxAsync(db, async () => {
+        const result = await ingestAll({ repoRoot: ctx.repoRoot, dataDir: ctx.dataDir, db, opts: {}, signal: ac.signal }, spec.sources, { signal: ac.signal })
+        if (ac.signal.aborted) ac.signal.throwIfAborted()
+        // FTS 与数据必须共事务；重建失败时由引擎异常触发整体回滚而非留下搜索半成品。
+        rebuildFts(db)
+        if (ac.signal.aborted) ac.signal.throwIfAborted()
+        return result
+      })
+      if (epoch !== gateEpoch || ac.signal.aborted) return { ok: false, canceled: true, error: '数据根更新：本次摄入已取消，未广播' }
       // v9：**单一失效触发点**——按域摄入后广播「这些实体变了」，缓存门面沿失效图级联清理，
       // 各模块本地快照（统计/方法论索引/模块分布）经订阅者一并清空。
       // 纪律：写入路径不允许各自手写失效（漏一处 = 面板撒谎），只允许调本函数。
@@ -174,10 +191,16 @@ export async function ensureDomain(
       invalidateStatsCache('domain-ingest:' + key)
       return { ok: true, sources: out }
     } catch (e: any) {
-      return { ok: false, error: (e && e.message) || String(e) }
+      const canceled = ac.signal.aborted || epoch !== gateEpoch || e?.name === 'AbortError'
+      return { ok: false, canceled, error: (canceled ? '本次摄入已取消并回滚：' : '') + ((e && e.message) || String(e)) }
     } finally {
-      inflight.delete(key)
-      lastAttempt.set(key, Date.now())
+      const left = (ingestsByEpoch.get(epoch) || 1) - 1
+      if (left > 0) ingestsByEpoch.set(epoch, left)
+      else ingestsByEpoch.delete(epoch)
+      // reset 已清空本代 registry；旧代 finally 不得误删新代同域的在途任务。
+      if (epoch === gateEpoch) inflight.delete(key)
+      if (inflightAbort.get(key) === ac) inflightAbort.delete(key)
+      if (epoch === gateEpoch) lastAttempt.set(cooldownKey, Date.now())
     }
   })()
   inflight.set(key, task)
@@ -208,9 +231,14 @@ function hintOf(label: string, sources: string[], ingesting = false): string {
 export function isIngesting(id: DomainId | string): boolean {
   return inflight.has(String(id))
 }
+export function isAnyIngesting(epoch: number = gateEpoch): boolean { return (ingestsByEpoch.get(epoch) || 0) > 0 }
+export function currentGateEpoch(): number { return gateEpoch }
 
 /** 清空冷却与单飞状态（换根/测试隔离用；不触碰库数据） */
 export function resetGateState(): void {
+  gateEpoch++
+  for (const ac of inflightAbort.values()) ac.abort(new DOMException('数据根更新/插件卸载', 'AbortError'))
+  inflightAbort.clear()
   inflight.clear()
   lastAttempt.clear()
 }

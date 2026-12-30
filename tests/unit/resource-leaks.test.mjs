@@ -21,6 +21,7 @@ import { pipeFileToResponse } from '../../dist/shared/media.js'
 import { readFamily, extractFunction, FAMILIES } from '../_harness/src-scan.mjs'
 
 const ROOT = process.cwd()
+const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
 
 describe('BL-RES-01 文件流式响应：断连必须停止读盘（行为级实测）', () => {
   it('客户端 abort 后读流必须停止（close 后增量 ≈ 0）', async () => {
@@ -115,8 +116,8 @@ describe('BL-RES-01 形态守卫：四个图片端点不得再手写 pipe', () =
   })
 })
 
-describe('BL-RES-02 Worker：所有终止路径必须 terminate', () => {
-  it('重建 worker 的 settle() 必须调用 terminate，且覆盖 done/failed/error/exit', () => {
+describe('BL-RES-02 Worker：所有终止路径真实回收', () => {
+  it('重建 worker 经 ownedWorker 统一处理退出/取消/错误；结果与真实停止分离', () => {
     /**
      * 按**职责族**读取而不是写死单一路径：`runRebuildInWorker` 已随重建职责
      * 迁到 `src/server/poolRebuild.ts`。守卫的意图是「重建 worker 的终止路径必须
@@ -130,19 +131,19 @@ describe('BL-RES-02 Worker：所有终止路径必须 terminate', () => {
      */
     const b = extractFunction(src, 'function runRebuildInWorker(')
     expect(b, 'runRebuildInWorker 未找到').toBeTruthy()
-    // settle 必须是唯一出口且调用 terminate
-    expect(b).toMatch(/const settle = \(v: any\)/)
-    // 必须剥掉注释再断言（否则注释里的 `.terminate()` 会让变异守卫假绿——本轮实证踩到）
     const code = b.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-    expect(code, 'settle 必须真实调用 terminate（注释不算）').toMatch(/worker\.terminate\(\)/)
-    // settle 内必须恰有一处 resolve（唯一出口），且事件处理器不得直接 resolve
-    // 排除参数声明（形如 '(resolve) =>'），只数真正的调用（形如 'resolve(v)'）
-    const resolveCalls = (b.split('resolve(').length - 1) - (b.split('(resolve)').length - 1)
-    expect(resolveCalls, 'resolve 调用应只在 settle 内出现一次（多出口 = 可能绕过 terminate）').toBe(1)
+    expect(code, '重建必须使用所有权协议，不可在事件回调里直接 resolve 绕过回收').toContain('startOwnedWorker')
+    expect(code, '取消请求必须接入任务归属').toMatch(/task\.cancel|\.cancel\(reason/)
+    expect(code, '退出由统一 owner 等待').toMatch(/task: OwnedWorkerTask|startOwnedWorker/)
+    const own = readSrc('src/server/ownedWorker.ts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    expect(own, '真实 terminate 必须存在').toContain('held.terminate()')
+    expect(own, '正常交付后也须发起回收').toMatch(/requestTerminate\(\)/)
+    expect(own, '必须在 exit 才兑现 stopped').toMatch(/once\('exit'[\s\S]*markStopped\(\)/)
+    expect(own, '取消必须保留结果宽限与句柄归属').toContain('task.finish(opts.hardCancel(reason))')
+    expect(own, '工厂失败/消息终态均经 owner').toContain("w.on('message'")
+    expect(own).toContain("w.on('error'")
     for (const ev of ['done', 'failed', 'error', 'exit']) {
-      expect(b, `未覆盖 ${ev} 路径`).toMatch(new RegExp(ev))
+      expect(readFamily('poolApi'), `未覆盖 ${ev} 路径`).toMatch(new RegExp(ev))
     }
-    // 竞态：await import 期间已 settled 时，新建的 worker 必须自我回收
-    expect(b, 'await 期间被取消的竞态未处理').toMatch(/if \(settled\) \{[\s\S]{0,200}terminate/)
   })
 })

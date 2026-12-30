@@ -88,16 +88,12 @@ test('MIRROR-05 空值表示直连（必须允许清空）', () => {
 
 /* ══ D. 静态守卫 ══ */
 
-test('MIRROR-06 源码含保留域名拒绝逻辑（不是只在本测试里复刻）', () => {
-  const src = readSrc('src/server/repoManager.ts')
-  const idx = src.indexOf("/api/repos/config")
-  expect(idx).toBeGreaterThan(-1)
-  const seg = src.slice(idx, idx + 3000)
-  expect(/RESERVED|预留?|保留域名/.test(seg), '源码缺保留域名判据').toBe(true)
-  for (const d of ['.test', '.invalid', '.example']) {
-    expect(seg.includes(d), '源码缺 ' + d + ' 判据').toBe(true)
-  }
-  expect(/\/\/https\?:\\\/\\\//.test(seg) || /double-scheme|重复协议头/.test(seg), '源码缺双重协议头判据').toBe(true)
+test('MIRROR-06 正式镜像验证在独立领域模块，实际调用同样拒绝保留域名/双协议头', async () => {
+  const { validateMirrorPrefix } = await import('../../dist/server/githubTransport.js')
+  const rvSrc = readSrc('src/server/repoManager.ts')
+  expect(rvSrc).toMatch(/validateMirrorPrefix\(/)
+  for (const bad of ['https://example-mirror.test/', 'https://foo.invalid/', 'https://proxy.local/']) expect(validateMirrorPrefix(bad).ok, bad).toBe(false)
+  for (const bad of ['https://proxy.example/https://github.com/a/b.git', 'https://proxy.example//https://github.com/a/b']) expect(validateMirrorPrefix(bad).ok, bad).toBe(false)
 })
 
 test('MIRROR-07 测试不得再硬编码包内 repos-config 路径（污染根因）', () => {

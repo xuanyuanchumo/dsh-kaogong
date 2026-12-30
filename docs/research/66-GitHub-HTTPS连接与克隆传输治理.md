@@ -1,0 +1,60 @@
+---
+title: 66 · GitHub HTTPS 连接与克隆传输治理（BL-DATA-12）
+status: current
+updated: 2026-12-30
+---
+
+# 66 · GitHub HTTPS 连接与克隆传输治理
+
+> 范围：项目内 **题库管理的 `git clone/pull`** 的 GitHub HTTPS 超时/重置与配置边界。它与上一轮 [研究 65](65-升级退出异常与真实收尾闭环.md) 的桌面更新 Host 退出是不同问题：此处直接修复实际下载路径，不把 SSH 443 remote 可用冒充 HTTPS 可用。证据基于 2026-12-30 定向实测与本仓源码/文档。
+
+## 1. 现场复现与因果边界
+
+以下 curl 为本机 Windows + Git 2.45.1 / Node 26.15.1 的匿名 HTTPS 定向结果；数字是**样本耗时**，不是普遍 SLA。
+
+| 目标/路径 | 观测 | 结论 |
+|---|---|---|
+| `https://github.com/` 直连 | 早期 8 s TCP 超时；后续一次约 21.038 s 未进入 TLS | 与用户报告 HTTPS 20 秒级超时一致，不能仅从错误文本称 TLS 证书失败 |
+| `https://api.github.com/meta`；`/rate_limit` | **200**；约 1.30 s / 0.53–2.10 s | GitHub API 可达，不代表克隆网页/codeload 同一路由可达 |
+| `raw.githubusercontent.com`；`codeload` 根 | raw 200 ~0.96 s；codeload 根 301 后跳转约 8 s 超时；codeload 小仓库归档 HEAD 200 ~3.2 s | 域名/重定向/CDN 各有行为，不能把固定某条路径故障推广为“HTTPS 一律不可用” |
+| `git ls-remote --symref https://github.com/xuanyuanchumo/dsh-kaogong.git` | exit 0、约 1.67 s | HTTPS refs **不是永久不可用**，访问呈分层/间歇特征 |
+| 对同仓 `git fetch --depth=1`（临时空库） | exit 0，**约 23.3 s**；实际提交 `7fc9a5e...` | 最终成功也可能超 20 s；不能只给“HTTP 200”而忽略请求长尾 |
+| `vsakib/sakib` 小型公开库，直连 HTTPS clone | exit 0，约 11.4 s；HEAD `0634f71` | 直连可用但长尾显著；单次更快不代表稳定 |
+| 同库显式 `https://gh-proxy.com/https://github.com/...` clone | exit 0，约 3.5 s；相同 HEAD；新 runner 实测约 3.56 s；后续 pull 约 1.22 s | **HTTPS 镜像路径可实测可用**，不是把 SSH 伪装成 HTTPS |
+| 本地代理/OS | 代理注册表有 `127.0.0.1:7897` 但 `ProxyEnable=0`、无监听，WinHTTP 直连；未设 HTTP(S)_PROXY；Git 用户配置 `http.sslverify=false` 等 | 未启动软件时显式指到未监听代理会额外失败，绝不能默认猜/复制；不能沿用用户关闭校验的配置 |
+| DNS | 默认解析 `github.com` 可以给出 IP；个别 DoH 请求参数/服务响应不足以直接归因；用 `curl --resolve` 验证多个 GitHub 公布范围 IP 时**保留 SNI/证书验证**大部分可 200，个别公布地址超时 | 初步看到与当前目标 IP/路径相关的网络特征；没有 TCP syn/系统路由抓包或服务商侧证据，**不宣称已完成网络层最终定因或选定永久 IP** |
+
+`gh-proxy.top` / `ghfast.top` 本机当前 DNS 未解析；仓库旧说明对 `gh-proxy.com` 的推荐仅在能取得正确内容且可达时有效。镜像只是用户**显式可选**路由，不能成为唯一依赖、隐含默认或证书豁免。
+
+## 2. 既有实现缺口与用户后果
+
+1. **项目下载继承用户全局 Git 配置**：`repoManager` 只设 `GIT_TERMINAL_PROMPT=0`、`GIT_CONFIG_NOSYSTEM=1`。本机用户配置的 `http.sslverify=false` 会弱化 Git HTTPS 校验；`url.ssh://…insteadOf` / credential 配置也可能参与子进程策略。项目级保护不应依赖开发者机器上的全局配置，更不能直接关校验换取“成功”。
+2. **下载无统一首进展/停滞预算**：Git 自身 TCP/低速阈值没有按应用场景设置；调用可能等到 os/驱动超时，用户只见卡住或笼统失败，不能知道卡在镜像还是直连、TLS 还是正文传输。
+3. **单纯失败回落容易叠材**：镜像失败后递归 startJob + 旧半成品路径，状态/并发/归档耦合在 500 行管理器；直接克隆目标目录期间用户文件出现或其它事件，失败清理有覆盖误伤风险。
+4. **镜像输入过宽**：旧校验仅 `https?` + 保留域名/双头，可接受公网明文、userinfo、query、fragment、带尾部点/相对 URL；用户可能误把任何 URL 或带凭据的伪前缀保存。状态也仅显示用户输入，没有说明项目运行时实际使用 TLS/直连/镜像策略。
+5. **文案主动引导固定第三方镜像/SSH**：README/UI 的固定 `gh-proxy.com` 推荐、旧文档「SSH规则」未明确开发推送/匿名题库下载边界。开发推送 remote 与插件下载子进程不同，不能把 SSH 443 配置推广。
+6. **CI 的隐藏缺口**：题库准备循环克隆 URL 后 `wait` 不汇总各后台子任务退出码，SIGTERM 也可能看似完成；修正为保留 HTTPS + HTTP/1.1、不读 dev 用户 SSH 重写，并汇总失败状态。
+
+## 3. 落地模型与安全/性能取舍
+
+**所有权与分层**：`repoManager.ts` 管注册表/作业/状态/配置；[githubTransport.ts](<../../src/server/githubTransport.ts>) 是纯策略（URL、镜像校验、argv 与环境、错误分类/脱敏、report）；[gitHttpsRunner.ts](<../../src/server/gitHttpsRunner.ts>) 管单次 Git 作业进程、计时、取消与受控 staging 提升。运行时仍只 Node 标准库，无新 npm 依赖、无 API 计数变化。
+
+- **接受面**：只接受 canonical `https://github.com/<owner>/<repo>[.git]`（可省略默认端口 443）。拒绝 SSH、HTTP、其它主机、userinfo、query/fragment、编码路径/`..`、其它端口。镜像只收纯 `https` origin + path，无凭据/query/fragment/控制字符、保留域名及重复协议；统一去除多余斜杠（保留 path 前缀）。公网及回环都不接受 HTTP 镜像。
+- **策略路由**：无镜像默认直连，仅可重试网络/超时再试一次；有镜像先镜像再一次，特定网络/镜像 TLS/认证失败后回落直连；直连 TLS/认证/快进冲突不盲目重试。**不自动切 SSH/HTTP/GCM**，不擅改镜像地址。
+- **Git argv/隔离**：`http.version=HTTP/1.1`、`sslVerify=true`、`lowSpeedLimit=1000`、`lowSpeedTime=20`、`followRedirects=false`、协议 allowlist、关闭 credential helper/interactive/askpass、保留管理员安装的系统信任（环境可显式提供 `GIT_SSL_CAINFO`，不自动 `sslverify=false`）。只继承路径/时区和显式 HTTPS 代理/CA 白名单变量，排除 SSH/云厂商令牌/Git 全局配置；子进程 `windowsHide:true`、`GIT_TERMINAL_PROMPT=0`。`core.sshCommand=false` 与 `GIT_ALLOW_PROTOCOL=https` 为纵深防线。
+- **镜像不污染本地 remote**：克隆仅以 canonical URL 落 `remote.origin.url`，HTTPS 镜像仅作为**当次** Git `-c url.<mirrorURL>.insteadOf=<canonical>` 重写，不写用户/仓库 config；直接 clone 实测正确、新 runner clone+pull 实测 origin 保持 `https://github.com/vsakib/sakib.git`。更新时间仍 `--ff-only`，冲突保留用户改动、不 force reset。
+- **预算状态机**：单次初始首进展 15 s、后续标准进度 35 s 为默认值，单次总上限 30 min，低速 1000 B/s × 20 s；运行期环境可调（初始 1–120 s、停滞 5–180 s、总 10 s–60 min，越界退默认）；不是产品 UI 的无约束可调开关。收到标准传输进度（忽略 ANSI/CR）才重置停滞计时；`Cloning into`/`fatal` 本身不是进展。到期 `timedOut` 先发自有进程树终止、**等真实 `close` 才归档/重试**，结果码 `REPO_TIMEOUT`；重复取消/重复关闭不多次杀进程。接收取消时作业仍为 `running` 且带 `cancelRequested/terminating`，UI 显示「取消中…」，终态与归档在真实关闭之后；不将计时器/发送信号假装已释放。
+- **安全提升与真实取消**：每次 clone 落到目标同目录、随机独占前缀的自有 staging，结束后验真实 `.git` 且目标未出现才 `rename` 提升；失败/取消只清自己的 staging，不删除现成资料，不覆写同目标；pull 现有 repo 保留 `--ff-only`，不快进拒绝继续强保本地资料。**真实浏览器取消曾发现 Windows `rmSync` 返回后目录仍短暂可见**：改为异步有界重试并核对父目录项消失，仍在关闭后完成；超 1200 ms 未清理不自动回退/不假称已清理，标记 `cleanupPending`、错误/hint 并保留 `stagingPending` 自有路径供排查（不碰其他代目录）。若仍无法释放，允许终态有界收敛且禁止继续写/删，不永久占住队列；DTRAN-15 以确定性删除拒绝注入核对，Windows 只读共享句柄本身允许 POSIX 式目录项移除，不等价于故障锁，不作为真实 EPERM 复现证据。
+- **统一错误/展示**：新增 `REPO_TIMEOUT`、`REPO_NETWORK_FAILED`、`REPO_TLS_FAILED`、`REPO_AUTH_FAILED` 四级机器码和行动提示；区分网络/TLS/认证/快进冲突与进程不可用。日志剥离 URL userinfo、常见 token 和签名参数；作业视图含 `code/hint/retryable/route/attempt/attempts/protocol`，/api/repos 返回不含代理值的 transport 快照；UI 显示 HTTPS 校验策略、路径与错误建议，保存配置失败保留想修正的草稿而非覆盖回旧值。仅附加字段、兼容旧客户端。
+- **配置原子写显式失败**：API 写 repos-config 使用 `writeReposConfig(..., {throwOnError:true})`；失败受控返回 `DATA_ROOT_INVALID` 并留内存理由，不假回显已保存。旧调用仍沿 best-effort 兼容。不自动改用户的 `repos-config.json` 或 Git 全局配置；HTTPS 直连与镜像由其在题库管理显式选择。
+
+## 4. 验证矩阵与证据边界
+
+- 定向单测 `tests/unit/github-transport.test.mjs`（**15 项**，真实 runner 合同/假句柄故障注入）：URL/镜像注入拒绝、TLS 不降级、环境隔离、重试有界/幂等取消、终止信号与真实 close 分离、取消中状态与清理异步收敛、安全 staging 提升与目标出现保护、回退/失败路径、句柄占用超清理预算的可观测收敛。与 `repos/repos-runtime/mirror-validation/cycle-guards/error-system/client-arch` 及新增 `tests/render/data12-repos-https.test.mjs` 定向合跑：**8 文件 / 126 项通过**；UI 2 项覆盖真实编译 `NativeReposView` 的 HTTPS 状态、失败码/行动提示、路径和日志展开、非法配置保留草稿、成功后再次规范化显示、`cleanupPending` 提示。此数量不含 Windows 真实网页/HMR/原生压力专项。
+- 隔离真实 Git 运行：在临时数据根执行新 runner，慢直连 2 次均按 **15 s 首进展预算**终止，只留终态 `failed/REPO_TIMEOUT`，两次均无 staging/目标残留；HTTPS 镜像小库 clone **约 3.5 s**、已 clone repo 的 pull **约 1.2 s**，remote.origin 仍为 canonical GitHub HTTPS。定向 curl/ls-remote/fetch 与真实 clone 探针在独立临时目录完成，未改动用户已克隆仓库或运行中的桌面 Host。
+- **隔离真实 DSH CLI 0.3.0-rc.2 + 官方 Web 模板 + `file:` 副本 + Chromium 无头浏览器**：独立 `DSH_HOME`、`KG_DATA_DIR`、空 `KG_REPOS_DIR`；启动 PID 与 `/api/status` 同一自有进程，不 adopt 其他主机。官方 token 在沙箱浏览器内换 cookie 后跳转干净地址；初始 UI 显示 `HTTPS (HTTP/1.1) · 证书校验开启 · 未配置镜像`。真实浏览器保存 `http://` 被拒、草稿未被 `load` 冲掉，保存显式 `https://gh-proxy.com` 后磁盘 config 规范为 `https://gh-proxy.com/`。真实浏览器点 sakib「安装」成功后：done、镜像一次 **5001 ms**，克隆原始 HEAD `0634f71`、README 1736 bytes、自有 staging 0；点击「更新」真实 pull **1794 ms**，`Already up to date.`、HEAD 相同，本地 origin clone/pull 后均 `https://github.com/vsakib/sakib.git`。最终源码重建后在真实浏览器取消进行中的 sakib 克隆（PID 46988）：**终态 canceled/无 code、无目标、staging 0**，UI 明确原因；隔离脚本退出后对应自有进程数 0。一次在线耗时是探针样本，不作为速度 SLA；真实 Linux/真实用户升级仍未由 Windows 样本证明。
+- **真实 DSH CLI 同进程 HMR 压力**：自有 home 的 web 模板安装最终重建候选副本；在自有 `cordis.patch.yml` 仅写 `id: kaogong` 的禁用/显式 `disabled:false`，等落盘与真实端口/审计，不伪造事件。**同一 PID 39380** 连续三次禁用→重启用，`plugin-cleanup ok` 的耗时 **13 / 3 / 4 ms**、每次 `plugin-ready`/runtime 时钟前移；停用后独立端口精确失联、runtime 撤下，宿主存活。在有运行中真实克隆时热禁用，异步收尾 `plugin-cleanup ok 125 ms`、等待 2.1 s 后 staging 0、未提升目标；同宿主重新启用，仍读到独立数据根和显式 HTTPS 镜像、0 活跃作业，自制脚本报告 28 项检查全通过。此测试严格属于隔离 CLI 宿主；未对活跃用户的桌面会话禁用/升级插件。HMR 重绑定耗时约 3.8–5.4 s，不能当毫秒级切换承诺。
+- **上一轮收尾修复专项复验**：`strict-runtime` 原生 Cordis 4.2.0 Loader + 本仓构建，自有 18830/临时库。最终重建后真实初始化和卸载三代，fiber disposer 报告 **17 ms**，实际独立端口失联、用户队列自然排空、DB 句柄为 null、`runtime.json` 撤下、新代重启复用同 PID 但重新落盘时钟。原生 SQLite 临时库 12 个异步根事务 + 10 条交错同步写入，最终 22 行/22 独立值，证串行事务不丢行。真实 `OwnedWorker` 句柄的宽限先交付硬取消结果、线程实际之后 `exit` 才 `stopped`，期间 `active=true`；既有 fast 定时器不冒充已释放。测试归因只到这些真实触发路径；**未在用户数据库、真实 20–30 分钟任务或桌面升级安装器上做破坏性压力**。
+- **最终门禁（2026-12-30，最终源码与重建产物）**：`npm run build` OK；`npm run test:all` 退出 0，原生 Loader **21/21**、完整 Vitest **149 文件 / 1207 测试通过**（上一轮全量 148 文件/1205 测试只差旧 UI 箭头守卫；已修为纯文本回落并增加回归；新增清理未确认专项为第 1207 项）。四道文档门通过（94 篇、83 端点、facts 与受管 README 同步）。`git diff --check` 与 tsc 通过；最终 8 个定向套件与计数在交付提交时核算。真实桌面侧仅只读健康查询，不假称运行了更新器。CI 只提取到本地 shell 做 YAML/语法与真实退出码传播验，不宣称已经远端 Actions 跑过。
+- **主力真机只读范围**：原生 DSH Desktop rc.5 / pid **48228** 仍只运行既有插件 **1.55.1**，`/api/status` 与 `/api/repos` HTTP 200；真实已加载的 `/api/repos` 只有旧 `root/mirror/...` 键、无新 `transport` 或新错误码，说明待验收构建尚未装入主力。未安装 `0.4.0-rc.2` 待装文件、未改用户库/配置/Git remote；用户真实环境在本次工作后需正常升级安装才能用到本分支，不把它写成已上线。提交后若再改动源码/交付文案则重跑受影响验证；隔离测试目录/空 home/本任务专用进程清理；不输出浏览器 token、不发布/push。
+- 限制：第三方镜像可用性、内容完整性与服务条款不由插件保证；用户需核对内容与上游。Git 输出本地化或传输路径在代理/CDN 切换时，失败识别可能落到一般 `REPO_JOB_FAILED`，日志仍脱敏可查；这不是网络科学的完整抓包证明。没有自动直连 IP pin，不因一次可达选永久 IP；GitHub 未来可能调整 HTTPS/重定向策略，因此 `http.followRedirects=false` 若遇合法新跳转会显式报网络/重定向错误，需改本项目策略再验。未 bump/npm 发布或改全局 CA/代理状态。

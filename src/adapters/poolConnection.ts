@@ -38,6 +38,9 @@ interface PoolDbState {
 }
 
 const state: PoolDbState = { db: null, failed: false, path: null, schemaOk: false }
+/** 连接代际：reset 后，尚在 await import 的旧 open 不得回填句柄。 */
+let openEpoch = 0
+let openInFlight: Promise<{ db: any | null, locked?: boolean, lockPath?: string }> | null = null
 
 /** 库文件绝对路径（用户数据根下） */
 export function poolDbPath(dataDir: string): string {
@@ -84,10 +87,15 @@ function closeReadConn(): void {
 export async function withReadConnAsync<T>(fn: (db: any) => T): Promise<T> {
   const main = poolDb()
   if (!rebuildingFlag || !main) return fn(main)
+  const epoch = openEpoch
   if (!readConn || readConnPath !== state.path) {
     closeReadConn()
     try {
       const mod = await import('node:sqlite')
+      if (epoch !== openEpoch || !rebuildingFlag || poolDb() !== main) {
+        const current = poolDb()
+        return current ? fn(current) : fn(null)
+      }
       const DatabaseSync = mod.DatabaseSync || (mod.default && mod.default.DatabaseSync)
       if (DatabaseSync && state.path) {
         readConn = new DatabaseSync(state.path, { readOnly: true })
@@ -107,7 +115,8 @@ export async function withReadConnAsync<T>(fn: (db: any) => T): Promise<T> {
      * 让用户看到 500 是不可接受的——重试一次主连接即可稳妥收敛。
      */
     closeReadConn()
-    try { return fn(main) }
+    const current = epoch === openEpoch && poolDb() === main ? main : poolDb()
+    try { return fn(current || null) }
     catch (e2) {
       // 主连接也失败 → 让调用方以 null 走「未就绪」降级分支（结构化，不冒泡成 500）
       void e; void e2
@@ -131,15 +140,23 @@ export async function withReadConnAsync<T>(fn: (db: any) => T): Promise<T> {
  *   库文件损坏（真正需要删文件）的场景交给显式运维动作，不归 rebuild。
  */
 export async function openPoolDb(dataDir: string, opts: { rebuild?: boolean } = {}): Promise<{ db: any | null, locked?: boolean, lockPath?: string }> {
+  // 首访并发仅打开一次；初始化期间若遇 reset，由代际令牌拒绝回填并关闭半开句柄。
+  while (openInFlight) {
+    try { await openInFlight } catch { /* 打开任务自己降级，下面按当前状态重试或返回 */ }
+  }
   if (state.db && !opts.rebuild) return { db: state.db }
   if (state.failed && !opts.rebuild) return { db: null }
+  const epoch = openEpoch
+  const opening = (async (): Promise<{ db: any | null, locked?: boolean, lockPath?: string }> => {
   try {
     const path = poolDbPath(dataDir)
     mkdirSync(dataDir, { recursive: true })
     const mod = await import('node:sqlite')
+    if (epoch !== openEpoch) return { db: null }
     const DatabaseSync = mod.DatabaseSync || (mod.default && mod.default.DatabaseSync)
-    if (!DatabaseSync) { state.failed = true; return { db: null } }
+    if (!DatabaseSync) { if (epoch === openEpoch) state.failed = true; return { db: null } }
     const db = new DatabaseSync(path)
+    try {
     db.exec('PRAGMA journal_mode=WAL;')
     /**
      * cycle-61 v9-b：忙等超时（毫秒）。
@@ -166,8 +183,10 @@ export async function openPoolDb(dataDir: string, opts: { rebuild?: boolean } = 
     db.exec('PRAGMA synchronous=NORMAL;')
     db.exec(SCHEMA_SQL)
     applyPoolMigrations(db)
+    if (epoch !== openEpoch) { try { db.close() } catch { /* 旧代遇 reset：释放半开句柄 */ } return { db: null } }
     state.db = db
     state.path = path
+    state.failed = false
     state.schemaOk = true
     // ⚠️ 旧「打开即清库」语义（保留仅供独立脚本/迁移工具使用）：
     // 运行期重建**不再**走这里——它会把清空立即提交，一旦后续摄入失败就留下空库
@@ -182,15 +201,24 @@ export async function openPoolDb(dataDir: string, opts: { rebuild?: boolean } = 
         // SQLITE_BUSY = 其它进程持有写锁 → 响亮失败（重建语义不可达）
         try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖原错 */ }
         state.db = null
+        state.path = null
         try { if (db && db.close) db.close() } catch { /* 已关闭 */ }
         return { db: null, locked: true, lockPath: path }
       }
     }
     return { db }
+    } catch {
+      try { db.close() } catch { /* 初始化失败不保留半开句柄 */ }
+      if (epoch === openEpoch) state.failed = true
+      return { db: null }
+    }
   } catch {
-    state.failed = true
+    if (epoch === openEpoch) state.failed = true
     return { db: null }
   }
+  })()
+  openInFlight = opening
+  try { return await opening } finally { if (openInFlight === opening) openInFlight = null }
 }
 
 /** 当前连接（同步取；未打开返回 null） */
@@ -202,8 +230,12 @@ export function poolDbStatus(): any {
 
 /** 关闭连接（数据根热变更/卸载时；换根重建纪律——cycle-16 教训⑬） */
 export function resetPoolDb(): void {
+  openEpoch++
+  rebuildingFlag = false
+  closeReadConn()
   try { if (state.db && state.db.close) state.db.close() } catch { /* 已关闭 */ }
   state.db = null
+  state.path = null
   state.failed = false
   state.schemaOk = false
 }
@@ -229,11 +261,12 @@ export async function initPoolDb(dataDir: string): Promise<boolean> {
  *     「装题库后重建即可修正」（不假装成功，教训㊽ 同族）。
  *   · 有实际写入才广播失效（提交后广播纪律：提交前广播会让读者重算不可见数据）。
  */
-export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?: (entity: string, reason: string) => void, repoRoot?: string } = {}): Promise<any> {
+export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?: (entity: string, reason: string) => void, repoRoot?: string, signal?: AbortSignal } = {}): Promise<any> {
   try {
     const opened = await openPoolDb(dataDir, { rebuild: false })
     const db = opened && opened.db
     if (!db) return { status: 'skipped', reason: 'no-db' }
+    if (hooks.signal?.aborted) return { status: 'skipped', reason: 'aborted' }
     /**
      * 先跑占位题物化回填（BL-DATA-06）——它必须**先于任何抽题请求**完成，
      * 否则 `is_placeholder = 0` 在 NULL 列上恒假 → 抽不到任何题（比不过滤更糟）。
@@ -241,6 +274,7 @@ export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?
      */
     let phReport: any = null
     try { phReport = backfillPlaceholderFlags(db) } catch (e: any) { phReport = { status: 'failed', reason: String((e && e.message) || e) } }
+    if (hooks.signal?.aborted) return { status: 'skipped', reason: 'aborted', placeholder: phReport }
     // 快路径：库里没有「行测」桶就没必要加载卷解析器（避免无谓 import 与扫盘）
     let stale = 0
     try { stale = Number((db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get() || {}).c || 0) } catch { stale = 0 }
@@ -250,6 +284,8 @@ export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?
     if (typeof loadPaper !== 'function') return { status: 'skipped', reason: 'no-loader', staleBefore: stale, placeholder: phReport }
     const report = backfillPaperModules(db, { loadPaper, repoRoot: hooks.repoRoot || '' })
     report.placeholder = phReport
+    // 写入已经同步完成，但旧代在卸载后不得继续广播/改缓存；代际守卫只约束后续副作用。
+    if (hooks.signal?.aborted) return { ...report, canceledAfterCommit: true }
     if ((report && report.updated > 0) || (phReport && phReport.updated > 0)) {
       // 派生缓存失效：module 变了 → 模块分布/考点树/材料组索引/能力对账全部要重算
       try { invalidateStatsCache('module-backfill') } catch { /* 失效失败降级为下次重算 */ }
@@ -260,4 +296,3 @@ export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?
     return { status: 'failed', reason: String((e && e.message) || e).slice(0, 200) }
   }
 }
-

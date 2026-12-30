@@ -10,17 +10,11 @@
  * 能力声明唯一来源：shared/manifest.js（UI/可观测/文档三方共用）。
  */
 
-import { startServer, attachWebRoute, cleanupHttpRuntime, reviveHttpPool, beginHttpGeneration } from '../server/http.js'
-import { resetPoolDb } from '../adapters/poolDb.js'
-import { resetNaoku } from '../adapters/naoku.js'
-import { resetPaperIndex } from '../adapters/paperData.js'
-import { resetDataEvents } from '../server/dataEvents.js'
-import { resetGateState } from '../server/dataGate.js'
-import { resetMethodologyIndex } from '../server/methodologyApi.js'
-import { cancelActiveRebuilds, resetPoolRebuild } from '../server/poolRebuild.js'
+import { startServer, attachWebRoute, shutdown as shutdownService, flushLifecycle, beginMount } from '../server/http.js'
 import { CAPABILITIES } from '../shared/manifest.js'
 // 阶段 4（issue #4 图片搜题）：宿主 AI 能力桥，经 options 注入 server 层（依赖反转，server 零宿主包依赖）
 import { createAiBridge } from './ai-bridge.js'
+import { logLifecycle } from '../server/lifecycleLog.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
@@ -35,31 +29,6 @@ const PREFERRED_PORT = Number.isInteger(KG_PORT_RAW) && KG_PORT_RAW >= 1 && KG_P
   ? KG_PORT_RAW
   : 8400
 const MOUNT_PATH = '/kaogong'   // 宿主同源路由前缀（与 client 半的契约）
-const runtime: any = { port: null, server: null, adopted: false, boot: 'pending', tools: 0, mounted: false }
-/**
- * AUDIT-04：宿主生命周期的卸载信号（跨热重载代次仍共享同一模块实例时也有效）。
- * cleanup 同步 abort → 在途 startServer 在 probe/listen 后立刻收敛、不再回写 runtime/开回填。
- */
-let activeLifecycle: AbortController | null = null
-/** 代次号：新代 apply 后旧代 cleanup/迟到回调不得再动全局态 */
-let applyGeneration = 0
-
-/**
- * 取消在途启动与重建、关闭本代自建 server、释放统一库/只读连接。
- * 供 host cleanup 调用；返回是否完成了卸载动作（幂等）。
- */
-export function cleanupHostRuntime(options: { server?: any, adopted?: boolean, resetDb?: boolean, lifecycle?: AbortController } = {}): void {
-  const ctrl = options.lifecycle
-  try { ctrl?.abort(Object.assign(new Error('宿主插件已卸载'), { code: 'HOST_DISPOSED' })) } catch { /* 已取消 */ }
-  // 先终止重建 worker（同步 terminate），再关库——避免旧线程在 reset 之后继续写文件
-  try { resetPoolRebuild('宿主插件已卸载，重建已取消') } catch {}
-  try { cancelActiveRebuilds('宿主插件已卸载') } catch {}
-  try { if (options.server && !options.adopted) options.server.close() } catch {}
-  if (options.resetDb !== false) {
-    try { resetPoolDb() } catch {}
-  }
-  try { cleanupHttpRuntime() } catch {}
-}
 
 // 工具输出契约：canonical JSON {text} → 模型内容块
 // cycle-19 R-OUT-1（dsh-ops host-contract 技巧落地）：统一「正文 + 标记行」结构化卡片。
@@ -135,7 +104,6 @@ function kgMarkTail(version: any, up: boolean, ws?: string): string {
   return `\n---\n\`[kaogong v${version || '?'} · 服务:${up ? 'up' : 'down'} · ws:${ws || 'default'}]\``
 }
 
-function base() { return `http://127.0.0.1:${runtime.port || PREFERRED_PORT}` }
 
 /**
  * ── 工具取消协作（DSH 官方 tools.md 「异步工作必须 observe 或 forward exec.signal」）──
@@ -151,23 +119,18 @@ function base() { return `http://127.0.0.1:${runtime.port || PREFERRED_PORT}` }
  *   ② 工具 catch 里用 `kgRethrowIfCancelled(exec, e)`：若是调用方取消则**原样抛出**，
  *      让宿主把结果记成 `AbortError / ABORTED`——而不是把取消吞掉、装作「服务未就绪」。
  */
-function kgSignal(exec: any, timeoutMs = 8000): AbortSignal {
+function kgSignal(exec: any, timeoutMs = 8000, scope?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs)
   const callSignal = exec && exec.signal
-  if (callSignal && typeof AbortSignal.any === 'function') return AbortSignal.any([callSignal, timeout])
-  return timeout
+  let combined: AbortSignal = timeout
+  if (callSignal && typeof AbortSignal.any === 'function') combined = AbortSignal.any([callSignal, timeout])
+  if (scope && typeof AbortSignal.any === 'function') return AbortSignal.any([scope, combined])
+  return combined
 }
 
 /** 在工具 execute 的 catch 中调用：调用方已取消则原样抛出（让宿主记为 ABORTED，而非假的「服务未就绪」） */
 function kgRethrowIfCancelled(exec: any, e: any): void {
   if (exec && exec.signal && exec.signal.aborted) throw e
-}
-
-async function callApi(path: any, ws?: any, exec?: any): Promise<any> {
-  const url = new URL(base() + path)
-  if (ws) url.searchParams.set('ws', ws)
-  const res = await fetch(url, { signal: kgSignal(exec) })
-  return res.json()
 }
 
 export const name = CAPABILITIES.plugin.name
@@ -194,22 +157,20 @@ export const name = CAPABILITIES.plugin.name
 export const inject = ['tools']
 
 export function apply(ctx: any) {
-  // AUDIT-04：每代独立生命周期（disposed 标志 + abort 信号 + 代次号）。
-  // 旧代被 cleanup 后，它的 startServer .then 与 buildDomains 回填不得再写 runtime/开连接。
-  let disposed = false
-  const lifecycle = new AbortController()
-  const generation = ++applyGeneration
-  // 开启新运行时代次：上一代迟到回调/启动结果全部失效（同一模块实例热挂载也生效）
-  try { beginHttpGeneration() } catch {}
-  // 清理上一代可能遗留的在途 worker/作业态，再登记本代
-  try { resetPoolRebuild('宿主新一代挂载：清理旧代重建') } catch {}
-  activeLifecycle = lifecycle
-  // 新代恢复统一库启动（旧代关闭的可读连接按新代代次重新打开；迟到旧启动由代次守卫丢弃）
-  try { reviveHttpPool() } catch {}
-  const isCurrent = () => !disposed && !lifecycle.signal.aborted && generation === applyGeneration
-  // 阶段 4（issue #4）：宿主 AI 能力桥（llm 已 inject，attachments 延迟取）——
-  // 本代闭包持有；服务缺失时 bridge=null，server 层诚实降级，绝不拖垮插件加载。
+  beginMount()
+  /** 本代唯一可变状态：不跨 fiber 共享；close 幂等，资源只由实例自己的 disposer 释放。 */
+  const cycle: any = { port: null, server: null, adopted: false, boot: 'pending', tools: 0, mounted: false, state: 'active', abort: new AbortController(), stopping: null, route: null }
+  const base = () => `http://127.0.0.1:${cycle.port || PREFERRED_PORT}`
+  async function callApi(path: any, ws?: any, exec?: any): Promise<any> {
+    const url = new URL(base() + path)
+    if (ws) url.searchParams.set('ws', ws)
+    const res = await fetch(url, { signal: kgSignal(exec, 8000, cycle.abort.signal) })
+    if (res.ok === false) throw Object.assign(new Error('kaogong service responded ' + res.status), { name: res.status === 503 ? 'AbortError' : 'Error' })
+    return res.json()
+  }
   const aiBridge = createAiBridge(ctx)
+  cycle.aiBridge = aiBridge
+  logLifecycle('plugin-apply', { version: CAPABILITIES.plugin.version })
 
   // ── 主通道：宿主同源路由 ──
   // R10 修复（沙箱首启取证）：webServer 晚于本 fiber 激活 —— ctx.get 首启拿不到、
@@ -217,21 +178,19 @@ export function apply(ctx: any) {
   // 正解 = ctx.inject(['webServer'], cb)：服务可用后才运行回调；服务变化时框架
   // 先卸载（运行本回调返回的 disposer）再重跑 → 天然消灭热重载双代竞态窗口。
   ctx.inject(['webServer'], (injected: any) => {
+    if (cycle.state !== 'active') return
     const ws = injected.get('webServer')
     if (!ws?.register) return
-    if (disposed || lifecycle.signal.aborted) return
     try {
-      const unmount = attachWebRoute(ws, MOUNT_PATH, { aiBridge, signal: lifecycle.signal })
-      runtime.mounted = true
+      const unmount = attachWebRoute(ws, MOUNT_PATH, { aiBridge })
+      cycle.route = unmount
+      cycle.mounted = true
       console.log(`[dsh-kaogong]  宿主同源路由已挂载: ${MOUNT_PATH}/*`)
-      return () => {
-        try { unmount() } catch {}
-        runtime.mounted = false
-        // 同源路由卸载也同步清理在途重建（幂等；新代挂载会重建自己的生命周期）
-        if (generation === applyGeneration) {
-          disposed = true
-          cleanupHostRuntime({ resetDb: false, lifecycle })
-        }
+      return async () => {
+        // 先禁止本代路由继续处理新请求，再等在途路由收敛，最后交还宿主注册。
+        try { await (unmount as any).drain?.(240) } catch { /* 父 disposer 还有总预算兜底 */ }
+        try { unmount() } catch { /* 宿主已注销 */ }
+        if (cycle.route === unmount) { cycle.route = null; cycle.mounted = false }
       }
     } catch (e) {
       // 受控降级：独立端口兜底仍在；绝不击杀宿主
@@ -240,27 +199,21 @@ export function apply(ctx: any) {
   })
 
   // ── 兜底通道：独立端口（Electron 无 webServer / 测试 / 降级）──
-  // cycle-48 strictNullChecks：null 初始化显式类型（赋值后为 Server/boolean/number）
-  let myServer: any = null, myAdopted: any = false
-  startServer(PREFERRED_PORT, { aiBridge, signal: lifecycle.signal })
-    .then(({ server, port, adopted }) => {
-      if (disposed || !isCurrent()) {
-        // 卸载后才到达的启动结果：若刚 bind 了自有 server 立刻关闭；不回写 runtime、不预热/回填
-        try { if (server && !adopted) server.close() } catch {}
+  cycle.ready = startServer(PREFERRED_PORT, { aiBridge, signal: cycle.abort.signal })
+    .then(async ({ server, port, adopted, shutdown }: any) => {
+      cycle.server = server; cycle.adopted = adopted; cycle.port = port
+      cycle.shutdown = shutdown
+      if (cycle.state !== 'active' || cycle.abort.signal.aborted) {
+        if (!adopted) { try { await shutdown?.(300) } catch { /* 已关闭 */ } }
         return
       }
-      myServer = server; myAdopted = adopted
-      runtime.server = server
-      runtime.port = port
-      runtime.adopted = adopted
-      runtime.boot = 'ready'
+      cycle.boot = 'ready'
+      logLifecycle('plugin-ready', { port, adopted })
       console.log(`[dsh-kaogong]  学习平台就绪: ${base()} (${adopted ? 'adopt 既有实例' : '新绑定'})`)
     })
     .catch((e) => {
-      if (disposed || !isCurrent()) return
-      if (e && e.code === 'HOST_DISPOSED') { runtime.boot = 'cancelled'; return }
-      runtime.boot = 'failed'
-      console.error(`[dsh-kaogong] 服务启动失败(${e.code || 'ERR'}): ${e.message}`)
+      cycle.boot = cycle.state === 'active' ? 'failed' : 'stopped'
+      if (cycle.state === 'active') console.error(`[dsh-kaogong] 服务启动失败(${e?.code || 'ERR'}): ${e?.message}`)
     })
 
   ctx.tools.register({
@@ -282,7 +235,7 @@ export function apply(ctx: any) {
       const epN = ((caps && caps.endpoints) || []).length
       const lines = [
         `## 考公学习平台 · v${(caps && caps.plugin && caps.plugin.version) || CAPABILITIES.plugin.version}`,
-        `**服务状态**: ${up ? `就绪 ${base()}（同源路由 ${MOUNT_PATH}/* · 运行 ${status.uptimeSec}s · pid ${status.pid}）` : `未就绪（宿主启动=${runtime.boot}；查看 data/runtime.json 与 lifecycle.jsonl）`}`,
+        `**服务状态**: ${up ? `就绪 ${base()}（同源路由 ${MOUNT_PATH}/* · 运行 ${status.uptimeSec}s · pid ${status.pid}）` : `未就绪（宿主启动=${cycle.boot}；查看 data/runtime.json 与 lifecycle.jsonl）`}`,
         `**数据根**: ${status.repoRoot || '—'}（${repos && repos.rootSource === 'config' ? '自定义' : '自动解析'}）`,
         `**GUI 入口**: 左栏「考公学习」全屏面板（主）+ 右侧边栏标签摘要（引导页亦有入口）`,
         '',
@@ -302,7 +255,7 @@ export function apply(ctx: any) {
         if (rs) {
           const miss = rs.requiredMissing || []
           lines.push('', `### 题库数据：${rs.present ?? 0}/${rs.total ?? 0} 仓库就绪`)
-          if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（国内可先配 gh-proxy 镜像）`)
+  if (miss.length) lines.push(`必选缺失：${miss.join('、')} —— 打开「题库管理」一键安装必选包（仅用 HTTPS；直连不可达时可配置已验证的 HTTPS 镜像）`)
           else lines.push('必选/推荐数据齐备')
         } else {
           lines.push('', '### 题库数据：状态不可用（/api/repos 未返回 summary；可到「题库管理」查看）')
@@ -426,7 +379,7 @@ export function apply(ctx: any) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paperId: args.paperId, no: args.no, question: args.question, answer: args.answer }),
-          signal: kgSignal(exec, 15000),
+          signal: kgSignal(exec, 15000, cycle.abort.signal),
         })
         baseline = await res.json()
       } catch (e: any) { kgRethrowIfCancelled(exec, e); baseline = { error: (e as Error).message } }
@@ -537,69 +490,54 @@ export function apply(ctx: any) {
     },
   })
 
-  runtime.tools = 6
+  cycle.tools = 6
 
-  // ── 卸载清理：只关本代自己 new 的 server（adopt 归原主）──
-  // 路由注销不再需要手动处理：ctx.inject 子 fiber 随本 fiber 卸载，框架先跑其
-  // disposer 再销毁（R10：disposer 生命周期归框架，天然无跨代竞态）。
-  // 闭包捕获本代 myServer（R7：模块级 runtime 跨代共享，不可用于清理判定）。
-  if (ctx.effect) {
-    ctx.effect(() => () => {
-      // AUDIT-04：cleanup 第一件事同步标记 disposed + abort：此后任何迟到回调都不属于本代
-      disposed = true
-      try { if (generation === applyGeneration) runtime.boot = 'disposed' } catch {}
-      if (generation === applyGeneration) {
-        if (activeLifecycle === lifecycle) activeLifecycle = null
-        cleanupHostRuntime({ resetDb: false, lifecycle })
-      } else {
-        // 旧代迟到 cleanup：只释放自己拥有的资源，不碰新代的取消域/重建态
-        try { lifecycle.abort(Object.assign(new Error('宿主插件已卸载'), { code: 'HOST_DISPOSED' })) } catch {}
+  // ── 有界、幂等的异步收尾：Cordis 等待 disposer 完成后再报告 fiber 卸载。 ──
+  // 只停止本代令牌；不取消宿主其他会话，也不关闭 adopt 的既有实例。
+  // 内部由 shutdownService 统一排空 HTTP、重建 worker、写入队列和数据库（含 resetPoolDb/resetPaperIndex/resetGateState/resetDataEvents/resetMethodologyIndex、resetNaoku 幂等空操作）；
+  // 宿主必须等待实际资源释放，不能用同步 close() 假装已经结束。
+  // 留作审计分类的历史说明：resetHuasheng13Cache / resetWriteQueueStats 属测试或纯缓存；resetPoolRebuildHistory 属归档；
+  // resetTuxing 由换根失效链接管（不删除用户态统计）；resetNaoku 已是无连接空操作；resetGitProbe 在新代重探时释放。
+  const stopInstance = () => {
+    if (cycle.stopping) return cycle.stopping
+    cycle.state = 'stopping'
+    cycle.stopping = (async () => {
+      const started = Date.now()
+      const deadline = started + 1500
+      const remaining = () => Math.max(0, deadline - Date.now())
+      logLifecycle('cleanup-start', { version: CAPABILITIES.plugin.version })
+      cycle.abort.abort(new DOMException('插件正在卸载', 'AbortError'))
+      let report: { timedOut: boolean, alreadyDisposed?: boolean, components?: string[] } = { timedOut: true, components: [] }
+      let routeTimedOut = false
+      try {
+        const route = cycle.route as any
+        if (route?.drain) {
+          const ok = await route.drain(Math.min(remaining(), 300))
+          if (!ok) { routeTimedOut = true; logLifecycle('cleanup-timeout', { component: 'route' }) }
+        }
+        // 先排空宿主路由再收尾其余资源；总预算共用同一个截止线，不线性叠加。
+        report = await shutdownService(remaining())
+      } catch { report = { timedOut: true, components: [] } }
+      try { cycle.route?.() } catch { /* 宿主已注销或子 disposer 已运行 */ }
+      cycle.route = null; cycle.mounted = false
+      if (routeTimedOut) {
+        report.timedOut = true
+        report.components = [...new Set([...(report.components || []), 'route'])]
       }
-      try { if (myServer && !myAdopted) myServer.close() } catch {}
-      // cycle-35（句柄泄漏修复）：插件卸载必须同时关统一库连接——
-      // 否则 Windows 上 `.kaogong.db` 句柄随宿主进程存活（handle.exe 实证 PID 26104
-      // 在 set_plugin disabled 后仍持有 db/-wal/-shm 三句柄），
-      // 任何其它进程的 rebuild（先删后建）都会 EPERM——重建语义被锁死。
-      // naoku.db 同理（resetNaoku 是幂等的，重复调用无害）。
-      // AUDIT-04：先取消/重置重建 worker 与作业态（terminate 活跃线程），再关统一库
-      try { resetPoolRebuild() } catch {}
-      try { resetPoolDb() } catch {}
-      try { resetNaoku() } catch {}
-      /**
-       * ── BL-LIFE-01：补齐其余模块级状态的重置（热重载生命周期审计）──
-       *
-       * 判据（DSH 官方热更新语义）：热重载会**重新求值模块并重新挂载**，
-       * 模块级可变状态不可作为可靠缓存；重载期间必须保证幂等。
-       * 审计实测：全仓 9 个 `reset*` 函数，cleanup 只接了 2 个（poolDb / naoku）。
-       * 逐个判断性质后补齐三个「有实际持有物」的：
-       *
-       * ① `resetPaperIndex` —— 1683 套卷的索引缓存（大对象）。
-       *    更要紧的是它内部 `prewarmRun++`：**在途的分块预热批次会据此立即退出**。
-       *    不重置的话，旧代预热可能在卸载后继续扫盘、把结果写进已被丢弃的快照。
-       *
-       * ② `resetDataEvents` —— 订阅者列表（三个闭包，分别捕获 statsCache /
-       *    方法论索引 / kgCache）。虽然 `subscribeDataEvents` 有同名幂等保护、
-       *    正常 HMR 下旧数组随旧模块被 GC，但**若宿主保留模块实例**，
-       *    旧订阅者会继续被调用（指向旧代闭包）。防御性清理成本为零。
-       *
-       * ③ `resetGateState` —— `inflight` / `lastAttempt` 两张 Map，
-       *    持有在途 Promise 引用。清掉让旧代在途任务自然收敛。
-       *
-       * 不接的（纯缓存，模块重新求值即失效，接了也无害但没必要）：
-       *    `resetHuasheng13Cache` / `resetTuxing`（都是 `cache = null` 一行）、
-       *    `resetWriteQueueStats`（纯计数器）。
-       */
-      try { resetPaperIndex() } catch {}
-      try { resetDataEvents() } catch {}
-      try { resetGateState() } catch {}
-      /**
-       * `resetMethodologyIndex` —— 方法论索引（336KB 语料的 BM25 快照）。
-       * 实现是调 `latestReset()`（实例级回调），清不掉也不致命（降级为 TTL 重算），
-       * 但接上是零成本的：热重载后旧代的索引对象没有继续驻留的理由。
-       */
-      try { resetMethodologyIndex() } catch {}
-    }, 'kaogong server cleanup')
+      const ok = !report?.timedOut
+      logLifecycle('plugin-cleanup', { ok, elapsedMs: Date.now() - started, components: report?.components || [] })
+      try { flushLifecycle(true) } catch { /* 下一层已有持久日志自检 */ }
+      cycle.boot = ok ? 'stopped' : 'cleanup-timeout'
+      if (!ok) console.warn(`[dsh-kaogong] 收尾超过预算，未释放组件: ${(report?.components || []).join(', ') || '未知'}`)
+      cycle.server = null; cycle.shutdown = null
+      cycle.state = 'disposed'
+      return report
+    })()
+    return cycle.stopping
+  }
+  if (ctx.effect) {
+    ctx.effect(() => stopInstance, 'kaogong server cleanup')
   }
 
-  console.log(`[dsh-kaogong] Host 插件已加载 (${CAPABILITIES.plugin.version}) · 离线UI + ${runtime.tools} 可选AI工具`)
+  console.log(`[dsh-kaogong] Host 插件已加载 (${CAPABILITIES.plugin.version}) · 离线UI + ${cycle.tools} 可选AI工具`)
 }

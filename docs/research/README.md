@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -9,6 +9,12 @@ updated: 2026-12-29
 > 全部研究均有本仓库真实代码落地（文件:行号可定位），杜绝空谈；与 `.cycles/cycles/cycle-19/` 的任务清单联动闭环。
 
 ## 阅读矩阵（按需求选路）
+
+> 更新日志：**[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md)** 记录插件卸载/升级、多代写队列与事务、端口/worker/子进程和取消边界。AUDIT-04/05 及后续 v1.55.1 已发布；LIFE-03 当前仅合入开发线，验收与未认证范围见研究 44。未完成项登记于 [BACKLOG](../agents/BACKLOG.md)。
+>
+> **升级退出专题**：[65 · 升级退出异常与真实收尾闭环](65-升级退出异常与真实收尾闭环.md) 分开核对桌面外壳 `requireGraceful` 三条件、Host 5 s 硬退出、插件预算与大小库/WAL 实测；给出 `setImmediate` 延迟关库不安全的依据及 `ownedWorker` 结果/退出分离约束。
+>
+> **GitHub HTTPS 专题**：[66 · GitHub HTTPS 连接与克隆传输治理](66-GitHub-HTTPS连接与克隆传输治理.md) 复现 github.com:443 超时与 HTTPS 镜像可达差异，以项目内隔离 HTTPS Git 策略、预算、错误码与 staging 提升贯穿题库下载；开发者 SSH remote 不进入下载子进程。
 
 | 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
 |---|---|---|---|---|
@@ -61,6 +67,8 @@ updated: 2026-12-29
 | **UI-37 仓库管理目录浏览的代次与关闭归属** | [62-UI-37仓库管理目录浏览的代次与关闭归属.md](62-UI-37仓库管理目录浏览的代次与关闭归属.md) | 旧目录/错误回包重开已关闭抽屉或覆盖新仓目录；实例内代次+可取消signal绑定，关闭/切仓/重入/卸载拒旧写，保留正常下钻/上级 | `client/views/repos-view.tsx` | ✅ 已合入集成分支（AUDIT-04） |
 | **AUDIT-04 全量闭环审计：答案裁决、数据投影与生命周期** | [63-AUDIT-04全量闭环审计.md](63-AUDIT-04全量闭环审计.md) | 人工裁决写用户态并统一生效；富选项归一；日历日同源；HTTP 默认拒绝缓存/严格状态；沙箱/热重载代次释放；非法回包拒写 | `adapters/questionReview.ts` `server/poolProjection.ts` `shared/kernel.ts` `server/httpTransport.ts` `host/index.ts` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
 | **AUDIT-05 答案快照与视图生命周期的一致性** | [64-AUDIT-05答案快照与视图生命周期的一致性.md](64-AUDIT-05答案快照与视图生命周期的一致性.md) | 人工答案覆盖镜像/迟到入队/回读/判分，富选项跨端归一；单题/短卷/关闭取消生命周期与旧回包拒写 | `adapters/questionReview.ts` `adapters/poolProgressMirror.ts` `shared/kernel.ts` `server/reviewStore.ts` `server/httpCoreApi.ts` `client/views/pool-detail.tsx` `client/views/pool-view.tsx` `client/views/pool-practice.tsx` | ✅ 已落地（集成分支） |
+| **升级退出异常与真实收尾闭环** | [65-升级退出异常与真实收尾闭环.md](65-升级退出异常与真实收尾闭环.md) | 安装包 `requireGraceful` 三条件 + dispose/退出/ack 分离 + worker 归属协议 + 隔离 SQLite/WAL 实测 | `server/ownedWorker.ts` `server/poolRebuild.ts` `adapters/poolWriteQueue.ts` `host/index.ts` | 🟡 开发线验证中 |
+| **GitHub HTTPS 连接与克隆传输治理** | [66-GitHub-HTTPS连接与克隆传输治理.md](66-GitHub-HTTPS连接与克隆传输治理.md) | Canonical HTTPS + 镜像单次 url.* 重写 + 最小环境/预算/错误分类 + staging 提升与回收 | `server/githubTransport.ts` `server/gitHttpsRunner.ts` `server/repoManager.ts` `.github/workflows/ci.yml` | 🟡 开发线验证中 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 
