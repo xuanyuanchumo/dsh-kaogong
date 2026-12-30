@@ -29,3 +29,5 @@ updated: 2026-11-20
 | [p0-gui-verification.md](./p0-gui-verification.md) | P0 修复沙箱 GUI 实证（焦点环/减弱动效/深色模式） | PASS（三项实证通过） | 0 |
 | [2026-12-14-hotfix-drill.md](./2026-12-14-hotfix-drill.md) | hotfix 流程桌面演练（BL-PROC-09） | 演练通过 → 暴露规范重复行缺陷（已修）+ 确立三条顺序不变式；真实流程仍待实战验证 | 0 |
 | [2026-12-31-domain-ingest-worker.md](./2026-12-31-domain-ingest-worker.md) | 按需域摄入迁入受管 worker（v1.56.2，BL-LIFE-10） | PASS（本地可验证范围；真实安装验收边界见发行说明） | 0 |
+
+| [2026-12-31-data13-readonly-cleanup.md](./2026-12-31-data13-readonly-cleanup.md) | Windows 只读 Git pack 仓库删除修复（v1.56.3，BL-DATA-13） | PASS（本地与自有沙箱；真实 Host 1.56.3 发布后复验见发行说明） | 0 |
