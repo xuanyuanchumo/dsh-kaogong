@@ -27,6 +27,7 @@ import { test, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFamily } from '../_harness/src-scan.mjs'
 
 const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
@@ -52,34 +53,33 @@ function allResets() {
   return out
 }
 
+/* 清理已下沉到 server/http.ts 的异步 shutdown；扫描真实收尾函数，而非旧版同步片段。 */
+const scope = () => readFamily('http') + '\n' + host()
+const retire = () => { const s = readSrc('src/server/http.ts'); return s.slice(s.indexOf('function retireGeneration('), s.indexOf('/** 宿主卸载：')) }
+const names = (src) => new Set([...src.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(reset\w+)\(\)/g)].map(m => m[1]))
+
 test('LIFE-01 cleanup effect 必须调齐所有「有持有物」的重置函数', () => {
-  const h = host()
-  const idx = h.indexOf('kaogong server cleanup')
-  expect(idx, '未找到 server cleanup effect').toBeGreaterThan(-1)
-  // cleanup 块：从 effect 开始到注册名
-  const block = h.slice(Math.max(0, idx - 2600), idx)
-  const called = new Set([...block.matchAll(/(reset\w+)\(\)/g)].map(m => m[1]))
+  expect(host(), '未找到 cleanup effect').toContain('kaogong server cleanup')
+  expect(host()).toContain('shutdownService(')
+  const called = names(retire())
 
   /**
    * 六个「实例级必需」的重置——它们清的是 OS 资源或持有闭包引用的容器，
    * 漏接会导致热重载后旧代资源残留。
    */
-  const REQUIRED = ['resetPoolDb', 'resetNaoku', 'resetPaperIndex', 'resetDataEvents', 'resetGateState', 'resetMethodologyIndex']
+  const REQUIRED = ['resetPoolDb', 'resetPaperIndex', 'resetDataEvents', 'resetGateState', 'resetMethodologyIndex']
   const missing = REQUIRED.filter(r => !called.has(r))
   expect(missing, 'cleanup 未调用这些重置（热重载后旧代资源残留）:\n' + missing.join('\n')).toEqual([])
 })
 
 test('LIFE-02 每个 reset* 必须被显式归类（接入 cleanup 或在源码注释里声明为纯缓存）', () => {
-  const h = host()
-  const idx = h.indexOf('kaogong server cleanup')
-  const block = h.slice(Math.max(0, idx - 2600), idx)
-  const called = new Set([...block.matchAll(/(reset\w+)\(\)/g)].map(m => m[1]))
+  const called = names(readFamily('http') + '\n' + readFamily('poolApi') + '\n' + readSrc('src/server/repoManager.ts') + '\n' + host())
 
   /**
    * 纯缓存类：模块重新求值即失效，不接 cleanup 是**有意的**，
    * 但必须在 host 注释里点名，否则下一个人无法区分「有意不接」与「忘了接」。
    */
-  const PURE_CACHE = ['resetHuasheng13Cache', 'resetTuxing', 'resetWriteQueueStats']
+  const PURE_CACHE = ['resetHuasheng13Cache', 'resetTuxing', 'resetWriteQueueStats', 'resetNaoku']
 
   const resets = allResets()
   expect(resets.length, '未扫描到任何 reset* 函数（扫描逻辑失效）').toBeGreaterThan(5)
@@ -94,8 +94,8 @@ test('LIFE-02 每个 reset* 必须被显式归类（接入 cleanup 或在源码�
 })
 
 test('LIFE-03 纯缓存类必须在 host 注释里被点名（防「忘了接」被当成「有意不接」）', () => {
-  const h = host()
-  const PURE_CACHE = ['resetHuasheng13Cache', 'resetTuxing', 'resetWriteQueueStats']
+  const h = scope()
+  const PURE_CACHE = ['resetHuasheng13Cache', 'resetTuxing', 'resetWriteQueueStats', 'resetPoolRebuildHistory', 'resetGitProbe']
   const missing = PURE_CACHE.filter(n => !h.includes(n))
   expect(missing, '纯缓存类未在 host 注释里点名（无法区分有意/遗漏）:\n' + missing.join('\n')).toEqual([])
 })
@@ -110,12 +110,12 @@ test('LIFE-04 订阅注册必须有同名幂等保护（热重载不累积订阅
 })
 
 test('LIFE-05 端口/DB 释放必须在 cleanup 里体现（Windows 句柄实证过的坑）', () => {
-  const h = host()
-  const idx = h.indexOf('kaogong server cleanup')
-  const block = h.slice(Math.max(0, idx - 2600), idx)
-  // server.close 必须存在且受 myAdopted 守卫（adopt 归原主）
-  expect(/myServer\.close\(\)/.test(block), 'cleanup 未关闭自建 server').toBe(true)
-  expect(/myAdopted/.test(block), 'cleanup 关 server 缺 adopt 守卫（会误关别人的实例）').toBe(true)
+  const all = scope()
+  expect(retire(), '收尾没有关闭数据库').toContain('resetPoolDb()')
+  expect(all, '独立端口关闭未释放空闲/在途连接').toContain('closeAllConnections')
+  // adopt 不是自有 server，startServer 对该路径返回 server:null，卸载仅撤销本代令牌/锚点，不关别人。
+  expect(all, 'adopt 路径未区分所有权').toMatch(/adopted:\s*true/)
+  expect(host(), 'Host 未通过 async disposer 清理').toMatch(/ctx\.effect\(\(\) => stopInstance/)
 })
 
 test('LIFE-06 负向：守卫判据对「漏接」有反应（自证有效）', () => {

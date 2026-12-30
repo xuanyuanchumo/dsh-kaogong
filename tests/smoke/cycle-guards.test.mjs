@@ -93,8 +93,9 @@ test('C30b-01..04 排程纪律：SRS 同源弱度模型 + 纯函数确定性 + �
 test('C31-01..03 解析 mode 分流 + 镜像回落直连 + 防环', () => {
   const kitSrc31 = kitSrc30
   expect(kitSrc31.includes("hideBeforeAnswer={mode === 'practice' || mode === 'exam'}") && kitSrc31.includes('if (!revealed && hideBeforeAnswer) {')).toBe(true)
-  expect(rmSrc31.includes('auto-retry') && rmSrc31.includes('{ direct: true }') && rmSrc31.includes('opts.direct')).toBe(true)
-  expect(rmSrc31.includes('!job.retriedFrom') && rmSrc31.includes('.retriedFrom = job.url')).toBe(true)
+  const tr = readFamily('repoTransport')
+  expect(rmSrc31.includes('launchHttpsGitJob') && tr.includes('attempt.route === \'mirror\'') && tr.includes('route: \'mirror\'') && tr.includes('route: \'direct\''), '路线/回落须在静态 HTTPS 计划 + runner 生成').toBe(true)
+  expect(tr.includes('retryTick = setImmediate') && tr.includes('attemptNo + 1'), '仅用计划队列有界回落一次，不递归自启动').toBe(true)
 })
 
 test('C32-01..04 三模式：切换条 + exam 域复用 + 学习揭示 + 换卷重置', () => {

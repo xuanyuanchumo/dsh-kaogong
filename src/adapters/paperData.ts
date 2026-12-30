@@ -34,6 +34,9 @@ let paperIndex: any = { ts: 0, data: null }
 
 /** cycle-16 数据根热变更：作废内存索引缓存并作废在途预热（磁盘快照是 root 无关的相对 id，保留复用） */
 export function resetPaperIndex() {
+  if (prewarmTimer) clearTimeout(prewarmTimer)
+  prewarmTimer = null
+  prewarmStarted = false
   prewarmRun++
   paperIndex = { ts: 0, data: null }
 }
@@ -176,12 +179,14 @@ export function buildPaperIndex(repoRoot: any, force = false) {
 /* ── 分块预热（cycle-14）：服务启动后后台把索引热进内存，消除首请求 ~10-16s 冻结 ── */
 let prewarmStarted = false
 let prewarmRun = 0   // 代际令牌：同步 buildPaperIndex 启动时自增 → 在途预热批次检测到换代即退出
+let prewarmTimer: ReturnType<typeof setTimeout> | null = null
 export function prewarmPaperIndex(repoRoot: any) {
   if (prewarmStarted) return
   prewarmStarted = true
   const chunkMs = 600   // 启动后让路：先让 listen/attach/UI 首屏就绪
   const BATCH = 40      // 每批解析 40 个文件头（~250ms 内），批间 setImmediate 让路事件循环
-  setTimeout(() => {
+  prewarmTimer = setTimeout(() => {
+    prewarmTimer = null
     const myRun = ++prewarmRun
     try {
       const now = Date.now()

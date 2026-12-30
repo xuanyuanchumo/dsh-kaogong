@@ -123,7 +123,7 @@ function MyView({ api }) {
 
 - peer/engines 范围必须带**显式预发布分支**（`>=A <B-0 || >=B-rc.0 <C-0 || …`）——无预发布分支的宽范围静默排除所有 rc（node-semver 规则），用户 ERESOLVE。
 - 发布走**独立干净快照目录**（无 `data/`、`.dsh/`、`.cycles/`、开发仓 git 历史）；`npm pack --dry-run` 是包卫生的机器证据。
-- GitHub 推送优先 **SSH**（Windows 下 HTTPS 443 易被重置，22 端口稳定）。
+- 开发者 **GitHub 推送可继续用 SSH/443 remote**（仅供人工/发布推送，不承诺匿名题库 HTTPS 走的同一路径）；**插件内置题库 clone/pull 固定 HTTPS Git**，与用户 Git 的 `url.*.insteadOf`、SSH/credential 配置隔离。HTTPS 失败给可执行错误（超时/网络/TLS/认证），不静默降级 SSH，也不默认绑定第三方镜像（BL-DATA-12）。
 - 市场投稿 = 一个 YAML 文件（`data/plugins/<owner>__<repo>.yml`）；仓库需 topic `dsh-plugin`、`dsh.bundle` 声明、真实代码、描述数字与代码核对属实。
 - 条目字段只用 `url/name/category/description{en,zh}/icon/tarball`；**不得手写 `npm:` 键**（registry 自动关联，写了会被校验拒绝）；`description.en` 必填，含 `: ` 时必须加引号；category 选贴合功能的（本项目 `tools`）。
 - 截图声明在**本仓** `screenshots.json`（1–8 张、相对路径、不跳出插件目录）；`icon` 必须是 GitHub 托管的位图（SVG/第三方图床会被拒）。

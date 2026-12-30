@@ -60,6 +60,10 @@ export const ERROR_CODES = Object.freeze({
   REPO_NOT_INSTALLED: { retryable: false, layer: 'repo' },
   REPO_JOB_RUNNING: { retryable: true, layer: 'repo' },
   REPO_JOB_FAILED: { retryable: true, layer: 'repo' },
+  REPO_TIMEOUT: { retryable: true, layer: 'repo' },
+  REPO_NETWORK_FAILED: { retryable: true, layer: 'repo' },
+  REPO_TLS_FAILED: { retryable: false, layer: 'repo' },
+  REPO_AUTH_FAILED: { retryable: false, layer: 'repo' },
   MIRROR_INVALID: { retryable: false, layer: 'repo' },
 
   /* ── 业务域 ── */

@@ -47,12 +47,12 @@ export const FAMILIES = {
   poolDb: [
     'src/adapters/poolDb.ts',
     'src/adapters/poolSchema.ts',
-    'src/adapters/poolConnection.ts',
-    'src/adapters/poolWriteQueue.ts',
     'src/adapters/poolStatsCache.ts',
     'src/adapters/poolProgressMirror.ts',
     'src/adapters/poolMaintenance.ts',
     'src/adapters/poolUserWrites.ts',
+    'src/adapters/poolConnection.ts',
+    'src/adapters/poolWriteQueue.ts',
   ],
   /** 能力声明与图语义（原 manifest.ts 单一文件） */
   manifest: [
@@ -75,6 +75,7 @@ export const FAMILIES = {
     'src/server/poolQuestions.ts',
     'src/server/poolSearch.ts',
     'src/server/poolRebuild.ts',
+    'src/adapters/poolRebuildWorker.ts',
     'src/server/poolObservability.ts',
   ],
   /**
@@ -88,6 +89,10 @@ export const FAMILIES = {
     'src/server/http.ts',
     'src/server/httpSupport.ts',
     'src/server/httpBootstrap.ts',
+    'src/server/httpScope.ts',
+    'src/server/ownedWorker.ts',
+    'src/server/safeProcessTree.ts',
+    'src/server/dataRetirement.ts',
     'src/server/httpTransport.ts',
     'src/server/httpMedia.ts',
     'src/server/httpCoreApi.ts',
@@ -95,6 +100,13 @@ export const FAMILIES = {
     'src/server/graphSnapshot.ts',
     'src/server/graphQuery.ts',
     'src/server/telemetry.ts',
+  ],
+  /** 题库下载边界：HTTPS 策略、Git 子进程驱动、管理器与其本地作业视图同族。 */
+  repoTransport: [
+    'src/server/repoManager.ts',
+    'src/server/githubTransport.ts',
+    'src/server/gitHttpsRunner.ts',
+    'src/shared/errors.ts',
   ],
   /**
    * 花生十三体系方法论 HTTP 域（原 methodologyApi.ts 单一文件，已按端点职责拆分）。

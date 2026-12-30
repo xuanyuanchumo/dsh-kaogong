@@ -39,7 +39,7 @@ import { makePoolNaokuReader } from './poolNaoku.js'
 import { handlePoolQuestions } from './poolQuestions.js'
 import { handlePoolSearch } from './poolSearch.js'
 // 重建作业编排 + Worker 执行 + 轮询（态与读写它的代码必须同文件，见 poolRebuild.ts 头注释）
-import { handlePoolRebuild, handlePoolRebuildStatus } from './poolRebuild.js'
+import { handlePoolRebuild, handlePoolRebuildStatus, shutdownPoolRebuild, resetPoolRebuildHistory, rebuildStatusSnapshot } from './poolRebuild.js'
 // ── BL-SPLIT-03（AUDIT-03）：纯投影族与抽题器已外提，本文件保留同名再导出（消费方零改动）──
 import { questionToLegacyRow, poolRowToQuestion, poolQuestionDetail, normalizeOptions } from './poolProjection.js'
 import { makePoolSampler } from './poolSample.js'
@@ -63,6 +63,9 @@ function weightedPick<T>(items: T[], weights: number[], n: number): T[] {
 }
 
 export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
+  const shutdown = new AbortController()
+  let disposed = false
+  let closing: Promise<{ timedOut: boolean }> | null = null
   /**
    * v9：数据变更广播（唯一失效触发点）。
    * 重建 / 人工校验写入后调用——缓存门面会沿失效图级联清掉图谱/检索/域矩阵等派生缓存，
@@ -89,6 +92,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   // 异步：POST /api/pool/rebuild 需要 await 摄入（研究 15 §2.3 的 handleApi 链已支持 async 域）
   async function handlePoolApi(path: string, params: URLSearchParams, post: any, method: string, wsRaw: any): Promise<any> {
     if (!path.startsWith('/api/pool/')) return undefined
+    if (disposed) return { error: '插件正在更新，请稍后重试', retryable: true }
 
     /* ── GET /api/pool/status ── */
     if (path === '/api/pool/status') {
@@ -352,12 +356,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
 
     /* ── POST /api/pool/rebuild（拆到 poolRebuild.ts：作业编排 + Worker + 轮询）── */
     if (path === '/api/pool/rebuild' && method === 'POST') {
+      if (disposed) return { error: '插件正在更新，请稍后重试', retryable: true }
       return await handlePoolRebuild(
         {
           poolDb, poolStats, getCachedStats, invalidateStatsCache, setRebuilding,
           errFields, broadcast, dataDir, repoRoot,
         },
-        { post },
+        { post, signal: shutdown.signal },
       )
     }
 
@@ -461,6 +466,22 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         if (d) out.push(questionToLegacyRow(d))
       }
       return out
+    },
+    shutdown,
+    cancelActive() {
+      const s = rebuildStatusSnapshot()
+      return s.running ? { active: true, jobId: s.jobId, state: s.state } : { active: false, jobId: null, state: s.state }
+    },
+    async close() {
+      if (closing) return closing
+      disposed = true
+      shutdown.abort(new DOMException('插件卸载', 'AbortError'))
+      closing = (async () => {
+        const r = await shutdownPoolRebuild(900, shutdown.signal)
+        resetPoolRebuildHistory()
+        return r
+      })()
+      return closing
     },
   }
 }

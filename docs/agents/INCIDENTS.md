@@ -424,6 +424,7 @@ updated: 2026-12-25
 - **㉑（R22 工具输出陈旧）**：`kaogong_launch` 手写「7 视图」模板，实际 15 视图——声明与呈现漂移。**面向模型/用户的文案也从事实源渲染**：views/tools/endpoints 计数取 `/api/capabilities`，repoRoot/pid 取 `/api/status`，数据就绪取 `/api/repos`。这是「声明 vs 运行态同源」纪律（v1.8 遥测事故）在呈现层的推论。
 - **㉒（市场 peer 预发布陷阱）**：`>=0.2.0-rc.2 <0.4.0-0` 看似宽，node-semver 规则下**静默排除所有 rc**（预发布只匹配同 tuple 且带预发布标签的比较符）→ 用户装 rc 版宿主 ERESOLVE。修法：每段带预发布分支 `|| >=0.2.1-rc.0 <0.3.0-0 ||`。awesome-dsh-plugin 贡献规范明文要求，CI 检查 `dsh.bundle` 声明（只声明 `dsh.client` 不可安装是最常见被拒原因）。
 - **㉓（GitHub 推送通道）**：Windows 上 HTTPS 443 直连 github.com 会被重置（`Recv failure: Connection was reset`），SSH 22 端口稳定——发布仓 remote 一律 SSH（`git@github.com:…`）；Contents API 兜底适合单文件热修（注意 API 提交与本地分支会分叉，推送前先 `fetch + rebase origin/main`）。
+  - **2026-12-30 补记（BL-DATA-12）**：这条适用于**开发推送**，不适用于插件匿名 `git clone/pull`。彼时本机实测 `github.com:443` TCP 21.038s 超时、API HTTPS 0.534–2.101s 可用，实际 HTTPS ls-remote 1.67s；隔离 `git fetch` 曾约 23s 后成功，tiny repo 的 HTTPS clone 直连约 11.4s、显式 gh-proxy HTTPS 约 3.5s。Git 用户全局 `http.sslverify=false` 与失效代理会放大风险，不能当项目默认。题库下载使用独立 HTTPS runner、保留系统信任、超时/重试与可解释错误；不把本机样本推导成全部上游永远使用同一入口。详见研究 66。
 
 ## cycle-18 契约与教训（v1.13.0 花生十三体系方法论适配库 + 统一题库管理）
 - **㉔（语料一律走「题库管理」，禁止内置旁路）**：方法论语料曾先被做成「随 npm 包分发（assets/huasheng13）」，被用户明确否决——**本插件不内置任何题库/语料数据**，一切数据由「📦 题库管理」统一下载到数据根。语料位 = `<数据根>/huasheng13/{references,examples}`（上游 `WangJunqing-coder/huasheng13-skill`，336KB，`REPOS_META.huasheng13` tier=required）。判据守卫：smoke 断言 `assets/` 下不得存在 huasheng13、`package.json files` 不得列语料。**凡「某类数据要不要进包」的问题，答案恒为「不进」，否则更新/卸载语义分裂。**

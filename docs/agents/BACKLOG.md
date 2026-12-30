@@ -1,7 +1,7 @@
 ---
 title: BACKLOG · dsh-kaogong 唯一未完成清单
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # BACKLOG · dsh-kaogong 唯一未完成清单
@@ -72,6 +72,15 @@ BL-<域>-<两位序号>
 ---
 
 ## 5. 条目清单
+
+### 5.3c 升级退出闭环与生命周期合入（2026-12-30）
+
+| **BL-DATA-12** | GitHub HTTPS 20–21 s TCP 超时、间歇 fetch 长尾/重置；题库下载继承用户全局关校验/SSH 重写且无首进展预算，镜像入口过宽/固定推荐第三方 | 已修并隔离验证；未完整抓包/不是永久镜像 SLA；未更新用户真实桌面或发布 | `githubTransport`/`gitHttpsRunner`/`repoManager` HTTPS-only、路径/错误/UI 草稿、真实浏览器 clone/pull/取消、真实 CLI HMR、全量 149 文件/1206 测试见[研究 66](../research/66-GitHub-HTTPS连接与克隆传输治理.md) | ✅ 开发线候选验证，待发布 |
+
+| 编号 | 条目与证据 | 暂缓原因/边界 | 验收标准与实跑证据 | 状态 |
+|---|---|---|---|---|
+| **BL-LIFE-03** | `feature/LIFE-03-graceful-teardown` 原基于 v1.54.1 未入 develop，与已发布的 v1.55.0/1 有 7 处合并冲突；旧 worker 超时/终止报告不等真实退出，同步重建不在关闭册，同步活跃写丢弃记账可重复 | 不发布 npm/tag；不将旧基线的运行日志冒充新版验收，不更改宿主或主力数据 | 保留 AUDIT-04/05/UI-42 契约合入开发线；`ownedWorker` 结果/退出分离、服务关闭含同步任务、队列幂等账本；类型/构建、专项、全量与隔离沙箱证据记录于[研究 65](../research/65-升级退出异常与真实收尾闭环.md) | 🟡 开发线复核中 |
+| **BL-LIFE-10** | 原事故猜测及机制互相混淆：10 s 外壳宽限、5 s 进程硬退、异步 disposer 的 ack、状态与失败码；不清楚 WAL/close 与 `setImmediate` 的真实后果 | 无 12-23 同次 update.jsonl/CPU trace，不能单因证明是 kaogong 关库；不主动触发用户安装器 | [研究 65](../research/65-升级退出异常与真实收尾闭环.md) 给出只读取证与隔离毫秒测量，明确未认证边界。下一次升级保留 journal/ack/插件清理阶段证据后再归因 | 🟡 研究完成，现场因果待复现 |
 
 ### 5.3b v1.55.0 发布验收跟进（2026-12-29）
 
@@ -217,6 +226,11 @@ BL-<域>-<两位序号>
 | **BL-SEC-07** | RichText / hs13Inline 图片 src 缺协议白名单（已闭环，AUDIT-02） | `RichText.tsx` 与 `huasheng13-md.tsx` 的 `![alt](src)` 曾原样放进 `<img src>`，无 http(s)/kgimg 白名单——React 渲染不 innerHTML 故无 XSS，但可加载任意外部 URL（追踪/外链资源），与「纯本地离线」不符。**已修**：`shared/media.ts` 新增 `kgIsSafeImageSrc`（唯一事实源）：放行 kgimg:// · http(s):// · data:image/<位图或 svg> · 相对/同源路径；拒绝 javascript:/vbscript:/data:text/html/blob/file、协议相对外链 //evil、反斜杠伪装，判据先剥空白与控制字符（防 `java\tscript:` 绕过）；两处渲染器对拒绝的 src 不生成 `<img>`、原样当文本保留 | — | `tests/unit/img-src-whitelist.test.mjs` 3 条（白名单放行/拒绝 16 种/两处渲染器消费唯一事实源）；变异：scheme 分支放宽 → 拒绝测试红，恢复绿；受影响 render/smoke 97 条 + 全量 121 文件 1021 测试绿 | ✅ |
 
 ---
+
+| **BL-LIFE-03** | 2026-12-27 | feature/LIFE-03-graceful-teardown（PR #59，待合入） | **有界生命周期与资源所有权**：Host 幂等异步停表、HTTP 路由与自建端口归 fiber、在途排空/超时落账；重建 worker 可取消、硬终止并让结果按实际提交回报；git 进程树终止；`COMMIT`/嵌套失败与外层异步根事务串行。独立评审后修复写队列跨代所有权、换根丢端口、超时假恢复、同模块重挂载及作业接纳；最终隔离沙箱实测禁用 5ms 正常收尾、独立端口和信标撤下，重启用后同 PID 30448 恢复且 runtime.startedAt/uptime 更新、阶段快照与尾批落盘。CI 首轮 verify 实测 1041/1043（两处契约失败）：无 Cordis 的 CI 改为显式跳过并计 skipped；Windows taskkill 仅 signalCode、POSIX 信号终态同步为真实退出，修订 dbb1176 待远端复跑。用户桌面更新提示缺同事件 ack 日志，不能单因归责。 | 🟡 PR 评审/CI 复验 |
+| **BL-AUDIT-04** | 2026-12-27 | 待开专项（只读审计，新登记） | **数据完整性/业务模型缺口**：人工 `review` 在 `POOL_TABLES` 全量重建被清、上游可覆盖且读投影/判分未用人工答案；`/api/check` 只归一用户答案，标准 `'a'`/`' a '` 误判；判分写 UTC 日期、连击读本地日，东八区 08:00 前错；JSON 与库错题读/统计/重置不同步、异步镜像失败被吞；增量失败源仍推进指纹导致跳过；`study_event/search_event` 无保留上限。需先定单一权威与兼容迁移，补真实 SQLite/时区行为测试。 | ⬜ |
+| **BL-UI-24** | 2026-12-27 | 待开专项（只读审计，新登记） | **恢复状态机与渲染同步**：`useAutoRetry` 只按 `[active]` 排一次，持续失败没有后续退避（现测实际点手动按钮）；`pool-view` 只认 `done/failed`，`canceled` 或 `{error}` 可空转 900s 且无超时提示；图谱重建引擎未重放受控分层/过滤/粒子；需 fake timers 真自动多次失败→成功旅程和 engineGeneration 回归。 | ⬜ |
+| **BL-API-28** | 2026-12-27 | 待开专项（只读审计，新登记） | **统一检索网关/文档门**：缺省只查 pool 而 UI 宣称全部源，重复 provider 重复执行/合计/流水，limit/q 边界分散；README 同页关系边两数不一、测试徽章固定、英文 README 落后；CI 缺独立 `facts:sync:check`，部分文档旧计数未标历史快照。先统一契约并限制成本，再做生成式文档与独立门禁。 | ⬜ |
 
 ## 6. 完成记录
 

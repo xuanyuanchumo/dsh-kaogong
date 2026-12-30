@@ -22,6 +22,7 @@
 
 import { kgSrsDueAt, kgNormalizeOptions } from '../shared/kernel.js'
 import { hasQuestionReviewTable, applyEffectiveReview } from './questionReview.js'
+import { withTx } from './poolWriteQueue.js'
 
 /**
  * ══ cycle-60 管理数据镜像写（双写期：progress.json 仍是读侧权威）══
@@ -55,7 +56,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
          ELSE excluded.correct_answer END`
     : 'excluded.correct_answer'
   try {
-    db.exec('BEGIN')
+    withTx(db, () => {
     /**
      * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
      *
@@ -178,10 +179,10 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
       wrong: progress.wrong, label: progress.label,
     }), now)
     out.kvRows++
-    db.exec('COMMIT')
+    })
     out.ok = true
   } catch {
-    try { db.exec('ROLLBACK') } catch { /* 回滚失败不掩盖 */ }
+    /* 镜像失败不阻断 JSON 权威主链路；事务门负责回滚或留下不确定标记。 */
   }
   return out
 }

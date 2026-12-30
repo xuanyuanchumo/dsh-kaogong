@@ -51,7 +51,7 @@
 # 3) 点「🚀 一键安装全部必选」→ 完成后即可刷题 / 查方法论
 ```
 
-国内网络建议先在「题库管理 → 镜像代理」填 `https://gh-proxy.com/` 再安装，克隆速度显著提升。
+GitHub HTTPS 实际可达时直接「题库管理 → 安装」。若连接或传输失败，确认 `HTTPS_PROXY`/`NO_PROXY` 正确，或配置一个先验证过的自备 HTTPS 镜像前缀再重试；不默认绑定第三方镜像，也不改用 SSH 下载。
 
 ## ✅ 前置条件
 
@@ -61,7 +61,7 @@
 | DSH 宿主 | `engines.dsh` = `>=0.2.3-alpha.1`（**只设下界，真正零上界**） | 宿主 `app-boot` 以 `includePrerelease:true` 求值 `engines.dsh`，且**该字段独占决定权**（有它时 peer 被忽略）。单下界写法在宿主口径下对**任意未来版本**恒真（实测含 `0.3.2-rc.1` / `1.0.0-rc.1` / `9.9.9-rc.1`），这是唯一能真正做到「不限制上界」的形态——逐段枚举 `\|\| >=0.4.0-0` 反而必然漏掉未来 minor。<br>⚠️ `peerDependencies['@deepseek-ai/dsh']` 是**另一条独立通道**（只影响 npm 安装期），走 node-semver 默认语义，必须逐 minor 写 `-0` 分支才不误拒 rc 宿主，因此**它与 `engines.dsh` 刻意不同源**（强行同源必让一方次优）。<br>0.4+ 尚无公开升级指南，按前向兼容预期声明 |
 | **`git`** | 任意近期版本 | **题库管理靠 `git` 浅克隆下载数据**（`repoManager.ts` 的 `spawn('git', …, { windowsHide: true })`）；无 git 时安装会受控报错而不会崩宿主 |
 | 磁盘 | 必选约 **360MB**，全量约 **2.2GB** | 按需分层安装，可选包不必一次拉全 |
-| 网络 | 首次装数据需可访问 GitHub | 国内建议配镜像代理 |
+| 网络 | 首次装数据需可访问 GitHub HTTPS（或自备 HTTPS 镜像） | 显式代理/镜像；保留证书校验，SSH remote 只用于推送 |
 
 ## 📦 安装
 
@@ -104,7 +104,7 @@ plugin_manager install_bundle <克隆目录>/dsh-kaogong
 ## 🗂 首次使用：安装题库数据
 
 1. 打开左栏「📚 考公学习」→ **📦 题库管理**
-2. （国内网络）在「镜像代理」填 `https://gh-proxy.com/` 并保存
+2. 若 GitHub HTTPS 不通，在「镜像代理」填自备 HTTPS 前缀并保存；能否使用以保存后真实下载为准
 3. 点「🚀 **一键安装全部必选**」（服务端队列化，并发 2 自动补位，可看批次进度条），也可逐项安装：
 
 | 级 | 仓库 | 体积 | 装完可用的功能 |
@@ -284,8 +284,7 @@ src/
 <summary><b>题库安装失败 / 一直卡住</b></summary>
 
 - 先确认 `git --version` 可用（题库管理靠 git 子进程）。
-- 日志里若是 `Could not resolve host` / `Connection reset`：属网络问题，配镜像代理
-  `https://gh-proxy.com/` 后重试；也可在面板里点「⏹ 取消」再重装。
+- 日志里 `REPO_TIMEOUT` 表示连接/传输预算内无进展，`REPO_NETWORK_FAILED` 表示 DNS、连接或流重置，`REPO_TLS_FAILED` 表示证书未通过。核对 `HTTPS_PROXY`/`NO_PROXY` 后重试；有已核实可达且内容一致的自备 HTTPS 镜像时再设前缀（公网不接受明文 HTTP，凭据/查询串也不进前缀）。必要时取消作业等真实停止后重装。不会自动关闭 TLS 校验或来回切 SSH。
 - 若提示「目录已存在但不是 git 仓库」：为保护你的数据拒绝覆盖，先手动删除该目录再装。
 </details>
 

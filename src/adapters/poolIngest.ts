@@ -48,6 +48,10 @@ export interface RebuildOpts {
   skip?: Set<string>
   /** v9-b：增量判定诊断（透出到响应/白盒——「为什么这次是全量」必须可回答） */
   diagnostics?: any
+  /** 作业取消令牌：在源边界与 await 间检查，触发后回滚不提交。 */
+  signal?: AbortSignal
+  /** worker 进度用显式回调；取消只由宿主令牌发起，不允许把取消误报成源故障。 */
+  isCancelled?: () => boolean
 }
 
 /** 主源指纹（`.naoku.db` mtime；增量判据的兼容字段） */
@@ -81,9 +85,15 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
   const progress = (phase: string, extra: any = {}) => {
     try { opts.onProgress && opts.onProgress({ phase, ...extra }) } catch { /* 进度失败不影响重建 */ }
   }
+  const abort = () => {
+    const reason = opts.signal?.reason || new DOMException('重建已取消，未提交更改', 'AbortError')
+    throw reason instanceof Error ? reason : Object.assign(new Error(String(reason)), { name: 'AbortError' })
+  }
+  const checkAbort = () => { if (opts.signal?.aborted || opts.isCancelled?.()) abort() }
 
   try {
     progress('prepare')
+    checkAbort()
     const sources = await withTxAsync(db, async () => {
       // ① 清空（仅全量）——与后续写入同事务，失败整体回滚
       const clearing = opts.rebuild !== false
@@ -97,11 +107,13 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
 
       // ② 逐源摄入（progress 逐源上报；skip 集合实现真增量）
       const failures: IngestFailure[] = []
+      checkAbort()
       const out = await ingestAll(
-        { repoRoot, dataDir, db, opts },
+        { repoRoot, dataDir, db, opts, signal: opts.signal },
         undefined,
-        { skip: opts.skip, onProgress: opts.onProgress, failures },
+        { skip: opts.skip, onProgress: opts.onProgress, failures, signal: opts.signal },
       )
+      checkAbort()
 
       /**
        * ③ **故障闸（cycle-61 v9-b·关键）**：全量重建清空过表，此时若有源**异常**
@@ -134,6 +146,7 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       const reviewsApplied = reapplySavedQuestionReviews(db)
       // FTS 重建（外部内容表模式）
       rebuildFts(db)
+      checkAbort()
       // USES_METHOD 边生产必须在 FTS rebuild 之后（特征短语经 question_fts 反查命中题）
       try {
         const { produceUsesMethodEdges } = await import('./poolSourceKnowledge.js')
@@ -168,7 +181,11 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
   } catch (e: any) {
     // 事务已整体回滚 → 旧数据完好（这是与旧实现最本质的区别）
     progress('failed', { error: String((e && e.message) || e) })
-    return { ok: false, error: '重建失败（已回滚，旧数据未受影响）: ' + (e && e.message ? e.message : String(e)), rolledBack: true }
+    const canceled = opts.signal?.aborted || opts.isCancelled?.() || (e && e.name === 'AbortError')
+    const commitUnknown = !!e?.commitUnknown
+    return { ok: false, canceled: !!canceled, rolledBack: !commitUnknown, commitUnknown,
+      error: (canceled ? '重建已取消' : '重建失败') + (commitUnknown ? '（提交/回滚状态不确定，请先检查统一池再重试）' : '（已回滚，旧数据未受影响）') + ': ' + (e && e.message ? e.message : String(e)) }
+  } finally {
   }
 }
 
@@ -191,6 +208,7 @@ export async function incrementalRebuild(repoRoot: string, dataDir: string, opts
   }
   try {
     progress('fingerprint')
+    opts.signal?.throwIfAborted()
     const current = sourceFingerprints({ repoRoot, dataDir, db, opts })
     let prev: Record<string, string> | null = null
     let prevRaw = false
@@ -229,7 +247,9 @@ export async function incrementalRebuild(repoRoot: string, dataDir: string, opts
     }
     return await rebuildPool(repoRoot, dataDir, { ...opts, rebuild: false, diagnostics: diag })
   } catch (e: any) {
-    return { ok: false, error: '增量重建失败: ' + (e && e.message ? e.message : String(e)) }
+    const canceled = !!opts.signal?.aborted || e?.name === 'AbortError'
+    return { ok: false, canceled, error: (canceled ? '增量重建已取消' : '增量重建失败') + ': ' + (e && e.message ? e.message : String(e)) }
+  } finally {
   }
 }
 

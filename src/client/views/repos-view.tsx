@@ -65,6 +65,7 @@ function rp2Size(mb: any): string {
 
 /** 状态徽章（present/isGit/job 三源合成） */
 function rpBadge(r: any) {
+  if (r.job && r.job.state === 'running' && r.job.cancelRequested) return { text: '取消中…', bg: 'rgba(245,158,11,.14)', fg: C_AMBER }
   if (r.job && r.job.state === 'running') return { text: r.job.action === 'clone' ? '下载中…' : '更新中…', bg: 'rgba(99,102,241,.14)', fg: '#4f46e5' }
   if (r.job && r.job.state === 'failed') return { text: '失败', bg: 'rgba(239,68,68,.12)', fg: '#dc2626' }
   if (r.job && r.job.state === 'canceled') return { text: '⏹ 已取消', bg: 'rgba(148,163,184,.15)', fg: 'var(--text-muted)' }
@@ -79,11 +80,13 @@ interface RpJobLogProps { job: any }
 function RpJobLog({ job }: RpJobLogProps) {
   const [open, setOpen] = React.useState(false)
   if (!job || (!job.log || !job.log.length) && !job.error) return null
+  const routeText = (job.attempts || []).map((a: any) => (a.route === 'mirror' ? 'HTTPS 镜像' : 'GitHub HTTPS') + (a.outcome ? '（' + a.outcome + (a.code ? ' / ' + a.code : '') + '）' : '')).join('；回落 ')
   return (
-    <div style={{ marginTop: 6 }}>
+    <div data-kg-job-log="https" style={{ marginTop: 6, fontSize: 11, color: job.state === 'failed' ? C_DANGER : 'var(--text-muted)' }}>
+      {job.error ? <div role={job.state === 'failed' ? 'alert' : undefined} style={{ marginBottom: 3, whiteSpace: 'pre-wrap' }}>{String(job.error)}{job.hint ? ' · ' + String(job.hint) : ''}{routeText ? ' · 路径: ' + routeText : ''}</div> : null}
       <button style={KV_BTN} onClick={() => setOpen((v: any) => !v)}>{open ? '收起日志' : '查看日志'}</button>
       {open ? <div style={{ marginTop: 4, maxHeight: 140, overflowY: 'auto', background: 'rgba(15,23,42,.05)', borderRadius: 8, padding: '6px 9px', fontFamily: 'monospace', fontSize: 10, lineHeight: 1.6, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>
-        {job.error ? '错误: ' + job.error + '\n' : ''}{(job.log || []).join('\n')}</div> : null}
+        {routeText ? '传输路径: ' + routeText + '\n' : ''}{(job.log || []).join('\n')}</div> : null}
     </div>
   )
 }
@@ -221,7 +224,11 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
     setBusyKey('')
     try {
       const r = await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      if (r && r.error) setErr(r.error)
+      if (r && r.error) {
+        setErr(String(r.error) + (r.hint ? ' · ' + String(r.hint) : ''))
+        // 失败时保留草稿供修正（例如去掉 HTTPS 前缀中的凭据）；不先 load 把它覆回旧配置。
+        if (path === '/repos/config') return r
+      }
       await load()
       return r
     } catch (e: any) { setErr(String((e && e.message) || e)); return null }
@@ -380,10 +387,13 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
           {btn('保存根目录', false, () => post('/repos/config', { root: cfgDraft.root }))}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <input value={cfgDraft.mirror} placeholder="镜像前缀（如 https://gh-proxy.com/），留空=直连" onChange={(e: any) => setCfgDraft((c: any) => Object.assign({}, c, { mirror: e.target.value }))} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
+          <input aria-label="HTTPS 镜像前缀" value={cfgDraft.mirror} placeholder="可选：自备 HTTPS 镜像前缀；留空=GitHub HTTPS 直连" onChange={(e: any) => setCfgDraft((c: any) => Object.assign({}, c, { mirror: e.target.value }))} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
           {btn('保存镜像', false, () => post('/repos/config', { mirror: cfgDraft.mirror }))}
         </div>
-        <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 6 }}>镜像前缀对 clone/pull 同时生效；国内网络建议 https://gh-proxy.com/</div>
+        <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 6 }}>Git 下载仅走 HTTPS，保留证书校验；用户 SSH 与证书覆写不传入。留空直连，有已验证可达的自备 HTTPS 镜像时再填写。</div>
+        {data.transport ? <div data-kg-transport="repo-https" style={{ fontSize: 10.5, color: data.transport.mirrorValid === false ? C_AMBER : 'var(--text-muted)', marginTop: 4 }}>
+          {'当前传输: HTTPS (HTTP/1.1) · 证书校验开启 · 显式代理/直连 · ' + (data.transport.mirrorConfigured ? (data.transport.mirrorValid ? '镜像失败可回落直连' : '镜像待修正，尚未用于下载') : '未配置镜像')}
+        </div> : null}
       </Card>
 
       {/* ③ 一键必选（cycle-20 G2：真·一键——单次请求交给服务端队列，UI 显示批次进度） */}
@@ -408,7 +418,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
                 且 kaogong-skill 已降为推荐），硬编码体积必然漂移成谎报（R22 陈旧文案教训）。
                 各仓库体积已在下方分级卡片逐条显示，总览这里只给可执行指引。 */}
             <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginBottom: 8 }}>
-              国内网络建议先在上方「镜像代理」填 https://gh-proxy.com/ 再安装；各仓库体积见下方分级列表。
+              GitHub HTTPS 实际不可达时，可在上方配置并验证可达的 HTTPS 镜像后重试；直连失败会给出原因与路径，不隐式切换 SSH。
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {btn('一键安装全部必选', false, doInstallBatch,
@@ -439,7 +449,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
                 <span style={{ fontFamily: 'monospace', minWidth: 130 }}>{String(j.key || '?')}</span>
                 <span style={{ color: j.state === 'done' ? '#059669' : j.state === 'failed' ? '#dc2626' : 'var(--text-secondary)', fontWeight: 700 }}>{j.state + ' · ' + String(j.action || '')}</span>
                 <span>{(j.elapsedSec || 0) + 's'}</span>
-                {j.error ? <span style={{ color: C_AMBER }} title={j.error}>{'' + String(j.error).slice(0, 60)}</span> : null}
+                {j.error ? <span style={{ color: C_AMBER }} title={j.error}>{'' + String(j.error).slice(0, 60)}{j.code ? ' [' + j.code + ']' : ''}{j.hint ? ' · ' + String(j.hint) : ''}</span> : null}
               </div>)}
             </div> : null}
           </Card>
@@ -466,7 +476,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
                 : null}
               {rp2Ago(r.lastCommitAt) ? <span style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>{rp2Ago(r.lastCommitAt)}</span> : null}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                {running ? btn('⏹ 取消', false, () => doCancel(r.key)) : null}
+                {running ? btn(r.job.cancelRequested ? '取消中…' : '⏹ 取消', false, () => doCancel(r.key)) : null}
                 {!running ? btn(busyKey === r.key ? '…' : (r.present && r.isGit ? '更新' : '安装'), false, () => doInstall(r.key),
                   r.present && r.isGit ? {} : { background: 'rgba(99,102,241,.1)', color: '#4f46e5', borderColor: 'rgba(99,102,241,.4)', fontWeight: 700 }) : null}
                 {r.present ? btn('浏览', false, () => doBrowse(r.key, '')) : null}

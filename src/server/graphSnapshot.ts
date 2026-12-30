@@ -33,8 +33,8 @@ export interface GraphSnapshotDeps {
   cache: any
   /** 遥测实例（已声明端点计数与启动耗时由本模块补） */
   telemetry: any
-  /** 进程启动时刻（ms）——健康度用「运行时长」口径 */
-  bootTs: number
+  /** 本代挂载起点（ms 或动态时钟）——健康度用「运行时长」口径 */
+  bootTs: number | (() => number)
 }
 
 let deps: GraphSnapshotDeps | null = null
@@ -65,7 +65,7 @@ export function graphSnapshot(wsRaw: any): any {
   delete plan.raw
   const ge = buildGraph({ banks, modules, plan, capabilities: CAPABILITIES })
   const metrics = graphMetrics(ge.nodes, ge.edges)
-  const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, bootTs)
+  const tel = telemetrySnapshot(telemetry, CAPABILITIES.endpoints.length, typeof bootTs === 'function' ? bootTs() : bootTs)
   const p = domains.store.loadProgress(wsRaw || undefined)
   // ── v1.8 追加：分析层（纯函数、确定性；每次缓存未命中重算，5s TTL）──
   const deg = degreeAnalysis(ge.nodes, ge.edges)

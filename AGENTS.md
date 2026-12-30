@@ -147,6 +147,11 @@ src/
   模块级可变状态 + effect cleanup 是热重载竞态源。
 - 热重载重复注册会抛错 → 600ms 重试一次（等旧 cleanup 落地）。
 - 子进程 spawn 必须 `windowsHide: true`（否则 Windows 每次 clone 闪黑窗）。
+- **收尾不是同步 `close()`**：`src/host/index.ts` 的 `ctx.effect` 返回幂等异步 `stopInstance`，由 `src/server/http.ts` 的 `shutdown()` 在共享预算 1500 ms 内排空；`httpScope.ts` 管路由/端口/在途请求，`safeProcessTree.ts` 管本代 git 进程树，`poolRebuild.ts`/`ownedWorker.ts`/`poolRebuildWorker.ts` 管同步与异步任务的协作取消、真实退出和线程回收，`dataRetirement.ts` 管按域摄入收敛。只停本代令牌，adopt 不关；超时逐组件落 `cleanup-timeout`，不伪装成功。线程结果可先交付，`stopped` 只在真实 exit 后兑现，定时器不产生释放证据。
+- **用户态与派生库事务分开**：写队列按数据根 owner 排空/丢弃，旧代超时不得清除新代入队；活跃 job 只在同步调用返回时清槽，丢弃按幂等账本只记一次。`withTx/withTxAsync` 异步根事务按连接排队，COMMIT 失败和内层失败不得吞。数据库 open 有代际，`resetPoolDb` 后晚到 `await import` 不得回填；worker 所有退出路径 `finally` 关自己的连接，先关后交付 done/failed。超时不重新武装模块，成功清理后才允许同模块实例再次挂载并恢复作业接纳。
+- **桌面升级不是热重载**：`app.asar` 外壳要求 10 s 内干净退出、零退出码、且收到 `shutdown-complete`；Host 的 5 s 到期是 `process.exit(0)` 硬退，与 ack 不互换。不要用 `setImmediate` 把活连接的 SQLite `close()` 推到 disposer 返还之后；不要修改宿主或为插件调用全局 `process.exit()`，详细取证与边界见研究 65。
+- **生命周期资产属于 fiber，不属于数据根**：HTTP 的 server/route drains 在换根时保留所有权，最终 shutdown 收齐。镜像/摄入的取消不能伪造已提交结果为失败。运行态证据：`tests/unit/lifecycle-*`、`tests/e2e/lifecycle.test.mjs`（用原生 Node 核验原生 Cordis 模块身份，不能仅靠 Vitest 转换器）。
+- **题库下载是项目级 HTTPS Git，不继承开发者 remote**：注册上游 canonical GitHub HTTPS；纯策略在 `githubTransport.ts`，单次进程/预算/取消/临时 `.kg-clone-*` 提升或清理在 `gitHttpsRunner.ts`。`http.sslVerify=true`、HTTP/1.1、隔离用户 Git/SSH/GCM、镜像仅显式 HTTPS 且作为单次 `url.*.insteadOf` 不落盘；无默认第三方镜像。取消先显示 `cancelRequested/terminating`，真实 close 后异步清理自有 staging 才归档；清理未确认标 `cleanupPending`，不把目录失联前当成功。测试/沙箱仅自有临时目录、端口与 profile。
 
 ### 2.6 数据根与升级安全
 

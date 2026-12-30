@@ -44,7 +44,15 @@ const SYSTEM_PROMPT = `你是一名考公题目解析助手。用户上传一道
 export async function collectText(stream: AsyncIterable<any>): Promise<string> {
   let out = ''
   let finishError: string | null = null
-  for await (const chunk of stream) {
+  const it = (stream as any)?.[Symbol.asyncIterator]?.()
+  if (!it) throw new Error('模型流不可迭代')
+  let ended = false
+  try {
+  while (true) {
+    // 显式驱动迭代器，终态 chunk 后立刻 return；不等待其后再凭空生成下一项。
+    const next = await it.next()
+    if (next.done) { ended = true; break }
+    const chunk = next.value
     if (!chunk || typeof chunk !== 'object') continue
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text
     if (chunk.type === 'finish') {
@@ -54,7 +62,13 @@ export async function collectText(stream: AsyncIterable<any>): Promise<string> {
       if (kind === 'error' || kind === 'aborted') {
         const code = candidate.failure && candidate.failure.code ? candidate.failure.code : 'UNKNOWN'
         finishError = String(code)
+        break
       }
+    }
+  }
+  } finally {
+    if (!ended && typeof it.return === 'function') {
+      try { await it.return() } catch { /* 终态清理失败不覆盖原始异常 */ }
     }
   }
   if (finishError) throw new Error('模型调用失败(' + finishError + ')')
@@ -75,7 +89,9 @@ export function createAiBridge(ctx: any): AiBridge | null {
     try { return ctx.get('attachments') } catch { return null }
   }
 
-  return {
+  const active = new Set<AbortController>()
+  const waiters = new Set<() => void>()
+  const bridge: AiBridge & { close?: () => Promise<{ timedOut: boolean }> } = {
     listProviders() {
       try {
         const ps = typeof llm.listProviders === 'function' ? llm.listProviders() : []
@@ -84,6 +100,7 @@ export function createAiBridge(ctx: any): AiBridge | null {
     },
     async listModels(provider: string) {
       if (typeof llm.listModels !== 'function') return []
+      // 信号可选：宿主/适配器未接受第二参时仍可发现模型。
       const ms = await llm.listModels(provider)
       return Array.isArray(ms) ? ms.map((m: any) => ({
         id: String(m && m.id || ''),
@@ -92,6 +109,14 @@ export function createAiBridge(ctx: any): AiBridge | null {
       })).filter((m: any) => m.id) : []
     },
     async analyze(opts) {
+      const ac = new AbortController()
+      const parentSignal = (opts as any).signal as AbortSignal | undefined
+      const onParentAbort = () => ac.abort(parentSignal?.reason || new DOMException('图片识别已取消', 'AbortError'))
+      if (parentSignal?.aborted) onParentAbort()
+      else parentSignal?.addEventListener('abort', onParentAbort, { once: true })
+      active.add(ac)
+      let stream: any = null
+      try {
       const attachments = getAttachments()
       if (!attachments || typeof attachments.admitPromptContent !== 'function') {
         throw new Error('宿主未提供附件服务，无法上传图片')
@@ -113,15 +138,51 @@ export function createAiBridge(ctx: any): AiBridge | null {
         imagePart,
         { type: 'text', text: kindHint + (opts.hint ? '\n补充：' + String(opts.hint).slice(0, 500) : '') + '\n请输出 JSON。' },
       ]
-      const stream = llm.stream({
+      if (ac.signal.aborted) throw ac.signal.reason || new DOMException('图片识别已取消', 'AbortError')
+      stream = llm.stream({
         provider: opts.provider,
         model: opts.model,
         system: SYSTEM_PROMPT,
         messages: [{ role: 'user', content }],
         maxTokens: 1200,
         temperature: 0,
+        signal: ac.signal,
       })
+      if (ac.signal.aborted) {
+        try { await stream?.return?.() } catch { /* 上游未启动 */ }
+        throw ac.signal.reason || new DOMException('图片识别已取消', 'AbortError')
+      }
       return await collectText(stream)
+      } catch (e: any) {
+        if (stream && ac.signal.aborted) { try { await stream.return?.() } catch { /* 上游自行清理 */ } }
+        if (ac.signal.aborted || e?.name === 'AbortError') throw ac.signal.reason || e
+        throw e
+      } finally {
+        parentSignal?.removeEventListener('abort', onParentAbort)
+        active.delete(ac)
+        if (!active.size) { for (const done of [...waiters]) done() }
+      }
+    },
+    /** 停止本代新建的识别请求；只中止插件发起的信号，不取消宿主其他会话或模型调用。 */
+    async close() {
+      for (const ac of active) ac.abort(new DOMException('插件卸载，图片识别已取消', 'AbortError'))
+      // 给遵守 signal 的流一个短窗口结束；宿主仍拥有超时终止，不伪造成功。
+      if (!active.size) return { timedOut: false }
+      let timer: ReturnType<typeof setTimeout> | null = null
+      let finishWait: (() => void) | null = null
+      const onIdle = () => { finishWait?.() }
+      waiters.add(onIdle)
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          finishWait = () => { if (timer) clearTimeout(timer); resolve() }
+          if (!active.size) finishWait()
+        }),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, 180) }),
+      ])
+      if (timer) clearTimeout(timer)
+      waiters.delete(onIdle)
+      return { timedOut: active.size > 0 }
     },
   }
+  return bridge
 }
