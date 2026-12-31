@@ -168,6 +168,12 @@ jobs:
           }
           node scripts/docs/check-facts.mjs
 
+      # ── 门禁 5b：README 受管事实区同步（BL-API-28）────────────────
+      # gen-facts/check-facts 只校验事实源本身与静态引用；受管区若与 facts.json
+      # 漂移（例如 README 规模表落后），必须由独立 sync 检查拦截。
+      - name: Facts README sync gate
+        run: node scripts/docs/sync-readme-facts.mjs --check
+
       # ── 门禁 6：API 参考受管区与 manifest 一致（BL-DOC-06）──────
       # 只校验「文档里的端点集合 == manifest 的端点集合」（双向），
       # 不校验语义说明文字（那部分手写，机器无法判定）。
