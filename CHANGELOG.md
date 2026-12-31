@@ -13,6 +13,13 @@
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
 - **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS，作为单次 `url.*` 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。
 
+## [1.56.7] - 2026-12-31
+
+### 修复
+
+- **BL-API-28 / 统一检索网关 provider 去重与缺省全源**：`/api/search/unified` 缺省只查 `pool` 而 UI 宣称全部源；重复 `providers=pool,pool,...` 会重复执行、重复合计、重复记流水。`searchRegistry.searchMany` 对 provider ids 去重保序、空数组=全部已注册源；`httpCoreApi.ts` 的 `/api/search/unified` 对 providers 去重保序、未传/空取全部已注册源，单源保持既有扁平信封兼容（未知源仍返回旧空信封）。
+- **验证**：新增 [`search-registry-dedupe.test.mjs`](tests/unit/search-registry-dedupe.test.mjs) 4 项与 `unified-layers-runtime` C61-RT-02b HTTP 真值回归；负向变异（去重回退 raw / 缺省回落 pool）变红、恢复后绿。`KG_REPOS_DIR=D:\Projects\TraeProjects\kaogong\data npm run test:all`：Loader 通过，Vitest **153 文件 / 1,223 测试全部通过**。不改 schema/API 形状/依赖；正式 npm/GitHub Release 与真实 Host 1.56.7 复验见 v1.56.7 发行说明。
+
 ## [1.56.6] - 2026-12-31
 
 ### 修复与门禁
