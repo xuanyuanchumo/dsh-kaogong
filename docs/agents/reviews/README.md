@@ -37,3 +37,5 @@ updated: 2026-11-20
 | [2026-12-31-audit04-answer-normalize.md](./2026-12-31-audit04-answer-normalize.md) | 判分答案归一化单一事实源（v1.56.5，BL-AUDIT-04 子项） | PASS（本地与全量可验证） | 0 |
 
 | [2026-12-31-api28-readme-facts-gate.md](./2026-12-31-api28-readme-facts-gate.md) | README 事实同步门禁与关系边数修正（v1.56.6，BL-API-28 子项） | PASS（本地与远端 verify） | 0 |
+
+| [2026-12-31-api28-search-dedupe.md](./2026-12-31-api28-search-dedupe.md) | 统一检索 provider 去重与缺省全源（v1.56.7，BL-API-28 子项） | PASS（本地与远端 verify） | 0 |
