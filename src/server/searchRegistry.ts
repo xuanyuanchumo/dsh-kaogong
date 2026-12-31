@@ -178,7 +178,10 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
    * @param limit 每组最多取多少条（总上限 = limit × provider 数，另由 total 透出真实值）
    */
   async function searchMany(ids: string[], query: string, opts: SearchOpts = {}): Promise<any> {
-    const all = ids && ids.length ? ids : providerIds()
+    // BL-API-28：同一 provider 只查一次；重复 id 不得重复执行、重复合计或重复记流水。
+    // 未传/空数组 = 全部已注册 provider（与 /api/search/providers 同一来源）。
+    const requested = Array.isArray(ids) ? ids.map((id: any) => String(id || '').trim()).filter(Boolean) : []
+    const all = requested.length ? [...new Set(requested)] : providerIds()
     const valid = all.filter(id => providers.has(id))
     const t0 = Date.now()
     // 并发查询（各 provider 内部都是只读查询，互不依赖）
