@@ -13,6 +13,13 @@
 - **开发线合入复核**：保留 v1.55.0/v1.55.1 行为并移除旧运行时态模块；引入 [`ownedWorker.ts`](src/server/ownedWorker.ts) 把交付与真实退出分开；同步与后台重建统一归属；worker 先关连接再交付终态；写队列丢弃活跃 task 只记一次且不清其占用槽。新增 [`研究 65`](docs/research/65-升级退出异常与真实收尾闭环.md) 澄清桌面升级的 ack/退出条件和 WAL/关库实测边界，未改版本或发布。
 - **GitHub HTTPS 传输（BL-DATA-12）**：题库 clone/pull 使用独立 HTTPS Git 传输，规范 URL、隔离用户 SSH/证书覆写/凭据配置、HTTP1.1 与有界首进展/停滞预算及分级错误。镜像仅显式纯 HTTPS，作为单次 `url.*` 重写，origin 不失真；真实关闭及异步有界 staging 清理后归档，取消中状态可观测，失败不覆盖已有目录。状态/UI 展示实际路径与草稿保留，并向真实隔离 CLI/Chromium 和 HMR 闭环；见[研究 66](docs/research/66-GitHub-HTTPS连接与克隆传输治理.md)。
 
+## [1.56.6] - 2026-12-31
+
+### 修复与门禁
+
+- **BL-API-28 / README 事实受管区同步门禁 + 关系边数修正**：README 第169行手写关系边 578,731 与事实源/受管区 571,434 不一致；CI Facts freshness gate 仅跑 `gen-facts --check` + `check-facts`，缺独立 `facts:sync:check`。新增 [ci.yml](.github/workflows/ci.yml) 独立 `Facts README sync gate` 步骤（`node scripts/docs/sync-readme-facts.mjs --check`），README 手写关系边改为事实源值 571,434；BACKLOG BL-API-28 注明仅本子项闭环，检索网关等其余审计项保留开放。
+- **验证**：`npm run docs:check`（106 篇 C1–C7）、`facts:check`、`facts:sync:check`、`docs:api:check`（83 端点）、`git diff --check` 全部通过；负向验证临时将受管区关系边改为 999,999 → `sync-readme-facts --check` 退出1并报告首行差异，恢复后通过；PR #110 verify SUCCESS（3m48s）。不改运行时/API/schema/依赖；正式 npm/GitHub Release 与真实 Host 1.56.6 复验见 v1.56.6 发行说明。
+
 ## [1.56.5] - 2026-12-31
 
 ### 修复
