@@ -111,6 +111,24 @@ test('C61-RT-02 聚合检索：多 provider 交替合并 + 保留分组 + 未知
   expect(r2.unknown).toEqual(['__nope__'])
 })
 
+test('C61-RT-02b BL-API-28：重复 provider 去重不重复合计；缺省查全部源；单源兼容扁平信封', async () => {
+  const q = encodeURIComponent('资料')
+  const dup = await h.J('/api/search/unified?providers=pool,pool,huasheng13,pool&q=' + q + '&limit=2&ws=PROJ_USEARCH_C60')
+  expect(Array.isArray(dup.groups)).toBe(true)
+  expect(dup.groups.map(g => g.provider)).toEqual(['pool', 'huasheng13'])
+  expect(dup.providers).toEqual(['pool', 'huasheng13'])
+  expect(dup.total).toBe(dup.groups.reduce((s, g) => s + (g.total || 0), 0))
+  // 缺省/空 providers = 全部已注册源，不再静默只查 pool。
+  const all = await h.J('/api/search/unified?q=' + q + '&limit=2&ws=PROJ_USEARCH_C60')
+  expect(Array.isArray(all.groups), '缺省应返回聚合信封（全部源）').toBe(true)
+  expect(all.providers).toEqual(['docs', 'history', 'huasheng13', 'kadian', 'pool'])
+  // 单源保持既有扁平信封兼容（未知源也必须仍是旧形状，不破坏既有契约）。
+  const single = await h.J('/api/search/unified?provider=pool&q=' + q + '&limit=2&ws=PROJ_USEARCH_C60')
+  expect(single.groups).toBeUndefined()
+  const unknown = await h.J('/api/search/unified?provider=__nope__&q=x&ws=PROJ_USEARCH_C60')
+  expect(unknown).toEqual({ query: 'x', results: [], total: 0 })
+})
+
 test('C61-RT-03 检索流水与 provider 白盒：域归属 + 调用计数可观测', async () => {
   await h.J('/api/search/unified?provider=pool&q=' + encodeURIComponent('判断') + '&limit=2&ws=PROJ_USEARCH_C60')
   const pv = await h.J('/api/search/providers?ws=PROJ_USEARCH_C60')

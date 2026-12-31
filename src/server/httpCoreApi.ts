@@ -299,8 +299,12 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
   //     ② 走统一缓存层（domain=search，键含 ws/root/query/provider/limit）；
   //     ③ 每次调用记检索流水（search_event 表）——「哪个 provider 常空/慢」是可观测事实。
   if (path === '/api/search/unified' && method === 'GET') {
-    const rawIds = params.get('providers') || params.get('provider') || 'pool'
-    const ids = String(rawIds).split(',').map((s: string) => s.trim()).filter(Boolean)
+    // BL-API-28：provider 列表去重并保持顺序；未指定 = 全部已注册源（不再静默回落只查 pool）。
+    // 兼容既有单源扁平信封：仅一个有效 provider 时仍走 search()；多源走 searchMany 聚合去重。
+    const rawIds = params.get('providers') || params.get('provider') || ''
+    const requestedIds = String(rawIds).split(',').map((s: string) => s.trim()).filter(Boolean)
+    const ids = [...new Set(requestedIds)]
+    if (!ids.length) ids.push(...domains.searchRegistry.ids())
     const q = params.get('q') || ''
     const limit = parseInt(params.get('limit') || '20', 10)
     const wsKey = domains.store.wsKey(wsRaw)
