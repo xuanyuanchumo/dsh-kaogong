@@ -211,7 +211,7 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null
-    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, q) }
+    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, { ...q, userAnswer: answer }) }
     else if (q.fromWrongBook) {
       const item = srsHooks.resolveRetry(progress, q)
       if (item) wrongEvent = { type: item.mastered ? 'mastered' : 'promoted', sig: item.sig, box: item.box, consecutive: item.consecutive }

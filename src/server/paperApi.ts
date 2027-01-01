@@ -411,6 +411,7 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
             groupMaterialNo: q.groupMaterialNo || 0,
             canonicalId: q.id || '',
             kadian: (q.dims && q.dims.kadian) || q.kadian || '',
+            userAnswer: mine,
           })
           collected++
         }

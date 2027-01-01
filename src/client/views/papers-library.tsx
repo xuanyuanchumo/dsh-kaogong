@@ -67,7 +67,7 @@ export function PapersLibrary(props: any) {
                     key={c.k}
                     style={{ ...KV_BTN, fontSize: 11, ...(cat === c.k ? { background: 'rgba(99,102,241,.15)', color: C_BRAND, borderColor: C_BRAND } : {}) }}
                     onClick={() => setCat(cat === c.k ? '' : c.k)}
-                  >{c.k + ' ' + c.c}</button>)}
+                  >{c.k + ' ' + (c.count != null ? c.count : '')}</button>)}
               </div>
               {!cats.length ? <KgLoad label="加载考点…" /> : null}
               {cat && catPapers === null ? <KgLoad label={'查询含「' + cat + '」的卷…'} /> : null}

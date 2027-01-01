@@ -118,6 +118,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     if (!r.ok) return { results: [], count: 0, error: '检索只读快照暂不可用：' + (r.error || '读取线程未返回结果'), degraded: 'unavailable', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
     return r.result
   }
+  /** 补录搜索在受管只读 worker 内执行（三段式 FTS/LIKE 不再阻塞主线程）。 */
+  const historySearchAsync = async (args: { q: string, module: string, limit: number }): Promise<any> => {
+    if (!requireDb()) return { ok: false, notReady: true }
+    const r = await jobsOf().run('historySearch', { q: String(args.q || ''), module: String(args.module || ''), limit: Number(args.limit) || 12 })
+    if (!r.ok) return { ok: false, error: r.error || '补录检索只读任务失败', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    return { ok: true, result: r.result }
+  }
   /** 数据域白盒的数据库快照在受管只读 worker；主线程只叠加此刻 ingestion gate/冷却状态。 */
   const dataDomainsRead = async (): Promise<any> => {
     if (!requireDb()) return { error: '统一池未就绪', ready: false, stats: null }
@@ -482,6 +489,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     readSampleCompat,
     poolQuestionsAsync,
     searchAsync,
+    historySearchAsync,
     dataDomainsRead,
     migrationAsync,
     srsQuestionsAsync,

@@ -17,6 +17,7 @@ import { deriveCanonicalId, putRelation, putQuestionSource, putSource, putAnalys
 import { prepareQuestionUpsert, upsertQuestionBundle } from './poolUpsert.js'
 import { parseQuestions, XINGCE_MODULES } from './repoData.js'
 import { kgStripHtmlKeepImg, recomputeQuestionImageFlag } from './questionImageEvidence.js'
+import { REPOS_META } from '../shared/manifest.js'
 
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 
@@ -87,7 +88,7 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
   const stats: any = { questions: 0, relations: 0, materials: 0, appearances: 0, reviews: 0, skipped: false, lastError: '', errorCount: 0, dbgIns: 0, dbgMerge: 0 }
   try {
     // ① 源登记
-    const upstreamUrl = 'https://github.com/Hongyy177/GongkaoNaoku'
+    const upstreamUrl = String(REPOS_META.GongkaoNaoku?.upstream || '')
     setMeta(db, 'naoku_source_url', upstreamUrl)
     try {
       db.prepare(

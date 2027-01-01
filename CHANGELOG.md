@@ -6,6 +6,13 @@
 
 ### 修复
 
+- **BL-API-31 方法论 trace 白盒字段错位**：`methodologyTrace.ts` 误读不存在的 `idx.raw`（v1.53 拆分遗留），首调抛 `Cannot read properties of null (reading 'raw')`、索引非空时 `indexed/source/buildMs/degraded` 恒失真。改为按真实索引槽 `{idx,at,degraded,error}` 投影，新增 `tests/unit/methodology-trace-slot.test.mjs` 4 项与 HS13-08 运行时断言；变异验证 2 红恢复绿。
+- **BL-DATA-15 摄入源上游地址单一事实源**：`poolSources.ts`/`poolSourceImpls.ts` 的 `naoku`、`xingcezhenti`、`huasheng13` upstream 与 `REPOS_META` 不一致，改为从 `REPOS_META` 派生；新增 `tests/unit/source-upstream-ssot.test.mjs` 3 项。
+- **BL-DATA-07（部分闭环）上游漂移治理**：`scripts/ci/question-banks.txt` 增固定 commit SHA 列，CI 按 SHA 浅取检出；huasheng13 三组测试断言从 `HUASHENG13_CORPUS_COUNT` 派生并容错上游新增未声明示例；新增 `tests/unit/ci-upstream-pinning.test.mjs` 3 项。
+- **BL-PERF-11 补录搜索受管只读 worker 化**：`/api/history/search` 的三段式 SQLite LIKE/FTS 检索（实测 0.3–1.6s）从主线程迁入 `poolReadJobs`/`poolReadWorker` 的 `historySearch` 任务；抽出同源 `searchHistoryWithDb`，统一检索 history provider 经 `handle → await searchAsync` 同走 worker；新增 read-worker-lifecycle 行为回归（10/10），pool-freshness 守卫改意图锚定。
+- **BL-UI-42 字段形状错位批量修复（迭代 VI 审计）**：考点芯片读 `c.count`（原 `c.c` 恒 undefined）；补录台账库路径补 `count`；`plan-view` 与 `searchRegistry` 对对象数组 snippets 正确取值（不再 `[object Object]`）；`kaogong_ai_method` 工具把 `cov.gaps` 对象映射为可读文本；单题详情题号读 `seq`；大作文结果按 `isArticle` 渲染结构/论证/语言三维度（权重 40/30/30）并数值兜底；`graphReadPresetLayout` 识别服务端 `{id:{nodeId:{x,y}}}` 嵌套布局。新增 `tests/unit/field-shape-regressions.test.mjs` 3 项与 `tests/render/field-shape-journey.test.mjs` 2 项及 papers-journey 断言。
+- **BL-DATA-16 / BL-UI-43 错题最近一次作答持久化**：新增 `wrong_book.last_user_answer` 列（CREATE + V9 迁移只追加，幂等）；判分/模考/补录入本写入最近一次作答；`rowToWrong`/读取 SELECT/整本镜像同步；空写不抹旧值；`review-store` REV-08 覆盖。
+
 ## [1.57.0] - 2027-01-01
 
 ### 修复

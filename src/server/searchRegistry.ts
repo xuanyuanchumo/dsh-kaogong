@@ -117,7 +117,9 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
         const raw = await ctx.methodologyApi.handle('/api/huasheng13/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.file || r.title || ''), source: 'huasheng13', title: r.title || r.file,
-          snippet: r.highlight || r.snippets?.join(' '), score: r.score,
+          snippet: r.highlight || (Array.isArray(r.snippets)
+            ? r.snippets.map((s: any) => (s && typeof s === 'object' ? String(s.text || s.heading || '') : String(s || ''))).filter(Boolean).join(' ')
+            : ''), score: r.score,
           meta: { moduleId: r.moduleId, kind: r.kind, coverage: raw?.coverage, phraseHit: r.phraseHit },
         }))
       },

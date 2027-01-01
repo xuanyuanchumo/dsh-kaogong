@@ -137,11 +137,13 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
             <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'(' + pct + '% · ' + result.chars + ' 字' + (result.limit ? ' / 限 ' + result.limit : '') + ')'}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8, marginBottom: 14 }}>
-            {[['要点覆盖', result.dims.coverage, '权重50%'], ['结构条理', result.dims.structure, '权重20%'], ['字数合规', result.dims.length, '权重15%'], ['语言规范', result.dims.language, '权重15%']].map(([k, v, w]) =>
+            {(result.isArticle
+              ? [['结构条理', result.dims.structure, '权重40%'], ['论证深度', result.dims.argument, '权重30%'], ['语言规范', result.dims.language, '权重30%']]
+              : [['要点覆盖', result.dims.coverage, '权重50%'], ['结构条理', result.dims.structure, '权重20%'], ['字数合规', result.dims.length, '权重15%'], ['语言规范', result.dims.language, '权重15%']]).map(([k, v, w]) =>
               <div key={k} style={{ background: 'rgba(148,163,184,.08)', borderRadius: 10, padding: 10 }}>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{k + ' ' + w}</div>
-                <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>{v}</div>
-                <Bar pct={v} color={v >= 70 ? 'linear-gradient(135deg,#10b981,#34d399)' : v >= 40 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
+                <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>{Number.isFinite(Number(v)) ? v : '—'}</div>
+                <Bar pct={Number.isFinite(Number(v)) ? Number(v) : 0} color={Number(v) >= 70 ? 'linear-gradient(135deg,#10b981,#34d399)' : Number(v) >= 40 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
               </div>)}
           </div>
           <div style={{ marginBottom: 12 }}>

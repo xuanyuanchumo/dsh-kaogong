@@ -105,6 +105,29 @@ test('REV-07 诊断分桶：按模块聚合 + 掌握率（无数据不臆造 0%�
   expect(d.byKadian.some(k => k.kadian === '增长率')).toBe(true)
 })
 
+test('REV-08 最近一次作答持久化与读取（BL-UI-43）：lastUserAnswer 写入库并回读，旧值不被空写洗掉', () => {
+  const ws = 'unit-ws-lastans'
+  store.upsertWrongEntry(ws, { sig: 'u1', module: '判断推理', stem: '题干', lastAt: 1, lastUserAnswer: 'c' })
+  const r1 = store.readWrongBook(ws, [])
+  expect(r1.list[0].lastUserAnswer).toBe('c')
+  // 再次写但不带 lastUserAnswer（如后台镜像/旧客户端）不得抹掉已有值
+  store.upsertWrongEntry(ws, { sig: 'u1', module: '判断推理', stem: '题干', lastAt: 2, wrongCount: 2 })
+  expect(store.readWrongBook(ws, []).list[0].lastUserAnswer).toBe('c')
+})
+
+test('REV-09 补录台账库路径返回 count（修复 listImportBatches 无 count 致 UI undefined 题）', async () => {
+  const poolDbMod = await import('../../dist/adapters/poolDb.js')
+  const u = await import('../../dist/adapters/poolUserWrites.js')
+  const ws = 'unit-ws-batch-count'
+  poolDbMod.putImportBatch(poolDbMod.poolDb(), ws, {
+    batchId: 'imp-count-1', at: 123, source: 'test', book: '', total: 2, accepted: 2,
+    conflicts: 0, rejected: 0, importedTotal: 2, status: 'active',
+  }, [])
+  const list = u.listImportBatches(poolDbMod.poolDb(), ws)
+  expect(list.length).toBe(1)
+  expect(list[0].count).toBe(2)
+})
+
 test('REV-08 补录批次：写 读 tier=db；撤销软删后仍可查（审计痕迹）', () => {
   const ws = 'unit-ws-5'
   const batch = { batchId: 'imp-u1', at: 100, source: '书', total: 1, accepted: 1, status: 'active' }

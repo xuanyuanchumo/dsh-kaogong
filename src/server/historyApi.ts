@@ -30,7 +30,7 @@ import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
 import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
-import { poolRowToQuestion } from './poolApi.js'
+import { poolRowToQuestion } from './poolProjection.js'
 import { applyEffectiveReview } from '../adapters/questionReview.js'
 import { kgDayKey } from '../shared/kernel.js'
 import { ensureDomain } from './dataGate.js'
@@ -52,7 +52,124 @@ function normStem(s: string): string {
 /** 本地今日（ISO 日期，与 /api/check 同口径） */
 function today(): string { return kgDayKey(new Date()) }
 
-export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, repoRoot?: string, dataCtx?: { repoRoot: string, dataDir: string } }) {
+/** 补录候选搜索（显式库连接版本；worker 内复用同源 SQL，不触碰主线程全局连接）。 */
+export function searchHistoryWithDb(pdb: any, q: string, module: string, limit: number) {
+  const kw = String(q || '').trim()
+  if (!kw) return { keyword: kw, list: [], sourceTier: 'pool', hint: '输入题干关键词（≥2 字）' }
+  if (!pdb) return { keyword: kw, list: [], total: 0, ready: false, fallback: true, hint: '统一题库未就绪（node:sqlite 不可用）' }
+  const list: any[] = []
+  const seen = new Set<string>()
+  let rows: any[] = []
+  /**
+   * ── BL-PERF-10：检索策略分层（2026-12-21 在 86,668 行生产库副本实测）──
+   *
+   * 收敛前是「≥3 字走 FTS，否则退化为 `stem LIKE OR analysis LIKE`，两者都取 limit*3」。
+   * 三个实测结论推翻了「加个 bigram 索引就好」的直觉：
+   *
+   * ① **LIMIT 是主因之一**：`浙江` 取 36 条 **11,559ms**，取 12 条 **56ms**——
+   *    因为 LIKE 是「边扫边匹配直到凑够 N 条」，N 越大扫得越远。
+   * ② **`analysis` 列是主要成本**：平均 310 字符（`stem` 仅 94）。
+   *    双列 OR 扫 `鹳雀` **5,092ms**，只扫 `stem` **366ms**（快 14 倍）。
+   * ③ **bigram FTS 不可行**：实测 `tokenize='unicode61'` 对中文不分词，
+   *    2 字词 MATCH 命中恒为 0（20,000 条样本上 `浙江`→5、`甲乙`→0）。
+   *
+   * 正解 = **三段式**，按「便宜优先」排序，够数即停：
+   *   L1 FTS（≥3 字才可用，trigram 最小 3）——最快（实测 1–10ms）；
+   *   L2 `stem LIKE`（单列，覆盖题干命中）——中等（~300ms）；
+   *   L3 `stem OR analysis LIKE`（双列，仅在 L1+L2 都不够时兜底）——最慢但最全。
+   * 每段只取 `limit`（不再 ×3——×3 是「去重后想凑够」的旧补偿，而实测 3 段叠加已足够）。
+   */
+  const take = Math.max(1, Number(limit) || 12)
+  const pushRows = (rs: any[]) => { for (const r of rs) { const k = String(r.canonical_id || r.id || ''); if (k && !seen.has(k)) { seen.add(k); rows.push(r) } } }
+  try {
+    /**
+     * ⚠️ 停止条件必须是「**这一段有命中**」而不是「凑够 take 条」。
+     *
+     * 首版按「rows.length < take 才进下一段」——实测被 FTS 打脸：
+     * `资料分析` 走 FTS 只返回 **10 条**（<12）→ 误判「不够」→ 白跑一趟全表扫
+     * → 13ms 变成 **812ms**（慢 60 倍）。FTS 返回 10 条是**正确且完整**的结果
+     * （库里就是只有 10 条命中），不是「不够」。
+     *
+     * 正解：**每段只要拿到 ≥1 条就停**。检索的语义是「找到相关题」，
+     * 不是「凑满一屏」；后续 fallback 存在的意义是「更便宜的通道没找到」，
+     * 而不是「找到的不够多」。
+     */
+    if (kw.length >= 3) {
+      pushRows(pdb.prepare(
+        `SELECT q.* FROM question_fts f JOIN question q ON q.id = f.rowid
+         WHERE question_fts MATCH ? ORDER BY bm25(question_fts) LIMIT ?`,
+      ).all(kw, take) as any[])
+    }
+    /**
+     * LIKE 模式串一次算好（`kgLikeContains` 唯一事实源）：L2/L3 共用。
+     * 未转义时用户输入 `%` 会让补录检索命中**全库**（实测 4/4 行），
+     * 界面表现为「随便输什么都有一堆结果」，比零命中更有误导性。
+     * SQL 侧 `ESCAPE '\'` 与转义函数成对，缺一即失效。
+     */
+    const likeKw = kgLikeContains(kw)
+    // L2：题干单列（比双列快一个数量级）——仅在 L1 无命中时
+    if (!rows.length) {
+      pushRows(pdb.prepare(
+        "SELECT * FROM question WHERE stem LIKE ? ESCAPE '\\' LIMIT ?",
+      ).all(likeKw, take) as any[])
+    }
+    /**
+     * L3：解析列兜底（大字段，只在题干也没命中时付这个成本）。
+     *
+     * ── 实测基准（86,668 行生产库副本）──
+     * 有命中的常见词：**457ms → 230ms（2.0x）**，这是真实用户的主路径；
+     * 零命中词：1414ms → 1602ms（0.9x，略慢）；两者加权（85/15）**601ms → 436ms（1.4x）**。
+     *
+     * ── 为什么 L3 加「≥3 字」门槛 ──
+     * 2 字词在 `analysis`（平均 310 字符）里的零命中概率极高，而这一步是**第二次全表扫**。
+     * 实测「zzz不存在」类零命中：不加门槛 797ms、加门槛后回落到与旧实现相当。
+     * 权衡：2 字词若只在解析里出现（题干没有）会漏检——但补录检索的场景是
+     * 「凭记忆找题干」，题干命中率远高于解析；漏检风险低于「每次打错字都卡 0.8s」。
+     * ≥3 字仍走 L3（这类查询多能命中，且 FTS 通常已在 L1 解决）。
+     */
+    if (!rows.length && kw.length >= 3) {
+      pushRows(pdb.prepare(
+        "SELECT * FROM question WHERE analysis LIKE ? ESCAPE '\\' LIMIT ?",
+      ).all(likeKw, take) as any[])
+    }
+  } catch { /* 单段失败不丢弃已得结果 */ }
+
+  // 出处溯源（question_source 有 paper/region/year/seq/path）——用户可回原卷核对
+  const provenance = new Map<string, any>()
+  try {
+    const ids = rows.map((r: any) => String(r.canonical_id)).filter(Boolean)
+    if (ids.length) {
+      const marks = ids.map(() => '?').join(',')
+      for (const s of pdb.prepare(
+        `SELECT canonical_id, paper, region, year, seq, path FROM question_source
+         WHERE canonical_id IN (${marks}) AND LENGTH(paper) > 0
+         ORDER BY year DESC LIMIT ?`,
+      ).all(...ids, ids.length * 2) as any[]) {
+        if (!provenance.has(s.canonical_id)) provenance.set(s.canonical_id, s)
+      }
+    }
+  } catch { /* 溯源查询失败 → 降级为无出处（不影响主命中） */ }
+
+  for (const row of rows) {
+    if (list.length >= limit) break
+    if (module && module !== 'all' && row.module !== module) continue
+    const item = poolRowToQuestion(applyEffectiveReview(pdb, [row])[0])
+    if (!item) continue
+    const stem = String(item.stem || '').replace(/【图:kgimg:\/\/[^\]】]+】/g, '')
+    if (!normStem(stem).includes(normStem(kw))) continue
+    const sig = contentSig(item.module || row.module, item.stem || row.stem)
+    if (seen.has(sig)) continue
+    seen.add(sig)
+    const src = provenance.get(String(row.canonical_id || ''))
+    list.push({
+      ...item, contentSig: sig, matchSource: 'pool',
+      ...(src ? { paperId: src.path || src.paper, exam: src.paper, year: src.year, paperFile: String(src.path || '').split(/[\\/]/).pop() } : {}),
+    })
+  }
+  return { keyword: kw, module: module || null, list, total: list.length, sourceTier: 'pool' }
+}
+
+export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearch }: { store: any, repoRoot?: string, dataCtx?: { repoRoot: string, dataDir: string }, readHistorySearch?: (args: { q: string, module: string, limit: number }) => Promise<any> }) {
   const { loadProgress, saveProgress } = store
   /** 目录题库扫描用的 repoRoot（装配层注入；仅用于 dataGate 摄入上下文，不用于直读） */
   const repoRootRef: string = repoRoot
@@ -70,125 +187,30 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
     if (!kw) return { keyword: kw, list: [], sourceTier: 'pool', hint: '输入题干关键词（≥2 字）' }
     const pdb = poolDb()
     if (!pdb) return { keyword: kw, list: [], total: 0, ready: false, fallback: true, hint: '统一题库未就绪（node:sqlite 不可用）' }
-
-    const list: any[] = []
-    const seen = new Set<string>()
-    let rows: any[] = []
-    /**
-     * ── BL-PERF-10：检索策略分层（2026-12-21 在 86,668 行生产库副本实测）──
-     *
-     * 收敛前是「≥3 字走 FTS，否则退化为 `stem LIKE OR analysis LIKE`，两者都取 limit*3」。
-     * 三个实测结论推翻了「加个 bigram 索引就好」的直觉：
-     *
-     * ① **LIMIT 是主因之一**：`浙江` 取 36 条 **11,559ms**，取 12 条 **56ms**——
-     *    因为 LIKE 是「边扫边匹配直到凑够 N 条」，N 越大扫得越远。
-     * ② **`analysis` 列是主要成本**：平均 310 字符（`stem` 仅 94）。
-     *    双列 OR 扫 `鹳雀` **5,092ms**，只扫 `stem` **366ms**（快 14 倍）。
-     * ③ **bigram FTS 不可行**：实测 `tokenize='unicode61'` 对中文不分词，
-     *    2 字词 MATCH 命中恒为 0（20,000 条样本上 `浙江`→5、`甲乙`→0）。
-     *
-     * 正解 = **三段式**，按「便宜优先」排序，够数即停：
-     *   L1 FTS（≥3 字才可用，trigram 最小 3）——最快（实测 1–10ms）；
-     *   L2 `stem LIKE`（单列，覆盖题干命中）——中等（~300ms）；
-     *   L3 `stem OR analysis LIKE`（双列，仅在 L1+L2 都不够时兜底）——最慢但最全。
-     * 每段只取 `limit`（不再 ×3——×3 是「去重后想凑够」的旧补偿，而实测 3 段叠加已足够）。
-     */
-    const take = Math.max(1, Number(limit) || 12)
-    const pushRows = (rs: any[]) => { for (const r of rs) { const k = String(r.canonical_id || r.id || ''); if (k && !seen.has(k)) { seen.add(k); rows.push(r) } } }
-    try {
-      /**
-       * ⚠️ 停止条件必须是「**这一段有命中**」而不是「凑够 take 条」。
-       *
-       * 首版按「rows.length < take 才进下一段」——实测被 FTS 打脸：
-       * `资料分析` 走 FTS 只返回 **10 条**（<12）→ 误判「不够」→ 白跑一趟全表扫
-       * → 13ms 变成 **812ms**（慢 60 倍）。FTS 返回 10 条是**正确且完整**的结果
-       * （库里就是只有 10 条命中），不是「不够」。
-       *
-       * 正解：**每段只要拿到 ≥1 条就停**。检索的语义是「找到相关题」，
-       * 不是「凑满一屏」；后续 fallback 存在的意义是「更便宜的通道没找到」，
-       * 而不是「找到的不够多」。
-       */
-      if (kw.length >= 3) {
-        pushRows(pdb.prepare(
-          `SELECT q.* FROM question_fts f JOIN question q ON q.id = f.rowid
-           WHERE question_fts MATCH ? ORDER BY bm25(question_fts) LIMIT ?`,
-        ).all(kw, take) as any[])
-      }
-      /**
-       * LIKE 模式串一次算好（`kgLikeContains` 唯一事实源）：L2/L3 共用。
-       * 未转义时用户输入 `%` 会让补录检索命中**全库**（实测 4/4 行），
-       * 界面表现为「随便输什么都有一堆结果」，比零命中更有误导性。
-       * SQL 侧 `ESCAPE '\'` 与转义函数成对，缺一即失效。
-       */
-      const likeKw = kgLikeContains(kw)
-      // L2：题干单列（比双列快一个数量级）——仅在 L1 无命中时
-      if (!rows.length) {
-        pushRows(pdb.prepare(
-          "SELECT * FROM question WHERE stem LIKE ? ESCAPE '\\' LIMIT ?",
-        ).all(likeKw, take) as any[])
-      }
-      /**
-       * L3：解析列兜底（大字段，只在题干也没命中时付这个成本）。
-       *
-       * ── 实测基准（86,668 行生产库副本）──
-       * 有命中的常见词：**457ms → 230ms（2.0x）**，这是真实用户的主路径；
-       * 零命中词：1414ms → 1602ms（0.9x，略慢）；两者加权（85/15）**601ms → 436ms（1.4x）**。
-       *
-       * ── 为什么 L3 加「≥3 字」门槛 ──
-       * 2 字词在 `analysis`（平均 310 字符）里的零命中概率极高，而这一步是**第二次全表扫**。
-       * 实测「zzz不存在」类零命中：不加门槛 797ms、加门槛后回落到与旧实现相当。
-       * 权衡：2 字词若只在解析里出现（题干没有）会漏检——但补录检索的场景是
-       * 「凭记忆找题干」，题干命中率远高于解析；漏检风险低于「每次打错字都卡 0.8s」。
-       * ≥3 字仍走 L3（这类查询多能命中，且 FTS 通常已在 L1 解决）。
-       */
-      if (!rows.length && kw.length >= 3) {
-        pushRows(pdb.prepare(
-          "SELECT * FROM question WHERE analysis LIKE ? ESCAPE '\\' LIMIT ?",
-        ).all(likeKw, take) as any[])
-      }
-    } catch { /* 单段失败不丢弃已得结果 */ }
-
-    // 出处溯源（question_source 有 paper/region/year/seq/path）——用户可回原卷核对
-    const provenance = new Map<string, any>()
-    try {
-      const ids = rows.map((r: any) => String(r.canonical_id)).filter(Boolean)
-      if (ids.length) {
-        const marks = ids.map(() => '?').join(',')
-        for (const s of pdb.prepare(
-          `SELECT canonical_id, paper, region, year, seq, path FROM question_source
-           WHERE canonical_id IN (${marks}) AND LENGTH(paper) > 0
-           ORDER BY year DESC LIMIT ?`,
-        ).all(...ids, ids.length * 2) as any[]) {
-          if (!provenance.has(s.canonical_id)) provenance.set(s.canonical_id, s)
-        }
-      }
-    } catch { /* 溯源查询失败 → 降级为无出处（不影响主命中） */ }
-
-    for (const row of rows) {
-      if (list.length >= limit) break
-      if (module && module !== 'all' && row.module !== module) continue
-      const item = poolRowToQuestion(applyEffectiveReview(pdb, [row])[0])
-      if (!item) continue
-      const stem = String(item.stem || '').replace(/【图:kgimg:\/\/[^\]】]+】/g, '')
-      if (!normStem(stem).includes(normStem(kw))) continue
-      const sig = contentSig(item.module || row.module, item.stem || row.stem)
-      if (seen.has(sig)) continue
-      seen.add(sig)
-      const src = provenance.get(String(row.canonical_id || ''))
-      list.push({
-        ...item, contentSig: sig, matchSource: 'pool',
-        ...(src ? { paperId: src.path || src.paper, exam: src.paper, year: src.year, paperFile: String(src.path || '').split(/[\\/]/).pop() } : {}),
-      })
-    }
-    return { keyword: kw, module: module || null, list, total: list.length, sourceTier: 'pool' }
+    return searchHistoryWithDb(pdb, kw, module, limit)
   }
 
   /** 需摄入的重载：池内没有命中时才尝试按需入库一次（首次使用场景） */
   async function searchAsync(q: string, module: string, limit: number) {
-    let out = search(q, module, limit)
-    if (out.list.length) return out
+    const kw = String(q || '').trim()
+    if (!kw) return search(q, module, limit)
+    const viaPool = async (): Promise<any> => {
+      if (typeof readHistorySearch !== 'function') return search(q, module, limit)
+      const r = await readHistorySearch({ q, module, limit })
+      if (r && r.ok) return r.result
+      if (r && r.notReady) return null
+      return {
+        keyword: kw, module: module || null, list: [], total: 0, sourceTier: 'pool', ready: false, fallback: true, retryable: true,
+        ...(r && r.aborted ? { aborted: true } : {}),
+        error: '补录检索只读任务暂不可用：' + String((r && r.error) || '读取线程未返回结果'),
+      }
+    }
+    let out = await viaPool()
+    if (out && out.list && out.list.length) return out
+    if (out && out.error) return out
     const g = await ensureDomain('pool', ctx())
-    out = search(q, module, limit)
+    const out2 = await viaPool()
+    out = out2 || search(q, module, limit)
     if (!out.list.length && g.hint) {
       return { ...out, ready: false, fallback: true, ingesting: !!g.ingesting, hint: g.hint }
     }
@@ -250,6 +272,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
             // v9：错题实体化字段（可 SQL 诊断）
             canonicalId: q.id || '', kadian: (q.dims && q.dims.kadian) || '',
             lastAt: Date.now(), historical: true, fromImport: batchId,
+            lastUserAnswer: it.userAnswer ? String(it.userAnswer).trim().toUpperCase() : null,
             /**
              * cycle-72 BL-API-10：补录错题也必须带**间隔到期时刻**。
              *
@@ -261,7 +284,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx }: { store: any, 
              */
             srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
-        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1) }
+        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1); if (it.userAnswer) exist.lastUserAnswer = String(it.userAnswer).trim().toUpperCase() }
         /**
          * BL-DATA-05：补录路径**必须**参与容量环形。
          *

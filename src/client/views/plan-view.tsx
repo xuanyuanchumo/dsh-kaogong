@@ -397,7 +397,9 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
         const r = await api('/huasheng13/search?q=' + encodeURIComponent(k) + '&limit=15')
         const rows = Array.isArray(r.results) ? r.results.map((x: any) => ({
           file: x.file || x.moduleId || '方法论语料',
-          snippet: Array.isArray(x.snippets) && x.snippets.length ? x.snippets.join('\n---\n') : String(x.highlight || x.title || ''),
+          snippet: Array.isArray(x.snippets) && x.snippets.length
+            ? x.snippets.map((s: any) => (s && typeof s === 'object' ? String(s.text || s.heading || '') : String(s || ''))).filter(Boolean).join('\n---\n')
+            : String(x.highlight || x.title || ''),
         })) : []
         setResults(rows)
       } else if (source === 'pool') {

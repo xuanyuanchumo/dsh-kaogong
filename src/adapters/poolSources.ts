@@ -21,6 +21,7 @@
  */
 import { existsSync, statSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { REPOS_META } from '../shared/manifest.js'
 import { ingestNaokuSource, ingestXingceSource, ingestGwyZhentiSource } from './poolSourceImpls.js'
 import { ingestXingceAppSource, ingestTuxingSource, ingestQiuzhaoSource, ingestCeaSource } from './poolSourceJson.js'
 import { ingestMethodologySource, ingestKadianNodes, ingestDocAssetsSource } from './poolSourceKnowledge.js'
@@ -132,7 +133,7 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
     id: 'naoku',
     tier: 'required',
     label: '深度题库（GongkaoNaoku）',
-    upstream: 'https://github.com/Hongyy177/GongkaoNaoku',
+    upstream: String(REPOS_META.GongkaoNaoku?.upstream || ''),
     /**
      * 可用判定（cycle-62）：投影库 `.naoku.db` **或**上游分片任一存在即算可用。
      *
@@ -157,7 +158,7 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
     id: 'xingcezhenti',
     tier: 'required',
     label: '行测真题库（xingcezhenti）',
-    upstream: 'https://github.com/HuangJunJie/xingcezhenti',
+    upstream: String(REPOS_META.xingcezhenti?.upstream || ''),
     available: (ctx) => existsSync(join(ctx.repoRoot, 'xingcezhenti')),
     ingest: (ctx) => ingestXingceSource(ctx),
   },
@@ -213,7 +214,7 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
     id: 'huasheng13',
     tier: 'required',
     label: '花生十三体系方法论（25 篇 · knowledge 节点）',
-    upstream: 'WangJunqing-coder/huasheng13-skill',
+    upstream: String(REPOS_META.huasheng13?.upstream || ''),
     available: (ctx) => existsSync(join(ctx.repoRoot, 'huasheng13')),
     ingest: (ctx) => ingestMethodologySource(ctx),
   },

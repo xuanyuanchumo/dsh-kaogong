@@ -90,6 +90,10 @@ test('RENDER-P-18: 按考点模式（两处条件取数迁 useApiData 后）真�
     expect(reqs.includes('/api/pool/kadians'), '切按考点未触发 /pool/kadians（path 条件取数失效）').toBe(true)
     let t = JSON.stringify(tr.toJSON())
     expect(t.includes('图形推理') && t.includes('比重'), '考点 chips 未渲染（transform 迁移回归）').toBe(true)
+    // 回归（BL-UI-42 字段错位）：考点芯片读 count 而非不存在的 c，不得出现 "图形推理 undefined"
+    const chipTexts = tr.root.findAllByType('button').map(b => String(b.props.children)).filter(x => x.includes('图形推理'))
+    expect(chipTexts.some(x => x.includes('undefined')), '考点芯片含 undefined: ' + chipTexts.join('|')).toBe(false)
+    expect(chipTexts.some(x => /图形推理\s+120/.test(x)), '考点芯片未显示真实 count: ' + chipTexts.join('|')).toBe(true)
     // 点一个考点 → /pool/papers-by-kadian（cat 条件取数）
     const chip = tr.root.findAllByType('button').find(b => String(b.props.children).includes('图形推理'))
     await act(async () => { chip.props.onClick() })

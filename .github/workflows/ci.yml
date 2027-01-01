@@ -80,11 +80,11 @@ jobs:
           REPOS_ROOT="${{ runner.temp }}/kg-repos"
           mkdir -p "$REPOS_ROOT"
           LIST="scripts/ci/question-banks.txt"
-          # 过滤注释/空行 → 「目录名 URL」逐条并发克隆；HTTPS/HTTP1.1 固定、证书校验保持开启。
+          # 过滤注释/空行 → 「目录名 URL SHA」逐条并发克隆；HTTPS/HTTP1.1 固定、证书校验保持开启。
           # 用户全局 url.* 的 SSH 重写与 credential helper 不得进入 CI 下载。
           grep -v '^\s*#' "$LIST" | grep -v '^\s*$' | (
           failed=0
-          while read -r dir url; do
+          while read -r dir url sha; do
             if [ -d "$REPOS_ROOT/$dir" ]; then
               echo "跳过 $dir（已存在）"
               continue
@@ -92,9 +92,20 @@ jobs:
             (
               echo "克隆 $dir …"
               case "$url" in https://github.com/*) ;; *) echo "不支持的测试题库地址: $url"; exit 1 ;; esac
-              GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_CONFIG_GLOBAL=/dev/null \
-                git -C "$REPOS_ROOT" -c http.version=HTTP/1.1 -c http.sslVerify=true -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
-                clone --depth 1 --single-branch --no-tags --quiet -- "$url" "$REPOS_ROOT/$dir"
+              # BL-DATA-07：有固定 SHA 时按 SHA 浅取该 commit（上游漂移不改变 CI 输入）；无 SHA 才退回 HEAD。
+              if [ -n "$sha" ]; then
+                case "$sha" in *[!0-9a-fA-F]*) echo "非法 commit SHA: $sha"; exit 1 ;; esac
+                mkdir -p "$REPOS_ROOT/$dir"
+                git -C "$REPOS_ROOT/$dir" init --quiet
+                GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_CONFIG_GLOBAL=/dev/null \
+                  git -C "$REPOS_ROOT/$dir" -c http.version=HTTP/1.1 -c http.sslVerify=true -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+                  fetch --depth 1 --no-tags --quiet -- "$url" "$sha"
+                GIT_CONFIG_GLOBAL=/dev/null git -C "$REPOS_ROOT/$dir" checkout --quiet --detach FETCH_HEAD
+              else
+                GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_CONFIG_GLOBAL=/dev/null \
+                  git -C "$REPOS_ROOT" -c http.version=HTTP/1.1 -c http.sslVerify=true -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+                  clone --depth 1 --single-branch --no-tags --quiet -- "$url" "$REPOS_ROOT/$dir"
+              fi
             ) &
           done
           # 无参 wait 会吞掉后台 clone 的失败；同一子 shell 直接逐个 wait 每个 child 的退出码。

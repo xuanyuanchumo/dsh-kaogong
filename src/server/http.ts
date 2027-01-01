@@ -156,7 +156,7 @@ function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signa
     methodologyApi: makeMethodologyApi({ pkgRoot: PKG_ROOT, repoRoot: root, dataDir: DATA_DIR, store, dataCtx }),
     // cycle-21 纸质补录域（issue #3）：搜索/补录/撤销，指纹与错题本同源
     // v9：搜索通道收敛为「池检索」唯一通道（naoku 直读与真题卷目录扫描已删除）
-    historyApi: makeHistoryApi({ store, repoRoot: root, dataCtx }),
+    historyApi: makeHistoryApi({ store, repoRoot: root, dataCtx, readHistorySearch: (args) => poolApi.historySearchAsync(args) }),
     poolApi,
     studyPlan: makeStudyPlan(PLAN_FILE),
   })

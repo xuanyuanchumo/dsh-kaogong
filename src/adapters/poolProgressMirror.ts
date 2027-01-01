@@ -47,6 +47,11 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   const now = new Date().toISOString()
   // 人工裁决覆盖旧 JSON 错题快照；旧最小化夹具可无该表 → 退回原 SQL。
   const canUseReview = hasQuestionReviewTable(db)
+  // v9-b（迭代VI）：旧最小化夹具/未迁移旧库可能没有 last_user_answer 列 → 有列才写，退回旧列集。
+  let hasLastUserAnswerCol = false
+  try {
+    hasLastUserAnswerCol = (db.prepare('PRAGMA table_info(wrong_book)').all() as any[]).some((r: any) => String(r.name) === 'last_user_answer')
+  } catch { hasLastUserAnswerCol = false }
   const protectedAnswerSql = canUseReview
     ? `CASE
          WHEN LENGTH(COALESCE(wrong_book.canonical_id, excluded.canonical_id, '')) > 0 THEN
@@ -86,8 +91,8 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
         `INSERT INTO wrong_book(ws, sig, module, type, stem, options, correct_answer, analysis,
            wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
            group_material, group_material_no, updated_at,
-           canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch${hasLastUserAnswerCol ? ', last_user_answer' : ''})
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${hasLastUserAnswerCol ? ',?' : ''})
          ON CONFLICT(ws, sig) DO UPDATE SET
            module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
            -- 个人人工裁决是有效答案：旧 progress JSON 快照不得把它覆盖回去。
@@ -109,6 +114,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+           ${hasLastUserAnswerCol ? "last_user_answer=COALESCE(NULLIF(excluded.last_user_answer,''), wrong_book.last_user_answer)," : ''}
            origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
       // 新插入的行不在 ON CONFLICT 分支内，也须先应用有效裁决，不能把旧值写进新镜像行。
@@ -139,6 +145,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
              */
             kgSrsDueAt(Number(w.lastAt || 0) || Date.now(), w.box), String(w.lastResult || ''),
             w.historical ? 1 : 0, w.fromImport || null,
+            ...(hasLastUserAnswerCol ? [w.lastUserAnswer == null ? null : String(w.lastUserAnswer)] : []),
           )
           keepSigs.push(String(w.sig || ''))
           out.wrongRows++

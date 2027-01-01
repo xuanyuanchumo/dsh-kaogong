@@ -11,6 +11,7 @@
  */
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import { setupDomain } from '../_harness/server.mjs'
+import { HUASHENG13_CORPUS_COUNT } from '../../dist/adapters/huasheng13.js'
 
 let h = null
 const HU = (p) => `/api/huasheng13${p}${p.includes('?') ? '&' : '?'}ws=PROJ_VTEST_HS13B`
@@ -56,11 +57,11 @@ test('HS13-05 doc?file=ziliao-fenxi 返回 markdown 含「ABRX」+ 元信息完�
   expect(d.file === 'ziliao-fenxi' && d.moduleId === 'ziliao' && d.chars > 0 && d.formulas > 0 && typeof d.weight === 'number' && d.weight > 1).toBe(true)
 })
 
-test('HS13-05 未知 file 受控（200 + {error} + known 25 清单）+ 缺 file 受控降级', async () => {
+test('HS13-05 未知 file 受控（200 + {error} + known 声明清单）+ 缺 file 受控降级', async () => {
   const r = await fetch(h.base + HU('/doc?file=__not_exist__'))
   const bad = await r.json()
   expect(r.status).toBe(200)
-  expect(typeof bad.error === 'string' && bad.error.length > 0 && Array.isArray(bad.known) && bad.known.length === 25 && bad.known.indexOf('ziliao-fenxi') >= 0).toBe(true)
+  expect(typeof bad.error === 'string' && bad.error.length > 0 && Array.isArray(bad.known) && bad.known.length === HUASHENG13_CORPUS_COUNT && bad.known.indexOf('ziliao-fenxi') >= 0).toBe(true)
   const r2 = await fetch(h.base + HU('/doc'))
   const d2 = await r2.json()
   expect(r2.status).toBe(200)
@@ -105,7 +106,7 @@ test('HS13-07 配套练习：total/n/returned/hasMore 四元组 + 题目形状 +
   expect(sl.returned).toBe(18)
   expect(sl.items.every(q => q.answerIsLetter === false), '数量关系全为文字作答').toBe(true)
   const bad = await h.J(HU('/practice?file=__not_exist__'))
-  expect(!!bad.error && Array.isArray(bad.known) && bad.known.length === 25).toBe(true)
+  expect(!!bad.error && Array.isArray(bad.known) && bad.known.length === HUASHENG13_CORPUS_COUNT).toBe(true)
 })
 
 test('HS13-08 trace 六端点槽位（对象槽）+ searches 四元组 + docs 读取统计 + recent 字段', async () => {
@@ -123,6 +124,10 @@ test('HS13-08 trace 六端点槽位（对象槽）+ searches 四元组 + docs �
   expect(Array.isArray(tr.recent) && tr.recent.length > 0 &&
     tr.recent.every(x => typeof x.at === 'number' && typeof x.kind === 'string' &&
       typeof x.detail === 'string' && typeof x.ms === 'number')).toBe(true)
+  // 回归（v1.53 拆分误读 idx.raw）：统一库已就绪时索引应来自知识表，白盒字段必须如实投影
+  expect(tr.corpus && tr.corpus.indexed === true && tr.corpus.source === 'db' &&
+    tr.corpus.degraded === false && typeof tr.corpus.builtAt === 'number' && tr.corpus.builtAt > 0 &&
+    typeof tr.corpus.buildMs === 'number' && tr.corpus.error === '').toBe(true)
 })
 
 test('HS13-08 命中计数单调递增 + 全文读取按 file 分键 + 环形缓冲容量', async () => {

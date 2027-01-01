@@ -164,10 +164,13 @@ function upsertWrong(progress: any, q: any) {
       seq: Number(q.no || q.number || 0) || null,
       kadian: q.kadian || null,
       materialRef: q.materialRef || '',
-      groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0 }
+      groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0,
+      lastUserAnswer: q.userAnswer != null && String(q.userAnswer).trim() ? String(q.userAnswer).trim().toUpperCase() : null }
     progress.wrongBook.push(item)
   }
   item.wrongCount++
+  // 每次答错都刷新「最近一次作答」，让错题复盘能显示「你选的/你的答案」（旧快照无该字段时按可选处理）。
+  if (q.userAnswer != null && String(q.userAnswer).trim()) item.lastUserAnswer = String(q.userAnswer).trim().toUpperCase()
   /**
    * 答错降箱：复习间隔缩短。
    *
