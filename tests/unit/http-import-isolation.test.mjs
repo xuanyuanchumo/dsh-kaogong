@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve, isAbsolute } from 'node:path'
 import { createServer } from 'node:net'
 import { pathToFileURL } from 'node:url'
 
@@ -78,7 +78,9 @@ describe('HTTP module import isolation and explicit activation', () => {
       expect(explicit.adopted).toBe(false)
       expect(['not-needed', 'migrated', 'already-migrated']).toContain(explicit.migration)
       expect(explicit.version).toBe(JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version)
-      expect(explicit.dbPath.toLowerCase().startsWith(canary.toLowerCase() + '\\')).toBe(true)
+      // Windows/POSIX 都要核对真实落盘位置：不得在断言里硬编码反斜杠分隔符。
+      expect(isAbsolute(explicit.dbPath)).toBe(true)
+      expect(resolve(explicit.dbPath)).toBe(resolve(canary, '.kaogong.db'))
       expect(explicit.files).toContain('.kaogong.db')
       expect(explicit.closed).toMatchObject({ closed: true, timedOut: false })
       expect(explicit.again).toMatchObject({ timedOut: false })
@@ -95,7 +97,9 @@ describe('HTTP module import isolation and explicit activation', () => {
       expect(compiled).toMatch(/export const attachWebRoute = \(/)
     } finally {
       const expected = resolve(scratch)
-      if (expected.startsWith(resolve(tmpdir()) + '\\') && expected !== resolve(tmpdir())) rmSync(expected, { recursive: true, force: true })
+      const insideTmp = relative(resolve(tmpdir()), expected)
+      // 仅清本测试 mkdtemp 子目录；POSIX 同样能跑，且拒绝 ".." 或绝对路径越界。
+      if (insideTmp && insideTmp !== '..' && !insideTmp.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) && !isAbsolute(insideTmp)) rmSync(expected, { recursive: true, force: true })
     }
   })
 })
