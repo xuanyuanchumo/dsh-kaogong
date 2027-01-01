@@ -31,7 +31,7 @@ import {
   withTxAsync, POOL_SCHEMA_VERSION,
 } from './poolDb.js'
 import { backfillContentFpFamilies } from './poolUpsert.js'
-import { backfillQuestionImageFlags, recordMigration } from './poolMaintenance.js'
+import { backfillQuestionImageFlags, recordMigration, pruneDanglingQuestionDerivatives } from './poolMaintenance.js'
 import { reapplySavedQuestionReviews } from './questionReview.js'
 import { ingestAll, registrySnapshot, sourceFingerprints, SOURCE_REGISTRY, type IngestProgress, type IngestFailure } from './poolSources.js'
 export { stripHtmlKeepImg, extractImages } from './poolSourceImpls.js'
@@ -117,16 +117,15 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       checkAbort()
 
       /**
-       * ③ **故障闸（cycle-61 v9-b·关键）**：全量重建清空过表，此时若有源**异常**
-       * （源实现抛错 = bug/上游格式变了/IO 故障），继续提交就会永久丢掉该源原有数据。
-       * 真实事故：故障注入后重建仍 `ok:true`，gk-tuxing 354 题被静默删除。
-       * 处置：全量模式下一旦有 `kind:'exception'` → 抛错让事务整体回滚（宁可这次不更新，
-       * 也不把用户的库改成残缺状态）。增量模式不清表，失败源原有数据仍在，跳过即安全。
+       * ③ **故障闸（全量/增量统一）**：任何源异常或部分写入失败都让整轮事务回滚。
+       * 全量清空后提交残缺数据会删除原源；增量若提交部分贡献，同样污染旧行且会推进
+       * `source_fingerprints`，使下次增量误以为该源已成功更新。宁可保留上一份完整快照，
+       * 也不把「部分成功」记成成功；修复后下一次增量仍会检测到变化并重试同一源。
        */
       const exceptions = failures.filter(f => f.kind === 'exception')
-      if (clearing && exceptions.length) {
+      if (exceptions.length) {
         throw Object.assign(
-          new Error('有 ' + exceptions.length + ' 个源摄入失败，已整体回滚：' +
+          new Error('有 ' + exceptions.length + ' 个源摄入失败，整轮事务已回滚：' +
             exceptions.map(f => f.source + '（' + f.reason + '）').join('；')),
           { failures },
         )
@@ -136,10 +135,10 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       progress('postprocess')
       // 孤儿出处清理：cf 归并/覆盖后可能有 question_source 行指向不存在的题
       let orphanSrc = 0
+      let danglingPruned: any = { relations: 0, sources: 0, analyses: 0 }
       try {
-        const before = (db.prepare('SELECT COUNT(*) c FROM question_source').get() as any).c
-        db.exec('DELETE FROM question_source WHERE canonical_id NOT IN (SELECT canonical_id FROM question)')
-        orphanSrc = before - (db.prepare('SELECT COUNT(*) c FROM question_source').get() as any).c
+        danglingPruned = pruneDanglingQuestionDerivatives(db)
+        orphanSrc = danglingPruned.sources
       } catch { /* 清理失败不阻塞重建 */ }
       // content_fp 家族富字段回填（必须在 FTS rebuild 之前：FTS 基于最终 kadian/stem 文本）
       const enrichedRows = backfillContentFpFamilies(db)
@@ -171,7 +170,7 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
       catch { /* 指纹写失败 → 下次增量保守全量 */ }
       const totalQ = Object.values(out).reduce((s: number, x: any) => s + ((x && x.questions) || 0), 0)
       setMeta(db, 'pool_size', String(totalQ) + ':' + String(stats.relations))
-      return { out, stats, orphanSrc, enrichedRows, imageFlagReport, reviewsApplied, failures }
+      return { out, stats, orphanSrc, danglingPruned, enrichedRows, imageFlagReport, reviewsApplied, failures }
     })
 
     // ⑤ 事务已提交 → 才广播失效（提交前广播会让别的读者去重算「尚未可见」的新数据）
@@ -183,7 +182,7 @@ export async function rebuildPool(repoRoot: string, dataDir: string, opts: Rebui
     return {
       ok: true, schemaVersion: POOL_SCHEMA_VERSION, elapsedMs: Date.now() - t0,
       sources: sources.out, stats: sources.stats,
-      orphanCleaned: sources.orphanSrc, enrichedRows: sources.enrichedRows,
+      orphanCleaned: sources.orphanSrc, danglingPruned: sources.danglingPruned, enrichedRows: sources.enrichedRows,
       reviewsApplied: sources.reviewsApplied, imageFlagsRecomputed: sources.imageFlagReport?.updated || 0, imageFlagReport: sources.imageFlagReport,
     }
   } catch (e: any) {
@@ -234,8 +233,11 @@ export async function incrementalRebuild(repoRoot: string, dataDir: string, opts
     const diag: any = { hasPrev: !!prev, prevRaw, prevParseError, currentSources: Object.keys(current).length }
 
     if (prev && typeof prev === 'object') {
-      for (const [id, fp] of Object.entries(current)) if (prev[id] && prev[id] === fp) skip.add(id)
-      const changed = Object.keys(current).filter(id => !skip.has(id))
+      // 只有非空且逐字一致的指纹才可跳过；空指纹代表不可判定，必须保守重跑。
+      // 历史指纹有而当前不可用的源也算变化，避免「记录仍声称已摄入」的陈旧成功快照。
+      for (const [id, fp] of Object.entries(current)) if (fp && prev[id] === fp) skip.add(id)
+      const ids = new Set([...Object.keys(current), ...Object.keys(prev)])
+      const changed = [...ids].filter(id => !skip.has(id))
       diag.skipped = [...skip]
       diag.changed = changed
       if (!changed.length) {

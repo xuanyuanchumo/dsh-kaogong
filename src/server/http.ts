@@ -267,8 +267,8 @@ function rebuildDomains() {
     try { resetGateState() } catch { /* 冷却清除失败只延长重建，不阻断换根 */ }
     void retireGeneration(oldScope.signal, BG_WAIT_MS, oldDomains, false, oldOwner)
   }
-  domains = buildDomains(next, activeScope.signal, activeOwner)
   if (changed) {
+    domains = buildDomains(next, activeScope.signal, activeOwner)
     resetPaperIndex()
     // 若旧代仍为同步测试在途，resetPoolDb 的代际保护会拒绝晚到的 open；
     // 普通热切换由 retireCurrent().finally 再关一次，确保排空后才释放连接。
@@ -282,6 +282,12 @@ function rebuildDomains() {
     kgCache.invalidate({ domain: 'domains' })
     kgCache.invalidate({ domain: 'paperIndex' })
     resetTuxing()
+  } else if (domains) {
+    // 同根刷新（mirror 等配置保存）不得替换域工厂实例：旧代受管 worker/回填仍归原
+    // owner 管理，替换引用会让 shutdown 漏掉它们并产生第二代回填线程。
+    // getRepoRoot() 已动态读取最新配置；repoManager/后续作业按需读取新配置，无需重建域。
+  } else {
+    domains = buildDomains(next, activeScope.signal, activeOwner)
   }
   return { root: next, changed }
 }

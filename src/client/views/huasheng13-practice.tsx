@@ -29,16 +29,24 @@ export function Hs13Practice(props: Hs13PracticeProps) {
     const [idx, setIdx] = React.useState(0);
     const [marks, setMarks] = React.useState({});
     const [nonce, setNonce] = React.useState(0);
+    const [filesErr, setFilesErr] = React.useState('');
+    const [filesNonce, setFilesNonce] = React.useState(0);
     // 练习文件清单：六模块 examples + 顶层 examples（字段缺失则清单为空，不影响主流程）
     React.useEffect(() => {
         let dead = false;
+        setFilesErr('');
         if (typeof api !== 'function')
             return () => { };
         (async () => {
             try {
-                const c = await api('/huasheng13/catalog').catch(() => null);
+                const c = await api('/huasheng13/catalog');
                 if (dead)
                     return;
+                if (c && c.error) {
+                    setFiles([]);
+                    setFilesErr(String(c.hint || c.error));
+                    return;
+                }
                 const list: any[] = [];
                 const mods = c && Array.isArray(c.modules) ? c.modules : [];
                 for (const m of mods) {
@@ -52,17 +60,20 @@ export function Hs13Practice(props: Hs13PracticeProps) {
                         list.push({ file: String(e.file), title: String(e.title || e.file), label: '真题 · ' + String(e.title || e.file), color: C_SUCCESS });
                 }
                 setFiles(list);
+                setFilesErr('');
                 if (list.length) {
                     setFile((prev: any) => (list.some((x) => x.file === prev) ? prev : list[0].file));
                 }
             }
-            catch {
-                if (!dead)
+            catch (e) {
+                if (!dead) {
                     setFiles([]);
+                    setFilesErr(String((e && (e as Error).message) || e || '方法论文档清单加载失败'));
+                }
             }
         })();
         return () => { dead = true; };
-    }, [api]);
+    }, [api, filesNonce]);
     // 抽题：file / nonce（重抽）变化即重取；n=20 一次取足，前端分页
     React.useEffect(() => {
         let dead = false;
@@ -164,7 +175,13 @@ export function Hs13Practice(props: Hs13PracticeProps) {
                             ...(f.file === file ? { background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0 } : {}),
                         }}
                         onClick={() => pickFileChip(f.file)}>{f.label || f.title}</button>)
-                    : <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>练习清单读取中…</span>}
+                    : filesErr
+                        ? <span data-kg-hs13-files-err="1" style={{ fontSize: 11.5, color: C_AMBER }}>
+                            {'练习清单加载失败：' + filesErr}
+                            <button type="button" style={{ ...KV_BTN, marginLeft: 6, padding: '2px 8px', fontSize: 10.5 }}
+                                onClick={() => setFilesNonce((n: any) => n + 1)}>重试</button>
+                        </span>
+                        : <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>练习清单读取中…</span>}
                 <button style={{ ...KV_BTN, marginLeft: 'auto', fontSize: 11 }}
                     onClick={() => { setMarks({}); setNonce((n: any) => n + 1); }}>重新抽题</button>
             </div>
@@ -256,9 +273,14 @@ export function Hs13Trace(props: Hs13TraceProps) {
         ;
         (async () => {
             try {
-                const d = await api('/huasheng13/trace');
+                const d: any = await api('/huasheng13/trace');
                 if (dead)
                     return;
+                if (d && d.error) {
+                    setTr(null)
+                    setErr(String(d.hint || d.error))
+                    return
+                }
                 setTr(d && typeof d === 'object' ? d : null);
                 setErr('');
             }
@@ -299,6 +321,8 @@ export function Hs13Trace(props: Hs13TraceProps) {
                 {tr && tr.at ? <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{'采样 ' + hs13FmtTime(tr.at)}</span> : null}
             </div>
             {err ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'' + err}</div> : null}
+            {err && typeof api === 'function' ? <button className="kg-navbtn" type="button" onClick={() => setNonce((n: any) => n + 1)}>重试</button> : null}
+            {tr && (tr as any).degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'链路追踪降级：' + String((tr as any).error || '索引未就绪')}</div> : null}
             {!tr && !err ? <KgLoad label="读取链路追踪…" pad={26} /> : null}
             {/* 量化卡 */}
             {tr ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 10, marginBottom: 14 }}>
@@ -351,9 +375,9 @@ export function Hs13Trace(props: Hs13TraceProps) {
                     {corpus.updateHint ? <div style={{ marginTop: 6, fontSize: 10.5, lineHeight: 1.7, color: corpus.updateHint.stale ? C_AMBER : 'var(--text-faint)' }}>
                         {'语料版本：最后变更 ' + String(corpus.updateHint.lastChangedAt || '—') + '（' + (corpus.updateHint.lastChangedDaysAgo || 0) + ' 天前）'}
                         {corpus.updateHint.stale ? ' · 超过 30 天未更新' : ''}
-                        <span style={{ marginLeft: 6, cursor: 'pointer', color: '#4f46e5', fontWeight: 700 }}
-                            onClick={() => { try { if (typeof props.onGo === 'function') props.onGo('repos', {}) } catch {} }}
-                            title="打开题库管理检查语料更新（pull 即可，fixtureHash 自动失效快照）">{'去题库管理更新'}</span>
+                        {typeof props.onGo === 'function' ? <button type="button" style={{ ...KV_BTN, marginLeft: 6, padding: '2px 8px', fontSize: 10.5, color: '#4f46e5', fontWeight: 700 }}
+                            onClick={() => props.onGo!('repos', {})}
+                            title="打开题库管理检查语料更新（pull 即可，fixtureHash 自动失效快照）">{'去题库管理更新'}</button> : null}
                     </div> : null}
                 </Card>
             </div> : null}

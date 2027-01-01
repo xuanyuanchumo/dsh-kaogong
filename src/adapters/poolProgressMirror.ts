@@ -63,7 +63,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   try {
     withTx(db, () => {
     /**
-     * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
+     * ① 错题管理：**逐行 UPSERT（纯增量镜像，不做快照缺席删除）**（AUDIT-08）。
      *
      * ── 收敛前是「DELETE 全删 + 全量 INSERT」 ──
      * 那套语义会把**只有库侧才有的增强列**洗掉：JSON 快照里没有
@@ -79,7 +79,9 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
      * ── 新语义 ──
      *   · UPSERT 保留 JSON 权威的字段（wrong_count/box/mastered/last_at…）；
      *   · **增强列用 COALESCE 保住库侧现值**（JSON 没有 → 不覆盖）；
-     *   · 删除只针对「JSON 里已不存在的 sig」（差集），不再整本清空。
+     *   · 错题读路径库优先，JSON 快照缺席不能证明用户删除。显式移除走
+     *     `/api/wrong/remove` → `removeWrongEntry`；补录撤销走批次精确回滚；
+     *     因此本镜像绝不按快照差集删库，避免后台/旧快照/并发答错误删库内独有错题。
      */
     if (Array.isArray(progress.wrongBook)) {
       const keepSigs: string[] = []
@@ -148,21 +150,15 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             ...(hasLastUserAnswerCol ? [w.lastUserAnswer == null ? null : String(w.lastUserAnswer)] : []),
           )
           keepSigs.push(String(w.sig || ''))
+          // 在线答错命中补录题：保留统计/排期，但清除 origin_batch（撤销旧批次不得误删）。
+          if (w.historicalOnline && !w.fromImport) {
+            db.prepare('UPDATE wrong_book SET origin_batch=NULL WHERE ws=? AND sig=?').run(key, String(w.sig))
+          }
           out.wrongRows++
         } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }
       }
-      /**
-       * 差集删除：只删「JSON 里已不存在」的行（用户移除错题）。
-       * 这是整本替换语义里**唯一必要**的那一半——保留它、删掉「先全删」。
-       */
-      try {
-        if (keepSigs.length) {
-          const placeholders = keepSigs.map(() => '?').join(',')
-          db.prepare(`DELETE FROM wrong_book WHERE ws=? AND sig NOT IN (${placeholders})`).run(key, ...keepSigs)
-        } else {
-          db.prepare('DELETE FROM wrong_book WHERE ws=?').run(key)
-        }
-      } catch { /* 差集删除失败不影响已 UPSERT 的行 */ }
+      // 显式删除只能经领域命令（/api/wrong/remove、补录撤销）。本镜像绝不按 JSON 缺席删库。
+      void keepSigs
     }
     // ② 刷题管理/进度快照/补录台账等域对象 → user_kv（JSON 原样，新增域零 DDL）
     // 域清单：progress(byModule)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)

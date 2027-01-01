@@ -33,6 +33,9 @@ export function statusForPayload(p: any): number {
   const msg = String((p && p.error) || '')
   if (!msg) return 200
   const code = readErrorCode(p)
+  // 请求形状/参数校验错误（errFields('BAD_REQUEST') 为路由层不可重试）应映射 400；
+  // 业务性不可用（如 POOL_NOT_READY）仍保持 200 业务载荷兼容。
+  if (code === 'BAD_REQUEST') return 400
   if (code === 'METHOD_NOT_ALLOWED') return 405
   if (code === 'UNKNOWN_API') return 404
   if (code === 'PAYLOAD_TOO_LARGE') return 413

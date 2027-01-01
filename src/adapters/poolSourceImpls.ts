@@ -27,7 +27,7 @@ export function stripHtmlKeepImg(s: any): string {
   return kgStripHtmlKeepImg(s)
 }
 
-/** 提取 img src 列表（图片只引用不复制——存 {source, relPath}） */
+/** 提取题面图片 src 列表（只引用不复制——存 {source, relPath}） */
 export function extractImages(s: any): Array<{ source: string, relPath: string }> {
   const out: Array<{ source: string, relPath: string }> = []
   const IMG_RE = /<img[^>]*\ssrc=["']([^"']+)["'][^>]*\/?>/gi
@@ -39,6 +39,39 @@ export function extractImages(s: any): Array<{ source: string, relPath: string }
     out.push({ source: 'naoku', relPath: rel.replace(/^(\.\.\/)+/, '') })
   }
   return out
+}
+
+/**
+ * naoku 题面图片资产清单唯一入口：题干/选项/材料的 <img>、已转 kgimg 占位，加上上游
+ * 为**题面**生成的 img_refs（以 `,` / `\,` 分隔，不从解析文本反推）。解析图只存
+ * 原解析，不进题面清单也不抬高 has_image；去重按归一化相对路径稳定排序。
+ */
+function collectNaokuImages(r: any, normOpts: string, stem: string, matText: string): Array<{ source: string, relPath: string }> {
+  const seen = new Set<string>()
+  const out: Array<{ source: string, relPath: string }> = []
+  const add = (raw: string) => {
+    let rel = String(raw || '').trim().replace(/\\/g, '/').replace(/\\,/g, ',')
+    rel = rel.replace(/^\/+/, '')
+    if (!rel || /^(?:https?:|data:)/i.test(rel)) return
+    rel = rel.replace(/^(?:\.\.\/)+/, '').replace(/^\/+/, '')
+    // 统一前缀，同时保留原有相对路径（不越出素材根的不同写法在服务端再安全校验）。
+    if (!rel || seen.has(rel)) return
+    seen.add(rel)
+    out.push({ source: 'naoku', relPath: rel })
+  }
+  for (const field of ['stem', 'options', 'material']) {
+    const text = String(r[field] ?? '')
+    for (const m of text.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)) add(m[1])
+    for (const m of text.matchAll(/【图:kgimg:\/\/([^】]+)】/g)) add(m[1])
+  }
+  // img_refs 同时包含解析图；只认确实出现在题面/选项/材料里的引用，
+  // 避免仅解析图的行被判为 has_image=1（BL-DATA-14 口径）。
+  const faceBlob = `${stem}\n${normOpts}\n${matText}`
+  for (const part of String(r.img_refs ?? '').split(/\\,|,\s*/)) {
+    const rel = String(part || '').trim().replace(/\\/g, '/').replace(/^\/+/, '')
+    if (rel && faceBlob.includes(rel)) add(part)
+  }
+  return out.sort((a, b) => a.relPath.localeCompare(b.relPath))
 }
 
 /** options 归一：上游 JSON 数组 → 规范 JSON（保留 img 占位） */
@@ -63,26 +96,34 @@ function normalizeOptions(raw: any): string {
  */
 export async function ingestNaokuSource(ctx: any): Promise<any> {
   const { db, repoRoot, dataDir } = ctx
-  let src = join(dataDir, '.naoku.db')
-  if (!existsSync(src)) {
-    // 投影库缺失 → 先合并分片（cycle-62：用户/CI 从未访问深度题库端点时，
-    // 池摄入会静默跳过 naoku —— 少 27,506 题五维 + kadian 边）。
-    // 合并只写本地 data/（**绝不写上游仓**——载体隔离守卫 SMOKE-KGDB-05）。
-    try {
-      const naokuMod = await import('./naoku.js')
-      const merged = naokuMod.ensureNaokuDb(repoRoot, dataDir)
-      if (merged) src = merged
-    } catch { /* 合并失败 → 下面的 skipped 分支如实上报 */ }
+  const fallback = join(dataDir, '.naoku.db')
+  const upstreamDir = join(repoRoot, 'GongkaoNaoku')
+  let hadInput = existsSync(fallback) || existsSync(join(upstreamDir, 'kaogong.db'))
+  if (!hadInput) {
+    try { hadInput = readdirSync(upstreamDir).some(n => /^kaogong\.db\.part-\d+$/.test(n)) } catch { /* 无上游目录 */ }
   }
-  if (!existsSync(src)) return { source: 'naoku', skipped: true, reason: '上游投影库不存在（.naoku.db）' }
+  let src = fallback
+  // 每次都校验投影来源与完整性：旧投影存在不等于它仍对应当前上游分片。
+  // 合并在适配器内原子替换本地文件，绝不写上游仓（载体隔离 SMOKE-KGDB-05）。
+  try {
+    const naokuMod = await import('./naoku.js')
+    const merged = naokuMod.ensureNaokuDb(repoRoot, dataDir)
+    if (merged) src = String(merged)
+    else if (hadInput) throw new Error('上游分片/单文件或本地旧投影缺失/损坏，合并校验失败')
+    else return { source: 'naoku', skipped: true, reason: '上游投影库不存在（.naoku.db）' }
+  } catch (e: any) {
+    if (!hadInput) throw e
+    throw new Error('naoku 投影准备失败: ' + String((e && e.message) || e))
+  }
+  if (!existsSync(src)) throw new Error('naoku 投影库不存在或不可读: ' + src)
   let upstream: any = null
   try {
     const mod = await import('node:sqlite')
     const DatabaseSync = mod.DatabaseSync || (mod.default && mod.default.DatabaseSync)
-    if (!DatabaseSync) return { source: 'naoku', skipped: true, reason: 'node:sqlite 不可用' }
+    if (!DatabaseSync) throw new Error('node:sqlite 不可用')
     upstream = new DatabaseSync(src, { readOnly: true })
   } catch (e: any) {
-    return { source: 'naoku', skipped: true, reason: '上游库打开失败: ' + (e && e.message) }
+    throw new Error('上游库打开失败: ' + String((e && e.message) || e))
   }
 
   const stats: any = { questions: 0, relations: 0, materials: 0, appearances: 0, reviews: 0, skipped: false, lastError: '', errorCount: 0, dbgIns: 0, dbgMerge: 0 }
@@ -122,17 +163,22 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
     const insQ = prepareQuestionUpsert(db)
 
     const rows = upstream.prepare('SELECT * FROM questions').all()
+    /** qid → 合并后生效 canonical。跨题引用与回读只认最终存在的题，不指向被归并掉的幽灵 qid。 */
+    const qidCanon = new Map<string, string>()
+    const pendingRelated: Array<{ canon: string, rid: string, ev: string }> = []
     // 单源一个事务（设计 §9c.5；性能关键：无事务时逐条 fsync → 421s，事务内 → 秒级）
     withTx(db, () => {
     for (const r of rows as any[]) {
       const qid = String(r.qid ?? '').trim()
       const fp = fpByQid.get(qid) || ''
       const stem = stripHtmlKeepImg(r.stem)
+      const normOpts = normalizeOptions(r.options)
       // cycle-40b：naoku 也走 cf 合并（与 xingce-app/gwy 同题内容归一）——
       // naoku 排在注册表首位，是「主行持有者」；其后源命中 cf 挂到 naoku 行下。
       // naoku 自身内部姊妹题（上游同文双题）也归并——cf 指纹首见为准。
-      const cfOwn = contentFingerprint(stem, normalizeOptions(r.options))
+      const cfOwn = contentFingerprint(stem, normOpts)
       const canon0 = deriveCanonicalId(qid, fp, stem)
+      qidCanon.set(qid, canon0)
       let mergeTarget: string | null = null
       if (cfOwn) {
         try {
@@ -141,8 +187,7 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
         } catch { /* 查重失败 → 正常 */ }
       }
       const canon = mergeTarget || canon0
-      void canon0
-      const imgs = extractImages(r.stem)
+      if (mergeTarget) qidCanon.set(qid, mergeTarget)
       const materialRef = String(r.material_ref ?? '').trim()
       // cycle-43（材料保真·用户报修「抽到题目没有对应的材料」）：
       // 上游 naoku 的 `material` 列是**材料正文**（99.6% 资料分析题带：3636/3649 实测），
@@ -150,11 +195,11 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       // 归并回填也不含材料列 → 3643 条资料分析题在统一池里恒无材料（不可作答的死题）。
       // 正解：正文占位化后进 group_material（与 xingce-app 摄入同语义）；ref 保持身份键。
       const matText = stripHtmlKeepImg(r.material ?? '')
+      const imgs = collectNaokuImages(r, normOpts, stem, matText)
       // 材料号：上游 naoku 无材料序号（material_ref 头部数字是上游内部 ID，非序号——
       // 臆造会渲染出「材料 3680726」这类误导徽章）→ 恒 0，UI 徽章降级与 xingce-app 同形态
       const matNo = 0
       // 材料段内的统计图表也要可作答（cycle-22 教训同族：剥 HTML 必须保留 img 占位）
-      const matImgs = extractImages(r.material ?? '')
       try {
         if (mergeTarget) {
           stats.dbgMerge++
@@ -182,11 +227,11 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
                n_paper=CASE WHEN question.n_paper = 0 THEN ? ELSE question.n_paper END,
                group_material=CASE WHEN LENGTH(question.group_material) = 0 THEN ? ELSE question.group_material END,
                group_material_no=CASE WHEN question.group_material_no = 0 THEN ? ELSE question.group_material_no END,
-               has_image=CASE WHEN question.has_image = 1 THEN 1 ELSE ? END
+               images=CASE WHEN LENGTH(question.images) > 2 THEN question.images ELSE ? END
              WHERE canonical_id = ?`,
           ).run(fp, stripHtmlKeepImg(r.reasoning), stripHtmlKeepImg(r.fastest), stripHtmlKeepImg(r.pitfalls),
             stripHtmlKeepImg(r.mother), stripHtmlKeepImg(r.doubt), String(r.kadian ?? ''),
-            Number(r.n_paper || 0), matText, matNo, matImgs.length ? 1 : 0, mergeTarget)
+            Number(r.n_paper || 0), matText, matNo, JSON.stringify(imgs), mergeTarget)
           // 归并行后以合并后正文重算统一标志（纳库主行可能无图但贡献材料图；不能只信源自身的 stem imgs）。
           recomputeQuestionImageFlag(db, mergeTarget)
           // 归并行也登记 HAS_MATERIAL 边（材料真实存在即登记；putRelation 唯一键幂等，重复登记无害）
@@ -199,24 +244,24 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
           qid, fp, canon, 'naoku', qid,
           String(r.module ?? ''), String(r.category ?? ''), String(r.kadian ?? ''), '', String(r.qtype ?? ''),
           String(r.ask_model ?? ''),
-          stem, normalizeOptions(r.options), String(r.answer ?? ''), stripHtmlKeepImg(r.analysis),
+          stem, normOpts, String(r.answer ?? ''), stripHtmlKeepImg(r.analysis),
           stripHtmlKeepImg(r.reasoning), stripHtmlKeepImg(r.fastest), stripHtmlKeepImg(r.pitfalls), stripHtmlKeepImg(r.mother),
           stripHtmlKeepImg(r.doubt), String(r.related ?? ''),
           matText, matNo, materialRef,
-          JSON.stringify(imgs), imgs.length ? 1 : 0,
+          JSON.stringify(imgs), 0,
           Number(r.freq || 0), String(r.paper ?? ''), String(r.region ?? ''), String(r.year ?? ''),
           0, Number(r.n_paper || 0), new Date().toISOString(), cfOwn,
         )
         stats.dbgIns++
         stats.questions++
         // 全新库抽题有效性物化列（naoku 直写 insQ.run 不写这两列 → 新库 is_single_choice 默认 0 被过滤）。
-        materializeQuestionFlags(db, canon, { stem, options: normalizeOptions(r.options), answer: String(r.answer ?? '') })
+        materializeQuestionFlags(db, canon, { stem, options: normOpts, answer: String(r.answer ?? '') })
         recomputeQuestionImageFlag(db, canon)
         putAnalysis(db, canon, 'naoku', qid, stripHtmlKeepImg(r.analysis), String(r.answer ?? ''))
       } catch (e: any) {
         if (stats.errorCount === 0) console.error('[naoku-dbg] 首错行详情:', JSON.stringify({ qid, fp: (fp || '').slice(0, 8), cfOwn: (cfOwn || '').slice(0, 8), stemLen: stem.length, optsLen: String(normalizeOptions(r.options) || '').length, argsLen: 34 }))
-        if (!stats.errorCount) stats.errorCount = 0
         stats.errorCount++
+        if (!stats.lastError) stats.lastError = '写入失败 qid=' + qid + ': ' + String((e && e.message) || e).slice(0, 160)
         if (stats.errorCount <= 3) console.error('[naoku-ingest] 首批插入失败详情:', e && e.message)
       }
 
@@ -240,18 +285,21 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       if (String(r.category ?? '').trim()) { putRelation(db, 'IN_MODULE', 'question', canon, 'category', String(r.category).trim(), 1.0, ev); stats.relations++ }
       if (String(r.related ?? '').trim()) {
         for (const rid of String(r.related).split(/[,;]/).map(s => s.trim()).filter(Boolean)) {
-          const rc = deriveCanonicalId(rid, '', '')
-          putRelation(db, 'RELATED_TO', 'question', canon, 'question', rc, 1.0, ev); stats.relations++
+          pendingRelated.push({ canon, rid, ev })
         }
       }
-      if (String(r.mother ?? '').trim()) {
-        const mid = String(r.mother).trim()
-        putRelation(db, 'DERIVED_FROM', 'question', canon, 'question', deriveCanonicalId(mid, '', ''), 1.0, ev); stats.relations++
-      }
+      // 上游 `mother` 是母题方法说明正文（非题目标识），只作为五维字段保存；
+      // 未提供真实母题 ID 时不生成 DERIVED_FROM，避免产生 q:<整段文字> 幽灵目标。
       if (String(r.doubt ?? '').trim()) { putRelation(db, 'HAS_DOUBT', 'question', canon, 'doubt', canon, 1.0, ev); stats.relations++ }
       if (materialRef) { putRelation(db, 'HAS_MATERIAL', 'question', canon, 'material', materialRef, 1.0, ev); stats.relations++ }
       if (String(r.paper ?? '').trim()) { putRelation(db, 'APPEARS_IN', 'question', canon, 'paper', String(r.paper).trim(), 1.0, ev); stats.relations++ }
       if (String(r.region ?? '').trim()) { putRelation(db, 'SAME_REGION', 'question', canon, 'region', String(r.region).trim(), 1.0, ev); stats.relations++ }
+    }
+    // related 可能指向后出现的题；在 qid→最终 canonical 映射完整后再解析，防前向引用丢失。
+    // 不把非 qid 文本臆造为题；被归并掉的姊妹 qid 改指向实际存在的合并目标。
+    for (const rel of pendingRelated) {
+      const rc = qidCanon.get(rel.rid)
+      if (rc && rc !== rel.canon) { putRelation(db, 'RELATED_TO', 'question', rel.canon, 'question', rc, 1.0, rel.ev); stats.relations++ }
     }
 
     // ④ appearances：题 → 卷 出处（含 seq）+ 一题多出处登记
@@ -260,7 +308,8 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       for (const r of upstream.prepare('SELECT qid,fp,paper,region,year,module,category,seq,path FROM appearances').all() as any[]) {
         const qid = String(r.qid ?? '').trim()
         if (!qid) continue
-        const canon = deriveCanonicalId(qid, String(r.fp ?? ''), '')
+        const canon = qidCanon.get(qid)
+        if (!canon) { stats.errorCount++; if (!stats.lastError) stats.lastError = 'appearances 引用了不存在的题目 qid=' + qid; continue }
         const paper = String(r.paper ?? '').trim()
         if (!paper) continue
         const key = canon + '|' + paper
@@ -271,7 +320,10 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
         putQuestionSource(db, canon, 'naoku', paper + '#' + Number(r.seq || 0), paper, String(r.region ?? ''), String(r.year ?? ''), Number(r.seq || 0), String(r.path ?? ''))
         stats.appearances++
       }
-    } catch { /* appearances 缺失不影响主摄入 */ }
+    } catch (e: any) {
+      stats.errorCount++
+      if (!stats.lastError) stats.lastError = 'appearances 处理失败: ' + String((e && e.message) || e).slice(0, 160)
+    }
 
     // ⑤ materials：共享材料实体
     try {
@@ -279,7 +331,11 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       for (const r of upstream.prepare('SELECT mid,title,body,path FROM materials').all() as any[]) {
         const mid = String(r.mid ?? '').trim()
         if (!mid) continue
-        try { insM.run(mid, String(r.title ?? ''), stripHtmlKeepImg(r.body), String(r.path ?? '')); stats.materials++ } catch { /* 单条失败不阻塞 */ }
+        try { insM.run(mid, String(r.title ?? ''), stripHtmlKeepImg(r.body), String(r.path ?? '')); stats.materials++ }
+        catch (e: any) {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '材料写入失败 mid=' + mid + ': ' + String((e && e.message) || e).slice(0, 160)
+        }
       }
     } catch { /* materials 缺失不影响 */ }
 
@@ -289,13 +345,16 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
       for (const r of upstream.prepare('SELECT qid,official_answer,verified_answer,status,verified_at FROM review_verified').all() as any[]) {
         const qid = String(r.qid ?? '').trim()
         if (!qid) continue
-        const canon = deriveCanonicalId(qid, '', '')
+        const canon = qidCanon.get(qid) || deriveCanonicalId(qid, '', '')
         try {
           insR.run(canon, String(r.official_answer ?? ''), String(r.verified_answer ?? ''), String(r.status ?? ''), String(r.verified_at || new Date().toISOString()))
           stats.reviews++
           putRelation(db, 'REVIEWED', 'question', canon, 'review', canon, 1.0, JSON.stringify({ src: 'naoku.review_verified' }))
           stats.relations++
-        } catch { /* 单条失败不阻塞 */ }
+        } catch (e: any) {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '人工校验写入失败 qid=' + qid + ': ' + String((e && e.message) || e).slice(0, 160)
+        }
       }
     } catch { /* review 缺失不影响 */ }
     })
@@ -318,7 +377,7 @@ export function ingestXingceSource(ctx: any): any {
   const { repoRoot, db, opts = {} } = ctx
   const srcDir = join(repoRoot, 'xingcezhenti')
   if (!existsSync(srcDir)) return { source: 'xingcezhenti', skipped: true, reason: '源目录不存在' }
-  const stats = { questions: 0, relations: 0, files: 0, skipped: false }
+  const stats = { questions: 0, relations: 0, files: 0, skipped: false, errorCount: 0, lastError: '' }
 
   // cycle-40b：换共享 prepareQuestionUpsert（34 列含 content_fp；原 33 列私有版
   // 列序与新 schema 错位 → xingcezhenti 全量 1636 题 R45 复发（column index out of range）。
@@ -340,12 +399,13 @@ export function ingestXingceSource(ctx: any): any {
     const modPath = join(srcDir, dirName)
     if (!existsSync(modPath)) continue
     let files: string[] = []
-    try { files = readdirSync(modPath).filter(f => f.endsWith('.md') && !/README|说明|目录/i.test(f)) } catch { continue }
+    try { files = readdirSync(modPath).filter(f => f.endsWith('.md') && !/README|说明|目录/i.test(f)) }
+    catch (e: any) { stats.errorCount++; if (!stats.lastError) stats.lastError = '读取模块目录失败 ' + modPath + ': ' + String((e && e.message) || e); continue }
     for (const f of files) {
       if (stats.files >= maxFiles) break outer
       const full = join(modPath, f)
       let qs: any[] = []
-      try { qs = parseQuestions(full, 200) } catch (e: any) { lastError = 'parse: ' + (e && e.message); continue }
+      try { qs = parseQuestions(full, 200) } catch (e: any) { stats.errorCount++; lastError = 'parse: ' + (e && e.message); if (!stats.lastError) stats.lastError = lastError; continue }
       if (!qs.length) continue
       stats.files++
       for (const q of qs) {
@@ -391,7 +451,7 @@ export function ingestXingceSource(ctx: any): any {
           stats.questions++
           materializeQuestionFlags(db, finalCanon, { stem: String(q.stem || ''), options: JSON.stringify(q.options || {}), answer: String(q.correctAnswer || '') })
           recomputeQuestionImageFlag(db, finalCanon)
-        } catch (e: any) { lastError = 'insert: ' + (e && e.message) }
+        } catch (e: any) { stats.errorCount++; lastError = 'insert: ' + (e && e.message); if (!stats.lastError) stats.lastError = lastError }
         // 一题多出处：登记本源出处（跨源聚合——同一 canonical_id 可有 N 行）
         putQuestionSource(db, canon, 'xingcezhenti', f + '#' + q.number, String(q.paperFile || f), String(q.region || ''), String(q.year || ''), Number(q.number || 0), full)
         // 跨源 SAME_AS：qid 命中 ⇒ 与 naoku 同一 canonical_id ⇒ 关系边自动成立
@@ -435,19 +495,24 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
   try {
     ;({ loadPaper, buildPaperIndex } = await import('./paperData.js'))
   } catch (e: any) {
-    return { source: 'gwy-zhenti', skipped: true, reason: 'paperData 模块加载失败: ' + (e && e.message), questions: 0, relations: 0 }
+    const reason = 'paperData 模块加载失败: ' + (e && e.message ? e.message : String(e))
+    return { source: 'gwy-zhenti', skipped: true, lastError: reason, reason, questions: 0, relations: 0 }
   }
   let papers: any[] = []
   try {
     const idx = buildPaperIndex(repoRoot)
     papers = idx.papers || []
   } catch (e: any) {
-    return { source: 'gwy-zhenti', skipped: true, reason: '卷索引构建失败: ' + (e && e.message), questions: 0, relations: 0 }
+    const reason = '卷索引构建失败: ' + (e && e.message ? e.message : String(e))
+    return { source: 'gwy-zhenti', skipped: true, lastError: reason, reason, questions: 0, relations: 0 }
   }
-  if (!papers.length) return { source: 'gwy-zhenti', skipped: true, reason: '卷索引为空（数据根无 gwy-zhenti）', questions: 0, relations: 0 }
+  if (!papers.length) {
+    const reason = '卷索引为空（源已安装但无可解析真题卷）'
+    return { source: 'gwy-zhenti', skipped: true, lastError: reason, reason, questions: 0, relations: 0 }
+  }
 
   const maxPapers = opts.maxPapers && opts.maxPapers > 0 ? opts.maxPapers : papers.length
-  const stats = { questions: 0, relations: 0, papers: 0, materials: 0, questionExtras: 0, skipped: false, files: 0, lastError: '' }
+  const stats = { questions: 0, relations: 0, papers: 0, materials: 0, questionExtras: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'gwy-zhenti', rule: 'loadPaper' })
 
@@ -490,7 +555,11 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
       try {
         // 唯一的整卷解析点（paper-audit D：严禁二次 loadPaper/parsePaperText）
         const paper = loadPaper(repoRoot, meta.id)
-        if (!paper || paper.error || !Array.isArray(paper.questions)) continue
+        if (!paper || paper.error || !Array.isArray(paper.questions)) {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '卷解析失败 ' + meta.id + ': ' + String((paper && paper.error) || '无题目数组')
+          continue
+        }
         stats.papers++
         const builtAt = new Date().toISOString()
 
@@ -499,7 +568,11 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
         const writeMaterial = (kind: string, no: number, title: string, body: string, path: string) => {
           if (!body || typeof body !== 'string') return
           const mid = 'pm:' + meta.id + ':' + kind + ':' + no
-          try { insMaterial.run(mid, meta.id, kind, no, title, body.slice(0, 20000), path, builtAt); materialCount++ } catch { /* 单行脏数据跳过 */ }
+          try { insMaterial.run(mid, meta.id, kind, no, title, body.slice(0, 20000), path, builtAt); materialCount++ }
+          catch (e: any) {
+            stats.errorCount++
+            if (!stats.lastError) stats.lastError = '材料写入失败 ' + meta.id + ': ' + String((e && e.message) || e)
+          }
         }
         // 申论材料（paper.materials 来自 parseMaterials：{no,text}）
         for (const m of (Array.isArray(paper.materials) ? paper.materials : [])) {
@@ -554,7 +627,12 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
             paper: meta.id, region: String(paper.region || ''), year: String(paper.year || ''),
             seq: no,
           }, { evidence: ev, relations }, { db, localKey: meta.id + '#' + no, paper: meta.id, region: String(paper.region || ''), year: String(paper.year || ''), seq: no })
-          if (r.ok) stats.questions++
+          if (!r.ok) {
+            stats.errorCount++
+            if (!stats.lastError) stats.lastError = '题写入失败 ' + meta.id + '#' + no
+            continue
+          }
+          stats.questions++
           // cycle-60 R6：卷级题字段独立 UPDATE（merge 分支写 r.mergedInto，防写空行/洗先到源数据）
           const targetCanon = String(r.mergedInto || canon)
           const gno = Number(q.groupMaterialNo || 0)
@@ -567,11 +645,15 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
               String(q.relatedMaterials || ''), String(meta.id), no, matMid, targetCanon,
             )
             stats.questionExtras++
-          } catch { /* 单行 UPDATE 失败不阻塞摄入 */ }
-          putAnalysis(db, canon, 'gwy-zhenti', meta.id + '#' + no, String(q.analysis || ''), String(q.correctAnswer || '').toUpperCase())
+          } catch (e: any) {
+            stats.errorCount++
+            if (!stats.lastError) stats.lastError = '题扩展字段写入失败 ' + meta.id + '#' + no + ': ' + String((e && e.message) || e)
+          }
+        putAnalysis(db, targetCanon, 'gwy-zhenti', meta.id + '#' + no, String(q.analysis || ''), String(q.correctAnswer || '').toUpperCase())
           stats.relations += relations.length
         }
       } catch (e: any) {
+        stats.errorCount++
         stats.lastError = '卷 ' + meta.id + ': ' + (e && e.message ? e.message : String(e))
         /* 单卷失败不阻塞整轮（单源内继续） */
       }

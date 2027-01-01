@@ -81,8 +81,10 @@ test('C60-05 管理数据表：ws 第一隔离维度 + rebuild 清库不碰用�
   expect(pdb.includes('CREATE TABLE IF NOT EXISTS question_review')).toBe(true)
   // v9 新增用户态实体表（刷题会话/补录台账）同样不进派生白名单
   expect(ptBlock.includes('practice_session') || ptBlock.includes('import_batch') || ptBlock.includes('import_item')).toBe(false)
-  // 双写边界在 saveProgress（单一事实源 choke point），且动态 import 避免加载期拉起 sqlite
-  expect(ws.includes('saveProgress') && ws.includes("import('../adapters/poolDb.js')") && ws.includes('mirrorProgressToDb')).toBe(true)
+  // 双写边界在 saveProgress（单一事实源 choke point）；镜像同步入队保证与显式删除的顺序，
+  // 且依赖链不得在模块加载期拉起 node:sqlite。
+  expect(ws.includes('saveProgress') && ws.includes('mirrorProgressToDb') && ws.includes('enqueueUserWrite')).toBe(true)
+  expect(/^import\s+.*from\s+['"]node:sqlite['"]/m.test(ws), 'ws 顶层静态引入 node:sqlite').toBe(false)
 })
 
 test('C60-06 卷级元数据 schema（v7+）：paper/paper_material 派生表 + question 卷级列 + 独立 UPDATE 纪律', () => {

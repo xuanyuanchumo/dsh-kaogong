@@ -527,10 +527,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       disposed = true
       shutdown.abort(new DOMException('插件卸载', 'AbortError'))
       closing = (async () => {
+        const startedAt = Date.now()
+        const budgetMs = 900
+        const remaining = () => Math.max(0, budgetMs - (Date.now() - startedAt))
         // 先取消只读抽题/回炉/SRS 任务并等真实退出（同一预算），再等重建回收，避免旧 worker 在新代/关库后继续跑。
-        const readReport = readJobs ? await readJobs.close(250) : { timedOut: false, active: 0 }
-        // 只从共享预算中扣除实际已等待的只读退出阶段（至多 250ms），不按任务个数错误扣减。
-        const rebuild = await shutdownPoolRebuild(Math.max(100, 900 - (readReport.timedOut ? 250 : 0)), shutdown.signal)
+        const readReport = readJobs ? await readJobs.close(Math.min(250, remaining())) : { timedOut: false, active: 0 }
+        // 从同一绝对预算扣实际已耗时（不是只按是否超时估算），避免慢退出拖过宿主总宽限。
+        const rebuild = await shutdownPoolRebuild(remaining(), shutdown.signal)
         resetPoolRebuildHistory()
         return { ...rebuild, timedOut: !!(readReport.timedOut || rebuild.timedOut), readTimedOut: readReport.timedOut }
       })()

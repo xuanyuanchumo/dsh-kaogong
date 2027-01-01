@@ -246,6 +246,10 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
       w.fromImport || null,
       w.lastUserAnswer == null ? null : String(w.lastUserAnswer),
     )
+    // 在线答错命中旧补录错题后，origin_batch 表示历史导入来源，不应再驱动撤销删除。
+    if (w.historicalOnline && !w.fromImport) {
+      db.prepare('UPDATE wrong_book SET origin_batch=NULL WHERE ws=? AND sig=?').run(String(wsKey), String(w.sig))
+    }
     return true
   } catch { return false }
 }

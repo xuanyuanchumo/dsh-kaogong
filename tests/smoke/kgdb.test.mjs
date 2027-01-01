@@ -139,8 +139,10 @@ test('SMOKE-KGDB-12 contentFingerprint 保留 img 区分因子（不同图不误
   expect(pdb.includes("'|img:' + imgRefs(stem)"), 'img 因子未附入指纹').toBe(true)
   // 去扩展名（规避 DB .webp / 磁盘 .png 差异破坏跨源合并）
   expect(pdb.includes("replace(/\\.[a-z0-9]+$/i, '')"), '未去扩展名').toBe(true)
-  // 负向：不得退回「剥 img 整标签」的旧 norm 形态
-  expect(pdb.includes('.replace(/【图:kgimg:\\/\\/[^】]*】/g'), '旧剥图占位形态复辟').toBe(false)
+  // AUDIT-08：同一内容在图推/naoku 间分别用 <img> 和 kgimg 占位；imgRefs 必须同时收集两种写法，
+  // norm 剥除占位文本只用于正文等价，图片身份仍由上方 img 区分因子保留（不能退回无因子的旧剥图）。
+  expect(pdb.includes('【图:kgimg:\\/\\/([^】]+)】'), 'kgimg 占位图片因子提取缺失').toBe(true)
+  expect(pdb.includes("norm(stem) + '|img:' + imgRefs(stem)"), '剥占位后 img 因子未保留').toBe(true)
 })
 
 test('SMOKE-KGDB-13 cf 修复实测数字留档（1895 零丢失 + merge 981→9）', () => {

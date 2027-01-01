@@ -498,8 +498,17 @@ export function kgNormalizeOptions(raw: any): Record<string, string> {
     obj.forEach((item: any, i: number) => {
       if (item == null) return
       if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
-      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
-      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
+      // xingce-app/部分上游用 `label:'A', text:'正文'`：label 在 key 缺省时是键而不是正文；
+      // 真富数组 naoku 用 `key:'A', html:'正文'`，qiuzhao 用 `k:'A', t/svg:'正文'`。
+      const structuredKey = item.key ?? item.k ?? item.letter
+      const labelLooksKey = typeof item.label === 'string' && /^[A-Za-z]$/.test(item.label.trim())
+      const explicitKey = structuredKey ?? (labelLooksKey ? item.label.trim() : undefined)
+      const key = String(explicitKey ?? String.fromCharCode(65 + i))
+      const candidates = [
+        item.html, item.text, item.t, item.value, item.content, item.svg,
+      ]
+      if (!labelLooksKey || structuredKey != null) candidates.push(item.label)
+      const value = candidates.find(v => v != null && String(v) !== '')
       out[key] = String(value == null ? '' : value)
     })
     return out

@@ -201,9 +201,9 @@ export async function ensureDomain(
   // 否则 gwy-zhenti 首次入库会独占宿主事件循环，阻塞桌面更新控制消息（update-tasks/shutdown）。
   const ownedTask: OwnedWorkerTask<any> = startOwnedWorker<any>({
     async spawn(owner) {
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       const { Worker } = await import('node:worker_threads')
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       return new Worker(new URL('../adapters/domainIngestWorker.js', import.meta.url), {
         workerData: { domain: key, sources: [...spec.sources], repoRoot: ctx.repoRoot, dataDir: ctx.dataDir },
         resourceLimits: { maxOldGenerationSizeMb: 768 },

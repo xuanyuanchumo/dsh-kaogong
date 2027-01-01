@@ -34,6 +34,8 @@ import { pipeFileToResponse, imageMime } from '../shared/media.js'
  * 「同一道题从刷题页答错」与「从模考答错」产生两份不同的 SRS 状态。
  */
 import { srsHooks } from './srs.js'
+import { kgSrsDueAt, kgTrimWrongBook } from '../shared/kernel.js'
+import { upsertWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
 
@@ -335,7 +337,9 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
         if (mine) answered++
         if (isCorrect) { correct++; scored += q.score || 0 }
         const bt = (byType[type] = byType[type] || { total: 0, correct: 0, answered: 0, score: 0 })
-        bt.total++; bt.answered++
+        bt.total++
+        // 未答题只进 total，不得计入分模块 answered（否则“已答 1 题”却显示分模块已答 2 题）。
+        if (mine) bt.answered++
         if (isCorrect) { bt.correct++; bt.score += q.score || 0 }
         detail.push({ no: q.no, type, mine: mine || null, right: right || null, isCorrect, score: q.score || 0 })
       }
@@ -409,15 +413,37 @@ export function makePaperApi({ repoRoot, store, mountPath = '/kaogong', dataCtx,
             materialRef: q.materialRef || '',
             groupMaterial: q.groupMaterial || '',
             groupMaterialNo: q.groupMaterialNo || 0,
-            canonicalId: q.id || '',
+            canonicalId: q.canonicalId || q.id || '',
             kadian: (q.dims && q.dims.kadian) || q.kadian || '',
             userAnswer: mine,
           })
+          progress.wrongBook = kgTrimWrongBook(progress.wrongBook, 300)
           collected++
         }
       } catch { collected = 0 /* 入本失败不影响交卷；计数归零如实反映 */ }
       // 单次落盘：examRecords + 错题入本在同一个 progress 对象上，无需分两次写
       saveProgress(wsRaw, progress)
+      /** 模考错题同步库侧（复用统一错题记录语义，随后镜像与 saveProgress 同队列顺序一致）。 */
+      if (collected > 0) {
+        try {
+          const wsKey = typeof store.wsKey === 'function' ? store.wsKey(wsRaw) : String(wsRaw || 'default')
+          for (const q of (paper.questions || [])) {
+            const mine = String(answers[q.no] || '').toUpperCase().trim()
+            const right = String(q.correctAnswer || '').toUpperCase().trim()
+            if (!right || !mine || mine === right) continue
+            const entry = (progress.wrongBook || []).find((w: any) => w.canonicalId && String(w.canonicalId) === String(q.canonicalId || q.id || ''))
+            if (!entry) continue
+            upsertWrongEntry(wsKey, {
+              ...entry,
+              canonicalId: String(entry.canonicalId || q.canonicalId || q.id || ''),
+              kadian: (q.dims && q.dims.kadian) || entry.kadian || '',
+              lastResult: 'wrong',
+              lastUserAnswer: mine,
+              srsDueAt: kgSrsDueAt(Number(entry.lastAt || Date.now()), entry.box),
+            })
+          }
+        } catch { /* 库镜像失败不阻断交卷；JSON 仍权威可重放 */ }
+      }
 
       return {
         id, subject: paper.subject, year: paper.year,

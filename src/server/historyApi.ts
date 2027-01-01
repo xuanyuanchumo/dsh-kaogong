@@ -25,7 +25,7 @@
  *  - 只有对错没有选项：允许 result=unknown / 无所选答案。
  */
 import { createHash } from 'node:crypto'
-import { poolDb, putImportBatch, undoSImportBatch } from '../adapters/poolDb.js'
+import { poolDb, putImportBatch, undoSImportBatch, enqueueUserWrite } from '../adapters/poolDb.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
@@ -36,13 +36,9 @@ import { kgDayKey } from '../shared/kernel.js'
 import { ensureDomain } from './dataGate.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
+import { questionSig } from './srs.js'
 
 // v9：批次列表改走 reviewStore（库优先），本地 entries 辅助不再需要
-
-/** 内容指纹（与 srs.questionSig 同算法：module|stem前120字 → sha1 12位）——跨进程稳定 */
-function contentSig(module: string, stem: string): string {
-  return createHash('sha1').update((module || '') + '|' + (stem || '').slice(0, 120)).digest('hex').slice(0, 12)
-}
 
 /** 题干规范化（搜索比对用：去空白差异） */
 function normStem(s: string): string {
@@ -157,7 +153,7 @@ export function searchHistoryWithDb(pdb: any, q: string, module: string, limit: 
     if (!item) continue
     const stem = String(item.stem || '').replace(/【图:kgimg:\/\/[^\]】]+】/g, '')
     if (!normStem(stem).includes(normStem(kw))) continue
-    const sig = contentSig(item.module || row.module, item.stem || row.stem)
+    const sig = questionSig(item)
     if (seen.has(sig)) continue
     seen.add(sig)
     const src = provenance.get(String(row.canonical_id || ''))
@@ -171,6 +167,8 @@ export function searchHistoryWithDb(pdb: any, q: string, module: string, limit: 
 
 export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearch }: { store: any, repoRoot?: string, dataCtx?: { repoRoot: string, dataDir: string }, readHistorySearch?: (args: { q: string, module: string, limit: number }) => Promise<any> }) {
   const { loadProgress, saveProgress } = store
+  /** 撤销/回补周期内的旧代保护：客户端身份由服务端计算，与 srs.questionSig 同源。 */
+  const legacySigOf = (q: any) => String(q.module || '') + '|' + String(q.stem || '').slice(0, 120)
   /** 目录题库扫描用的 repoRoot（装配层注入；仅用于 dataGate 摄入上下文，不用于直读） */
   const repoRootRef: string = repoRoot
 
@@ -239,10 +237,23 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
       const result = String(it.result || '').toLowerCase()
       if (!['right', 'wrong', 'unknown'].includes(result)) { rejected.push({ reason: 'result 必须是 right/wrong/unknown', item: it }); continue }
       if (!q || !q.stem) { rejected.push({ reason: '缺少 question.stem（候选须来自 /api/history/search）', item: it }); continue }
-      const sig = it.contentSig || contentSig(q.module, q.stem)
+      // 身份由服务端基于受验题目重算；客户端传入的 contentSig 仅作旧视图兼容字段，
+      // 不信任为权威（伪造值会绕过幂等/碰撞不同题）。题对象与在线判分走同一 v4 算法。
+      const sig = questionSig(q)
+      if (it.contentSig && String(it.contentSig) !== sig) {
+        rejected.push({ sig, providedSig: String(it.contentSig), reason: 'contentSig 与题目标识不一致，请重新搜索候选', item: { stem: String(q.stem).slice(0, 40), module: q.module || '' } })
+        continue
+      }
+      // legacy v1/v2 已入库条目的兼容别名（只用于检查已补录，不写新身份）。
+      const legacyAliases = [
+        createHash('sha1').update(legacySigOf(q)).digest('hex').slice(0, 12),
+        createHash('sha1').update('v2|' + String(q.stem || '').slice(0, 120)).digest('hex').slice(0, 12),
+      ].filter(s => s && s !== sig)
       // 幂等三闸：本批次内重复 / 历史已补录 / 无法定位题目
       if (batchSigs.has(sig)) { conflicts.push({ sig, reason: '同批次内重复', stem: String(q.stem).slice(0, 40) }); continue }
       if (p.importedSigs[sig]) { conflicts.push({ sig, reason: '此前已补录（批次 ' + p.importedSigs[sig] + '）', stem: String(q.stem).slice(0, 40) }); continue }
+      const oldAlias = legacyAliases.find(s => p.importedSigs[s])
+      if (oldAlias) { conflicts.push({ sig, reason: '此前已补录（批次 ' + p.importedSigs[oldAlias] + '）', stem: String(q.stem).slice(0, 40) }); continue }
       batchSigs.add(sig)
       // 原始作答日期未知 → happenedAt 缺省 null，历史语义由 historical 标记承载（不算今日新刷）
       const happenedAt = (it.happenedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(it.happenedAt))) ? String(it.happenedAt) : null
@@ -270,7 +281,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
             // cycle-43 材料保真：补录候选带材料时随快照入错题本（回炉可复现作答语境）
             groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0,
             // v9：错题实体化字段（可 SQL 诊断）
-            canonicalId: q.id || '', kadian: (q.dims && q.dims.kadian) || '',
+            canonicalId: q.canonicalId || q.id || '', kadian: (q.dims && q.dims.kadian) || '',
             lastAt: Date.now(), historical: true, fromImport: batchId,
             lastUserAnswer: it.userAnswer ? String(it.userAnswer).trim().toUpperCase() : null,
             /**
@@ -284,7 +295,13 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
              */
             srsDueAt: kgSrsDueAt(Date.now(), 1),
           })
-        } else { exist.wrongCount++; exist.lastAt = Date.now(); exist.fromImport = exist.fromImport || batchId; exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1); if (it.userAnswer) exist.lastUserAnswer = String(it.userAnswer).trim().toUpperCase() }
+        } else {
+          exist.wrongCount++; exist.lastAt = Date.now()
+          // 已存在的在线错题只追加历史流水，不把它误标为纯补录来源（撤销不得误删）。
+          if (exist.fromImport) exist.fromImport = exist.fromImport || batchId
+          exist.srsDueAt = kgSrsDueAt(exist.lastAt, exist.box || 1)
+          if (it.userAnswer) exist.lastUserAnswer = String(it.userAnswer).trim().toUpperCase()
+        }
         /**
          * BL-DATA-05：补录路径**必须**参与容量环形。
          *
@@ -358,10 +375,14 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
     p.history = (p.history || []).filter((h: any) => !(h.source === 'import' && h.importMeta && h.importMeta.batchId === batchId))
     const removedHistory = before - p.history.length
     let removedWrong = 0
+    const removedWrongSigs: string[] = []
     p.wrongBook = (p.wrongBook || []).filter((w: any) => {
-      if (w.fromImport === batchId && !w.historicalOnline) { removedWrong++; return false }
+      if (w.fromImport === batchId && !w.historicalOnline) {
+        removedWrong++; removedWrongSigs.push(String(w.sig)); return false
+      }
       return true
     })
+    // 撤销后该批次的补录指纹一律释放（即使是已转在线的错题），否则同题无法再次补录。
     for (const s of batch.sigs || []) delete p.importedSigs[s]
     delete p.importBatches[batchId]
     saveProgress(wsRaw, p)
@@ -370,7 +391,11 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
     try {
       const key = store.wsKey ? store.wsKey(wsRaw) : String(wsRaw || 'default')
       undoSImportBatch(poolDb(), key, batchId)
-      for (const s of batch.sigs || []) removeWrongEntry(key, String(s))
+      // 只删本批次实际从 JSON 移除的错题；在线接管的条目不在 removedWrongSigs 中，库行保留。
+      // 与 saveProgress 镜像同队列且排在其后，旧镜像不得把已撤销行写回。
+      enqueueUserWrite(() => {
+        for (const s of removedWrongSigs) removeWrongEntry(key, s)
+      })
     } catch { /* 镜像失败不影响撤销主链路 */ }
     return { undone: true, batchId, removedHistory, removedWrong }
   }

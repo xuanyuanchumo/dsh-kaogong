@@ -22,6 +22,7 @@
 import { existsSync, statSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { REPOS_META } from '../shared/manifest.js'
+import { naokuSourceFingerprint } from './naoku.js'
 import { ingestNaokuSource, ingestXingceSource, ingestGwyZhentiSource } from './poolSourceImpls.js'
 import { ingestXingceAppSource, ingestTuxingSource, ingestQiuzhaoSource, ingestCeaSource } from './poolSourceJson.js'
 import { ingestMethodologySource, ingestKadianNodes, ingestDocAssetsSource } from './poolSourceKnowledge.js'
@@ -48,6 +49,8 @@ export interface SourceCounts {
   materials?: number
   appearances?: number
   reviews?: number
+  /** 可恢复的逐条失败数（如 SQLite 单行约束冲突）；>0 必须让整轮重建失败。 */
+  errorCount?: number
   skipped?: boolean
   reason?: string
   lastError?: string
@@ -152,6 +155,8 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
         return names.some(n => /^kaogong\.db\.part-\d+$/.test(n)) || names.includes('kaogong.db')
       } catch { return false }
     },
+    // 分片/单文件内容对应的稳定指纹：上游更新或本地旧投影变化都必须触发重新摄入。
+    fingerprint: (ctx) => naokuSourceFingerprint(ctx.repoRoot, ctx.dataDir),
     ingest: (ctx) => ingestNaokuSource(ctx),
   },
   {
@@ -293,9 +298,13 @@ export async function ingestAll(
       const r = await spec.ingest({ ...ctx, signal: opts.signal })
       opts.signal?.throwIfAborted()
       out[spec.id] = { source: spec.id, ...r }
-      // 源自己报告跳过（如 huasheng13 未安装）也不算异常
-      if (r && r.skipped && r.lastError) {
-        try { opts.failures && opts.failures.push({ source: spec.id, kind: 'unavailable', reason: String(r.lastError).slice(0, 200) }) } catch { /* ignore */ }
+      // 适配器部分失败（逐条错误被吞进计数/末条错误）不得伪装成跳过或成功：
+      // 统一记为 exception，由编排器回滚整轮，避免全量重建提交残缺数据或增量吞掉新失败。
+      const rowErrors = Number(r && r.errorCount) || 0
+      if (r && (r.lastError || rowErrors > 0)) {
+        const reason = String(r.lastError || `${rowErrors} 条记录写入/解析失败`).slice(0, 200)
+        r.lastError = reason
+        try { opts.failures && opts.failures.push({ source: spec.id, kind: 'exception', reason }) } catch { /* ignore */ }
       }
       report('done', { questions: Number((r && r.questions) || 0) })
     } catch (e: any) {

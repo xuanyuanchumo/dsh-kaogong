@@ -13,7 +13,7 @@ import { React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, KgErr, KgChips } f
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
-import { useApiData } from '../hooks/index.js'
+import { useApiData, useKgSearchSlot } from '../hooks/index.js'
 import { kgSrsIntervalDays } from '../../shared/kernel.js'
 import { kgSrsDay, kgSrsDue } from './study-memory.js'
 
@@ -34,6 +34,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
       const [msg, setHiMsg] = React.useState(null)             // {ok, text}
       const [batches, setHiBatches] = React.useState(null)
       const [busy, setHiBusy] = React.useState(false)
+      const searchSlot = useKgSearchSlot()
 
       const loadBatches = React.useCallback(() => {
         api('/history/batches').then((d: any) => setHiBatches(d)).catch(() => setHiBatches(null))
@@ -42,13 +43,18 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
 
       const doSearch = async () => {
         if (!kw.trim()) return
+        const req = searchSlot.begin()
         setHiBusy(true)
+        setHiMsg(null)
         try {
-          const d = await api('/history/search?q=' + encodeURIComponent(kw.trim()) + '&limit=12')
-          setHiResults(d && d.list ? d : { list: [] })
+          const d: any = await api('/history/search?q=' + encodeURIComponent(kw.trim()) + '&limit=12', { signal: req.signal })
+          if (!req.live()) return
+          if (d && d.error) {
+            setHiResults({ list: [], error: String(d.error), hint: String(d.hint || d.error), retryable: d.retryable })
+          } else setHiResults(d && d.list ? d : { list: [] })
           setHiPicks({})
-        } catch (e: any) { setHiMsg({ ok: false, text: '搜索失败: ' + ((e && e.message) || e) }) }
-        finally { setHiBusy(false) }
+        } catch (e: any) { if (req.live()) setHiMsg({ ok: false, text: '搜索失败: ' + ((e && e.message) || e) }) }
+        finally { req.done(); if (req.live()) setHiBusy(false) }
       }
 
       const pick = (item: any, result: string) => {
@@ -108,7 +114,13 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
           </div>
           {/* ② 核对候选 */}
           {results ? <div style={{ marginBottom: 8 }}>
-            {results.list && results.list.length
+            {results.error
+              ? <div data-kg-import-hint="error" style={{ fontSize: 12, color: '#dc2626', padding: '10px 0', lineHeight: 1.7 }}>
+                  <div>{'检索失败：' + String(results.error)}</div>
+                  {results.hint && results.hint !== results.error ? <div style={{ color: 'var(--text-muted)' }}>{String(results.hint)}</div> : null}
+                  <button className="kg-navbtn" type="button" style={{ marginTop: 6 }} onClick={doSearch} disabled={busy}>重试</button>
+                </div>
+              : results.list && results.list.length
               ? results.list.map((it: any) => {
                   const picked = picks[it.contentSig]
                   const stemPlain = String(it.stem || '').slice(0, 110)

@@ -64,6 +64,12 @@ export function useApiMany(fetcher: (p: string, opts?: any) => Promise<any>,
         paths.forEach((p, i) => {
           const d = results[i]
           if (d && d.error) {
+            // 弱依赖（fallbackNull）的结构化业务错误只令该卡片为空，不提升成整页失败；
+            // 否则单个未就绪辅助端点会吞掉可用主数据（HTTP200 业务错误比断网更致命）。
+            if (p.fallbackNull) {
+              next[p.key] = null
+              return
+            }
             if (!firstErr) {
               firstErr = String(d.error)
               // 与 useApiData 同判据：只有服务端真的给了字段才记录，不臆造 retryable

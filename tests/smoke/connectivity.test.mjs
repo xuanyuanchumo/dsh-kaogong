@@ -107,7 +107,8 @@ test('C49-C1: 知识检索双语料源落地（/api/search + /api/huasheng13/sea
   expect(plan.includes("type SearchSource = 'md' | 'hs13'"), '语料源类型缺失').toBe(true)
   expect(plan.includes("api('/huasheng13/search?q='"), '方法论语料检索未接通').toBe(true)
   // 研究 28 P1-2：本分支已加泛型标注 api<SearchEnvelope>（业务语义不变，形态断言同步更新）
-  expect(/api(?:<SearchEnvelope>)?\('\/search\?q=' \+ encodeURIComponent\(k\)\)/.test(plan), '三库全文检索分支缺失').toBe(true)
+  // AUDIT-08：检索请求带 AbortSignal 取消旧请求；仍必须消费 /search?q= 端点。
+  expect(/api(?:<SearchEnvelope>)?\('\/search\?q=' \+ encodeURIComponent\(k\)(?:, \{ signal: req\.signal \})?\)/.test(plan), '三库全文检索分支缺失').toBe(true)
   const m = readSrc('src/shared/manifest.ts')
   const hsLine = m.split('\n').find(l => l.includes("path: '/api/huasheng13/search'"))
   expect(hsLine && hsLine.includes('ui:search'), 'manifest 仍声明 ui:search 但需与实现一致').toBe(true)

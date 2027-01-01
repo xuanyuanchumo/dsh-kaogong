@@ -28,9 +28,9 @@ function runRebuildInWorker(
   // 工厂仅返回 Worker 或 null；取消后即便 import 才 resolve 也不再构造新线程。
   const task: OwnedWorkerTask<any> = startOwnedWorker<any>({
     async spawn(owner) {
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       const { Worker } = await import('node:worker_threads')
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       return new Worker(new URL('../adapters/poolRebuildWorker.js', import.meta.url), {
         workerData: { repoRoot: env.repoRoot, dataDir: env.dataDir, mode, maxFiles: payload.maxFiles, maxPapers: payload.maxPapers },
         resourceLimits: { maxOldGenerationSizeMb: 512 },
@@ -160,12 +160,17 @@ export async function shutdownPoolRebuild(timeoutMs = 900, owner?: AbortSignal):
   waits.push(...doneTasks)
   const allSettled = Promise.allSettled(waits).then(() => true)
   let timer: ReturnType<typeof setTimeout> | null = null
-  await Promise.race([
+  // 必须消费竞态结果：超时后不得再次无条件 await allSettled（会抵消截止线并拖住宿主收尾）。
+  const workCompleted = await Promise.race([
     allSettled,
-    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs)) }),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs)); timer.unref?.() }),
   ])
   if (timer) clearTimeout(timer)
-  const workCompleted = await allSettled
+  if (!workCompleted) {
+    const active = [...ownedTasks].filter(record => scoped(record) && record.task.active).length
+      + (ownsJob && running?._done && !workCompleted && running?.state === 'finalizing' ? 1 : 0)
+    return { canceled, timedOut: true, active }
+  }
   const active = [...ownedTasks].filter(record => scoped(record) && record.task.active).length
     + (ownsJob && running?._done && !workCompleted && running?.state === 'finalizing' ? 1 : 0)
   return { canceled, timedOut: !workCompleted, active }

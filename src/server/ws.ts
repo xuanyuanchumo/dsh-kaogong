@@ -7,6 +7,9 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 // cycle-73 BL-API-13：合法模块名集合唯一事实源（此前这里手写白名单 Set）
 import { XINGCE_MODULE_SET, normalizeModuleName } from '../shared/modules.js'
+import { poolDb } from '../adapters/poolConnection.js'
+import { mirrorProgressToDb } from '../adapters/poolProgressMirror.js'
+import { enqueueUserWrite, withWriteOwner } from '../adapters/poolWriteQueue.js'
 
 function safeReaddir(d: any) { try { return readdirSync(d) } catch { return [] } }
 
@@ -126,26 +129,22 @@ export function makeWsStore(progressDir: any, writeOwner?: () => any) {
     // 重建时 worker 持写锁，主线程的同步镜像 INSERT 会在 busy_timeout 排队，
     // 把整条请求链（含 /api/status 信标）拖到秒级。镜像是可重放的账本，
     // 不需要在请求同步栈里完成 —— 入队即返回，写队列分片执行。
+    // 镜像任务必须在 saveProgress 同一同步栈入队（先于后续 remove/undo），
+    // 否则迟到的旧整本镜像会在显式删除之后重新写回（删了复活）。
+    // poolWriteQueue/poolProgressMirror 无 node:sqlite 顶层依赖；连接句柄由惰性连接取得。
     try {
       const key = wsKey(raw)
       const snapshot = p
       const owner = writeOwner?.()
-      void import('../adapters/poolDb.js')
-        .then(m => {
-          const job = () => {
-            // 仅在镜像真实提交后由队列计 done；失败或连接不可用须计 failed，JSON 仍是权威。
-            const db = m.poolDb()
-            if (!db) throw new Error('进度镜像未执行：统一池连接不可用')
-            const result = m.mirrorProgressToDb(db, key, snapshot)
-            if (!result || !result.ok) throw new Error('进度镜像未完成：数据库事务未提交')
-          }
-          try {
-            if (owner === undefined) m.enqueueUserWrite(job)
-            else m.withWriteOwner(owner, () => m.enqueueUserWrite(job))
-          } catch { /* 入队失败不影响已落盘 JSON 权威 */ }
-        })
-        .catch(() => {})
-    } catch {}
+      const job = () => {
+        const db = poolDb()
+        if (!db) throw new Error('进度镜像未执行：统一池连接不可用')
+        const result = mirrorProgressToDb(db, key, snapshot)
+        if (!result || !result.ok) throw new Error('进度镜像未完成：数据库事务未提交')
+      }
+      if (owner === undefined) enqueueUserWrite(job)
+      else withWriteOwner(owner, () => enqueueUserWrite(job))
+    } catch { /* 入队失败不影响已落盘 JSON 权威 */ }
   }
   function listWorkspaces() {
     try {

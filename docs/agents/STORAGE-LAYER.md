@@ -11,7 +11,7 @@ updated: 2027-01-01
 > [../../docs/research/15-全局整合分析.md](../../docs/research/15-全局整合分析.md)
 > 设计契约：[../../docs/design/unified-storage-architecture.md](../../docs/design/unified-storage-architecture.md) §9c
 
-**当前基线**：v1.30.0 / cycle-35（76 端点 · 16 视图 · 6 工具；统一库 **51211 题 / 346797 关系边 / 141489 出处 / 10588 知识节点**；schema v2 含 knowledge 表 + USES_METHOD/REFERENCES_DOC 关系；**9 摄入源**全注册）
+**当前基线**：v1.57.0 开发线（AUDIT-08 迭代 VII；schema v10；端点/工具/视图计数以 `docs/facts.json` 与 manifest 为准；摄入源 10 项含派生 kadian/doc-assets）。统一库规模随数据根变化，不在此写死易漂移数字。
 
 ---
 
@@ -39,7 +39,7 @@ L1 数据源层（Source）  16 个第三方仓库（只读，永不修改）
 |---|---|---|
 | I1 | 内核层禁 fs 读 | `SMOKE-KERNEL-02` |
 | I2 | 内核层禁第三方目录名字面量 | `SMOKE-KERNEL-03` |
-| I3 | 媒体一律经存储层 `media_ref`，禁裸拼第三方路径 | `SMOKE-KERNEL-04` |
+| I3 | 媒体不复制进库；题面/选项/材料只保留相对/内容寻址引用，服务端经安全媒体端点（路径归一 + 根内校验 + 扩展名白名单）流式读取，禁裸拼第三方路径 | `SMOKE-KERNEL-04`、媒体安全守卫 |
 | I4 | 客户端禁 fs 读（取数只走端点） | `SMOKE-KERNEL-01` |
 | I5 | 第三方仓库零写（只读整合） | `SMOKE-KERNEL-06` / `06b` |
 | — | 抽题请求路径零文件读（存储层优先） | `SMOKE-KERNEL-05` / `05b` |
@@ -102,7 +102,7 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 
 ### 3.3c 统一池读查询 worker 与模型边界（研究 71）
 
-- **HTTP 侧受管只读**：`/api/pool/questions`、`/api/pool/search`、`/api/data-domains` 在 HTTP 工厂主链上经受管只读 worker 执行，与 `/api/questions`、SRS、首次 `/api/topics` 共用**真实退出/取消/代次归属**（`ownedWorker` + 任务集），不复制算法：`poolQuestions` 用 `makePoolQuestionsReader(自有只读db, progressOnly)` 调原 `handlePoolQuestions`；检索经 `withReadConnAsync` 同源 fn 执行；数据域的数据库快照与运行态 `ingesting` 分开，主线程响应时实时叠加运行态。同步直调函数保留兼容单测，HTTP 首次请求也不能退到同步。worker 以 `resourceLimits` 与有限活跃数约束资源，自有关闭 DB 后交付。
+- **HTTP 侧受管只读**：`/api/pool/questions`、`/api/pool/search`、`/api/data-domains` 在 HTTP 工厂主链上经受管只读 worker 执行，与 `/api/questions`、SRS、首次 `/api/topics` 共用**真实退出/取消/代次归属**（`ownedWorker` + 任务集），不复制算法：`poolQuestions` 用 `makePoolQuestionsReader(自有只读db, progressOnly)` 调原 `handlePoolQuestions`；检索经 `withReadConnAsync` 同源 fn 执行；数据域的数据库快照与运行态 `ingesting` 分开，主线程响应时实时叠加运行态。同步直调函数保留兼容单测，HTTP 首次请求也不能退到同步。worker 以 `resourceLimits` 与有限活跃数约束资源，自有关闭 DB 后交付。**AUDIT-08**：所有 worker spawn 回调同时检查 `owner.cancelRequested`，启动窗口取消不接管线程；`ownedWorker` 的 `active` 保留到真实退出，`stopped` 仅在真实 exit/terminate 后兑现。
 - **统一入参**：抽题 `count/limit` 走 `shared/kernel.kgTakingCount`：空/非法按默认、0/负夹到1、上限50、`requested` 保留非负有限原始量、`capped` 仅对正需求>50为真。搜索 `limit` 非法回默认20、范围[1,50]；`engine` 报实际 FTS 或 LIKE 路由，异常/无索引的 LIKE 回退带 `ftsDegraded:true`；通配符转义由 `kgLikeContains` 同源。
 - **画像与排程**：学习计划只基于六模块合法作答统计 `w=1/(rate+0.15)`、六模块未掌握错题占比 `b`、`W=w(1+b)`；无有效作答画像（含仅历史错题）采用六模块均匀先验，存在已作答合法模块时只给实际合法模块按 Hamilton 最大余数法分30题/日，未分类错题和坏计数独立可审计，不抢主攻/合法模块配额。原 profile 计数与历史 `correct>answered` 不被回读改写；展示与排程夹紧率而不抹掉用户原始数据。详见[研究 71](../research/71-统一池检索抽题异步化与排程模型健壮性.md)。
 
@@ -115,6 +115,16 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 
 - `server/http.ts` 导入不执行 `migratePkgData`/`buildDomains`/文件日志 sink 配置；仅在显式 `beginMount`、`startServer`、`attachWebRoute`、`getRepoRoot` 经 `ensureRuntimeInitialized` 激活一次（失败回退可重试）。启动包装保持原返回形状；`configureCoreApi` 迁移报告用 getter 供 `/api/data-location` 激活后读取，避免导入时候选 null 固化。普通纯导出/静态扫描不触碰数据根。
 - `shutdown` 不调激活闸，却必须能回收直调 `initPoolDb/handlePoolRebuild` 已在同模块打开的句柄；无资源时只记内存，日志sink未配置不能创建默认真实根。正常隔离测试用独立进程/自有临时DB路径，不把“复制了可写文件”当作执行隔离；详见[研究73](../research/73-迭代V惰性启动副作用加固与隔离回归清理闭环.md)及[研究72 §0](../research/72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md)。`clearProgressNamespace` 库侧清理须等待异步开库，否则重复测试会残留旧命名空间。
+
+### 3.3f 迭代 VII 数据流向与完整性收敛（研究75）
+
+- **投影/指纹/增量**：`adapters/naoku.ensureNaokuDb` 分片合并写独立 `.naoku.db.tmp-*` → fsync → 校验 SQLite 头 → rename；`.naoku.db.source.json` sidecar 存分片名/大小/mtime 流式哈希与投影大小；输入变化或投影损坏重建。`naokuSourceFingerprint` 与注册表 `fingerprint` 单一来源；`sourceFingerprints` 返回空串时增量绝不跳过；增量将历史有而当前不可用的源计为变化。
+- **故障闸**：各适配器（impls/json/knowledge）把逐条写入/解析失败计入 `lastError`/`errorCount`；`ingestAll` 对任何 `lastError|errorCount>0` 记入 `failures[kind='exception']`；`rebuildPool` 对全量/增量统一回滚整轮事务，不再仅全量回滚。naoku 形态/投影打开失败抛错而非 skip。事务 `poolWriteQueue` 成功/确认回滚不再二次 ROLLBACK；不误报 commitUnknown。
+- **归一/合并**：`shared/kernel.kgNormalizeOptions` 兼容 naoku `[{key,label,html}]`、xingce-app `[{label,text}]`、qiuzhao `[{k,t,svg}]` 与对象；`contentFingerprint` 先归一再按键稳定序列化，并把 `<img>`/kgimg/Markdown 图统一为去扩展名内容因子；不同图仍不误并。naoku 维护 qid→最终 canonical 映射，related 在全部题入表后按映射解析；`mother` 仅保存方法说明文本，不再生成幽灵 DERIVED_FROM；appearances/review/analysis 使用合并目标 canonical；naoku images 资产清单汇总题面/选项/材料与仅题面相关 img_refs（排除解析图）。
+- **派生引用与资产**：`poolMaintenance.pruneDanglingQuestionDerivatives(db)` 幂等删除指向不存在题的 question_source/question_analysis、question-kind relation，不触碰用户态和合法 kadian/paper 等目标；重建收尾执行；后台维护 worker 新增迁移 `question-derived-integrity-v1`（仅真实提交登记）。
+- **用户态一致性**：`poolProgressMirror` 错题改为**纯增量 UPSERT**，不再按 JSON 快照差集删库（显式删除由领域命令负责）；`saveProgress` 同步入队（import + enqueue 不跨 await 时序）；`/api/wrong/remove` 与补录撤销删除也在同一写队列中排在镜像之后执行；在线答错命中旧补录错题清除 `origin_batch`、保留统计/箱位，撤销只删纯补录错题；`importedSigs` 过滤 `undone` 批次且撤销释放本批指纹以便重补。补录身份统一 `questionSig` v4（stem前200字+归一选项），服务端重算并拒绝不一致 `contentSig`；`/api/paper/exam/submit` 分模块只统计实际作答，模考错题写 `canonicalId||id`、`lastResult='wrong'` 并同步库/JSON；`question.analysis` 在任何来源都写到实际合并目标。
+- **HTTP/生命周期**：`statusForPayload` 将路由层 `BAD_REQUEST` 映射 400（POOL_NOT_READY 等业务码仍 200）；`readBody` 标记 aborted/incomplete 与 Content-Length 不足，两侧通道 400 且不进 handleApi；`ownedWorker` 启动窗口取消不提前兑现 stopped（等迟到句柄真实 terminate/exit）；`shutdownPoolRebuild` 消费超时竞态、poolApi close 共享绝对预算；`rebuildDomains`/repoManager 同根 mirror 配置刷新不替换域代次；所有 spawn 工厂检查 `cancelRequested`。
+- **客户端数据流**：`useApiMany` 弱依赖（fallbackNull）结构化 error 仅置该键 null、不拖垮整页；`useApiData` 结构化业务 error 保留 error/hint/retryable 不被 fallback 吞，papers-view 错误不误报“未安装”；`study-tuxing` 空/未就绪/分类错误安全态，`/api/check` 错误不计数且以服务端 correctAnswer 为准；`study-view` 仅布尔 isCorrect 且无 error 才计分/揭示，请求 Abort+代次；新增 `hooks/search-slot` 为统一检索/方法论文档检索/补录搜索提供请求槽+卸载取消；方法论 trace 过期语料入口变真 button 并透传 onGo，coverage 错误不再展示“齐全”；obs 弱项卡片级降级。回归见 `tests/unit/audit08-data-flow.test.mjs`、`tests/render/audit08-client-regressions.test.mjs` 及研究75。
 
 ### 3.1 canonical_id 派生（统一口径）
 
@@ -217,7 +227,7 @@ export function ingestXxxSource(ctx: any): any {
 
 | 事项 | 实测 | 纪律 |
 |---|---|---|
-| 全量摄入（27506 题 + 22 万边） | **41s**（事务内） | **单源一个事务**；无事务时 421s（逐条 fsync） |
+| 全量摄入（历史基线：27506 题 + 22 万边） | **41s**（事务内） | **单源一个事务**；无事务时 421s（逐条 fsync）；当前规模以 `/api/pool/metrics` 与实跑为准 |
 | FTS5 trigram 检索 | **19–38ms** | 候选集上限 500；`bm25()` 排序 |
 | FTS5 rebuild（5 万行） | 311ms | 摄入后统一 rebuild |
 | 库体积 | ~399MB | 媒体走引用不复制 |

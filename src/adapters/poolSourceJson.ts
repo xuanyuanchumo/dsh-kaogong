@@ -76,15 +76,20 @@ export function ingestXingceAppSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataDir = join(repoRoot, 'xingce-app', 'web', 'public', 'data')
   const manifest = readJson(join(dataDir, 'manifest.json'))
-  if (!manifest || !manifest.modules) return { source: 'xingce-app', skipped: true, reason: 'manifest.json 缺失或损坏' }
+  if (!manifest || !manifest.modules) return { source: 'xingce-app', skipped: true, reason: 'manifest.json 缺失或损坏', lastError: 'manifest.json 缺失或损坏' }
 
-  const stats = { questions: 0, relations: 0, materials: 0, skipped: false, files: 0 }
+  const stats = { questions: 0, relations: 0, materials: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'xingce-app', rule: 'json-modules' })
 
   withTx(db, () => {
     for (const [moduleName, mi] of Object.entries(manifest.modules as Record<string, any>)) {
       const rows = readJson(join(dataDir, mi.file))
+      if (rows == null) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '模块文件缺失/损坏: ' + String(mi && mi.file || '')
+        continue
+      }
       const qs: any[] = Array.isArray(rows) ? rows : (rows && rows.questions) || []
       if (!qs.length) continue
       stats.files++
@@ -128,8 +133,11 @@ export function ingestXingceAppSource(ctx: any): any {
           stats.questions++
           // 跨源命中时不覆盖主行正文；但本次贡献的题面/材料图仍须反映到统一标志里。
           recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        } else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
         }
-        putAnalysis(db, canon, 'xingce-app', String(q.id), String(q.analysis || ''), answer)
+        putAnalysis(db, String(r.mergedInto || canon), 'xingce-app', String(q.id), String(q.analysis || ''), answer)
         stats.relations += relations.length
         if (matTitle && matBody) stats.materials++
       }
@@ -151,15 +159,15 @@ export function ingestTuxingSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataFile = join(repoRoot, 'gk-tuxing', 'assets', 'data.js')
   let raw = ''
-  try { raw = readFileSync(dataFile, 'utf-8') } catch { return { source: 'gk-tuxing', skipped: true, reason: 'data.js 读取失败' } }
+  try { raw = readFileSync(dataFile, 'utf-8') } catch { return { source: 'gk-tuxing', skipped: true, reason: 'data.js 读取失败', lastError: 'data.js 读取失败' } }
   // QDATA 是 window 全局数组（`window.QDATA = [...]`）——不 eval（E6 安全纪律），用受控提取
   const m = raw.match(/window\.QDATA\s*=\s*(\[[\s\S]*?\])\s*;?\s*$/)
-  if (!m) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 形态不识别（window.QDATA = [...]）' }
+  if (!m) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 形态不识别（window.QDATA = [...]）', lastError: 'QDATA 公式不识别' }
   let items: any[] = []
-  try { items = JSON.parse(m[1].replace(/'/g, '"')) } catch { return { source: 'gk-tuxing', skipped: true, reason: 'QDATA JSON 解析失败' } }
-  if (!items.length) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 为空' }
+  try { items = JSON.parse(m[1].replace(/'/g, '"')) } catch { return { source: 'gk-tuxing', skipped: true, reason: 'QDATA JSON 解析失败', lastError: 'QDATA JSON 解析失败' } }
+  if (!items.length) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 为空', lastError: 'QDATA 为空' }
 
-  const stats = { questions: 0, relations: 0, extras: 0, skipped: false, files: 1 }
+  const stats = { questions: 0, relations: 0, extras: 0, skipped: false, files: 1, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'gk-tuxing', rule: 'QDATA' })
   // cycle-60 T-038：无损换源——上游每题原始对象（含 cat/fmt/acc/trap/g/n）整包写入通用列。
@@ -198,12 +206,19 @@ export function ingestTuxingSource(ctx: any): any {
         paper: src,
       }, { evidence: ev, relations }, { db, localKey: qid, paper: src })
       if (r.ok) stats.questions++
+      else {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
+      }
       // T-038：完整上游对象 JSON 入 source_extras（无损；cat 代码不再靠中文反查）
       const targetCanon = String(r.mergedInto || canon)
       try {
         updSourceExtras.run(JSON.stringify(q), targetCanon)
         stats.extras++
-      } catch { /* 单行 UPDATE 失败不阻塞摄入 */ }
+      } catch (e: any) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = 'source_extras 写入失败 qid=' + qid + ': ' + String((e && e.message) || e)
+      }
       stats.relations += relations.length
     }
   })
@@ -218,13 +233,18 @@ const QIUZHAO_FILES = ['bankfacts', 'finance', 'graphics', 'questions', 'strateg
 export function ingestQiuzhaoSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataDir = join(repoRoot, 'qiuzhao-epi-bank', 'data')
-  const stats = { questions: 0, relations: 0, skipped: false, files: 0 }
+  const stats = { questions: 0, relations: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'qiuzhao-epi-bank', rule: 'json' })
 
   withTx(db, () => {
     for (const name of QIUZHAO_FILES) {
       const j = readJson(join(dataDir, name + '.json'))
+      if (j == null) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = name + '.json 缺失或损坏'
+        continue
+      }
       const qs: any[] = Array.isArray(j) ? j : (j && j.questions) || []
       if (!qs.length) continue
       stats.files++
@@ -252,8 +272,11 @@ export function ingestQiuzhaoSource(ctx: any): any {
         if (r.ok) {
           stats.questions++
           recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        } else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
         }
-        putAnalysis(db, canon, 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
+        putAnalysis(db, String(r.mergedInto || canon), 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
         stats.relations += relations.length
       }
     }
@@ -268,9 +291,9 @@ export function ingestCeaSource(ctx: any): any {
   const dataFile = join(repoRoot, 'civil-exam-agent', 'data', 'official_85_questions.json')
   const j = readJson(dataFile)
   const qs: any[] = Array.isArray(j) ? j : (j && j.questions) || []
-  if (!qs.length) return { source: 'civil-exam-agent', skipped: true, reason: 'official_85_questions.json 空/损坏' }
+  if (!qs.length) return { source: 'civil-exam-agent', skipped: true, reason: 'official_85_questions.json 空/损坏', lastError: 'official_85_questions.json 空/损坏' }
 
-  const stats = { questions: 0, relations: 0, skipped: false, files: 1 }
+  const stats = { questions: 0, relations: 0, skipped: false, files: 1, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'civil-exam-agent', rule: 'official-json' })
 
@@ -294,7 +317,11 @@ export function ingestCeaSource(ctx: any): any {
         analysis: stripKeepImg(q.analysis), contentFp: cfp,
       }, { evidence: ev, relations }, { db, localKey: qid })
       if (r.ok) stats.questions++
-      putAnalysis(db, canon, 'civil-exam-agent', qid, String(q.analysis || ''), String(q.correct ?? '').toUpperCase())
+      else {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
+      }
+      putAnalysis(db, String(r.mergedInto || canon), 'civil-exam-agent', qid, String(q.analysis || ''), String(q.correct ?? '').toUpperCase())
       stats.relations += relations.length
     }
   })

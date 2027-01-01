@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -11,6 +11,8 @@ updated: 2027-01-01
 ## 阅读矩阵（按需求选路）
 
 > 更新日志：**[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md)** 记录插件卸载/升级、多代写队列与事务、端口/worker/子进程和取消边界。AUDIT-04/05 及后续 v1.55.1 已发布；LIFE-03 当前仅合入开发线，验收与未认证范围见研究 44。未完成项登记于 [BACKLOG](../agents/BACKLOG.md)。
+>
+> **迭代 VII：数据流向、完整性与用户体验闭环**：[75 · 迭代 VII 数据流向、完整性与用户体验闭环](75-迭代VII数据流向完整性与用户体验闭环.md) 系统梳理外源→适配→清洗→统一库→后端→接口→前端；补齐 naoku 原子投影/指纹/增量不跳空、跨源指纹归一、关系/出处/解析版本合并目标与幂等悬空清理、事务单回滚、镜像纯增量与删除队列、补录撤销/身份、模考统计/错题、HTTP 断连 400、生命周期超时/线程启动窗/同根刷新、以及图推/判分/弱依赖/检索竞态/方法论视图回归。
 >
 > **迭代 VI：方法论白盒、字段形状与上游漂移治理**：[74 · 迭代 VI 全仓闭环审计与方法论白盒修复](74-迭代VI全仓闭环审计与方法论白盒修复.md) 修复 `methodology/trace` 拆分遗留的 `idx.raw` 误读（首调抛错/白盒字段恒失真），统一 `poolSources` 上游地址到 `REPOS_META`，为 `BL-DATA-07` 落地 CI 固定 commit SHA 检出与 huasheng13 漂移容错断言；续篇把 `/api/history/search` 迁受管只读 worker，并修 7 处字段错位（考点芯片/补录台账/知识检索摘要/工具 gaps/单题题号/大作文维度/图谱预置布局）与错题最近作答 `last_user_answer` 持久化，附自有 rc2 CLI 沙箱实测。
 >
@@ -94,6 +96,7 @@ updated: 2027-01-01
 | **统一池检索抽题异步化与排程模型健壮性** | [71-统一池检索抽题异步化与排程模型健壮性.md](71-统一池检索抽题异步化与排程模型健壮性.md) | poolQuestions/search/dataDomains 受管只读 worker + 统一 count 与搜索实际引擎/降级 + 脏画像/未分类错题审计隔离 + Hamilton 日配额守恒 + 真机只读边界 |
 | **迭代 V 惰性启动副作用加固与隔离回归清理闭环** | [73-迭代V惰性启动副作用加固与隔离回归清理闭环.md](73-迭代V惰性启动副作用加固与隔离回归清理闭环.md) | http 导入不求值迁移/建域/日志；显式激活入口与 idle 清理不泄漏；自有临时根子进程回归；测试夹具 await 修复；发布门槛只读阻断 |
 | **迭代 VI 全仓闭环审计与方法论白盒修复** | [74-迭代VI全仓闭环审计与方法论白盒修复.md](74-迭代VI全仓闭环审计与方法论白盒修复.md) | 方法论 trace `idx.raw` 字段错位修复；poolSources 上游地址 SSOT；BL-DATA-07 CI 固定 SHA + huasheng13 漂移容错 |
+| **迭代 VII 数据流向、完整性与用户体验闭环** | [75-迭代VII数据流向完整性与用户体验闭环.md](75-迭代VII数据流向完整性与用户体验闭环.md) | 外源→适配→清洗→统一库→后端→接口→前端全链路审计与修复：原子投影/专属指纹/跨源指纹归一/关系与派生清理/事务单回滚/镜像与删除队列/补录身份撤销/模考闭环/HTTP 400/生命周期/前端竞态与错误透出 |
 | **迭代 IV 启动阻塞归因、迁移诊断异步化与题库响应式错误处理** | [72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md](72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md) | 分段量度启动与worker/main fs采样鉴别 + poolMigration只读worker同源 + HTTP200业务错误/忙碌降级/空集hint可见 + 客户端请求槽取消防倒灌 + 真实渲染/全量/清理证据 | `server/poolQuestions.ts` `server/poolSample.ts` `server/searchRegistry.ts` `tests/unit/pool-query-optimizations.test.mjs` | 🟡 开发线验证；真机升级、SRS/topics worker 与 has_image 回填未完成 | `adapters/paperData.ts` `adapters/paperIndexWorker.ts` `server/poolSnapshot.ts` `server/poolSnapshotWorker.ts` `server/poolApi.ts` `server/poolRebuild.ts` | 🟡 开发线修复与隔离验证；真机升级验收待复验 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）

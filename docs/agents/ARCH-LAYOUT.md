@@ -73,6 +73,7 @@ src/
 ├── client/        Client 半 —— Web GUI 插件（combo factory 格式）
 │   ├── client.tsx      ★ 唯一 Client 入口；VIEW_ROUTES 视图注册表（唯一分发事实源）
 │   ├── ui-kit.tsx      基建：全 bundle 唯一 require('react') 在此
+│   ├── hooks/          取数/状态/请求槽（useApiData/useApiMany/useKgSearchSlot…），卸载取消与代次归属
 │   ├── views/          视图组件层（按**视图族**命名：<family>-view.tsx + <family>-<role>.tsx）
 │   │                   · papers-*   (view/exam/detail/essay/library/topics)
 │   │                   · study-*    (view/dashboard/memory/tuxing/wrongbook)
@@ -87,10 +88,10 @@ src/
 ├── adapters/      数据源适配层 —— 每个上游仓库一个适配器
 │   ├── repoData.ts     16 仓库注册与字段映射
 │   ├── paperData.ts / paperParse.ts  真题卷索引与解析
-│   ├── naoku.ts / naokuImage.ts      深度题库（node:sqlite）
+│   ├── naoku.ts / naokuImage.ts      深度题库投影原子合并/来源指纹校验（无 sqlite 运行时连接）+ 配图媒体引用
 │   ├── tuxing.ts       图推
 │   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
-│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移
+│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移 · poolMaintenance.ts 派生引用清理/回填/FTS
 │   ├── questionReview.ts 人工答案本机裁决（question_review 用户态）+ 统一有效答案投影 + 重建回放
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META

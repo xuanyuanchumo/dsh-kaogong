@@ -37,9 +37,9 @@ export function makePoolReadJobs({ getDb, getDbPath }: { getDb: () => any, getDb
       const epoch = statsCacheEpochNow()
       const task = startOwnedWorker<PoolReadResult>({
         async spawn(owner) {
-          if (!owner.active || closed) return null
+          if (!owner.active || owner.cancelRequested || closed) return null
           const { Worker } = await import('node:worker_threads')
-          if (!owner.active || closed) return null
+          if (!owner.active || owner.cancelRequested || closed) return null
           const w: any = new Worker(new URL('./poolReadWorker.js', import.meta.url), {
             workerData: { task: taskName, args, dbPath },
             resourceLimits: { maxOldGenerationSizeMb: 256 },

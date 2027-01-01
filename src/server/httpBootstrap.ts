@@ -352,10 +352,11 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     if (rel.startsWith('/api/')) {
       // 图片端点走二进制流（T-018），不进 JSON 链路
       if (dispatchMediaEndpoint(rel, params, res, getDomains())) return
-      scope.track(readBody(req).then(async ({ body, tooLarge }) => {
+      scope.track(readBody(req).then(async ({ body, tooLarge, incomplete }) => {
         // 排空期间已读取的请求不再执行；沿用版本/缓存头与结构化错误码。
         if (scope.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
         if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+        if (incomplete) { finish(400, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体未完整接收', ...errFields('BAD_REQUEST', '客户端连接中断或请求体被截断，请重试') })); return }
         // AUDIT-04：严格 JSON 解析在 try 外——语法/非对象错误是客户端问题，不能被内部异常兜底
         const post = body ? parseJsonObjectBody(body) : {}
         if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
@@ -544,9 +545,10 @@ export function buildHttpServer(port: any) {
       if (path.startsWith('/api/')) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
         if (dispatchMediaEndpoint(path, params, res, getDomains())) return
-        void scope?.track(readBody(req).then(async ({ body, tooLarge }) => {
+        void scope?.track(readBody(req).then(async ({ body, tooLarge, incomplete }) => {
           if (scope?.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
           if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+          if (incomplete) { finish(400, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体未完整接收', ...errFields('BAD_REQUEST', '客户端连接中断或请求体被截断，请重试') })); return }
           try {
             // AUDIT-04：两通道共用 parseJsonObjectBody（非法 JSON / null / 数组 / 原始值 → 400）
             const post = body ? parseJsonObjectBody(body) : {}

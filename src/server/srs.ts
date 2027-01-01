@@ -17,7 +17,7 @@ import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBoo
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
-import { poolDb } from '../adapters/poolDb.js'
+import { poolDb, enqueueUserWrite } from '../adapters/poolDb.js'
 import { effectiveQuestionForReview } from '../adapters/questionReview.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
@@ -50,7 +50,7 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
  *   模板题干靠 options（每个题组的四个选项各不相同）自然区分——实测 296 题组
  *   的「选项唯一数 = 296」，拆得干干净净。
  */
-function questionSig(q: any) {
+export function questionSig(q: any) {
   return createHash('sha1')
     .update('v4|' + (q.stem || '').slice(0, 200) + '|' + kgOptionsKey(q.options))
     .digest('hex').slice(0, 12)
@@ -87,14 +87,18 @@ export function kgOptionsKey(options: any): string {
       try { obj = JSON.parse(s) } catch { return s }
     } else return s
   }
-  // 数组形态（富选项 [{key,label,html,is_answer}]）→ 归一成 {A:'文本'}
+  // 数组形态（naoku 富数组 key/html、xingce-app label/text、qiuzhao k/t/svg）→ {A:'文本'}
   if (Array.isArray(obj)) {
     const pairs: Array<[string, string]> = []
     obj.forEach((it: any, i: number) => {
       if (it == null) return
       if (typeof it !== 'object') { pairs.push([String.fromCharCode(65 + i), String(it)]); return }
-      const k = String(it.key ?? it.k ?? it.letter ?? String.fromCharCode(65 + i))
-      const v = it.label ?? it.html ?? it.text ?? it.value ?? it.content ?? ''
+      const structuredKey = it.key ?? it.k ?? it.letter
+      const labelLooksKey = typeof it.label === 'string' && /^[A-Za-z]$/.test(it.label.trim())
+      const k = String(structuredKey ?? (labelLooksKey ? it.label.trim() : String.fromCharCode(65 + i)))
+      const candidates = [it.html, it.text, it.t, it.value, it.content, it.svg]
+      if (!labelLooksKey || structuredKey != null) candidates.push(it.label)
+      const v = candidates.find(x => x != null && String(x) !== '') ?? ''
       pairs.push([k, String(v == null ? '' : v)])
     })
     // 键序归一（富选项数组本身有序，但仍统一走排序，与对象形态对齐）
@@ -169,6 +173,15 @@ function upsertWrong(progress: any, q: any) {
     progress.wrongBook.push(item)
   }
   item.wrongCount++
+  // 在线答错命中「补录进入」的旧错题：转为在线所有，撤销原补录批次只撤历史流水，
+  // 不得删除当前在线错题/箱位/漏题计数；数据库镜像以 onlineOwned 清 origin_batch。
+  if (item.fromImport && !q.fromImport) {
+    item.historicalOnline = true
+    item.fromImport = null
+    item.historical = false
+  }
+  if (q.fromImport && !item.fromImport) item.fromImport = q.fromImport
+  item.lastResult = 'wrong'
   // 每次答错都刷新「最近一次作答」，让错题复盘能显示「你选的/你的答案」（旧快照无该字段时按可选处理）。
   if (q.userAnswer != null && String(q.userAnswer).trim()) item.lastUserAnswer = String(q.userAnswer).trim().toUpperCase()
   /**
@@ -208,6 +221,7 @@ function upsertWrong(progress: any, q: any) {
 function resolveRetry(progress: any, q: any) {
   const item = findWrongItem(progress.wrongBook || [], q)
   if (!item) return null
+  item.lastResult = 'right'
   item.consecutive++
   // 答对升箱：间隔拉长。同 MA-03：走内核归一，避免 NaN/null 传播（见上条注释）
   item.box = kgSrsBox(kgSrsBox(item.box) + 1)
@@ -491,10 +505,19 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx, readWrong: readWron
       }
       p.wrongBook = (p.wrongBook || []).filter((w: any) => !removedSigs.has(String(w.sig)))
       saveProgress(wsRaw, p)
-      // v9：库侧同步删除（否则读路径库优先会「删了又回来」——经典双写不一致）
-      // cycle-75：库侧也要按实际命中的 sig 删（可能是升级后的新 sig，与入参不同）
-      let removedDb = removeWrongEntry(wsKeyOf(wsRaw), target)
-      for (const s of removedSigs) { if (s !== target) { try { removedDb = removeWrongEntry(wsKeyOf(wsRaw), s) || removedDb } catch { /* 单条失败不阻塞 */ } } }
+      // 库侧删除必须与 saveProgress 镜像同队列、排在其后：否则更早入队的旧整本镜像
+      // 可在同步 DELETE 之后把行重新写回（删了复活）。目标含三代 sig 兼容实际命中集合。
+      let removedDb = false
+      try {
+        const key = wsKeyOf(wsRaw)
+        const sigs = new Set<string>(removedSigs)
+        if (target) sigs.add(target)
+        enqueueUserWrite(() => {
+          for (const s of sigs) removeWrongEntry(key, s)
+        })
+        // 语义：已交给统一写队列顺序执行（成功/失败由队列白盒计数）。
+        removedDb = sigs.size > 0
+      } catch { removedDb = false }
       return { removed: before - p.wrongBook.length, remaining: p.wrongBook.length, dbSynced: removedDb }
     }
     /**

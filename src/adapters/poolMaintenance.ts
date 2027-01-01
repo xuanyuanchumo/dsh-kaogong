@@ -249,3 +249,23 @@ export function rebuildFts(db: any): void {
   try { db.exec("INSERT INTO question_fts(question_fts) VALUES('rebuild')") } catch { /* 无 FTS5 时降级 */ }
   try { db.exec("INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')") } catch { /* 同上 */ }
 }
+
+/**
+ * 派生引用一致性清理（幂等）：合并题后，旧版本可能留下指向已不存在 canonical 的
+ * relation/question_source/question_analysis。清理目标不存在的派生行，绝不触碰
+ * 用户态表，也不删除仍指向有效题/材料/知识词表的关系。返回各类清理数供白盒对账。
+ */
+export function pruneDanglingQuestionDerivatives(db: any): { relations: number, sources: number, analyses: number } {
+  const out = { relations: 0, sources: 0, analyses: 0 }
+  if (!db) return out
+  try {
+    const hasQuestion = !!db.prepare("SELECT 1 AS ok FROM sqlite_schema WHERE type='table' AND name='question'").get()
+    if (!hasQuestion) return out
+    const run = (sql: string): number => { try { return Number(db.prepare(sql).run()?.changes || 0) } catch { return 0 } }
+    out.analyses = run('DELETE FROM question_analysis WHERE canonical_id NOT IN (SELECT canonical_id FROM question WHERE LENGTH(canonical_id) > 0)')
+    out.sources = run('DELETE FROM question_source WHERE canonical_id NOT IN (SELECT canonical_id FROM question WHERE LENGTH(canonical_id) > 0)')
+    // 只在 src_kind/dst_kind='question' 时校验题主键；其它如 paper/material/knowledge 由各自域拥有。
+    out.relations = run("DELETE FROM relation WHERE (src_kind='question' AND src_id NOT IN (SELECT canonical_id FROM question WHERE LENGTH(canonical_id) > 0)) OR (dst_kind='question' AND dst_id NOT IN (SELECT canonical_id FROM question WHERE LENGTH(canonical_id) > 0))")
+    return out
+  } catch { return out }
+}

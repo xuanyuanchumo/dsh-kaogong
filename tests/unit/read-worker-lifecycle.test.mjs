@@ -207,7 +207,7 @@ describe('read workers behavior & lifecycle', () => {
     expect(db.prepare("SELECT has_image FROM question WHERE canonical_id='q:corrupt'").get().has_image).toBe(0)
     // 迁移只在提交后登记；第二遍同库已应用，不重复改/覆盖记录。
     const mig = db.prepare("SELECT id, ok, detail FROM migration ORDER BY id").all()
-    expect(mig.map(x => x.id)).toEqual(['question-image-evidence-v1', 'xingce-app-options-html-v1'])
+    expect(mig.map(x => x.id)).toEqual(['question-derived-integrity-v1', 'question-image-evidence-v1', 'xingce-app-options-html-v1'])
     expect(mig.every(x => Number(x.ok) === 1)).toBe(true)
     expect(db.prepare("SELECT options FROM question WHERE canonical_id='q:fixture:0'").get().options).toBe(fixed.options)
     db.close(); db = null

@@ -63,30 +63,26 @@ ctx.inject(['webServer'], (injected) => {
 ## 3. Server 层：域链分发 + 数据根重建（v1.11+）
 
 ```js
-// src/server/http.js —— cycle-16 起 handleApi 异步（repoManager 作业面）
+// src/server/http.ts —— handleApi 为异步显式域循环（2027 AUDIT-08 契约）
 async function handleApi(path, params, post, method, wsRaw, port) {
+  // OPTIONS/方法准入读 manifest；未声明路径返回 404；错误统一经 statusForPayload
   if (path.startsWith('/api/repos')) { const r = await repoManager.handle(...); if (r) return r }
-  return domains.methodologyApi.handle(...)  // 花生十三体系（cycle-18，同步域，前置）
-    ?? domains.srsApi(...)            // 错题本 SRS + 专项记忆
-    ?? domains.historyApi.handle(...) // 纸质补录（issue #3）
-    ?? await domains.poolApi.handle(...)  // 统一题目池（cycle-34，异步域）
-    ?? domains.tuxingApi.handle(...)  // 图形推理
-    ?? domains.naokuApi.handle(...)   // 深度题库（27506 题）
-    ?? domains.paperApi.handle(...)   // 真题卷/专题/申论评改/模考
-    ?? domains.dataApi(...)           // 题库/计划/方法论/检索
-    ?? coreApi(...)                   // status/stats/graph/telemetry/capabilities
+  for (const d of API_DOMAINS) {       // 域顺序：methodology、srs、history、paper、pool、tuxing、naoku-img 等
+    const r = await d.handle(path, params, post, method, wsRaw)
+    if (r !== undefined) return r
+  }
+  return await coreApi(...)            // status/questions/check/progress/search/graph/telemetry/capabilities
 }
 ```
 
-> **域链顺序即优先级**（先命中先返回）。cycle-34 把 `poolApi` 插在 `historyApi` 之后、`tuxingApi` 之前——
-> `/api/pool/*` 前缀独立无冲突，但排在前面让「统一池」在**语义上**先于各专项域被命中（研究 15 §2.3「改朝不加夕」）。
-> ⚠️ `poolApi.handle` 是 **async**（重建端点需 `await` 摄入）→ 链上必须 `await`（cycle-16 教训⑯）。
+> **域链顺序即优先级**（先命中先返回）；域方法均为 `handleAsync` 或同步 `handle`，统一显式 `await`。
+> 已退役的 `/api/naoku/*` 六端点不再出现在域链；仅保留媒体 `/api/naoku-img`。业务失败通常 HTTP 200 结构化体；路由层 `BAD_REQUEST→400`、405/404/413/403 由 `statusForPayload` 统一；不完整请求体 400 且不进入业务域。
 
 - **数据根四级解析**（v1.11 一键式安装的基座）：`buildDomains(root)` 集中装配全部域，
   root 由 `dataRoot.resolveReposRoot()` 解析（env `KG_REPOS_DIR` > `data/repos-config.json`
   > 开发态上级目录 > `<用户数据根>/repos` 托管默认）。安装/删除/换根 → `rebuildDomains()`：
   新 root 重建域 + 三级缓存失效（`resetPaperIndex` / `resetNaoku` / `graphCache.clear`）。
-  **纪律：路径是运行期事实，不是加载期常量**（教训⑫⑬）。
+  新根换代 `buildDomains` + 缓存失效 + 旧代受管资源退役。**同根 mirror 配置刷新不更换域代次**（AUDIT-08：避免旧回填/只读 worker 逃过关闭）。**纪律：路径是运行期事实，不是加载期常量**（教训⑫⑬）。
 - 域模块返回 `undefined` 表示「不是我的路由」，继续下一个；返回对象即响应体。
 - **二进制端点**（`/api/paper-img`、`/api/naoku-img`、`/api/tuxing-img`、`/api/kg-img`）在 JSON 链路**之前**分流，直接 `pipe` 文件流。
 - 隔离：所有写路径按 `?ws=<workspace>` 哈希命名，落 `<用户数据根>/progress/<slug>-<hash8>.json`；
@@ -96,9 +92,9 @@ async function handleApi(path, params, post, method, wsRaw, port) {
 ### 用户数据外置与迁移（v1.16 · issue #2 根治）
 
 ```js
-// src/server/dataRoot.ts —— 用户数据根解析 + 包内旧数据一次性迁移
+// src/server/dataRoot.ts —— 用户数据根解析；迁移通过显式激活闸（ensureRuntimeInitialized）执行
 export const USER_DATA_ROOT = resolveUserDataRoot()   // KG_DATA_DIR > $DSH_HOME/kaogong > ~/.dsh/kaogong
-export function migratePkgData(): MigrationReport     // 启动时执行一次（http.ts 模块加载期）
+export function migratePkgData(): MigrationReport     // 首次 beginMount/startServer/attachWebRoute/getRepoRoot 激活时执行一次
 ```
 
 - **为什么必须外置**：市场/npm 升级 = pnpm 把包目录**整目录替换**（`ERR_PNPM_EPERM` 失败恢复也不保数据）——包内一切用户数据（进度/错题本/配置）必然丢失（issue #2 实证）。用户数据根 = `~/.dsh/kaogong/`（dsh-cookie-guard 实证模式：DSH 主目录下插件命名空间，与安装位置零耦合）。
@@ -141,7 +137,7 @@ domains.methodologyApi = makeMethodologyApi({
 })
 ```
 
-- **语料根 = 数据根，不是包根**：`corpusDir = repoRoot/META.root`（`META.root === 'huasheng13'`，`src/server/methodologyApi.ts:224-229`）。换根/安装/删除 → `rebuildDomains()` 重建本域（`src/server/http.ts:79-82`）；安装 huasheng13 后 3s 降级重试窗口内自愈，无需重启。
+- **运行期语料读 = `.kaogong.db` 的 `knowledge` 表**：适配层摄入期读取数据根 `huasheng13`/`kaogong-skill`，`methodologyApi` 经 `buildIndexFromRows` 从库构建目录/全文/覆盖/trace 索引（不再运行期直读磁盘语料，I-DB-1）。换根 → 旧代退役 + 新域代次重置；同根配置刷新不换代。
 - **域链位置**：`handleApi` 里**前置**于 `srsApi`（`src/server/http.ts:392-399`）——同步域、只接管 6 条 `/api/huasheng13/*` 路径，其它路径返回 `undefined` 继续下游。
 - **端点键口径**：路由表、trace 计数键、manifest 声明对账三者共用同一组字面量常量（`HS13_ENDPOINTS`，`src/server/methodologyApi.ts:38-45`），绝不拼 `/kaogong` 前缀（v1.8 假阳性事故根因）。
 - **与 `/api/method`（dataApi / 外部 kaogong-skill）的边界**：
@@ -149,7 +145,7 @@ domains.methodologyApi = makeMethodologyApi({
 | | `/api/huasheng13/*` | `/api/method`、`/api/methods` |
 |---|---|---|
 | 归属域 | `methodologyApi`（cycle-18） | `dataApi`（cycle-13） |
-| 数据源 | 数据根 `huasheng13`（必选，25 篇） | 数据根 `kaogong-skill`（推荐，10 主题） |
+| 数据源 | `.kaogong.db` knowledge（方法论文档/技能由适配器从数据根 `huasheng13`/`kaogong-skill` 摄入） | `.kaogong.db` knowledge / dataApi 池读层 |
 | 未安装 | `degraded:true` + 安装引导；结构仍完整 | 参考文件缺失 → 目录空态/引导 |
 | UI | 专题 → 方法论 **主视图**（`data-kg-hs13-root`） | 同分区底部「另见」折叠区 |
 | AI 工具 | `kaogong_ai_method` | `kaogong_ai_tutor` / `kaogong_ai_shenlun` 的历史依赖 |

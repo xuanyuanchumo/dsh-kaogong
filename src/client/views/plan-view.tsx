@@ -15,7 +15,7 @@ import { React, Card, KV_TAG, KgLoad, KgErr, KgEmpty, Bar } from '../ui-kit.js'
 import { C_BRAND, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import { useApiData, useApiMany } from '../hooks/index.js'
 import type { ViewApi } from '../ui-kit.js'
-// 研究 28 P1-2：边界处用泛型标注检索信封（下游 results 得到类型，不再裸 any；import type 编译期完全擦除）
+import { useKgSearchSlot } from '../hooks/index.js'
 import type { SearchEnvelope } from '../../shared/types.js'
 // BL-API-25：统一检索信封的纯投影层（分组/去重/截断口径全在那边，组件只管渲染）
 import { unifiedRows, unifiedGroupStats, unifiedUnknownNote, unifiedProviderChoices } from '../search-unified.js'
@@ -353,6 +353,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const [uniEnv, setUniEnv] = React.useState(null)
   const [uniPicked, setUniPicked] = React.useState([])
   const [choices, setChoices] = React.useState([])
+  const searchSlot = useKgSearchSlot()
   /**
    * 源清单懒加载：只在首次切到 unified 档时取一次。
    *
@@ -367,6 +368,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
     let cancelled = false
     api('/search/providers').then((r: any) => {
       if (cancelled) return
+      if (r && r.error) { setChoices(null as any); return }
       const list = unifiedProviderChoices(r)
       if (list.length) setChoices(list)
     }).catch(() => { /* 静默：无源清单也能检索（默认全部源） */ })
@@ -376,9 +378,12 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const run = React.useCallback(async (kw: string) => {
     const k = String(kw || '').trim()
     if (!k) return
+    const req = searchSlot.begin()
+    const chosenSource = source
+    const chosenPicked = uniPicked.slice()
     setBusy(true); setErr('')
     try {
-      if (source === 'unified') {
+      if (chosenSource === 'unified') {
         /**
          * 跨源聚合：`providers` 为空时**不带该参数**（服务端缺省 = 全部已注册源）。
          *
@@ -387,14 +392,18 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
          * 与「全不选 = 全部」的直觉相反。所以空数组时**整条参数省略**。
          */
         const qs = 'q=' + encodeURIComponent(k) + '&limit=12' +
-          (uniPicked.length ? '&providers=' + encodeURIComponent(uniPicked.join(',')) : '')
-        const env = await api('/search/unified?' + qs)
+          (chosenPicked.length ? '&providers=' + encodeURIComponent(chosenPicked.join(',')) : '')
+        const env = await api('/search/unified?' + qs, { signal: req.signal })
+        if (!req.live()) return
+        if (env && env.error) { setErr(String(env.hint || env.error)); setResults([]); setUniEnv(null); return }
         setUniEnv(env)
         setResults(unifiedRows(env))
-      } else if (source === 'hs13') {
+      } else if (chosenSource === 'hs13') {
         // cycle-49：落地 manifest 声明的 ui:search 消费 /api/huasheng13/search
         //（此前仅 /api/search 三库全文，方法论语料检索页查不到 → 声明漂移）。
-        const r = await api('/huasheng13/search?q=' + encodeURIComponent(k) + '&limit=15')
+        const r = await api('/huasheng13/search?q=' + encodeURIComponent(k) + '&limit=15', { signal: req.signal })
+        if (!req.live()) return
+        if (r && r.error) { setErr(String(r.hint || r.error)); setResults([]); setUniEnv(null); return }
         const rows = Array.isArray(r.results) ? r.results.map((x: any) => ({
           file: x.file || x.moduleId || '方法论语料',
           snippet: Array.isArray(x.snippets) && x.snippets.length
@@ -402,23 +411,27 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
             : String(x.highlight || x.title || ''),
         })) : []
         setResults(rows)
-      } else if (source === 'pool') {
+      } else if (chosenSource === 'pool') {
         // cycle-58：统一池 FTS5 trigram 跨源检索（跨源去重 + 源多样性轮转）——
         // 知识检索页成为「三源统一入口」，落地 manifest ui:search 消费 /api/pool/search。
-        const r = await api('/pool/search?q=' + encodeURIComponent(k) + '&limit=20')
+        const r = await api('/pool/search?q=' + encodeURIComponent(k) + '&limit=20', { signal: req.signal })
+        if (!req.live()) return
+        if (r && r.error) { setErr(String(r.hint || r.error)); setResults([]); setUniEnv(null); return }
         const rows = Array.isArray(r.results) ? r.results.map((x: any) => ({
           file: [x.module, x.kadian].filter(Boolean).join(' · ') || '统一题库',
           snippet: String(x.stem || '').slice(0, 300) + (Array.isArray(x.sources) && x.sources.length ? '\n〔出处 ' + x.sources.length + ' 处〕' : ''),
         })) : []
         setResults(rows)
       } else {
-        const r = await api<SearchEnvelope>('/search?q=' + encodeURIComponent(k))
+        const r: any = await api<SearchEnvelope>('/search?q=' + encodeURIComponent(k), { signal: req.signal })
+        if (!req.live()) return
+        if (r && r.error) { setErr(String(r.hint || r.error)); setResults([]); setUniEnv(null); return }
         setResults(Array.isArray(r.results) ? r.results : [])
       }
     } catch (e: any) {
-      setErr(String((e && e.message) || e)); setResults([])
-    } finally { setBusy(false) }
-  }, [api, source, uniPicked])
+      if (req.live()) { setErr(String((e && e.message) || e)); setResults([]); setUniEnv(null) }
+    } finally { req.done(); if (req.live()) setBusy(false) }
+  }, [api, source, uniPicked, searchSlot])
 
   return (
     <div>
@@ -436,7 +449,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
             <button key={s} className="kg-navbtn" aria-pressed={source === s}
               data-kg-search-src={s}
               style={{ fontSize: 11, padding: '4px 10px', ...(source === s ? { background: 'rgba(99,102,241,.14)', borderColor: C_BRAND, color: 'var(--text-brand,#4338ca)', fontWeight: 700 } : {}) }}
-              onClick={() => { if (source !== s) { setSource(s); setResults(null); setUniEnv(null) } }}>{label}</button>
+              onClick={() => { if (source !== s) { searchSlot.cancel(); setBusy(false); setErr(''); setSource(s); setResults(null); setUniEnv(null) } }}>{label}</button>
           ))}
         </span>
       </div>
@@ -478,7 +491,7 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
                 </div>
               ))}</div>
             : <div>{(results as any[]).map((r, i) => (
-                <div key={String(i)}>
+                <div key={String(r.key || r.file || ((r.snippet || '').slice(0, 32) + ':' + i))}>
                   <Card>
                     <div style={{ fontSize: 11, color: C_BRAND, marginBottom: 6, fontWeight: 600 }}>{r.file}</div>
                     <div style={{ fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-secondary,#334155)' }}>{r.snippet}</div>

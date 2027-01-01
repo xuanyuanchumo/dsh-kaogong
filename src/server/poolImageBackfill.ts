@@ -24,9 +24,9 @@ export function makeImageBackfill({ getDb, getDbPath, onCommitted }: { getDb: ()
     const dataDir = dbPath.replace(/[\\/][^\\/]+$/, '')
     const task = startOwnedWorker<ImageBackfillResult>({
       async spawn(owner) {
-        if (!owner.active || closed) return null
+        if (!owner.active || owner.cancelRequested || closed) return null
         const { Worker } = await import('node:worker_threads')
-        if (!owner.active || closed) return null
+        if (!owner.active || owner.cancelRequested || closed) return null
         const w: any = new Worker(new URL('../adapters/poolImageBackfillWorker.js', import.meta.url), {
           workerData: { dataDir }, resourceLimits: { maxOldGenerationSizeMb: 128 },
         })

@@ -57,14 +57,14 @@ test('HS13-05 doc?file=ziliao-fenxi 返回 markdown 含「ABRX」+ 元信息完�
   expect(d.file === 'ziliao-fenxi' && d.moduleId === 'ziliao' && d.chars > 0 && d.formulas > 0 && typeof d.weight === 'number' && d.weight > 1).toBe(true)
 })
 
-test('HS13-05 未知 file 受控（200 + {error} + known 声明清单）+ 缺 file 受控降级', async () => {
+test('HS13-05 未知 file 受控（200 + {error} + known 声明清单）+ 缺 file 400 结构化校验', async () => {
   const r = await fetch(h.base + HU('/doc?file=__not_exist__'))
   const bad = await r.json()
   expect(r.status).toBe(200)
   expect(typeof bad.error === 'string' && bad.error.length > 0 && Array.isArray(bad.known) && bad.known.length === HUASHENG13_CORPUS_COUNT && bad.known.indexOf('ziliao-fenxi') >= 0).toBe(true)
   const r2 = await fetch(h.base + HU('/doc'))
   const d2 = await r2.json()
-  expect(r2.status).toBe(200)
+  expect(r2.status).toBe(400)
   expect(typeof d2.error === 'string' && typeof d2.hint === 'string').toBe(true)
 })
 

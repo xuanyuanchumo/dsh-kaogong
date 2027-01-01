@@ -191,7 +191,11 @@ export function importedSigs(db: any, ws: string): Set<string> {
   const out = new Set<string>()
   if (!db || !ws) return out
   try {
-    for (const r of db.prepare("SELECT DISTINCT sig FROM import_item WHERE ws=? AND result <> ''").all(String(ws)) as any[]) {
+    for (const r of db.prepare(
+      `SELECT DISTINCT i.sig FROM import_item i JOIN import_batch b
+       ON b.ws=i.ws AND b.batch_id=i.batch_id
+       WHERE i.ws=? AND i.result <> '' AND COALESCE(b.status,'active') <> 'undone'`
+    ).all(String(ws)) as any[]) {
       out.add(String(r.sig))
     }
   } catch { /* 降级为空集（调用方回退 JSON 台账） */ }
@@ -415,4 +419,3 @@ export function getAttrs(db: any, kind: string, ref: string): Record<string, any
 }
 
 /* ══ cycle-61 v9：迁移台账 ══ */
-
