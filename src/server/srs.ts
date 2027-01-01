@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto'
 import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
-import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'
+import { moduleWeakness, weightedPickIndex, kgTakingCount } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
 import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgDayKey, kgPreviousDayKey, kgNormalizeOptions } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
@@ -216,8 +216,11 @@ function resolveRetry(progress: any, q: any) {
 }
 
 /** 路由：/api/memory(专项刷题记忆,cycle-15) /api/questions(sort=srs) /api/wrong /api/wrong/remove /api/stats；未命中返回 undefined */
-export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
+export function makeSrsApi({ repoRoot, store, pool, dataCtx, readWrong: readWrongOverride }: any) {
   const { loadProgress, saveProgress } = store
+  /** worker 自带只读连接；主线程装配不传则仍读 poolDb()，口径由 readWrongBookWithDb 同源保证。 */
+  const readWrongFor = (wsKey: any, fallback: any) => typeof readWrongOverride === 'function'
+    ? readWrongOverride(String(wsKey), fallback) : readWrongBook(String(wsKey), fallback)
   /** v9：数据门上下文（抽题前确保该域已入库） */
   const ctx = (): { repoRoot: string, dataDir: string } => dataCtx || { repoRoot, dataDir: '' }
   /** v9：租户键（错题/补录的库侧主键第一维；与 progress 文件命名同源） */
@@ -301,7 +304,7 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
      * 库侧增强字段；库空时自动降级 JSON（新用户/老数据不丢）。
      * `tier` 通过响应透出，白盒仍能分辨数据来自库还是 JSON 降级。
      */
-    const wrongRead = readWrongBook(wsKeyOf(wsRaw), p.wrongBook)
+    const wrongRead = readWrongFor(wsKeyOf(wsRaw), p.wrongBook)
     const open = (wrongRead.list || [])
       .filter((w: any) => !w.mastered && (!moduleName || moduleName === 'all' || w.module === moduleName))
       .map((w: any) => {
@@ -417,9 +420,12 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
     }
     const mastery: any = {}
     for (const [m, s] of entries(p.byModule || {})) {
-      const rate = s.answered ? s.correct / s.answered : 0
-      const confidence = Math.min(1, s.answered / 20)  // 20 题满置信（贝叶斯收缩简化）
-      mastery[m] = { rate: Math.round(rate * 100), confidence: +confidence.toFixed(2), mastery: Math.round(rate * confidence * 100), answered: s.answered }
+      const rawA = Number(s && s.answered), rawC = Number(s && s.correct)
+      const answered = Number.isFinite(rawA) ? Math.max(0, Math.floor(rawA)) : 0
+      const correct = Number.isFinite(rawC) ? Math.min(answered, Math.max(0, Math.floor(rawC))) : 0
+      const rate = answered ? correct / answered : 0
+      const confidence = Math.min(1, answered / 20)  // 20 题满置信（贝叶斯收缩简化）
+      mastery[m] = { rate: Math.round(rate * 100), confidence: +confidence.toFixed(2), mastery: Math.round(rate * confidence * 100), answered }
     }
     const wb = p.wrongBook || []
     const importedTotal = (p.history || []).length - onlineHistory.length
@@ -431,10 +437,15 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx }: any) {
       return memoryApi(post, method, wsRaw)
     }
     if (path === '/api/questions' && method === 'GET' && params.get('sort') === 'srs') {
-      // v9：SRS 回炉优先（零外源）；无错题时按弱点加权抽题——抽题仍走统一池
-      const r = srsQuestions(wsRaw, params.get('module') || 'all', parseInt(params.get('count') || params.get('limit') || '1'))
-      // 池为空且无错题回炉 → 返回结构化未就绪（调用方可经 dataGate 摄入，见 handleSrsApiAsync）
-      return r
+      // v9：SRS 回炉优先（零外源）；无错题时按弱点加权抽题——抽题仍走统一池。
+      // HTTP 装配若注入受管只读任务，则选到期队列/读错题库/抽题投影都在 worker；
+      // 直调 makeSrsApi 的旧单测或不支持的垫片保留同样同步语义（不静默改变返回形状）。
+      const mod = params.get('module') || 'all'
+      const cnt = kgTakingCount(params.get('count') || params.get('limit'), 1).count
+      if (pool && typeof pool.srsQuestionsAsync === 'function') {
+        return pool.srsQuestionsAsync({ wsKey: wsKeyOf(wsRaw), progress: loadProgress(wsRaw), moduleName: mod, count: cnt })
+      }
+      return srsQuestions(wsRaw, mod, cnt)
     }
     if (path === '/api/wrong' && method === 'GET') {
       const p = loadProgress(wsRaw)

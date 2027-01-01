@@ -22,6 +22,8 @@
 
 interface StatsCacheEntry { data: any, builtAt: number }
 const statsCache = new Map<string, StatsCacheEntry>()
+/** 缓存代次：每次失效递增；异步 worker 计算结果必须对照代次，旧代结果不得回填新缓存。 */
+let statsCacheEpoch = 0
 
 /** 取统计快照（命中返回缓存；未命中由 compute 回填） */
 export function getCachedStats<T>(key: string, compute: () => T): { data: T, builtAt: number, cached: boolean } {
@@ -31,6 +33,22 @@ export function getCachedStats<T>(key: string, compute: () => T): { data: T, bui
   statsCache.set(key, { data, builtAt: Date.now() })
   return { data, builtAt: statsCache.get(key)!.builtAt, cached: false }
 }
+
+/** 只查缓存（不触发同步计算）；异步取数路径据此判断是否必须起 worker。 */
+export function peekCachedStats<T>(key: string): { data: T, builtAt: number } | null {
+  const hit = statsCache.get(key)
+  return hit ? { data: hit.data as T, builtAt: hit.builtAt } : null
+}
+
+/** 回填异步计算结果（调用方负责对照缓存代次，避免脏回填）。 */
+export function putCachedStats<T>(key: string, data: T): { data: T, builtAt: number } {
+  const builtAt = Date.now()
+  statsCache.set(key, { data, builtAt })
+  return { data, builtAt }
+}
+
+/** 当前缓存代次（不透明令牌，仅用于比较）。 */
+export function statsCacheEpochNow(): number { return statsCacheEpoch }
 
 /**
  * 失效统计快照。
@@ -56,10 +74,13 @@ export function invalidateStatsCache(reason = '', keys?: string[]): number {
    * 教训：**「缺省」与「空集合」在 API 设计上不是一回事**，必须用 `undefined` 显式区分。
    */
   if (keys === undefined) {
+    statsCacheEpoch++
     const n = statsCache.size
     statsCache.clear()
     return n
   }
+  // 指定 key 即使当前无缓存条目也可能有异步 worker 正在计算它；保守推进代次。
+  if (keys.length > 0) statsCacheEpoch++
   let n = 0
   for (const k of keys) if (statsCache.delete(k)) n++
   return n

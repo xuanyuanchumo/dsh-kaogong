@@ -42,6 +42,9 @@ import { type RelType } from './poolSchema.js'
 /* ══ 统计缓存再导出（BL-SPLIT-01：拆分到 poolStatsCache.ts，对外 API 不变）══ */
 export {
   getCachedStats,
+  peekCachedStats,
+  putCachedStats,
+  statsCacheEpochNow,
   invalidateStatsCache,
   STATS_CACHE_DEPS,
   invalidateStatsCacheFor,

@@ -47,14 +47,26 @@ export function makeWsStore(progressDir: any, writeOwner?: () => any) {
     const bm = p && p.byModule
     if (!bm || typeof bm !== 'object') return p
     const keys = Object.keys(bm)
-    if (!keys.some(k => !MODULE_WHITELIST.has(k))) return p   // 快路径：无脏键直接返回原对象
+    const statsClean = keys.every(k => {
+      const s = bm[k]; if (!s || typeof s !== 'object' || Array.isArray(s)) return false
+      const a = Number(s.answered), c = Number(s.correct)
+      return Number.isFinite(a) && Number.isFinite(c) && a >= 0 && c >= 0 && Math.floor(a) === a && Math.floor(c) === c
+    })
+    // 快路径只限真正规范的统计：仅键合法不足够（旧对象可能有负值/NaN）。
+    // correct>answered 的历史计数保留原始值，避免为实现合法率而静默吞掉用户历史统计；
+    // 展示/排程层另行夹紧率，不写回或改写原计数。
+    if (statsClean && keys.every(k => MODULE_WHITELIST.has(k))) return p
     const out: any = {}
     for (const k of keys) {
       const dst = normalizeModuleName(k)
-      const s = bm[k] || {}
+      const s = bm[k] && typeof bm[k] === 'object' ? bm[k] : {}
+      // 负计数/非有限是损坏数据，不作为有效统计参与；原始 answered/correct 关系不在此截断（率在展示层夹紧）。
+      const a = Number(s.answered), c = Number(s.correct)
+      const answered = Number.isFinite(a) ? Math.max(0, Math.floor(a)) : 0
+      const correct = Number.isFinite(c) ? Math.max(0, Math.floor(c)) : 0
       const cur = out[dst] || { answered: 0, correct: 0 }
-      cur.answered += Number(s.answered) || 0
-      cur.correct += Number(s.correct) || 0
+      cur.answered += answered
+      cur.correct += correct
       out[dst] = cur
     }
     return Object.assign({}, p, { byModule: out })

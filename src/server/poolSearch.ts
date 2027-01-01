@@ -23,7 +23,7 @@
  */
 
 // LIKE 通配符转义唯一事实源（未转义时用户输入 `%` 会匹配全表）
-import { kgLikeContains } from '../shared/kernel.js'
+import { kgLikeContains, kgTakingCount } from '../shared/kernel.js'
 
     export async function handlePoolSearch(ctx: any, query: any): Promise<any> {
       const { isRebuilding, withReadConnAsync } = ctx
@@ -56,7 +56,8 @@ import { kgLikeContains } from '../shared/kernel.js'
       const runSearch = (db: any) => {
         if (!db) return { results: [], count: 0, fallback: true, hint: '统一池未就绪', code: 'POOL_NOT_READY', retryable: true }
       const q = String(params.get('q') || '').trim()
-      const limit = Math.min(50, Math.max(1, parseInt(params.get('limit') || '20')))
+      // 非法 limit 回默认 20（不是 parseInt 的 NaN 泄漏到 LIMIT/循环），0/负→1，>50→50。
+      const limit = kgTakingCount(params.get('limit'), 20).count
       if (!q) return { results: [], count: 0, query: q }
       /**
        * LIKE 降级分支的模式串（转义 `%`/`_`/`\`）。**必须与 SQL 的 `ESCAPE '\'` 成对**——
@@ -65,10 +66,13 @@ import { kgLikeContains } from '../shared/kernel.js'
       const likePattern = kgLikeContains(q)
       const t0 = Date.now()
       let rows: any[] = []
-      try {
-        // FTS5 trigram：中文全命中（实测 SQLite 3.51.2）。
-        // 短查询（<3 字）trigram 无法命中 → 降级 LIKE（诚实降级，不静默返回空）
-        if (q.length >= 3) {
+      // 实际使用的检索引擎而非仅按查询长度声明：FTS 范围/语法错误或零命中降级 LIKE，
+      // 白盒必须如实报告 like-fallback，不能把全表 LIKE 的耗时/结果标成 FTS。
+      let engine = 'like-fallback'
+      let ftsDegraded = false
+      if (q.length >= 3) {
+        try {
+          // FTS5 trigram：中文全命中（实测 SQLite 3.51.2）。
           // cycle-37 T-033（研究 17 遗留检索质量信号）：纯图源（gk-tuxing）的合成题干
           // 「【图形推理 · cat】出处：…」精确命中查询词 → BM25 排满前列，真实带图题干
           // 被挤出（实测 0/20 带图）。正解 = **合成 stem 排序降级**（CASE 置后，非过滤——
@@ -80,7 +84,10 @@ import { kgLikeContains } from '../shared/kernel.js'
              ORDER BY CASE WHEN q.stem LIKE '【%' THEN 1 ELSE 0 END, bm25(question_fts)
              LIMIT ?`,
           ).all(q, limit * 3)
-        }
+          if (rows.length) engine = 'fts5-trigram'
+        } catch { ftsDegraded = true /* FTS 不可用 → 下探 LIKE；返回体可解释 */ }
+      }
+      try {
         if (!rows.length) {
           // cycle-39：LIKE 降级同样要**跨源**——裸 LIMIT 会按 rowid 序被单源占满
           // （实测「和谐」30/30 全 naoku；gwy-zhenti 的 322 条命中在更高 rowid 区间被截断）。
@@ -149,7 +156,8 @@ import { kgLikeContains } from '../shared/kernel.js'
         if (results.length >= limit) break
         if (!pickedIds.has(r.canonicalId)) { results.push(r); pickedIds.add(r.canonicalId) }
       }
-      return { query: q, results, count: results.length, tookMs: Date.now() - t0, engine: q.length >= 3 ? 'fts5-trigram' : 'like-fallback',
+      return { query: q, results, count: results.length, tookMs: Date.now() - t0, engine,
+        ...(ftsDegraded ? { ftsDegraded: true } : {}),
         sources: srcKeys,   // 白盒：本次命中的源清单（面板可显示「命中 N 个源」）
         rotation: srcKeys.length > 1 ? 'source-round-robin' : 'single-source' }
       }

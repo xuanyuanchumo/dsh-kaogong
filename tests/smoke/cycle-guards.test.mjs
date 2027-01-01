@@ -75,7 +75,7 @@ test('C30-01..05 browse 自答对照：交互分支 + 宿主态 + 对照条 + �
 test('C30b-01..04 排程纪律：SRS 同源弱度模型 + 纯函数确定性 + 四步纪律 + 崩溃安全', () => {
   // cycle-50 内核收敛：弱点公式从内联 `1/(r+0.15)` 外提到 shared/kernel.weaknessWeight
   //（教训④：形态守卫跟架构同波次；公式事实源现为 kernel，排程侧只保留调用 + 业务先验 rate=0）。
-  expect(schedSrc30.includes('weaknessWeight') && schedSrc30.includes('(1 + (openTotal') && schedSrc30.includes('弱点×积压加权')).toBe(true)
+  expect(schedSrc30.includes('weaknessWeight') && schedSrc30.includes('(1 + share)') && schedSrc30.includes('弱点×积压加权')).toBe(true)
   expect(!schedSrc30.includes('Math.random') && !schedSrc30.includes('Date.now')).toBe(true)
   const manifestSrc30 = readSrc('src/shared/manifest.ts')
   // BL-SPLIT-01 形态同步：意图是「/api/plan/schedule 在 server 侧有实现」，与文件位置无关

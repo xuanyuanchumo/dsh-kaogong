@@ -276,6 +276,9 @@ export async function runModuleBackfill(dataDir: string, hooks: { onDataChanged?
     try { phReport = backfillPlaceholderFlags(db) } catch (e: any) { phReport = { status: 'failed', reason: String((e && e.message) || e) } }
     if (hooks.signal?.aborted) return { status: 'skipped', reason: 'aborted', placeholder: phReport }
     // 快路径：库里没有「行测」桶就没必要加载卷解析器（避免无谓 import 与扫盘）
+    // has_image 存量重算不在主线程：由 server/poolImageBackfill.ts 启独立受管维护 worker，
+    // 它自开写连接、以 migration 幂等提交；本函数只保留既有占位/模块回填，不增加主线程负担。
+    // 快路径：库里没有「行测」桶就没必要加载卷解析器（避免无谓 import 与扫盘）
     let stale = 0
     try { stale = Number((db.prepare("SELECT COUNT(*) c FROM question WHERE module = '行测'").get() || {}).c || 0) } catch { stale = 0 }
     if (!stale) return { status: 'already-done', staleBefore: 0, placeholder: phReport }

@@ -2,7 +2,7 @@
  * tests/smoke/perf.test.mjs — 性能守卫静态域（cycle-47 阶段 4 迁移）
  *
  * 从 smoke.test.mjs 迁移的段：SMOKE-PERF 静态子集
- *   PERF-01（快照缓存）/ 02（srcCount 缓存）/ 02b（rowid 采样）/ 02c（单列索引）
+ *   PERF-01（快照缓存）/ 02（候选窗口内多源权重按需统计）/ 02b（rowid 采样）/ 02c（单列索引）
  *   / 03（自环存在性探测）/ 05（合成 stem 降权）/ 06/06c（重建作业化 + manifest 登记）
  *
  * 特征：零 server 依赖、纯源码扫描。运行时延迟断言（PERF-04/05b/06b）留在旧文件
@@ -29,21 +29,28 @@ const readSrc = (p) => fs.readFileSync(new URL('../../' + p.replace(/^\.\//, '')
 const pdbSrcP = readPdbFamily()
 // poolApi 职责族（含 poolQuestions/poolSearch/poolRebuild）：拆分后读族，不读单文件
 const poolApiSrcP = readFamily('poolApi')
+const httpSrcP = readFamily('http')
 const obsSrcP = readSrc('src/server/poolObservability.ts')
 
 test('SMOKE-PERF-01 统计快照缓存落地（getCachedStats + invalidateStatsCache + 双失效钩子）', () => {
   expect(pdbSrcP.includes('getCachedStats') && pdbSrcP.includes('invalidateStatsCache')).toBe(true)
-  expect(poolApiSrcP.includes("getCachedStats('poolStats'")).toBe(true)
-  expect(poolApiSrcP.includes("getCachedStats('poolHealth'")).toBe(true)
+  // 池统计/健康重查询走只读 worker 快照；主线程只查缓存、按代次回填，不再同步全表聚合。
+  expect(httpSrcP.includes("getCachedStats('poolStats'") && httpSrcP.includes("getCachedStats('poolHealth'")).toBe(true)
+  expect(poolApiSrcP.includes('getPoolSnapshot(')).toBe(true)
   expect(poolApiSrcP.includes('invalidateStatsCache(')).toBe(true)
 })
 
-test('SMOKE-PERF-02 srcCount 预聚合走缓存（多出处权重不再 87ms/请求）', () => {
-  expect(poolApiSrcP.includes("getCachedStats('srcCount'")).toBe(true)
+test('SMOKE-PERF-02 多出处权重只按本次候选 canonical_id 批量统计（不再全库 GROUP BY 或全量缓存）', () => {
+  // 旧断言钉住全库 getCachedStats('srcCount')，即每进程冷启动全扫 86k 出处分组；新实现在候选窗口内按 400 个一批问索引。
+  expect(poolApiSrcP).toMatch(/FROM question_source WHERE canonical_id IN \(\$\{part\.map/)
+  expect(poolApiSrcP).toMatch(/i \+= 400/)
+  expect(poolApiSrcP).not.toMatch(/SELECT canonical_id, COUNT\(DISTINCT source_id\) c FROM question_source GROUP BY canonical_id/)
 })
 
 test('SMOKE-PERF-02b 无过滤候选随机 rowid 采样（全表 RANDOM 退化路径已替换）', () => {
-  expect(poolApiSrcP.includes('WHERE id >= ? LIMIT 1') && /where\.length === 0/.test(poolApiSrcP)).toBe(true)
+  expect(/where\.length === 0/.test(poolApiSrcP)).toBe(true)
+  // 无过滤 rowid 探针必须也走 wSafe 同源的物化列条件（ix_q_pool_all），不能只在全表随机后靠 JS 猜占位/单选。
+  expect(poolApiSrcP).toContain('WHERE id >= ? AND is_placeholder = 0 AND is_single_choice = 1 LIMIT 1')
 })
 
 test('SMOKE-PERF-02c 关系邻域单列索引（ix_rel_src_id / ix_rel_dst_id）', () => {

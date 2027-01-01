@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { deriveCanonicalId, putAnalysis, contentFingerprint, withTx } from './poolDb.js'
 import { prepareQuestionUpsert, upsertQuestionBundle } from './poolUpsert.js'
 import { CAT_NAMES as TUXING_CATS } from './tuxing.js'
+import { kgStripHtmlKeepImg, questionHasImageEvidence, recomputeQuestionImageFlag } from './questionImageEvidence.js'
 
 /** JSON 文件安全读取（损坏/缺失 → null，绝不抛） */
 function readJson(path: string): any {
@@ -33,9 +34,10 @@ function optionsArrayToMap(arr: any): { options: string, derivedAnswer: string }
   for (const o of arr) {
     if (!o || typeof o !== 'object') continue
     const key = String(o.label ?? o.k ?? o.key ?? '').trim().toUpperCase()
-    const text = String(o.text ?? o.t ?? o.html ?? '').trim()
+    // xingce-app 上游选项为 HTML 片段（含公式 <img>）；不归一就会把标签当纯文本显示、丢图。
+    const text = kgStripHtmlKeepImg(o.text ?? o.t ?? o.html ?? '')
     if (!key) continue
-    // SVG 选项图（qiuzhao graphics）：svg 入文本走 RichText 渲染（图片只引用不复制）
+    // SVG 选项图（qiuzhao graphics）：svg 入文本走 RichText 渲染（图片只引用不复制）；不可经 HTML strip 丢失标签
     const svg = o.svg ? String(o.svg) : ''
     out[key] = text || (svg ? svg : '')
     if (o.is_correct === true) derived = key
@@ -49,39 +51,23 @@ function optionsObjectToJson(obj: any): string {
   try { return JSON.stringify(obj) } catch { return '' }
 }
 
-/** 上游图片相对路径 → kgimg:// 中立占位（落盘与端口/挂载点无关——铁律②） */
-function neutralizeUpstreamImages(s: any): string {
-  const raw = String(s ?? '')
-  if (!raw) return ''
-  const IMG_RE = /<img[^>]*\ssrc=["']([^"']+)["'][^>]*\/?>/gi
-  return raw
-    .replace(IMG_RE, (_full, src) => {
-      const rel = String(src || '').replace(/\\/g, '/')
-      if (!rel || /^https?:/i.test(rel)) return _full
-      return `【图:kgimg://${rel.replace(/^(\.\.\/)+/, '')}】`
-    })
-    .trim()
-}
-
-/** 提取 img src 列表（{source, relPath}；只引用不复制——铁律①） */
-function extractImgRefs(s: any, source: string): Array<{ source: string, relPath: string }> {
+/** 提取已归一文本中的图片引用（原始本地 <img> 或已转出的 kgimg 占位；只引用不复制）。 */
+function extractImageRefs(s: any, source: string): Array<{ source: string, relPath: string }> {
   const out: Array<{ source: string, relPath: string }> = []
-  const IMG_RE = /<img[^>]*\ssrc=["']([^"']+)["'][^>]*\/?>/gi
-  let m: RegExpExecArray | null
   const raw = String(s ?? '')
-  while ((m = IMG_RE.exec(raw)) !== null) {
-    const rel = String(m[1] || '').replace(/\\/g, '/')
-    if (!rel || /^https?:/i.test(rel)) continue
-    out.push({ source, relPath: rel.replace(/^(\.\.\/)+/, '') })
+  const add = (srcRaw: string) => {
+    const rel = String(srcRaw || '').replace(/\\/g, '/')
+    if (!rel || /^(?:https?:|data:)/i.test(rel)) return
+    out.push({ source, relPath: rel.replace(/^(\.\.\/)+/, '').replace(/^\/+/, '') })
   }
+  for (const m of raw.matchAll(/<img[^>]*\ssrc=["']([^"']+)["'][^>]*\/?>/gi)) add(m[1])
+  for (const m of raw.matchAll(/【图:kgimg:\/\/([^】]+)】/g)) add(m[1])
   return out
 }
 
-/** strip HTML 保留 img 占位（与 poolSourceImpls.stripHtmlKeepImg 同语义；本文件自含防循环依赖） */
+/** strip HTML 保留 img 占位（与 poolSourceImpls.stripHtmlKeepImg 同源；避免两份正则漂移） */
 function stripKeepImg(s: any): string {
-  const raw = String(s ?? '')
-  if (!raw) return ''
-  return neutralizeUpstreamImages(raw).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim()
+  return kgStripHtmlKeepImg(s)
 }
 
 /* ══ P1 · xingce-app（22298 题 · 6 模块 JSON）══ */
@@ -116,9 +102,13 @@ export function ingestXingceAppSource(ctx: any): any {
         const matTitle = String(q.material ?? '').trim()
         const matBody = stripKeepImg(q.material_content ?? '')
         const groupMaterial = matBody || ''
-        const imgs = extractImgRefs(q.material_content ?? q.stem ?? '', 'xingce-app')
-        const stem = stripKeepImg(neutralizeUpstreamImages(q.stem))
-        const analysis = stripKeepImg(neutralizeUpstreamImages(q.analysis))
+        const stem = stripKeepImg(q.stem)
+        const analysis = stripKeepImg(q.analysis)
+        // 先归一各可展示字段，再从同一份落盘内容提取清单；不只取 material_content ?? stem 的第一项。
+        // 原始题干/选项/材料 HTML 图已转 kgimg 占位，清单用于资产引用与 has_image 主投影。
+        const face = { stem, options, groupMaterial }
+        const imgs = [...extractImageRefs(stem, 'xingce-app'), ...extractImageRefs(options, 'xingce-app'),
+          ...extractImageRefs(groupMaterial, 'xingce-app')]
         const paper = String(q.paper_name ?? '').trim()
         const relations: Array<{ type: any, dstKind: string, dstId: string, weight?: number }> = []
         if (moduleName) relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: moduleName })
@@ -131,10 +121,14 @@ export function ingestXingceAppSource(ctx: any): any {
         const r = upsertQuestionBundle(insQ, {
           qid, canonicalId: canon, sourceId: 'xingce-app', localKey: String(q.id),
           module: moduleName, qtype, stem, options, answer, analysis,
-          groupMaterial, images: JSON.stringify(imgs), hasImage: imgs.length ? 1 : 0,
+          groupMaterial, images: JSON.stringify(imgs), hasImage: questionHasImageEvidence(face) ? 1 : 0,
           paper, region: String(q.region ?? ''), year: String(q.year ?? ''), contentFp: cfp,
         }, { evidence: ev, relations }, { db, localKey: String(q.id), paper, region: String(q.region ?? ''), year: String(q.year ?? '') })
-        if (r.ok) stats.questions++
+        if (r.ok) {
+          stats.questions++
+          // 跨源命中时不覆盖主行正文；但本次贡献的题面/材料图仍须反映到统一标志里。
+          recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        }
         putAnalysis(db, canon, 'xingce-app', String(q.id), String(q.analysis || ''), answer)
         stats.relations += relations.length
         if (matTitle && matBody) stats.materials++
@@ -241,6 +235,8 @@ export function ingestQiuzhaoSource(ctx: any): any {
         const cfp = contentFingerprint(q.stem, q.options)
         const canon = deriveCanonicalId(qid, '', stem || undefined, { namespace: 'qiuzhao', contentFp: cfp || undefined })
         const { options } = optionsArrayToMap(q.options)
+        // 秋招等来源可能是公式/图形题；选项中的本地 HTML/img 占位也归一为同一证据口径。
+        const hasFaceImage = questionHasImageEvidence({ stem, options, groupMaterial: '' })
         const relations: Array<{ type: any, dstKind: string, dstId: string, weight?: number }> = []
         const moduleName = String(q.module ?? '').trim()
         if (moduleName) relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: moduleName })
@@ -249,11 +245,14 @@ export function ingestQiuzhaoSource(ctx: any): any {
         const r = upsertQuestionBundle(insQ, {
           qid, canonicalId: canon, sourceId: 'qiuzhao-epi-bank', localKey: qid || name + '#' + stats.questions,
           module: moduleName, qtype: topic,
-          stem, options,
+          stem, options, hasImage: hasFaceImage ? 1 : 0,
           answer: String(q.answer ?? '').trim().toUpperCase(),
           analysis: stripKeepImg(q.analysis), contentFp: cfp,
         }, { evidence: ev, relations }, { db, localKey: qid || name })
-        if (r.ok) stats.questions++
+        if (r.ok) {
+          stats.questions++
+          recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        }
         putAnalysis(db, canon, 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
         stats.relations += relations.length
       }

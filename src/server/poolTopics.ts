@@ -43,8 +43,14 @@ const ESSAY_TYPES = [
 ]
 
 /** /api/topics 同形：{channels,topics,stats} */
-export function poolBuildTopicTree(): any {
-  return buildTopicTreeUncached()
+export function poolBuildTopicTree(dbOverride?: any): any {
+  return buildTopicTreeFromDb(dbOverride ?? poolDb())
+}
+
+/** /api/topics 完整响应体（同一只读连接/事务仍保证内层 subjects 与树同源）。 */
+export function poolTopicsPayloadWithDb(db: any): any {
+  const tree = buildTopicTreeFromDb(db)
+  return { ...tree, subjects: buildTopicsFromPoolWithDb(db) }
 }
 
 /**
@@ -55,16 +61,22 @@ export function poolBuildTopicTree(): any {
  * @param rootFp 数据根指纹（缓存键的租户无关维度）
  */
 export function poolBuildTopicTreeCached(cache: any, rootFp: string): any {
-  if (!cache || typeof cache.get !== 'function') return buildTopicTreeUncached()
+  if (!cache || typeof cache.get !== 'function') return buildTopicTreeFromDb(poolDb())
   const dims = { domain: 'stats', params: { k: 'topics' }, root: rootFp }
   const hit = cache.get(dims)
   if (hit !== undefined) return hit
-  return cache.set(dims, buildTopicTreeUncached())
+  return cache.set(dims, buildTopicTreeFromDb(poolDb()))
 }
 
-/** 无缓存实现（原逻辑逐字保留，零行为变化） */
-function buildTopicTreeUncached(): any {
-  const db = poolDb()
+/** 专题响应的共享缓存键（纯读、不读 ws——若将来往 topics 里加任何 per-ws 字段必须把 ws 加进键）。 */
+export function topicsCacheDims(rootFp: string): { domain: string, params: { k: string }, root: string } {
+  return { domain: 'stats', params: { k: 'topics' }, root: rootFp }
+}
+
+
+
+/** 同步无缓存实现（保留给直调与非异步入口）；db 为 null 时返回可读空态。 */
+function buildTopicTreeFromDb(db: any): any {
   if (!db) return { channels: [], topics: [], stats: {} }
   const q1 = (sql: string, ...a: any[]) => { try { return db.prepare(sql).get(...a) } catch { return null } }
   const q = (sql: string, ...a: any[]) => { try { return db.prepare(sql).all(...a) as any[] } catch { return [] as any[] } }
@@ -122,7 +134,7 @@ function buildTopicTreeUncached(): any {
   // 消费方（真题卷列表页/客户端专题卡）按 kind 分流渲染。换源时漏了这一类会让
   // 「按科目浏览」的入口消失——这正是「字段在适配器读到了 ≠ 进了响应」的同族缺陷，
   // 故 topics 必须同时含三类：subject / module+category / essay-type。
-  const subjTopics = buildTopicsFromPool().map((s: any) => ({ ...s, channel: s.title }))
+  const subjTopics = buildTopicsFromPoolWithDb(db).map((s: any) => ({ ...s, channel: s.title }))
   return {
     channels: [
       { id: 'xingce', name: '行测', icon: 'chart-bar',
@@ -151,8 +163,11 @@ function buildTopicTreeUncached(): any {
 }
 
 /** /api/topics 的兼容字段 subjects（科目级专题，来自 paper 表 facet） */
-export function buildTopicsFromPool(): any[] {
-  const db = poolDb()
+export function buildTopicsFromPool(dbOverride?: any): any[] {
+  return buildTopicsFromPoolWithDb(dbOverride ?? poolDb())
+}
+
+function buildTopicsFromPoolWithDb(db: any): any[] {
   if (!db) return []
   try {
     const rows = db.prepare(

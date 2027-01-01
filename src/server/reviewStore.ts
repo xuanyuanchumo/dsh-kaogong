@@ -93,7 +93,14 @@ function rowToWrong(w: any): any {
  * @param jsonFallback 库为空时的 JSON 兜底（由调用方传入 loadProgress(ws).wrongBook）
  */
 export function readWrongBook(wsKey: string, jsonFallback?: any[]): WrongBookRead {
-  const db = poolDb()
+  return readWrongBookWithDb(poolDb(), wsKey, jsonFallback)
+}
+
+/**
+ * 同一库优先读法的显式连接版本：供受管只读 worker 使用其自己的连接，
+ * 不借用主线程 poolDb；db=null 时保持与原 readWrongBook 相同的 JSON 降级口径。
+ */
+export function readWrongBookWithDb(db: any, wsKey: string, jsonFallback?: any[]): WrongBookRead {
   if (db) {
     try {
       const rows = db.prepare(

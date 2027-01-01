@@ -70,7 +70,9 @@ test('cycle-14 申论草稿：localStorage 暂存三态 + 装载/清除 + UI 提
 test('cycle-14 索引预热：分块构建不阻塞 + 启动接线可关 + harness 显式关闭', () => {
   const paperData = readSrc('src/adapters/paperData.ts')
   const httpSrc = readFamily('http')
-  expect(/export function prewarmPaperIndex/.test(paperData) && /setImmediate\(step\)/.test(paperData) && /const BATCH = 40/.test(paperData)).toBe(true)
+  // 本次修复：预热迁到受管 worker（主线程不再 setImmediate 分片扫盘）；意图仍是「启动可关 + 后台预热不阻塞」。
+  expect(/export function prewarmPaperIndex/.test(paperData) && /new Worker\(/.test(paperData) && /paperIndexWorker\.js/.test(paperData)).toBe(true)
+  expect(/export async function stopPaperPrewarm/.test(paperData)).toBe(true)
   expect(httpSrc.includes('prewarmPaperIndex(getRepoRoot())') && /prewarm = options\.prewarm !== false/.test(httpSrc)).toBe(true)
 })
 

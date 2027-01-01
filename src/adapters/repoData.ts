@@ -192,37 +192,35 @@ export function parseQuestions(filePath: any, maxQ = 20) {
  *
  * 兼容性硬约束：返回形状零变化（file/count/questions/error）。
  */
+/**
+ * 练习兼容响应唯一投影：同步主线程抽题与受管 worker 的抽题结果共用此函数。
+ * cycle-38（教训：「字段在适配器读到了 ≠ 进了响应」）：`sampleQuestions` 新增的
+ * 透明化字段必须在此显式透传——否则下游写了没人看得到（曾踩到：加了
+ * requested/capped/available 后响应没有，因为这里逐字段重建对象）。
+ * 纪律：中间层逐字段重建响应处都是静默丢弃点；可空字段不臆造。
+ */
+export function projectSampleQuestions(r: any): any {
+  if (r && !r.error && Array.isArray(r.questions) && r.questions.length) {
+    return {
+      file: r.file || '',
+      count: r.questions.length,
+      questions: r.questions,
+      source: 'pool',
+      // —— 透明化三件套原样透传（上游可能未提供 → 不进响应，不臆造）——
+      ...(r.requested !== undefined ? { requested: r.requested } : {}),
+      ...(r.capped !== undefined ? { capped: r.capped } : {}),
+      ...(r.available !== undefined ? { available: r.available } : {}),
+    }
+  }
+  if (r && r.error) return { error: r.error, ready: false }
+  return { error: '统一题库未就绪——请到「📦 题库管理」安装题库后在「🗄️ 统一题库」重建', ready: false }
+}
+
 export function getRandomQuestions(repoRoot: any, moduleName: any, count = 1, pool?: any) {
   if (pool && typeof pool.sampleQuestions === 'function') {
-    const r = pool.sampleQuestions({ module: moduleName, count })
-    if (r && !r.error && Array.isArray(r.questions) && r.questions.length) {
-      /**
-       * cycle-38（教训：「字段在适配器读到了 ≠ 进了响应」）：本函数是服务端到前端的
-       * **唯一映射点**（同 questionToLegacyRow 的设计），`sampleQuestions` 新增的
-       * 透明化字段必须在此显式透传——否则下游写了也没人看得到（本轮实测踩到：
-       * 加了 requested/capped/available 后响应里依然没有，因为这里逐字段重建对象）。
-       *
-       * 纪律：任何「中间层逐字段重建响应」的位置，都是新字段的**静默丢弃点**；
-       * 新增字段时必须同步检查所有这类点位（此处 + questionToLegacyRow）。
-       * 可空字段不臆造：上游没给就不写，避免用默认值冒充事实。
-       */
-      return {
-        file: r.file || '',
-        count: r.questions.length,
-        questions: r.questions,
-        source: 'pool',
-        // —— 透明化三件套原样透传（上游可能未提供 → 不进响应，不臆造）——
-        ...(r.requested !== undefined ? { requested: r.requested } : {}),
-        ...(r.capped !== undefined ? { capped: r.capped } : {}),
-        ...(r.available !== undefined ? { available: r.available } : {}),
-      }
-    }
-    if (r && r.error) return { error: r.error, ready: false }
+    return projectSampleQuestions(pool.sampleQuestions({ module: moduleName, count }))
   }
-  return {
-    error: '统一题库未就绪——请到「📦 题库管理」安装题库后在「🗄️ 统一题库」重建',
-    ready: false,
-  }
+  return { error: '统一题库未就绪——请到「📦 题库管理」安装题库后在「🗄️ 统一题库」重建', ready: false }
 }
 // 保留 repoRoot 形参（调用面兼容）；v9 起抽题不再使用它（零文件读）。
 void 0

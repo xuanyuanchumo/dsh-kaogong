@@ -114,6 +114,17 @@ export function createCache() {
   const snapshots = new Map<string, { data: unknown; builtAt: number; key: string }>()
   /** 命中/未命中计数（按域） */
   const metrics = new Map<string, CacheDomainStats>()
+  /**
+   * 失效代次：异步计算（如专题只读 worker）在完成后必须对照启动时的代次，
+   * 旧代结果不得重新填回已被失效的缓存。代次只增不用于业务计数。
+   */
+  let invalidationSeq = 0
+  let globalInvalidatedAt = 0
+  const domainInvalidatedAt = new Map<string, number>()
+  const bumpInvalidation = (domains: Iterable<string>) => {
+    const seq = ++invalidationSeq
+    for (const dom of domains) domainInvalidatedAt.set(String(dom), seq)
+  }
 
   function statOf(domain: string): CacheDomainStats {
     let m = metrics.get(domain)
@@ -173,12 +184,19 @@ export function createCache() {
    * 给完整 dims = 精确删一个键（不做级联——精确删是「我知道只这一条脏了」的语义）。
    */
   function invalidate(d?: Partial<CacheKeyDims>): void {
-    if (!d) { slots.clear(); snapshots.clear(); return }
+    if (!d) {
+      slots.clear(); snapshots.clear()
+      globalInvalidatedAt = ++invalidationSeq
+      return
+    }
     if (d.domain && d.ws === undefined && d.root === undefined && d.params === undefined) {
       invalidateDomain(d.domain)
       return
     }
-    if (d.domain && d.ws !== undefined && d.root !== undefined) slots.delete(buildCacheKey(d as CacheKeyDims))
+    if (d.domain && d.ws !== undefined && d.root !== undefined) {
+      slots.delete(buildCacheKey(d as CacheKeyDims))
+      bumpInvalidation([d.domain, ...(INVALIDATION_GRAPH[d.domain] || [])])
+    }
   }
 
   /** 按域级联失效（含快照）；返回被清掉的缓存键数（白盒/日志用） */
@@ -190,7 +208,13 @@ export function createCache() {
       for (const k of [...slots.keys()]) if (k.startsWith(prefix)) { slots.delete(k); removed++ }
       snapshots.delete(dom)
     }
+    bumpInvalidation(targets)
     return removed
+  }
+
+  /** 某域当前失效代次（异步缓存回填前比较；仅供内部机制与白盒，不是业务状态）。 */
+  function domainEpoch(domain: string): number {
+    return Math.max(globalInvalidatedAt, domainInvalidatedAt.get(String(domain)) || 0)
   }
 
   /** 读-算-写糖：命中直接返回；未命中调用 compute 并缓存 */
@@ -251,7 +275,7 @@ export function createCache() {
     }
   }
 
-  return { get, set, invalidate, invalidateDomain, compute, snapshot, size, stats, buildCacheKey }
+  return { get, set, invalidate, invalidateDomain, domainEpoch, compute, snapshot, size, stats, buildCacheKey }
 }
 
 export type Cache = ReturnType<typeof createCache>

@@ -48,6 +48,18 @@ test('C60-RT-03 未知 provider 空信封（不抛错、不 500）', async () =>
   expect(r).toEqual({ query: 'x', results: [], total: 0 })
 })
 
+test('C61-RT-02c BL-API-28：limit 边界不 5xx，非法值归一不炸查询', async () => {
+  for (const lim of ['0', '-5', 'abc', '999999']) {
+    const r = await h.J('/api/search/unified?provider=pool&q=' + encodeURIComponent('资料') + '&limit=' + lim + '&ws=PROJ_USEARCH_C60')
+    expect(r && typeof r.query === 'string', 'limit=' + lim + ' 信封缺 query').toBe(true)
+    expect(Array.isArray(r.results), 'limit=' + lim + ' 信封缺 results').toBe(true)
+    expect(Number.isFinite(r.total), 'limit=' + lim + ' total 非有限数').toBe(true)
+  }
+  // 超大 limit 被夹紧到 50，返回结果数不超过上限。
+  const big = await h.J('/api/search/unified?provider=pool&q=' + encodeURIComponent('资料') + '&limit=999999&ws=PROJ_USEARCH_C60')
+  expect((big.results || []).length).toBeLessThanOrEqual(50)
+})
+
 /* ══ cycle-61 v9：统一检索层增强契约 ══ */
 
 test('C61-RT-01 pool provider 必须真出结果（同一数据两条路不得一条恒空）', async () => {

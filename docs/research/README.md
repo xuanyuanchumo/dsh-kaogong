@@ -1,7 +1,7 @@
 ---
 title: dsh-kaogong 研究文档索引（docs/research/）
 status: current
-updated: 2026-12-30
+updated: 2027-01-01
 ---
 # dsh-kaogong 研究文档索引（docs/research/）
 
@@ -17,6 +17,20 @@ updated: 2026-12-30
 > **GitHub HTTPS 专题**：[66 · GitHub HTTPS 连接与克隆传输治理](66-GitHub-HTTPS连接与克隆传输治理.md) 复现 github.com:443 超时与 HTTPS 镜像可达差异，以项目内隔离 HTTPS Git 策略、预算、错误码与 staging 提升贯穿题库下载；开发者 SSH remote 不进入下载子进程。
 >
 > **rc5→rc2 升级沙箱专题**：[67 · rc5→rc2 沙箱退出对照与包级升级验证](67-rc5到rc2沙箱退出与包级升级验证.md) 以官方 rc5 Host 同款 IPC 做无/有考公项目三组成对退出对照，并在独立 CLI 包沙箱核对 rc2 实际启动和考公 1.56.1 加载；不替代桌面 GUI 升级验收。
+>
+> **桌面升级主线程阻塞专题**：[68 · 桌面升级停机主线程阻塞取证与修复边界](68-桌面升级停机主线程阻塞取证与修复边界.md) 把启动真题卷预热与统一池统计/健康快照迁出 Host 主线程，给出前后隔离实测、真机报错证据边界与仍待迁移的抽题/topics 阻塞清单。
+>
+> **全仓质量与抽题热路径专题**：[69 · 全仓质量审计与抽题热路径有界查询](69-全仓质量审计与抽题热路径有界查询.md) 记录本轮抽题带图窗口/多源权重/材料组懒缓存/rowid 单选物化过滤与回归修复，保留真实桌面升级、SRS/topics 同步剩余与 has_image/kgimg 口径不一致等边界。
+>
+> **审计遗留闭环 II 专题**：[70 · 审计遗留异步只读闭环与题目图片证据](70-审计遗留异步只读闭环与题目图片证据.md) 接续研究 69，把兼容练题/SRS/首次专题聚合并入受管只读 worker 与缓存代次，追溯并修复选项 HTML 与通用 `has_image` 题面证据/存量后台回填；保留其余同步冷查询、真实桌面升级（BL-LIFE-11）与全矩阵认证（BL-AUDIT-07）边界。
+>
+> **池查询异步化与模型健壮性专题**：[71 · 统一池检索抽题异步化与排程模型健壮性](71-统一池检索抽题异步化与排程模型健壮性.md) 接续研究 70，把统一池 `/api/pool/questions`、`/api/pool/search`、`/api/data-domains` 迁至受管只读 worker，修入参 count/requested/capped、搜索真实引擎/降级标记与排程脏画像/错题审计隔离，并保留真实桌面升级、轻查询/启动残余与未认证范围。
+>
+> **迭代 V：惰性激活与隔离回归专题**：[73 · 迭代 V 惰性启动副作用加固与隔离回归清理闭环](73-迭代V惰性启动副作用加固与隔离回归清理闭环.md) 针对研究72误导入事故将 http装配的迁移/建域/日志sink延后到显式 beginMount/start/attach 激活，保留 idle shutdown 释放已有DB/worker资源，新增带自有临时根的子进程行为回归；修复测试夹具异步清理漏 await 的错题残留，最终全量绿。只读发布门槛显示真实升级/全矩阵/残余性能未闭环且未提交，**未执行 PR/合并/发布**。
+>
+> **迭代 IV：启动归因与题库响应式反馈专题**：[72 · 迭代 IV 启动阻塞归因、迁移诊断异步化与题库响应式错误处理](72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md) 分段量度启动并纠正 worker fs 采样误读，`/api/pool/migration` 诊断迁受管只读 worker；题库检索/抽题把 HTTP 200 结构化错误、可重试降级及服务端空集 hint 作为可见 `aria-live` 反馈，请求槽取消防迟到旧结果并附真实引擎信息；**§0 重要更正**：一次未设 `KG_DATA_DIR` 的模块导入探针误触发真实库2项迁移写入；该探针的教训、只读影响证据与未擅自回滚处置见报告。保留部分冷查询、启动冷态峰、真实桌面升级与全矩阵认证边界。
+>
+> **生命周期前序**：[44 · LIFE-03 有界生命周期与资源收尾](44-LIFE-03有界生命周期与资源收尾.md) 记录 worker 结果与真实退出分离、同步/异步取消与关闭账本；其当前状态与升级专用验收以研究 65/68 为准。
 
 | 你想理解… | 读 | 核心模型 | 代码落点 | 终态 |
 |---|---|---|---|---|
@@ -72,6 +86,12 @@ updated: 2026-12-30
 | **升级退出异常与真实收尾闭环** | [65-升级退出异常与真实收尾闭环.md](65-升级退出异常与真实收尾闭环.md) | 安装包 `requireGraceful` 三条件 + dispose/退出/ack 分离 + worker 归属协议 + 隔离 SQLite/WAL 实测 | `server/ownedWorker.ts` `server/poolRebuild.ts` `adapters/poolWriteQueue.ts` `host/index.ts` | 🟡 开发线验证中 |
 | **GitHub HTTPS 连接与克隆传输治理** | [66-GitHub-HTTPS连接与克隆传输治理.md](66-GitHub-HTTPS连接与克隆传输治理.md) | Canonical HTTPS + 镜像单次 url.* 重写 + 最小环境/预算/错误分类 + staging 提升与回收 | `server/githubTransport.ts` `server/gitHttpsRunner.ts` `server/repoManager.ts` `.github/workflows/ci.yml` | 🟡 开发线验证中 |
 | **rc5→rc2 沙箱退出对照与按需域摄入 worker 修复** | [67-rc5到rc2沙箱退出与包级升级验证.md](67-rc5到rc2沙箱退出与包级升级验证.md) | 官方 rc5/rc2 收尾对照 + J 5s forceExit 实证 + 九轮原生采样 + 混版存储警告排除 + 真实规模首次入库 70,598 ms 阻塞与受管 worker 修复验证（1 ms） | `adapters/domainIngestWorker.ts` `server/dataGate.ts` `server/ownedWorker.ts` | 🟢 项目侧按需摄入阻塞已修；官方真装验收边界见文 |
+| **桌面升级停机主线程阻塞取证与修复边界** | [68-桌面升级停机主线程阻塞取证与修复边界.md](68-桌面升级停机主线程阻塞取证与修复边界.md) | Host 宽限/ack 协议核对 + 预热 13,423→86ms 实测 + 池统计/健康迁只读 worker + 残余抽题/topics 同步路径审计 | `adapters/paperData.ts` `adapters/paperIndexWorker.ts` `server/poolSnapshot.ts` `server/poolSnapshotWorker.ts` | 🟡 开发线隔离通过；真机升级/残余同步路径待收尾 |
+| **全仓质量审计与抽题热路径有界查询** | [69-全仓质量审计与抽题热路径有界查询.md](69-全仓质量审计与抽题热路径有界查询.md) | 带图补足有界随机窗口（要求真实 kgimg 占位）+ 局部多源权重 + 模块懒建有界材料缓存 + 无过滤 rowid 物化列过滤 + DTRAN-07 时序去抖 + rc2 CLI 打包运行与全量实跑 |
+| **审计遗留异步只读闭环与题目图片证据** | [70-审计遗留异步只读闭环与题目图片证据.md](70-审计遗留异步只读闭环与题目图片证据.md) | SRS/兼容练题/首次 topics 受管 worker + 缓存代次 + 共用错题读源 + 选项 HTML 转 kgimg + has_image 题面证据与后台回填 + 隔离实测残余边界 |
+| **统一池检索抽题异步化与排程模型健壮性** | [71-统一池检索抽题异步化与排程模型健壮性.md](71-统一池检索抽题异步化与排程模型健壮性.md) | poolQuestions/search/dataDomains 受管只读 worker + 统一 count 与搜索实际引擎/降级 + 脏画像/未分类错题审计隔离 + Hamilton 日配额守恒 + 真机只读边界 |
+| **迭代 V 惰性启动副作用加固与隔离回归清理闭环** | [73-迭代V惰性启动副作用加固与隔离回归清理闭环.md](73-迭代V惰性启动副作用加固与隔离回归清理闭环.md) | http 导入不求值迁移/建域/日志；显式激活入口与 idle 清理不泄漏；自有临时根子进程回归；测试夹具 await 修复；发布门槛只读阻断 |
+| **迭代 IV 启动阻塞归因、迁移诊断异步化与题库响应式错误处理** | [72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md](72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md) | 分段量度启动与worker/main fs采样鉴别 + poolMigration只读worker同源 + HTTP200业务错误/忙碌降级/空集hint可见 + 客户端请求槽取消防倒灌 + 真实渲染/全量/清理证据 | `server/poolQuestions.ts` `server/poolSample.ts` `server/searchRegistry.ts` `tests/unit/pool-query-optimizations.test.mjs` | 🟡 开发线验证；真机升级、SRS/topics worker 与 has_image 回填未完成 | `adapters/paperData.ts` `adapters/paperIndexWorker.ts` `server/poolSnapshot.ts` `server/poolSnapshotWorker.ts` `server/poolApi.ts` `server/poolRebuild.ts` | 🟡 开发线修复与隔离验证；真机升级验收待复验 |
 
 ## 🏗 架构升级总纲（cycle-35 · 11~15 五篇合读）
 

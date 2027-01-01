@@ -185,7 +185,7 @@ test('SMOKE-KERNEL-09 弱点公式收敛到 kernel，业务先验差异保留在
   expect(kernel.includes('export function weaknessWeight')).toBe(true)
   expect(kernel.includes('export function moduleWeakness')).toBe(true)
   // srs：弱模块选择走内核向量版，且显式声明「无数据 0.5 中性」业务先验
-  expect(srs.includes("import { moduleWeakness, weightedPickIndex } from '../shared/kernel.js'")).toBe(true)
+  expect(srs.includes("import { moduleWeakness, weightedPickIndex, kgTakingCount } from '../shared/kernel.js'")).toBe(true)
   expect(srs.includes('moduleWeakness(mods, p.byModule || {}, 0.5)'), 'srs 中性先验未显式传入').toBe(true)
   // 排程：无数据 rate=0 先验保留在调用侧
   expect(plan.includes('weaknessWeight(rate == null ? 0 : rate)'), '排程无数据先验 rate=0 应保留').toBe(true)
