@@ -6,7 +6,7 @@ updated: 2027-01-02
 
 # 75 · 迭代 VII 数据流向、全链路完整性与用户体验闭环
 
-> 基线：`develop @ 7adb9b4`（v1.57.0）之后，当前分支 `feature/AUDIT-08-ingest-closure`（沿用已验证的 `feature/AUDIT-07-iter6-closure` 提交史但按合规命名新建独立工作分支）。
+> 基线：`develop @ 7adb9b4`（v1.57.0）之后，当前分支 `feature/AUDIT-08-ingest-closure`（沿用已验证的 `feature/AUDIT-07-iter6-closure` 提交史但按合规命名新建独立工作分支）；实现与文档本地提交 `7375412`（未推送）。
 > 边界：主力 profile、真实数据库/真实宿主只读；所有写入/测试使用自有隔离 `KG_DATA_DIR`、自有临时端口与自有 `DSH_HOME`；仓库并行开发者改动不覆盖。
 
 ## 1. 需求与数据流模型（从给定参考推进到现行实现）
