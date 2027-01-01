@@ -56,6 +56,22 @@ export function prepareQuestionUpsert(db: any) {
 }
 
 /**
+ * 物化抽题有效性两列（is_placeholder / is_single_choice）——**唯一写入函数**。
+ *
+ * 为什么必须由所有写口调用：新库 DDL 这两列是 `INTEGER DEFAULT 0`，
+ * 而抽题路径用裸 `is_single_choice = 1 AND is_placeholder = 0` 过滤；
+ * 若直接 `insQ.run` 的源（naoku/xingcezhenti）不写这两列，行就落在默认 0 上，
+ * 迁移回填又只修 `IS NULL` → 全新库 naoku 27,497 题全被过滤（CI 实证 source=naoku 抽题 0）。
+ * 判据与 kernel 单一事实源同源，禁止各源自写第二套。
+ */
+export function materializeQuestionFlags(db: any, canonicalId: string, probe: { stem?: any, options?: any, answer?: any }): void {
+  try {
+    db.prepare('UPDATE question SET is_placeholder = ?, is_single_choice = ? WHERE canonical_id = ?')
+      .run(kgIsPlaceholderQuestion(probe) ? 1 : 0, kgIsSingleChoiceAnswerable(probe) ? 1 : 0, String(canonicalId))
+  } catch { /* 单列写失败不阻塞摄入：迁移回填会兜底收敛 NULL */ }
+}
+
+/**
  * cycle-55：content_fp 家族统一回填 pass（摄入完成后调用）。
  *
  * 为什么需要：naoku 是富源（kadian/五维），注册表排首位先入库；其它源（xingcezhenti 等）

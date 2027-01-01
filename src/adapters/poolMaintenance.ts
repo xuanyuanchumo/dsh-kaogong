@@ -73,6 +73,7 @@ export function getMeta(db: any, k: string): string | null {
  */
 export function backfillPlaceholderFlags(db: any): any {
   const MIG_ID = 'placeholder-flag-v1'
+  const REPAIR_ID = 'materialized-flags-repair-v1'
   const report: any = { id: MIG_ID, status: 'skipped', pending: 0, placeholders: 0, updated: 0 }
   if (!db) { report.reason = 'no-db'; return report }
   try {
@@ -92,7 +93,24 @@ export function backfillPlaceholderFlags(db: any): any {
     const pendingPh = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_placeholder IS NULL').get() || {}).c || 0)
     const pendingSc = Number((db.prepare('SELECT COUNT(*) c FROM question WHERE is_single_choice IS NULL').get() || {}).c || 0)
     report.pending = Math.max(pendingPh, pendingSc)
-    if (!pendingPh && !pendingSc) { report.status = 'already-done'; return report }
+    if (!pendingPh && !pendingSc) {
+      // 已无 NULL 行：仍需一次性修复「新库直写源（naoku/xingcezhenti）落在 DEFAULT 0」的错标行。
+      // 迁移记录门控，只跑一次（86,668 行 LIKE 判据一次约数百 ms，不能每次启动复扫）。
+      let repaired = false
+      try {
+        const done = db.prepare('SELECT 1 AS ok FROM migration WHERE id=?').get(REPAIR_ID)
+        if (!done) {
+          const rSc = db.prepare(`UPDATE question SET is_single_choice = 1 WHERE is_single_choice = 0 AND ${KG_SINGLE_CHOICE_POSITIVE_SQL}`).run()
+          const rPh = db.prepare(`UPDATE question SET is_placeholder = 1 WHERE is_placeholder = 0 AND ${KG_PLACEHOLDER_POSITIVE_SQL}`).run()
+          const non = Number(rSc.changes || 0) + Number(rPh.changes || 0)
+          recordMigration(db, REPAIR_ID, true, `singleChoiceRepaired=${Number(rSc.changes || 0)} placeholderRepaired=${Number(rPh.changes || 0)}`)
+          report.repaired = non
+          repaired = non > 0
+        }
+      } catch { /* 修复尽力而为，不阻塞回填 */ }
+      report.status = repaired ? 'migrated' : 'already-done'
+      return report
+    }
     // 一条 UPDATE 完成「判定 + 写入」：正向判据与 JS 侧同源
     // （KG_PLACEHOLDER_POSITIVE_SQL / KG_SINGLE_CHOICE_POSITIVE_SQL 都由 kernel 派生，改一处两处同步）
     const setPh = db.prepare(`UPDATE question SET is_placeholder = 1 WHERE is_placeholder IS NULL AND ${KG_PLACEHOLDER_POSITIVE_SQL}`)

@@ -22,7 +22,7 @@
  */
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
-import { join, basename, relative, dirname } from 'node:path'
+import { join, basename, relative, dirname, resolve } from 'node:path'
 import { parseFrontmatter, parseOverview, parsePaperText, } from './paperParse.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
@@ -106,7 +106,7 @@ function buildPaperRecord(root: any, full: any) {
 }
 
 /** 第三段：聚合维度（按科目/省份）+ 快照落盘 + 写进程缓存。sync/分块两路径共用同一实现。 */
-function aggregateIndex(now: any, papers: any) {
+function aggregateIndex(now: any, papers: any, repoRoot: any = '') {
   const bySubject: any = {}
   for (const p of papers) (bySubject[p.subject] = bySubject[p.subject] || []).push(p)
   const subjects = entries(bySubject).map(([subject, list]) => ({
@@ -137,7 +137,7 @@ function aggregateIndex(now: any, papers: any) {
     }
   }).sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 
-  const data = { schemaVersion: 2, papers, subjects, provinces, total: papers.length, builtAt: new Date().toISOString() }
+  const data = { schemaVersion: 2, root: String(repoRoot || ''), papers, subjects, provinces, total: papers.length, builtAt: new Date().toISOString() }
   // 落盘快照（失败不影响业务：下次现场重建）。先写临时文件再原子替换，预热 worker 与摄入线程不会让读者看到半截 JSON。
   try {
     const f = INDEX_FILE()
@@ -165,7 +165,10 @@ export function buildPaperIndex(repoRoot: any, force = false) {
     try {
       const snap = JSON.parse(readFileSync(INDEX_FILE(), 'utf-8'))
       // cycle-13：schemaVersion !== 2 一律视为旧版快照（无省份维度）→ 丢弃重建
-      if (snap && snap.schemaVersion === 2 && snap.total > 0 && Array.isArray(snap.papers)) {
+      // 归属校验：快照必须属于本次 repoRoot（同一 cwd/data 被多个数据根/夹具共用时，
+      // 不能拿 A 根的快照当 B 根的索引——CI 实测：tmp 夹具命中真实题库快照 → 摄入 0 行；
+      // 本地实测：tmp 夹具快照污染真实题库根 → 全新建池缺 gwy-zhenti）。
+      if (isValidSnapshotFor(snap, repoRoot)) {
         paperIndex = { ts: now, data: snap }
         return snap
       }
@@ -177,7 +180,7 @@ export function buildPaperIndex(repoRoot: any, force = false) {
   const papers = collectPaperFiles(root)
     .map(full => buildPaperRecord(root, full))
     .filter(Boolean)
-  return aggregateIndex(now, papers)
+  return aggregateIndex(now, papers, resolve(String(repoRoot || '')))
 }
 
 /* ── 分块预热（cycle-14）：服务启动后后台把索引热进内存，消除首请求 ~10-16s 冻结 ──
@@ -191,10 +194,17 @@ let prewarmWorker: Worker | null = null
 /** 所有尚未收到真实 exit 的预热线程；reset 已摘除的旧线程也继续纳入 stopPaperPrewarm 的等待。 */
 const livePrewarmWorkers = new Map<Worker, Promise<void>>()
 
-function readValidSnapshot(): any | null {
+/** 快照归属校验：schema v2 + 非空 + root 与当前 repoRoot 一致（旧无 root 快照视为失效重建）。 */
+function isValidSnapshotFor(snap: any, repoRoot: any): boolean {
+  if (!snap || snap.schemaVersion !== 2 || !(snap.total > 0) || !Array.isArray(snap.papers)) return false
+  const want = resolve(String(repoRoot || ''))
+  return typeof snap.root === 'string' && snap.root.length > 0 && resolve(snap.root) === want
+}
+
+function readValidSnapshot(repoRoot: any): any | null {
   try {
     const snap = JSON.parse(readFileSync(INDEX_FILE(), 'utf-8'))
-    if (snap && snap.schemaVersion === 2 && snap.total > 0 && Array.isArray(snap.papers)) return snap
+    if (isValidSnapshotFor(snap, repoRoot)) return snap
   } catch { /* 无快照/损坏 → 交给 worker 重建 */ }
   return null
 }
@@ -239,7 +249,7 @@ export function prewarmPaperIndex(repoRoot: any) {
       // ① 进程缓存仍新鲜 → 无事可做
       if (paperIndex.data && now - paperIndex.ts < INDEX_TTL) return
       // ② 快照可复用 → 一次 readFileSync（~ms）即热；缺快照时绝不在主线程扫盘
-      const snap = readValidSnapshot()
+      const snap = readValidSnapshot(repoRoot)
       if (snap) { paperIndex = { ts: now, data: snap }; return }
       // ③ 快照缺失/失效：在独立受管线程内重建并原子落盘，主线程零同步扫盘
       const w = new Worker(new URL('./paperIndexWorker.js', import.meta.url), {

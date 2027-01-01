@@ -14,7 +14,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { deriveCanonicalId, putRelation, putQuestionSource, putSource, putAnalysis, contentFingerprint, setMeta, withTx } from './poolDb.js'
-import { prepareQuestionUpsert, upsertQuestionBundle } from './poolUpsert.js'
+import { prepareQuestionUpsert, upsertQuestionBundle, materializeQuestionFlags } from './poolUpsert.js'
 import { parseQuestions, XINGCE_MODULES } from './repoData.js'
 import { kgStripHtmlKeepImg, recomputeQuestionImageFlag } from './questionImageEvidence.js'
 import { REPOS_META } from '../shared/manifest.js'
@@ -209,6 +209,8 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
         )
         stats.dbgIns++
         stats.questions++
+        // 全新库抽题有效性物化列（naoku 直写 insQ.run 不写这两列 → 新库 is_single_choice 默认 0 被过滤）。
+        materializeQuestionFlags(db, canon, { stem, options: normalizeOptions(r.options), answer: String(r.answer ?? '') })
         recomputeQuestionImageFlag(db, canon)
         putAnalysis(db, canon, 'naoku', qid, stripHtmlKeepImg(r.analysis), String(r.answer ?? ''))
       } catch (e: any) {
@@ -387,6 +389,7 @@ export function ingestXingceSource(ctx: any): any {
           )
           putAnalysis(db, finalCanon, 'xingcezhenti', f + '#' + q.number, String(q.analysis || ''), String(q.correctAnswer || ''))
           stats.questions++
+          materializeQuestionFlags(db, finalCanon, { stem: String(q.stem || ''), options: JSON.stringify(q.options || {}), answer: String(q.correctAnswer || '') })
           recomputeQuestionImageFlag(db, finalCanon)
         } catch (e: any) { lastError = 'insert: ' + (e && e.message) }
         // 一题多出处：登记本源出处（跨源聚合——同一 canonical_id 可有 N 行）

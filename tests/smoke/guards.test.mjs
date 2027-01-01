@@ -67,7 +67,9 @@ test('v1.8 可观测面板形态：sparkline + 诊断导出 + 学习质量保留
 
 test('SMOKE-P-01 索引v2：快照版本门 + province 维度 + facet 码点排序', () => {
   const pd = readSrc('./src/adapters/paperData.ts')
-  expect(pd.includes('schemaVersion: 2') && pd.includes('snap.schemaVersion === 2')).toBe(true)
+  // 快照 v2 版本门（归属校验抽取到 isValidSnapshotFor 后仍必须校验 schemaVersion===2；
+  // 行为由 tests/unit/paper-snapshot-root.test.mjs 守护）
+  expect(pd.includes('schemaVersion: 2') && /snap\.schemaVersion\s*(?:===|!==)\s*2/.test(pd)).toBe(true)
   expect(/province[,:]/.test(pd) && pd.includes("'全国'") && pd.includes("parts[0] === '省考'")).toBe(true)
   expect(pd.includes('byProvince') && /const provinces = /.test(pd) && !pd.includes('localeCompare(')).toBe(true)
 })

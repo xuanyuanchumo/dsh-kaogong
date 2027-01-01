@@ -12,6 +12,9 @@
 - **BL-PERF-11 补录搜索受管只读 worker 化**：`/api/history/search` 的三段式 SQLite LIKE/FTS 检索（实测 0.3–1.6s）从主线程迁入 `poolReadJobs`/`poolReadWorker` 的 `historySearch` 任务；抽出同源 `searchHistoryWithDb`，统一检索 history provider 经 `handle → await searchAsync` 同走 worker；新增 read-worker-lifecycle 行为回归（10/10），pool-freshness 守卫改意图锚定。
 - **BL-UI-42 字段形状错位批量修复（迭代 VI 审计）**：考点芯片读 `c.count`（原 `c.c` 恒 undefined）；补录台账库路径补 `count`；`plan-view` 与 `searchRegistry` 对对象数组 snippets 正确取值（不再 `[object Object]`）；`kaogong_ai_method` 工具把 `cov.gaps` 对象映射为可读文本；单题详情题号读 `seq`；大作文结果按 `isArticle` 渲染结构/论证/语言三维度（权重 40/30/30）并数值兜底；`graphReadPresetLayout` 识别服务端 `{id:{nodeId:{x,y}}}` 嵌套布局。新增 `tests/unit/field-shape-regressions.test.mjs` 3 项与 `tests/render/field-shape-journey.test.mjs` 2 项及 papers-journey 断言。
 - **BL-DATA-16 / BL-UI-43 错题最近一次作答持久化**：新增 `wrong_book.last_user_answer` 列（CREATE + V9 迁移只追加，幂等）；判分/模考/补录入本写入最近一次作答；`rowToWrong`/读取 SELECT/整本镜像同步；空写不抹旧值；`review-store` REV-08 覆盖。
+- **BL-DATA-17 全新库 naoku/xingcezhenti 抽题全被过滤（PR #118 CI 暴露）**：新库 `is_single_choice`/`is_placeholder` 默认 0，直写源未写物化列且回填只修 NULL → 全新库 `source=naoku` 返回 0。新增 `materializeQuestionFlags` 唯一写口并在 naoku/xingcezhenti 直写后调用；`backfillPlaceholderFlags` 增受迁移台账门控的幂等错标修复 `materialized-flags-repair-v1`。回归 `materialized-flags-fresh` 2 项。
+- **BL-DATA-18 真题卷索引快照不校验 repoRoot 归属（PR #118 CI 暴露）**：`paperData` 快照固定 `cwd/data/.paper-index.json` 且只验 schemaVersion/total；CI 临时夹具命中真实快照致 0 行入库，本地临时夹具快照污染真实根。快照写入 `root`，读取要求 `resolve(snap.root)===resolve(repoRoot)`，旧无 root 快照失效重建。回归 `paper-snapshot-root`。
+- **验证（PR #118 修复）**：自有全新库重建 87,768 题/155.1s，naoku 可抽 27,473、无 NULL；此前 CI 失败 7 断言在全新库 34/34 通过。
 
 ## [1.57.0] - 2027-01-01
 
