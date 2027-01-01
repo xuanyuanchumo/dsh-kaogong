@@ -26,7 +26,8 @@
  *   两者由不同守卫锚定，不可互相替代（见 shared/domains.ts 注释）。
  */
 import { poolDb, invalidateStatsCache } from '../adapters/poolDb.js'
-import { findDomain, DOMAINS, type DomainId } from '../shared/domains.js'
+import { computeFreshness } from './poolObservability.js'
+import { findDomain, auditDomains, DOMAINS, type DomainId } from '../shared/domains.js'
 import { emitDataChanged, type DataEntity } from './dataEvents.js'
 import { errFields } from '../shared/errors.js'
 import { startOwnedWorker, type OwnedWorkerTask } from './ownedWorker.js'
@@ -72,19 +73,47 @@ export function domainReady(id: DomainId | string, db: any = poolDb()): ReadySta
 }
 
 /** 全部域的就绪快照（白盒面板「数据域」区块的数据源） */
-export function allDomainStatus(db: any = poolDb()): any[] {
+export function allDomainStatus(db: any = poolDb(), runtime = true): any[] {
   return DOMAINS.map(d => {
     const st = domainReady(d.id, db)
     return {
       id: d.id, label: d.label, desc: d.desc, views: d.views, sources: d.sources,
       ready: st.ready, details: st.details,
-      /** 该域是否正在后台摄入（前端据此显示「入库中…」并轮询） */
-      ingesting: isIngesting(d.id),
+      /** 该域是否正在后台摄入（主线程叠加）；worker 快照不冻结此运行态，避免假停滞。 */
+      ingesting: runtime ? isIngesting(d.id) : false,
       ingestMode: d.ingestMode,
       // 不可探测（库未就绪）用 null 而非 false 的语义化区分：ready=false 但 available=false 表示「不知道」
       available: !!db,
     }
   })
+}
+
+/**
+ * 数据域白盒只读负载：显式连接（受管 worker 自有只读句柄，绝不回退主线程 poolDb）。
+ * 「是否正在摄入」是运行态事实，由主线程响应时叠加，不放入可能过期的 worker 快照。
+ * 主线程同步路径和 worker 共用这一函数，避免两份统计口径或两份 SQL。
+ */
+export function dataDomainsSnapshot(db: any, runtimeFlags?: any): any {
+  const list = allDomainStatus(db, false)
+  const problems = auditDomains()
+  const fresh = db ? (() => { try { return !!computeFreshness(db).ready } catch { return false } })() : false
+  return {
+    domains: list, contracts: { problems, consistent: problems.length === 0 },
+    quality: { fresh, hint: fresh ? null : '统一池数据为旧版本（cf 污染/低 schema/图推覆盖不足）——建议在「🗄️ 统一题库」重建' },
+    ready: list.filter((d: any) => d.ready).length, total: list.length,
+  }
+}
+/** 主线程仅叠加运行态摄入标志（不改写 DB 快照/就绪结构）。 */
+export function withDomainRuntime(snapshot: any, listOverride?: any[]): any {
+  const list = Array.isArray(listOverride) ? listOverride : (snapshot && snapshot.domains) || []
+  const pending = list.filter((d: any) => !d.ready)
+  return {
+    ...snapshot,
+    domains: list,
+    pending: pending.filter((d: any) => !d.ingesting).map((d: any) => ({ id: d.id, label: d.label, sources: d.sources })),
+    ingesting: pending.filter((d: any) => d.ingesting).map((d: any) => ({ id: d.id, label: d.label, sources: d.sources })),
+    ready: list.filter((d: any) => d.ready).length, total: list.length,
+  }
 }
 
 /* ══ 按需摄入（single-flight + 冷却） ══ */

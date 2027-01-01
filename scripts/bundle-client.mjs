@@ -50,13 +50,15 @@ const entryId = 'client'
  *     消除客户端手抄模块清单导致的**顺序/内容漂移**（练习页与统计页顺序不一致的真实事故）；
  *   · shared/media   —— 图片 MIME 白名单（cycle-74 BL-API-14），客户端上传控件
  *     与服务端入模校验必须同源，否则前端放行的格式服务端会拒（或反之）。
+ *   · shared/poolResponse —— 题库业务 HTTP 200 错误/降级/空集的纯投影（零 IO/React），
+ *     视图与单测同源，避免靠空数组猜错误或重复响应解释。
  * 白名单而非全 dist 扫描：blast radius 可控，manifest/types/storage 不进客户端 bundle。
  * 模块 id 保持 posix 相对 dist 路径（shared/kernel），与 client/* 前缀天然隔离。
  *
  * ⚠️ 收编纪律：往这里加模块前先确认它**不 import 任何 node:***（否则 fs 会被打进浏览器
  * bundle，SMOKE-KERNEL-01 会红，且宿主里运行时才会崩）。
  */
-const EXTRA_MODULES = ['shared/kernel', 'shared/modules', 'shared/media']
+const EXTRA_MODULES = ['shared/kernel', 'shared/modules', 'shared/media', 'shared/poolResponse']
 
 const read = (p) => readFileSync(p, 'utf-8')
 const fail = (msg) => { console.error('[bundle-client] ' + msg); process.exit(1) }

@@ -239,7 +239,14 @@ test('SRS-DUE-15 回炉读源必须与 /api/wrong 同源（库优先 + JSON 降�
    * `readWrongBook`（库优先）→ 生产实测 10 个 ws「库有行、JSON 无文件」时，
    * 错题本页看得到、回炉判「无错题」。
    */
-  expect(/readWrongBook\(/.test(body), '回炉未复用 readWrongBook（双源分裂）').toBe(true)
+  // 经 readWrongFor 注入选择器调用：主线程用 readWrongBook，worker 用 readWrongBookWithDb；
+  // 两者都在 reviewStore 共用同一查询/裁决/降级实现，禁止在 srsQuestions 内另写库 SQL 或裸 JSON。
+  expect(/readWrongFor\(wsKeyOf\(wsRaw\), p\.wrongBook\)/.test(body), '回炉未复用统一错题读源（双源分裂）').toBe(true)
+  expect(/readWrongOverride\(String\(wsKey\), fallback\)\s*:\s*readWrongBook\(String\(wsKey\), fallback\)/.test(srs),
+    '主线程读源未委托 readWrongBook').toBe(true)
+  const rs = stripComments(readSrc('src/server/reviewStore.ts'))
+  expect(rs.includes('return readWrongBookWithDb(poolDb(), wsKey, jsonFallback)') && rs.includes('readWrongBookWithDb(db: any, wsKey: string'),
+    'reviewStore 库/JSON/裁决核心未单源').toBe(true)
   // 负向：不得退回裸读 JSON 快照作为唯一来源
   expect(/const open = \(p\.wrongBook \|\| \[\]\)/.test(body), '回炉退回只读 JSON 快照').toBe(false)
   // 数据来源必须可观测（白盒/UI 能分辨库 vs 降级）

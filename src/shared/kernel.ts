@@ -276,6 +276,23 @@ export function quotaPlan(total: number, layers: QuotaLayer[]): number[] {
  * 语义：权重正比于「越弱越密」（weaknessWeight 的输出直接喂进来）。
  * 抽完一项后该位置权重置 0（无放回），避免重复。
  */
+/**
+ * 抽题 count/limit 入参唯一归一：默认=fallback（夹紧到1..50）、低位=1、高位=50、非数字/小数向下取整；
+ * requested 保留非负有限整数（原值向下取整、负值归0）供透明化，与夹紧值分开；
+ * 非法/空/负数不当成真实正需求，避免出现 requested:NaN 或 count>requested 的假截断。
+ * 各抽题入口必须用这一函数，不能在各自 copy `count || 1` / parseInt。
+ */
+export function kgTakingCount(raw: any, fallback = 1): { requested: number, count: number, capped: boolean } {
+  const CORE_MIN = 1, CORE_MAX = 50
+  const fallbackCore = Math.min(CORE_MAX, Math.max(CORE_MIN, Math.floor(kgNum(fallback)) || CORE_MIN))
+  if (raw == null || String(raw).trim() === '') return { requested: fallbackCore, count: fallbackCore, capped: false }
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return { requested: fallbackCore, count: fallbackCore, capped: false }
+  const floor = Math.floor(n)
+  const requested = Math.max(0, floor)
+  return { requested, count: Math.min(CORE_MAX, Math.max(CORE_MIN, floor)), capped: requested > CORE_MAX }
+}
+
 export function weightedPickIndex(weights: number[], n: number, rand: () => number = Math.random): number[] {
   const w = (Array.isArray(weights) ? weights : []).map(x => Math.max(0, kgNum(x)))
   const want = Math.max(0, Math.min(Math.floor(kgNum(n)), w.length))

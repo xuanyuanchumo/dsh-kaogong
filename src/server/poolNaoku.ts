@@ -23,9 +23,10 @@ import { applyEffectiveReview } from '../adapters/questionReview.js'
  * domainReady 判「该域数据在不在库里」。**运行期读路径不再使用本函数做门控**
  * （v9 起读路径只有「库内有数据」这一个条件）。
  */
-export function poolFresh(): boolean {
+export function poolFresh(db?: any): boolean {
   try {
-    return !!computeFreshness(poolDb()).ready
+    // 主线程调用须自行给已打开连接；worker 只许用本任务自有只读 db。避免无参时触碰模块全局连接。
+    return !!computeFreshness(db).ready
   } catch { return false }
 }
 

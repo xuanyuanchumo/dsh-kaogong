@@ -153,9 +153,11 @@ export async function clearProgressNamespace(ws) {
     /* ── ① 库侧：按 ws 前缀删用户态表行（v9 库优先读路径的第二落点）── */
     try {
       const { initPoolDb, poolDb } = await import('../../dist/adapters/poolDb.js')
-      initPoolDb(USER_DATA_ROOT)   // ← 必须是数据根，不是 progress 子目录
+      // 必须是数据根，不是 progress 子目录；且 initPoolDb 是异步打开，未 await 时首次
+      // 重跑会读到 null 并静默跳过 DELETE，导致 EXAMWB-01 等旧错题残留（已复现）。
+      const opened = await initPoolDb(USER_DATA_ROOT)
       const db = poolDb()
-      if (db) {
+      if (opened && db) {
         /**
          * 用 `ws LIKE ?` 前缀匹配而非等值：测试命名空间常带 `_SUFFIX` 变体
          * （EXAMWB / EXAMWB_UNANS / EXAMWB_RIGHT / EXAMWB_DEDUP），

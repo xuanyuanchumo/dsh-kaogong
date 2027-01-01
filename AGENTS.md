@@ -161,6 +161,7 @@ src/
   凡「某类数据要不要进包」的问题，答案恒为「不进」——否则更新/卸载语义分裂。
 - 数据根四级解析：`KG_REPOS_DIR` > `data/repos-config.json` > 开发态上级 > `data/repos`。
   禁止模块加载期硬编码路径。
+- **导入不等于启动（研究 73）**：`import server/http.js` 只装配导出，不得求值迁移、建域、初始化DB、配置文件日志sink或启维护worker；只有显式 `beginMount/startServer/attachWebRoute/getRepoRoot` 经 `ensureRuntimeInitialized` 激活。导入后 `shutdown` 不激活、不写日志根，但仍回收本模块已经直接创建的DB/worker/队列资源，不能以“未激活”早退。勿裸 import 编译入口作性能探针，所有可执行隔离测试须设自有 `KG_DATA_DIR`（每个 shell 独立，勿依赖上条命令环境）并核对实际 DB 路径。测试夹具 `clearProgressNamespace` 须 await `initPoolDb` 再删库侧命名空间；当前正常隔离回归为162文件/1269tests，发布未认证仍见 BACKLOG/研究72§0。
 
 ---
 

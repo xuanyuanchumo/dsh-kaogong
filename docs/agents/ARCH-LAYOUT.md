@@ -38,7 +38,7 @@ src/
 ├── host/          Host 半入口 —— Cordis 插件（name/inject/apply）+ 6 个 AI 工具注册
 │   └── index.ts        ★ 唯一 Host 入口；命名空间导出，禁 export default
 ├── server/        HTTP 服务层 —— 端点实现、数据装配、遥测、图谱查询
-│   ├── http.ts         ★ 装配层：域工厂/换根/域链（不实现端点；模块级单例持有者）
+│   ├── http.ts         ★ 装配层：域工厂/换根/域链（不实现端点；模块级单例持有者；导入惰性，显式beginMount/start/attach/getRepoRoot才激活DB/日志/维护，见研究73）
 │   ├── httpCoreApi.ts  本层核心端点（status/questions/check/progress/search/graph/capabilities）
 │   ├── httpBootstrap.ts 进程引导（信标 adopt/端口/两条传输通道 startServer+attachWebRoute）
 │   ├── httpScope.ts    请求/响应账本、在途有界排空和独立端口关闭（已替代退役的 httpRuntimeState）

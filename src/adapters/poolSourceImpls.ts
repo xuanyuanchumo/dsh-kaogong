@@ -16,23 +16,14 @@ import { join } from 'node:path'
 import { deriveCanonicalId, putRelation, putQuestionSource, putSource, putAnalysis, contentFingerprint, setMeta, withTx } from './poolDb.js'
 import { prepareQuestionUpsert, upsertQuestionBundle } from './poolUpsert.js'
 import { parseQuestions, XINGCE_MODULES } from './repoData.js'
+import { kgStripHtmlKeepImg, recomputeQuestionImageFlag } from './questionImageEvidence.js'
 
 const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
 
 /** HTML 归一：剥标签但**保留 img 为中立占位**（铁律②；cycle-22 教训⑩） */
 export function stripHtmlKeepImg(s: any): string {
-  const raw = String(s ?? '')
-  if (!raw) return ''
-  const IMG_RE = /<img[^>]*\ssrc=["']([^"']+)["'][^>]*\/?>/gi
-  return raw
-    .replace(IMG_RE, (_full, src) => {
-      const rel = String(src || '').replace(/\\/g, '/')
-      if (!rel || /^https?:/i.test(rel)) return _full
-      return `【图:kgimg://${rel.replace(/^(\.\.\/)+/, '')}】`
-    })
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .trim()
+  // 统一纯函数在 questionImageEvidence；此导出保留为既有调用面/静态守卫的入口。
+  return kgStripHtmlKeepImg(s)
 }
 
 /** 提取 img src 列表（图片只引用不复制——存 {source, relPath}） */
@@ -195,6 +186,8 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
           ).run(fp, stripHtmlKeepImg(r.reasoning), stripHtmlKeepImg(r.fastest), stripHtmlKeepImg(r.pitfalls),
             stripHtmlKeepImg(r.mother), stripHtmlKeepImg(r.doubt), String(r.kadian ?? ''),
             Number(r.n_paper || 0), matText, matNo, matImgs.length ? 1 : 0, mergeTarget)
+          // 归并行后以合并后正文重算统一标志（纳库主行可能无图但贡献材料图；不能只信源自身的 stem imgs）。
+          recomputeQuestionImageFlag(db, mergeTarget)
           // 归并行也登记 HAS_MATERIAL 边（材料真实存在即登记；putRelation 唯一键幂等，重复登记无害）
           const evMerge = JSON.stringify({ src: 'naoku.db', rule: 'field' })
           if (matText) { putRelation(db, 'HAS_MATERIAL', 'question', mergeTarget, 'material', materialRef || mergeTarget, 1.0, evMerge); stats.relations++ }
@@ -215,6 +208,7 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
         )
         stats.dbgIns++
         stats.questions++
+        recomputeQuestionImageFlag(db, canon)
         putAnalysis(db, canon, 'naoku', qid, stripHtmlKeepImg(r.analysis), String(r.answer ?? ''))
       } catch (e: any) {
         if (stats.errorCount === 0) console.error('[naoku-dbg] 首错行详情:', JSON.stringify({ qid, fp: (fp || '').slice(0, 8), cfOwn: (cfOwn || '').slice(0, 8), stemLen: stem.length, optsLen: String(normalizeOptions(r.options) || '').length, argsLen: 34 }))
@@ -372,6 +366,7 @@ export function ingestXingceSource(ctx: any): any {
             putQuestionSource(db, mergeTarget, 'xingcezhenti', f + '#' + q.number, String(q.paperFile || f), String(q.region || ''), String(q.year || ''), Number(q.number || 0), full)
             putAnalysis(db, mergeTarget, 'xingcezhenti', f + '#' + q.number, String(q.analysis || ''), String(q.correctAnswer || ''))
             stats.questions++
+            recomputeQuestionImageFlag(db, mergeTarget)
             continue
           }
           const finalCanon = canon
@@ -391,6 +386,7 @@ export function ingestXingceSource(ctx: any): any {
           )
           putAnalysis(db, finalCanon, 'xingcezhenti', f + '#' + q.number, String(q.analysis || ''), String(q.correctAnswer || ''))
           stats.questions++
+          recomputeQuestionImageFlag(db, finalCanon)
         } catch (e: any) { lastError = 'insert: ' + (e && e.message) }
         // 一题多出处：登记本源出处（跨源聚合——同一 canonical_id 可有 N 行）
         putQuestionSource(db, canon, 'xingcezhenti', f + '#' + q.number, String(q.paperFile || f), String(q.region || ''), String(q.year || ''), Number(q.number || 0), full)
@@ -560,6 +556,8 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
           const gno = Number(q.groupMaterialNo || 0)
           const matMid = gno > 0 ? 'pm:' + meta.id + ':g:' + gno : ''
           try {
+            // gwy 真题卷题面有 Markdown 图片（转写截图）；标志含题面/选项/材料，不仅 stem HTML。
+            recomputeQuestionImageFlag(db, targetCanon)
             updQExtra.run(
               q.score == null ? null : Number(q.score), String(q.requirement || ''), String(q.reference || ''),
               String(q.relatedMaterials || ''), String(meta.id), no, matMid, targetCanon,

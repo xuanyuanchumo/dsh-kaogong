@@ -3,10 +3,13 @@
  * 职责边界：作业状态只在这里；每一条线程（含 async:false）都由 ownedWorker 归属。
  * 提交结果与真实线程退出分开，shutdown 必须等实际 exit，不能用截止线冒充释放。
  */
-import { poolDbBytes, poolDbStatus, getMeta } from '../adapters/poolDb.js'
+import { invalidateStatsCache as invalidateMainStatsCache } from '../adapters/poolDb.js'
+import { poolDbStatus } from '../adapters/poolConnection.js'
+import { dirname } from 'node:path'
 import { errFields as kgErrFields } from '../shared/errors.js'
-import { poolHealth, ingestDiagnostics } from './poolObservability.js'
+import { ingestDiagnostics } from './poolObservability.js'
 import { startOwnedWorker, type OwnedWorkerTask } from './ownedWorker.js'
+import { prewarmPoolSnapshot } from './poolSnapshot.js'
 
 const rebuildJobs = new Map<string, any>()
 const rebuildHistory: any[] = []
@@ -51,32 +54,11 @@ function runRebuildInWorker(
   return { promise: task.promise, cancel: (reason, graceMs) => task.cancel(reason, graceMs), stopped: task.stopped, get active() { return task.active } }
 }
 
-/** 预热聚合是已提交后的观测优化；按单条读取/让出分片，禁用时完全跳过，绝不阻断退出。 */
-async function warmViews(ctx: any, job: any, env: { dataDir: string }): Promise<void> {
-  if (ctx.cancelled?.() || job.state !== 'finalizing') return
-  const steps = [
-    () => { const db = ctx.poolDb(); if (db) ctx.getCachedStats('poolStats', () => ctx.poolStats(db)) },
-    () => {
-      const db = ctx.poolDb()
-      if (db) ctx.getCachedStats('poolHealth', () => poolHealth(db, { bytes: poolDbBytes(env.dataDir), path: poolDbStatus().path, builtAt: getMeta(db, 'built_at') }))
-    },
-    () => {
-      const db = ctx.poolDb()
-      if (!db) return
-      ctx.getCachedStats('srcCount', () => new Map<string, number>(
-        (db.prepare('SELECT canonical_id, COUNT(DISTINCT source_id) c FROM question_source GROUP BY canonical_id').all() as any[])
-          .map(r => [String(r.canonical_id), Number(r.c)])))
-    },
-  ]
-  for (const step of steps) {
-    await new Promise<void>(resolve => setImmediate(resolve))
-    if (ctx.cancelled?.() || job.state !== 'finalizing') return
-    try { step() } catch { /* 预热的单步失败仅影响缓存命中，按需可重算 */ }
-  }
-}
-
 export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
-  const { repoRoot, dataDir, poolDb, broadcast, getCachedStats, invalidateStatsCache, setRebuilding, poolStats, errFields } = ctx || {}
+  const { repoRoot, dataDir: envDataDir, broadcast, invalidateStatsCache, setRebuilding, errFields } = ctx || {}
+  // 兼容合成上下文：未注入 dataDir 时用当前统一连接父目录；无库时不触发预热。
+  const dataDir = envDataDir || (poolDbStatus().path ? dirname(poolDbStatus().path) : '')
+  const invalidateMain = typeof invalidateStatsCache === 'function' ? invalidateStatsCache : invalidateMainStatsCache
   const post = query && query.post
   const mode = String((post && post.mode) || 'full')
   if (!['full', 'incremental'].includes(mode)) return { ok: false, error: '不支持的重建模式：' + mode, ...kgErrFields('BAD_REQUEST', '仅支持 full 或 incremental') }
@@ -107,7 +89,7 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
       release()
     }
     if (r?.ok) {
-      try { invalidateStatsCache('rebuild:worker-done') } catch { /* 缓存按需重算 */ }
+      try { invalidateMain('rebuild:worker-done') } catch { /* 缓存按需重算 */ }
       try { broadcast('question', 'rebuild') } catch { /* 失效不覆盖提交结果 */ }
     }
     return { ...r, diagnostics: ingestDiagnostics(r) }
@@ -124,17 +106,19 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
     (p: any) => { if (job.state === 'running') job.progress = { ...p, at: Date.now() } }, signal || null)
   job._task = task
   job._owner = signal || null
-  // 写路径不再读取外部注入的两个可变标志；每代状态直接由 job 和 db 连接所有权决定。
-  const work = { ...ctx, poolDb: ctx.poolDb || poolDb, poolStats: ctx.poolStats || poolStats,
-    getCachedStats: ctx.getCachedStats || getCachedStats, broadcast: ctx.broadcast || broadcast, invalidateStatsCache: ctx.invalidateStatsCache || invalidateStatsCache }
   const finalize = async () => {
     try {
       const r = await task.promise
       job.result = r
       if (r?.ok) {
         job.error = null
-        if (job.state !== 'canceled') { job.state = 'finalizing'; await warmViews(work, job, { dataDir }) }
-        job.state = 'done' // 只读已提交结果；预热被取消不改写实际提交事实
+        // worker 与主线程各有一份缓存；提交后只在本线程失效旧快照，再由只读 worker 异步预热新值。
+        try { invalidateMain('rebuild:worker-done') } catch { /* 失效失败由下次按需重算兜底 */ }
+        if (job.state !== 'canceled') {
+          job.state = 'done'
+          // 可选观测预热不挂在重建作业完成/退出路径上；它有自己的受管任务与卸载取消。
+          if (dataDir) { try { prewarmPoolSnapshot(dataDir, 0) } catch { /* 仅影响缓存冷热，按需可取数 */ } }
+        }
       } else {
         job.state = (r?.canceled || job.state === 'canceled') ? 'canceled' : 'failed'
         if (r?.error) job.error = r.error

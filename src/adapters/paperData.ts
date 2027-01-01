@@ -20,7 +20,8 @@
  *  - 快照根写入 schemaVersion: 2；读取时 schemaVersion !== 2 一律视为旧版失效 → 现场重建
  *    （旧快照无此字段自动重建，首次约 16s，属预期）。
  */
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
 import { join, basename, relative, dirname } from 'node:path'
 import { parseFrontmatter, parseOverview, parsePaperText, } from './paperParse.js'
 
@@ -32,12 +33,9 @@ const INDEX_TTL = 60_000
 
 let paperIndex: any = { ts: 0, data: null }
 
-/** cycle-16 数据根热变更：作废内存索引缓存并作废在途预热（磁盘快照是 root 无关的相对 id，保留复用） */
+/** cycle-16 数据根热变更：作废内存索引缓存并取消在途预热（旧线程不等待，shutdown 另走有界真实回收） */
 export function resetPaperIndex() {
-  if (prewarmTimer) clearTimeout(prewarmTimer)
-  prewarmTimer = null
-  prewarmStarted = false
-  prewarmRun++
+  cancelPaperPrewarm()
   paperIndex = { ts: 0, data: null }
 }
 
@@ -51,10 +49,9 @@ function isDir(p: any) { try { return statSync(p).isDirectory() } catch { return
 const INDEX_FILE = () => join(process.cwd(), 'data', '.paper-index.json')
 
 /* ── cycle-14 性能改造：把「扫盘 → 逐文件解析 → 聚合」拆成三段可复用助手 ──
- * 动机（教训⑤根修）：同步 buildPaperIndex 首建会阻塞事件循环 ~10-16s，
- * keep-alive 连接被 Node http 掐断（ECONNRESET）、UI 首开真题卷卡死。
- * 方案：prewarmPaperIndex 在服务启动后**分块**预热（每批 setImmediate 让路事件循环），
- * 请求到达时几乎总命中热缓存；若请求抢先到达，同步路径仍在（行为回退不变）。 */
+ * 同步 buildPaperIndex 仍用于摄入 worker 与索引一致性测试（保留原行为）。
+ * 桌面 Host 主线程的启动预热改由受管 paperIndexWorker 执行：旧版即使在主线程按
+ * setImmediate 分片，单次全量扫盘仍实测阻塞约 13.4s，会拖住 shutdown ack。 */
 
 /** 第一段：只收集候选 .md 路径（readdir 级别，毫秒级）；排序保证确定性（跨机器同序） */
 function collectPaperFiles(root: any) {
@@ -141,11 +138,18 @@ function aggregateIndex(now: any, papers: any) {
   }).sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 
   const data = { schemaVersion: 2, papers, subjects, provinces, total: papers.length, builtAt: new Date().toISOString() }
-  // 落盘快照（失败不影响业务：下次现场重建）
+  // 落盘快照（失败不影响业务：下次现场重建）。先写临时文件再原子替换，预热 worker 与摄入线程不会让读者看到半截 JSON。
   try {
     const f = INDEX_FILE()
     mkdirSync(dirname(f), { recursive: true })
-    writeFileSync(f, JSON.stringify(data))
+    const tmp = f + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8)
+    try {
+      writeFileSync(tmp, JSON.stringify(data))
+      renameSync(tmp, f)
+    } catch (e) {
+      try { unlinkSync(tmp) } catch { /* 临时文件可能尚未创建 */ }
+      throw e
+    }
   } catch { /* ignore */ }
   paperIndex = { ts: now, data }
   return data
@@ -176,50 +180,87 @@ export function buildPaperIndex(repoRoot: any, force = false) {
   return aggregateIndex(now, papers)
 }
 
-/* ── 分块预热（cycle-14）：服务启动后后台把索引热进内存，消除首请求 ~10-16s 冻结 ── */
+/* ── 分块预热（cycle-14）：服务启动后后台把索引热进内存，消除首请求 ~10-16s 冻结 ──
+ * 本次修复：全量扫盘（116k 文件实测阻塞主线程 13.4s）与逐卷读盘改到受管 worker；
+ * 主线程只做毫秒级快照命中检查与启动/回收。不再用 setImmediate 在 Host 主线程分片——
+ * 每批 40 次同步 readFileSync 仍可阻塞数百 ms 至 1s+，在桌面更新 shutdown 10s 宽限内叠加会致命。 */
 let prewarmStarted = false
-let prewarmRun = 0   // 代际令牌：同步 buildPaperIndex 启动时自增 → 在途预热批次检测到换代即退出
+let prewarmRun = 0   // 代际令牌：取消/重置/卸载后，旧回调不得再建线程
 let prewarmTimer: ReturnType<typeof setTimeout> | null = null
+let prewarmWorker: Worker | null = null
+/** 所有尚未收到真实 exit 的预热线程；reset 已摘除的旧线程也继续纳入 stopPaperPrewarm 的等待。 */
+const livePrewarmWorkers = new Map<Worker, Promise<void>>()
+
+function readValidSnapshot(): any | null {
+  try {
+    const snap = JSON.parse(readFileSync(INDEX_FILE(), 'utf-8'))
+    if (snap && snap.schemaVersion === 2 && snap.total > 0 && Array.isArray(snap.papers)) return snap
+  } catch { /* 无快照/损坏 → 交给 worker 重建 */ }
+  return null
+}
+
+/** 取消本代预热：清定时器、作废旧令牌、请求终止线程（不阻塞调用方；需要等待真实退出用 stopPaperPrewarm）。 */
+function cancelPaperPrewarm(): void {
+  if (prewarmTimer) { clearTimeout(prewarmTimer); prewarmTimer = null }
+  prewarmStarted = false
+  prewarmRun++
+  const w = prewarmWorker
+  prewarmWorker = null
+  if (w) { try { void w.terminate().catch(() => {}) } catch { /* 已退出 */ } }
+}
+
+/** 卸载/换根边界：取消预热并在预算内等待 worker 真实退出；返回 false 表示未确认回收。 */
+export async function stopPaperPrewarm(timeoutMs = 300): Promise<boolean> {
+  cancelPaperPrewarm()
+  const waiting = [...livePrewarmWorkers.entries()]
+  if (!waiting.length) return true
+  // reset 可能已把旧线程从 prewarmWorker 摘除；这里仍按 live 集合逐一终止并等真实 exit。
+  for (const [w] of waiting) { try { void w.terminate().catch(() => {}) } catch { /* 已退出 */ } }
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const exited = Promise.all(waiting.map(([, done]) => done)).then(() => true)
+  const bounded = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs))
+    timer.unref?.()
+  })
+  try { return await Promise.race([exited, bounded]) }
+  finally { if (timer) clearTimeout(timer) }
+}
+
 export function prewarmPaperIndex(repoRoot: any) {
   if (prewarmStarted) return
   prewarmStarted = true
+  const myRun = ++prewarmRun
   const chunkMs = 600   // 启动后让路：先让 listen/attach/UI 首屏就绪
-  const BATCH = 40      // 每批解析 40 个文件头（~250ms 内），批间 setImmediate 让路事件循环
   prewarmTimer = setTimeout(() => {
     prewarmTimer = null
-    const myRun = ++prewarmRun
+    if (myRun !== prewarmRun) return
     try {
       const now = Date.now()
       // ① 进程缓存仍新鲜 → 无事可做
       if (paperIndex.data && now - paperIndex.ts < INDEX_TTL) return
-      // ② 快照可复用 → 一次 readFileSync（~ms）即热
-      try {
-        const snap = JSON.parse(readFileSync(INDEX_FILE(), 'utf-8'))
-        if (snap && snap.schemaVersion === 2 && snap.total > 0 && Array.isArray(snap.papers)) {
-          paperIndex = { ts: now, data: snap }
-          return
-        }
-      } catch { /* 无快照 → 走分块构建 */ }
-      // ③ 分块构建：收集（毫秒级）→ 每批 BATCH 个 setImmediate 让路 → 聚合落盘
-      const root = join(repoRoot, PAPER_REPO)
-      const files = collectPaperFiles(root)
-      let i = 0
-      const papers: any[] = []
-      const step = () => {
-        if (myRun !== prewarmRun) return   // 同步重建已接管（请求抢先到达）→ 本预热作废，不与其争抢
-        try {
-          const end = Math.min(i + BATCH, files.length)
-          for (; i < end; i++) {
-            const rec = buildPaperRecord(root, files[i])
-            if (rec) papers.push(rec)
-          }
-        } catch (e) { return } // 单批异常：放弃本次预热（请求时同步路径兜底）
-        if (i < files.length) { setImmediate(step); return }
-        try { aggregateIndex(Date.now(), papers) } catch { /* 聚合失败不影响请求路径 */ }
-      }
-      setImmediate(step)
-    } catch { /* 预热是尽力而为：任何异常静默放弃，请求时同步路径兜底 */ }
+      // ② 快照可复用 → 一次 readFileSync（~ms）即热；缺快照时绝不在主线程扫盘
+      const snap = readValidSnapshot()
+      if (snap) { paperIndex = { ts: now, data: snap }; return }
+      // ③ 快照缺失/失效：在独立受管线程内重建并原子落盘，主线程零同步扫盘
+      const w = new Worker(new URL('./paperIndexWorker.js', import.meta.url), {
+        workerData: { repoRoot: String(repoRoot || '') },
+        resourceLimits: { maxOldGenerationSizeMb: 256 },
+      })
+      prewarmWorker = w
+      let markExited: () => void = () => {}
+      const exited = new Promise<void>((resolve) => { markExited = resolve })
+      livePrewarmWorkers.set(w, exited)
+      w.unref()
+      w.once('exit', () => {
+        if (prewarmWorker === w) prewarmWorker = null
+        if (livePrewarmWorkers.get(w) === exited) livePrewarmWorkers.delete(w)
+        markExited()
+      })
+      // 消费 error 事件避免宿主因未监听而崩；退出仍以随后的 exit 为准。
+      w.on('error', () => {})
+    } catch { /* 预热是尽力而为：失败静默放弃，请求时同步路径兜底 */ }
   }, chunkMs)
+  prewarmTimer.unref?.()
 }
 
 /** 取单套卷详情：材料 + 题目（含参考答案） */

@@ -141,7 +141,11 @@ test('DEADFIELD-06 /api/pool/questions 也生产配额三件套（实际被消�
    * `capped` 必须由**原始请求量**推导，不能从已夹紧的 count 反推——
    * 反推永远得 ≤50，判据恒 false（教训㊼ 的服务端形态：上限与请求量是两个量）。
    */
-  expect(/const requestedRaw0 = parseInt\(params\.get\('count'\)/.test(block),
-    'capped 未从原始请求量推导（从夹紧后的 count 反推会恒 false）').toBe(true)
-  expect(/const capped = requested > 50/.test(block), 'capped 判据缺失').toBe(true)
+  // 请求量/夹紧/截断同源派生在 kgTakingCount；不能从已夹紧 count 反推 requested/capped。
+  expect(block.includes('kgTakingCount(rawCountParam, 10)'), '端点未用统一入参计划').toBe(true)
+  expect(/const requested = countPlan\.requested/.test(block) && /const capped = countPlan\.capped/.test(block),
+    'requested/capped 未从原始请求量计划透出').toBe(true)
+  const kernel = stripComments(readSrc('src/shared/kernel.ts'))
+  expect(kernel.includes('export function kgTakingCount(') && /capped: requested > CORE_MAX/.test(kernel),
+    'kgTakingCount 未保留原始请求量与 capped 判据').toBe(true)
 })

@@ -23,7 +23,7 @@
  */
 import { quotaPlan } from '../shared/kernel.js'
 import { applyEffectiveReview } from '../adapters/questionReview.js'
-import { kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
+import { kgIsSingleChoiceAnswerable, kgTakingCount } from '../shared/kernel.js'
 
 export function makePoolSampler(ctx: any): any {
   const { requireDb, getCachedStats, errFields, rowToQuestion } = ctx
@@ -43,7 +43,8 @@ export function makePoolSampler(ctx: any): any {
   function sampleQuestions({ module, count }: { module?: string, count?: number }): any {
     const db = requireDb()
     if (!db) return { error: '统一池未就绪（先 POST /api/pool/rebuild）', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
-    const n = Math.min(50, Math.max(1, count || 1))
+    const countPlan = kgTakingCount(count, 1)
+    const n = countPlan.count
     const where: string[] = []
     const args: any[] = []
     if (module && module !== 'all') { where.push('module = ?'); args.push(module) }
@@ -87,13 +88,14 @@ export function makePoolSampler(ctx: any): any {
     let rows: any[] = []
     try {
       // cycle-38 阶段 2（研究 15 阶段 2）：SELECT 补五维列——练习卡片要贯通
-      // 「解题思路/最快解法/易错陷阱/母题思维」（ROADMAP 阶段 2 缺口 ①）
+      // 「解题思路/最快解法/易错陷阱/母题思维」（ROADMAP 阶段 2 缺口 ①）。
+      // 先对 id 排序随机取少量候选，再回表读宽列：旧版对含大文本的表整行随机排序（副本 0.87s 级）。
       rows = db.prepare(
         `SELECT canonical_id, qid, source_id, local_key, module, category, kadian, qtype,
            stem, options, answer, analysis, reasoning, fastest, pitfalls, mother, doubt, ask_model,
            group_material, group_material_no,
            images, has_image, paper, region, year, freq
-         FROM question ${w} ORDER BY RANDOM() LIMIT ?`,
+         FROM question WHERE id IN (SELECT id FROM question ${w} ORDER BY RANDOM() LIMIT ?)`,
       ).all(...args, n * 3)
     } catch { return { error: '统一池查询失败', ...errFields('POOL_QUERY_FAILED', '稍后重试；若持续失败可到「统一题库」查看健康度') } }
     if (!rows.length) return { error: '统一池内无匹配题（module=' + (module || 'all') + '）', ...errFields('QUESTION_MISSING', '换一个模块或先到「题库管理」确认题库已安装') }
@@ -124,17 +126,21 @@ export function makePoolSampler(ctx: any): any {
     //   （走主键索引，毫秒级）。
     // ⚠️ 索引必须带模块维度（MAT-02 实证教训）：种子组若从全表选，module 过滤后
     // 整组捞齐返回空成员（gwy 行测组 6783 条淹没资料分析组的随机选取）。
-    const matIdx = getCachedStats('materialGroups', () => {
+    // MAT-02：材料组按请求的 module 懒建子索引。旧版冷抽题总建整个 18,722 组 Map
+    // （副本 228–251ms）。仍共用静态 materialGroups 缓存 key：只随 question 失效，
+    // 用户判分写 user 不会清空；按模块的子索引放在同一缓存条目里，不新增未登记的动态 key。
+    const scope = module && module !== 'all' ? String(module) : 'all'
+    const matRoot = getCachedStats('materialGroups', () => ({ scopes: new Map<string, Map<string, Map<string, string[]>>>() })).data
+    let matIdx = matRoot.scopes.get(scope)
+    if (!matIdx) {
       const byModule = new Map<string, Map<string, string[]>>()
       try {
         // cycle-45：过滤条件与部分索引 ix_q_mat 的 WHERE 对齐（group_material != ''）——
-        // SQLite 部分索引只在查询条件蕴含索引条件时生效；LENGTH() 写法不等价于 != '' →
-        // 旧写法全表行拆包 735ms，对齐后走部分索引 281ms（2.6 倍，且随索引不随全表成长）。
-        // 排序不放 SQL（索引键序是 group_material 前缀，ORDER BY seq 用不上）→ 内存排序；
-        // 组内排序语义由下方建组时的成员 push 序 + L0 捞组后的 seq 排序保证。
-        // ⚠️ group_material 列**必须取**（MAT-02 教训：索引阶段建组需要组键——
-        // 曾改窄列漏取该列 → 组键恒空 → L0 整层失效）。
-        for (const r of db.prepare("SELECT group_material, canonical_id, module, seq FROM question WHERE group_material != ''").all() as any[]) {
+        // SQLite 部分索引只在查询条件蕴含索引条件时才生效。模块条件限定扫描范围。
+        const mats = scope !== 'all'
+          ? db.prepare("SELECT group_material, canonical_id, module, seq FROM question WHERE group_material != '' AND module = ?").all(scope) as any[]
+          : db.prepare("SELECT group_material, canonical_id, module, seq FROM question WHERE group_material != ''").all() as any[]
+        for (const r of mats) {
           const k = String(r.group_material || '')
           if (!k) continue
           const mod = String(r.module || '')
@@ -145,16 +151,29 @@ export function makePoolSampler(ctx: any): any {
           else inner.set(k, [String(r.canonical_id || '')])
         }
       } catch { /* 索引构建失败 → 请求路径 L0 静默跳过（材料组是增强不是依赖） */ }
-      return byModule
-    }).data
+      matIdx = byModule
+      // 只缓存有材料的真实模块，并给作用域 Map 加上限：未知 module 请求不驻留空条目，
+      // 即使题表出现新模块名也不会让该嵌套缓存无限增长（32 远大于六模块∪未分类∪申论）。
+      if (matIdx.size) {
+        matRoot.scopes.set(scope, matIdx)
+        while (matRoot.scopes.size > 32) {
+          const oldest = matRoot.scopes.keys().next().value
+          if (oldest === undefined) break
+          matRoot.scopes.delete(oldest)
+        }
+      }
+    }
     // cycle-43：layerQuery 支持携带额外绑定参数（canonical_id 定向查复用同一条 SQL 通道）
     const layerQuery = (extraWhere: string, limitN: number, extraArgs: any[] = []): any[] => {
       if (limitN <= 0) return []
       try {
         // 多取少量候选：人工裁决修正为无效的题在最后过滤，不能占掉配额。
+        // 宽表随机排序成本高（模块 + 五维筛选副本约 169–225ms）：先用引用列索引随机取有界 id 再回表，
+        // 仍用同一 SELECT_COLS 与同一 joinWhereSafe 口径（字段/过滤语义零删改）。
+        const take = Math.min(500, limitN + 8)
         const rows = db.prepare(
-          `SELECT ${SELECT_COLS} FROM question ${joinWhereSafe(extraWhere)} ORDER BY RANDOM() LIMIT ?`,
-        ).all(...args, ...extraArgs, Math.min(500, limitN + 8))
+          `SELECT ${SELECT_COLS} FROM question WHERE id IN (SELECT id FROM question ${joinWhereSafe(extraWhere)} ORDER BY RANDOM() LIMIT ?)`,
+        ).all(...args, ...extraArgs, take)
         return applyEffectiveReview(db, rows).filter((r: any) => !r.effectiveAnswer ||
           kgIsSingleChoiceAnswerable({ stem: 'not-placeholder', answer: r.effectiveAnswer })).slice(0, limitN)
       } catch (e: any) {
@@ -287,9 +306,8 @@ export function makePoolSampler(ctx: any): any {
      *   requested → [1..50] 上限截断 → n → 受库内库存约束 → picked.length
      * 保留 `count` 与 `quota` 原字段（向后兼容，零破坏）。
      */
-    const requestedRaw = Number(count)
-    const requested = Number.isFinite(requestedRaw) ? requestedRaw : 1
-    const capped = requested > 50
+    const requested = countPlan.requested
+    const capped = countPlan.capped
     return {
       file,
       count: picked.length,

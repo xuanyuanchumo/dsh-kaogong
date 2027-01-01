@@ -3,7 +3,7 @@
  * 重复 provider 不得重复执行/重复合计；空数组 = 全部已注册源；顺序保持；单源也返回统一信封。
  */
 import { describe, it, expect } from 'vitest'
-import { createSearchRegistry } from '../../dist/server/searchRegistry.js'
+import { createSearchRegistry, kgClampSearchLimit } from '../../dist/server/searchRegistry.js'
 
 const DECL = [
   { path: '/api/pool/search', label: '统一池跨源检索' },
@@ -18,6 +18,28 @@ function makeRegistry(calls) {
   r.register({ id: 'docs', endpoint: '/api/search', search: async (q) => { calls.push('docs'); return { query: q, results: [], total: 0 } } })
   return r
 }
+
+describe('统一检索 limit 归一化（BL-API-28）', () => {
+  it('默认 20、夹紧 [1,50]：0/负数/NaN/超大/小数不越界', () => {
+    expect(kgClampSearchLimit(undefined)).toBe(20)
+    expect(kgClampSearchLimit('')).toBe(20)
+    expect(kgClampSearchLimit('abc')).toBe(20)
+    expect(kgClampSearchLimit('0')).toBe(1)
+    expect(kgClampSearchLimit('-5')).toBe(1)
+    expect(kgClampSearchLimit('9999')).toBe(50)
+    expect(kgClampSearchLimit('3')).toBe(3)
+    expect(kgClampSearchLimit(3.9)).toBe(3)
+  })
+  it('provider 收到 clamp 后的 limit，0/NaN/超大值不透传', async () => {
+    const seen = []
+    const r = createSearchRegistry(DECL, {})
+    r.register({ id: 'pool', endpoint: '/api/pool/search', search: async (q, o) => { seen.push(o.limit); return { query: q, results: [], total: 0 } } })
+    await r.search('pool', 'x', { limit: 0 })
+    await r.search('pool', 'x', { limit: 9999 })
+    await r.search('pool', 'x', { limit: NaN })
+    expect(seen).toEqual([20, 50, 20])
+  })
+})
 
 describe('统一检索 provider 去重与缺省（BL-API-28）', () => {
   it('重复 id 只执行一次且合计不翻倍，顺序保持', async () => {

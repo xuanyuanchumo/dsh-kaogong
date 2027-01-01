@@ -1,7 +1,7 @@
 ---
 title: 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 status: current
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 # 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 
@@ -92,6 +92,29 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 - 写口事务：裁决 upsert → 按有效答案重算 `is_placeholder` / `is_single_choice` → 同步各 `ws` 已有 `wrong_book.correct_answer`/规范化选项，缺失 `srs_due_at` 才补，不改既有排期；重建尾部 `reapplySavedQuestionReviews` 只重放派生标记，个人裁决不丢。
 - 读取投影覆盖详情、练习出站、深度题库、图推、真题卷、错题搜索与回炉；`/api/check` 判分和 `/api/wrong` 主动标记先按 canonicalId 读有效答案，不信任旧页面/旧 JSON 的 `correctAnswer`；后台 `upsertWrongEntry` 执行时重读权威，整本进度镜像的新行/冲突更新同样保护人工答案，但保留派生增强列/SRS 语义。实际镜像库快照是兼容回退数据，不当作比 `question_review` 更高的权威。
 - `readWrongBook`/`readProgressFromDb` 回读以人工答案覆盖返回视图而不改旧镜像原文；缺 `question_review` 的旧最小夹具沿用原 SQL，正式旧库打开由现有 v10 迁移建表。富选项数组统一由 `shared/kernel.kgNormalizeOptions` 投影到服务端/错题库/镜像/客户端，畸形 JSON 普通 UI 回 `{}`、服务端旧 `normalizeOptions` API 保留可解释截断兜底。
+
+### 3.3b 题面图片证据 `has_image` 与写入归一（研究 70）
+
+- **合同**：`question.has_image=1` 表示题面 `stem` / `options` / `group_material` 中有候选图片证据（`kgimg://` 占位、`<img` 片段或顺序成立的 Markdown `![…](…)`），或 `images` 是合法非空 JSON 数组资产清单（如 `gk-tuxing` 整题图）。`analysis` 中的解析图不是题面带图。判据纯函数/SQL 同源在 `adapters/questionImageEvidence.ts`；这只是粗粒度统计/分桶，不承诺图片文件可读、不代替 L1 真实题干 `kgimg://` 或图片窗口的内容条件。
+- **生产者**：本地上游 `<img>` 选项经 `kgStripHtmlKeepImg` 转中立占位并剥其他 HTML（保留本地相对路径策略/SVG）；`xingce-app` 从归一后的题干、选项、材料提取资产清单，不用单个字段替代。写入、跨源合并/贡献与归并行经 `recomputeQuestionImageFlag` 以已合并题面重算，不让旧 `has_image=1` 阻止新证据进入，也不因无图来源把合并题误降为 0。
+- **存量维护**：旧库仅由插件启动的受管维护 worker（`server/poolImageBackfill.ts` → `adapters/poolImageBackfillWorker.ts`）在自有写连接和事务中修复 `xingce-app-options-html-v1`（选项 HTML→占位）与 `question-image-evidence-v1`（按共同证据重算），成功后登记 migration、提交后失效 `question` 相关缓存。重建 worker 也在提交前执行同函数；不得把这些全表扫描/改写加在 Host 请求或 `initPoolDb` 同步路径。存量迁移修的是可展示正文与派生布尔，不重建其他源历史 `images` 清单/远端可达性或替代资源存在性检查。
+- **观察口径**：不要把 `has_image=0` 当作无图的唯一判据（旧副本修复前 naoku flag0 有 4,005 行材料图、xingce-app flag0 有 198 行题干真图）；也不要只以题干 `kgimg` 判 flag1 错（材料/选项/整图资产清单是正当证据）。证据/回归详见[研究 70](../research/70-审计遗留异步只读闭环与题目图片证据.md)。
+
+### 3.3c 统一池读查询 worker 与模型边界（研究 71）
+
+- **HTTP 侧受管只读**：`/api/pool/questions`、`/api/pool/search`、`/api/data-domains` 在 HTTP 工厂主链上经受管只读 worker 执行，与 `/api/questions`、SRS、首次 `/api/topics` 共用**真实退出/取消/代次归属**（`ownedWorker` + 任务集），不复制算法：`poolQuestions` 用 `makePoolQuestionsReader(自有只读db, progressOnly)` 调原 `handlePoolQuestions`；检索经 `withReadConnAsync` 同源 fn 执行；数据域的数据库快照与运行态 `ingesting` 分开，主线程响应时实时叠加运行态。同步直调函数保留兼容单测，HTTP 首次请求也不能退到同步。worker 以 `resourceLimits` 与有限活跃数约束资源，自有关闭 DB 后交付。
+- **统一入参**：抽题 `count/limit` 走 `shared/kernel.kgTakingCount`：空/非法按默认、0/负夹到1、上限50、`requested` 保留非负有限原始量、`capped` 仅对正需求>50为真。搜索 `limit` 非法回默认20、范围[1,50]；`engine` 报实际 FTS 或 LIKE 路由，异常/无索引的 LIKE 回退带 `ftsDegraded:true`；通配符转义由 `kgLikeContains` 同源。
+- **画像与排程**：学习计划只基于六模块合法作答统计 `w=1/(rate+0.15)`、六模块未掌握错题占比 `b`、`W=w(1+b)`；无有效作答画像（含仅历史错题）采用六模块均匀先验，存在已作答合法模块时只给实际合法模块按 Hamilton 最大余数法分30题/日，未分类错题和坏计数独立可审计，不抢主攻/合法模块配额。原 profile 计数与历史 `correct>answered` 不被回读改写；展示与排程夹紧率而不抹掉用户原始数据。详见[研究 71](../research/71-统一池检索抽题异步化与排程模型健壮性.md)。
+
+### 3.3d 诊断只读与题库 UI 响应合同（研究 72）
+
+- `/api/pool/migration` 的台账+模块覆盖聚合在 `server/poolMigration.poolMigrationSnapshotWithDb(自有只读db)` 单源实现，由 `poolReadWorker` 的 `poolMigration` 任务调用（同 `ownedWorker`/任务集回收、不缓存、不写）；HTTP 经 `poolApi.migrationAsync`，只检查就绪后 await 有界任务，失败可重试不编造空成功。六模块清单来自 `shared/modules`；无连接/空库和台账成功分别可解释。启动分窗口与50ms `startServer`冷态峰与worker fs有别，见[研究72](../research/72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md)。**运维提醒（研究72 §0）**：导入编译后的 `server/http.js` 会装配模块并异步初始化库/维护，不能当作无副作用模块性能探针；裸跑未设 `KG_DATA_DIR/DSH_HOME` 曾误写真实库的2项migration。只允许用自有且显式的隔离根；对真实环境仅只读观察，回滚须用户决定。
+- **HTTP 200 业务错误不是空结果**：题库客户端读取经 `shared/poolResponse.classifyPoolRead` 保留服务端 `error/hint/retryable`、`degraded:'busy'` 部分结果及正常空集；服务端 hint（如换模块/条件）优先于通用空文案，不编造 retryable。NativePoolView 的检索与抽题各有递增ticket/AbortController，清空/重发/卸载防旧结果复活或 late setState；视图中和可操作提示用 `aria-live="polite"` 显示，查询成功展示实际 engine/rotation（降级另标），不改正常判分/重建/详情槽。纯解释器零IO/React，通过 `bundle-client` `EXTRA_MODULES` 白名单合入（不放松 views 仅 TSX 或 client 根白名单）。
+
+### 3.3e 惰性启动闸与清理边界（研究73）
+
+- `server/http.ts` 导入不执行 `migratePkgData`/`buildDomains`/文件日志 sink 配置；仅在显式 `beginMount`、`startServer`、`attachWebRoute`、`getRepoRoot` 经 `ensureRuntimeInitialized` 激活一次（失败回退可重试）。启动包装保持原返回形状；`configureCoreApi` 迁移报告用 getter 供 `/api/data-location` 激活后读取，避免导入时候选 null 固化。普通纯导出/静态扫描不触碰数据根。
+- `shutdown` 不调激活闸，却必须能回收直调 `initPoolDb/handlePoolRebuild` 已在同模块打开的句柄；无资源时只记内存，日志sink未配置不能创建默认真实根。正常隔离测试用独立进程/自有临时DB路径，不把“复制了可写文件”当作执行隔离；详见[研究73](../research/73-迭代V惰性启动副作用加固与隔离回归清理闭环.md)及[研究72 §0](../research/72-迭代IV启动阻塞归因、迁移诊断异步化与题库响应式错误处理.md)。`clearProgressNamespace` 库侧清理须等待异步开库，否则重复测试会残留旧命名空间。
 
 ### 3.1 canonical_id 派生（统一口径）
 

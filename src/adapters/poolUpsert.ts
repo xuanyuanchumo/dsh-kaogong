@@ -13,6 +13,7 @@
  */
 import { putRelation, putQuestionSource } from './poolDb.js'
 import { kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
+import { recomputeQuestionImageFlag } from './questionImageEvidence.js'
 
 /** question 表列清单（33 个绑定参数，与 prepare 顺序严格一致） */
 export const QUESTION_COLS = `qid,fp,canonical_id,source_id,local_key,module,category,kadian,rule_type,qtype,ask_model,
@@ -208,6 +209,8 @@ export function upsertQuestionBundle(
       // cycle-75：两列一次写完（占位判定 + 单选题可作答判定，同源 kernel 判据）
       putQs.db.prepare('UPDATE question SET is_placeholder = ?, is_single_choice = ? WHERE canonical_id = ?')
         .run(kgIsPlaceholderQuestion(probe) ? 1 : 0, kgIsSingleChoiceAnswerable(probe) ? 1 : 0, canon)
+      // 插入或被跨源更新后，以已合并行重算 has_image（题面/选项/材料图或非空资产清单）。
+      recomputeQuestionImageFlag(putQs.db, canon)
     } catch { /* 单列写失败不阻塞摄入：迁移回填会兜底收敛 NULL */ }
   }
   for (const r of extras.relations || []) {

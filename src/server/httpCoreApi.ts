@@ -47,6 +47,7 @@ import { poolFresh } from './poolNaoku.js'
 import { dataLocationReport } from './dataRoot.js'
 import { makeImageSearchApi } from './imageSearchApi.js'
 import { effectiveQuestionForReview } from '../adapters/questionReview.js'
+import { clampInt } from './methodologySupport.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface CoreApiDeps {
@@ -95,7 +96,8 @@ function needDeps(): CoreApiDeps {
  * （判断 undefined 前已解析，见 handleApi）。
  */
 export async function coreApi(path: any, params: any, post: any, method: any, wsRaw: any, port: any) {
-  const { getDomains, cache: kgCache, telemetry, bootTs, appName, migration, graphSnapshot, graphQuery, lifecycleSnapshot, srsHooks, runtimeControl } = needDeps()
+  // migration 经装配 getter 延迟读取：模块 mere import 不执行迁移，显式激活后 /api/data-location 才拿到真实报告。
+  const { getDomains, cache: kgCache, telemetry, bootTs, appName, graphSnapshot, graphQuery, lifecycleSnapshot, srsHooks, runtimeControl } = needDeps()
   const domains = getDomains()
   const bootAt = () => typeof bootTs === 'function' ? bootTs() : bootTs
   // 每次请求进入时绑定当前数据根代；跨 await 后不读取/写入新代写队列。
@@ -155,10 +157,17 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     // ⚠️ 兼容硬约束：响应形状零变化（options/correctAnswer/stem 的 kgimg:// 占位全保留）。
     const mod = params.get('module') || '判断推理'
     const cnt = parseInt(params.get('count') || params.get('limit') || '1')
-    let out = getRandomQuestions(domains.root, mod, cnt, domains.poolApi)
+    // HTTP 兼容练题路径经受管只读 worker；直调 getRandomQuestions 同步映射保留，不复制算法。
+    const sampleFresh = async () => {
+      if (domains.poolApi && typeof domains.poolApi.readSampleCompat === 'function') {
+        return await domains.poolApi.readSampleCompat({ module: mod, count: cnt })
+      }
+      return getRandomQuestions(domains.root, mod, cnt, domains.poolApi)
+    }
+    let out = await sampleFresh()
     if (out && out.error) {
       const g = await ensureDomain('question', domains.dataCtx)
-      if (g.ready) out = getRandomQuestions(domains.root, mod, cnt, domains.poolApi)
+      if (g.ready) out = await sampleFresh()
       if (out && out.error) return { ...out, questions: [], ingesting: !!g.ingesting, hint: g.hint || out.error }
     }
     return out
@@ -306,7 +315,8 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     const ids = [...new Set(requestedIds)]
     if (!ids.length) ids.push(...domains.searchRegistry.ids())
     const q = params.get('q') || ''
-    const limit = parseInt(params.get('limit') || '20', 10)
+    // BL-API-28：limit 边界统一夹紧（默认 20，范围 1–50）；非法/NaN/0/负数/超大值不得透传。
+    const limit = clampInt(params.get('limit'), 20, 1, 50)
     const wsKey = domains.store.wsKey(wsRaw)
     const cacheDims = { domain: 'search', ws: wsKey, root: domains.root, params: { ids: ids.join(','), q, limit, repo: params.get('repo') || '', module: params.get('module') || '' } }
     const hit = kgCache.get(cacheDims)
@@ -419,23 +429,25 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
   }
   if (path === '/api/workspaces') return { workspaces: domains.store.listWorkspaces() }
   // cycle-21（issue #2）：数据位置白盒——位置/来源/迁移状态/包内残留一次透出
-  if (path === '/api/data-location') return { ...dataLocationReport(), migration }
+  if (path === '/api/data-location') return { ...dataLocationReport(), migration: needDeps().migration }
   /**
    * cycle-61 v9：统一数据层白盒——**域就绪矩阵**是「数据在哪、哪个域没入库」的唯一事实源。
    * 每个域透出：就绪谓词实测值（表/条件/行数）+ 缺哪个源 + 归属视图 + 可操作提示。
    * 纪律：只读、不触发摄入（白盒查询不得有副作用——否则打开面板会偷偷重建库）。
    */
   if (path === '/api/data-domains') {
+    // HTTP 装配的 poolApi 提供受管快照：主线程不跑整库质量/域就绪 COUNT；运行态摄入标志实时叠加。
+    // 直接构造 domains（没有 poolApi）的旧单元测试仍在同源函数上同步计算，不假报未就绪。
+    const reader = domains && domains.poolApi
+    if (reader && typeof reader.dataDomainsRead === 'function') return await reader.dataDomainsRead()
     const list = allDomainStatus()
     const problems = auditDomains()
-    // 整库质量门（与域就绪分工不同：前者判「数据质量达基线」，后者判「数据在不在」）
-    const quality = (() => { try { return poolFresh() } catch { return false } })()
+    const quality = (() => { try { return poolFresh(poolDb()) } catch { return false } })()
     const pending = list.filter((d: any) => !d.ready)
     return {
       domains: list,
       contracts: { problems, consistent: problems.length === 0 },
       quality: { fresh: quality, hint: quality ? null : '统一池数据为旧版本（cf 污染/低 schema/图推覆盖不足）——建议在「🗄️ 统一题库」重建' },
-      // 未就绪域的可操作汇总：分「正在入库」与「缺源待装」两类（前端据此决定轮询还是引导）
       pending: pending.filter((d: any) => !d.ingesting).map((d: any) => ({ id: d.id, label: d.label, sources: d.sources })),
       ingesting: pending.filter((d: any) => d.ingesting).map((d: any) => ({ id: d.id, label: d.label, sources: d.sources })),
       ready: list.filter((d: any) => d.ready).length,
