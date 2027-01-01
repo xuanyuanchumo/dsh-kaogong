@@ -77,7 +77,7 @@ describe('HTTP module import isolation and explicit activation', () => {
       const explicit = line('EXPLICIT_OBSERVED=')
       expect(explicit.adopted).toBe(false)
       expect(['not-needed', 'migrated', 'already-migrated']).toContain(explicit.migration)
-      expect(explicit.version).toBe('1.56.7')
+      expect(explicit.version).toBe(JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version)
       expect(explicit.dbPath.toLowerCase().startsWith(canary.toLowerCase() + '\\')).toBe(true)
       expect(explicit.files).toContain('.kaogong.db')
       expect(explicit.closed).toMatchObject({ closed: true, timedOut: false })
