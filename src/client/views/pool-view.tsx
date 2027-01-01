@@ -37,6 +37,7 @@ import { PoolSearchRow } from './pool-search.js'
 import { PoolDetail } from './pool-detail.js'
 import { PoolSamplePractice } from './pool-practice.js'
 import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.js'
+import { classifyPoolRead, poolReadNoticeSuffix } from '../../shared/poolResponse.js'
 
     export function NativePoolView({ api, initialModule, initialCategory = '', initialQuery = '', onGo }: NativePoolViewProps) {
   /* ── hooks 顶部恒定 ── */
@@ -47,6 +48,8 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
   const [searching, setSearching] = React.useState(false)
   const [detail, setDetail] = React.useState(null)   // 单题详情
   const [sampled, setSampled] = React.useState(null) // 抽题结果
+  const [sampleNotice, setSampleNotice] = React.useState('') // 抽题业务失败/空集的显式提示
+  const [searchNotice, setSearchNotice] = React.useState('') // 搜索失败/空集与可重试降级
   const [module, setModule] = React.useState(initialModule || '')
   const [busy, setBusy] = React.useState(false)       // 重建中
   const [rebuildDone, setRebuildDone] = React.useState(false)
@@ -55,6 +58,18 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
   const [jobHint, setJobHint] = React.useState('')
   const aliveRef = React.useRef(true)
   const [rebuildScope] = React.useState(poolRebuildScope)
+  // 搜索与抽题各有独立请求槽：晚到响应不能覆盖更新的一次查询，卸载使在途任务失效。
+  const readSeqRef = React.useRef({ search: 0, sample: 0, searchAbort: null as any, sampleAbort: null as any })
+  const beginRead = React.useCallback((kind: 'search' | 'sample') => {
+    const slot = readSeqRef.current
+    const abortKey = kind === 'search' ? 'searchAbort' : 'sampleAbort'
+    try { slot[abortKey]?.abort() } catch { /* 旧请求已结束 */ }
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    slot[abortKey] = ctl
+    const ticket = ++slot[kind]
+    return { ctl, live: () => aliveRef.current && slot[kind] === ticket && !ctl?.signal.aborted }
+  }, [])
+  const cancelSearch = React.useCallback(() => { beginRead('search') }, [beginRead])
   // 详情获取/关闭/卸载共用同一个归属槽：迟到的 fetch 不得重新打开已关闭抽屉。
   const pickSeqRef = React.useRef({ generation: 0, abort: null as any })
   const cancelPick = React.useCallback(() => {
@@ -87,9 +102,10 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     return () => {
       aliveRef.current = false
       cancelPick()
+      beginRead('search'); beginRead('sample') // 使全部在途搜索/抽题失效并中止(若有)
       rebuildScope.abort()
     }
-  }, [cancelPick, rebuildScope])
+  }, [cancelPick, rebuildScope, beginRead])
   // api/load 引用更新只重新取主状态；真正卸载才中止本实例自己的作业观察。
   React.useEffect(() => { load() }, [load])
 
@@ -116,16 +132,19 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     if (bootCatRef.current || !cat0) return
     bootCatRef.current = true
     ;(async () => {
+      const ticket = beginRead('sample')
       setBusy(true)
       try {
-        const d = await api('/pool/questions?category=' + encodeURIComponent(cat0) + '&count=10')
-        if (!aliveRef.current) return
-        setSampled(d)
-        setErr('')
-      } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-      finally { if (aliveRef.current) setBusy(false) }
+        const d = await api('/pool/questions?category=' + encodeURIComponent(cat0) + '&count=10', ticket.ctl ? { signal: ticket.ctl.signal } : undefined)
+        if (!ticket.live()) return
+        const out = classifyPoolRead(d, '该题型暂无可用单选题')
+        setSampled(out.ok ? d : null)
+        setSampleNotice(out.message ? String(out.message) + poolReadNoticeSuffix(out) + (!out.ok && out.retryable !== false ? '（可点击「分层抽题」重试）' : '') : '')
+        if (!out.ok) setErr(String(out.message))
+      } catch (e: any) { if (ticket.live() && !(ticket.ctl?.signal.aborted)) setErr(String((e && e.message) || e)) }
+      finally { if (ticket.live()) setBusy(false) }
     })()
-  }, [initialCategory, api])
+  }, [initialCategory, api, beginRead])
 
   const bootQueryRef = React.useRef(false)
   React.useEffect(() => {
@@ -135,39 +154,51 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
     setQ(kw0); qRef.current = kw0
     // 直接发检索（不能只 setQ 等用户点按钮——「点了题型却什么都没出来」= 半成品体验）
     ;(async () => {
+      const ticket = beginRead('search')
       setSearching(true)
       try {
-        const d = await api('/pool/search?q=' + encodeURIComponent(kw0) + '&limit=20')
-        if (!aliveRef.current) return
+        const d = await api('/pool/search?q=' + encodeURIComponent(kw0) + '&limit=20', ticket.ctl ? { signal: ticket.ctl.signal } : undefined)
+        if (!ticket.live()) return
+        const out = classifyPoolRead(d)
         setResults(d)
-      } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-      finally { if (aliveRef.current) setSearching(false) }
+        setSearchNotice(out.ok ? '' : out.message)
+        if (!out.ok) setErr(out.message)
+      } catch (e: any) { if (ticket.live() && !(ticket.ctl?.signal.aborted)) setErr(String((e && e.message) || e)) }
+      finally { if (ticket.live()) setSearching(false) }
     })()
-  }, [initialQuery, api])
+  }, [initialQuery, api, beginRead])
 
   const doSearch = React.useCallback(async () => {
     const kw = String((qRef.current != null && qRef.current !== '') ? qRef.current : (q || '')).trim()
-    if (!kw) { setResults(null); return }
+    if (!kw) { cancelSearch(); setResults(null); setSearchNotice(''); setErr(''); setSearching(false); return }
+    const ticket = beginRead('search')
     setSearching(true)
     try {
-      const d = await api('/pool/search?q=' + encodeURIComponent(kw) + '&limit=20')
-      if (!aliveRef.current) return
+      const d = await api('/pool/search?q=' + encodeURIComponent(kw) + '&limit=20', ticket.ctl ? { signal: ticket.ctl.signal } : undefined)
+      if (!ticket.live()) return
+      const out = classifyPoolRead(d)
       setResults(d)
-      setErr('')
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-    finally { if (aliveRef.current) setSearching(false) }
-  }, [api, q, qRef])
+      setSearchNotice(out.ok ? '' : out.message)
+      if (out.ok) setErr('')
+      else setErr(out.message)
+    } catch (e: any) { if (ticket.live() && !(ticket.ctl?.signal.aborted)) setErr(String((e && e.message) || e)) }
+    finally { if (ticket.live()) setSearching(false) }
+  }, [api, q, qRef, beginRead, cancelSearch])
 
   const doSample = React.useCallback(async () => {
+    const ticket = beginRead('sample')
     setBusy(true)
     try {
-      const d = await api('/pool/questions?count=5' + (module ? '&module=' + encodeURIComponent(module) : ''))
-      if (!aliveRef.current) return
-      setSampled(d)
-      setErr('')
-    } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
-    finally { if (aliveRef.current) setBusy(false) }
-  }, [api, module])
+      const d = await api('/pool/questions?count=5' + (module ? '&module=' + encodeURIComponent(module) : ''), ticket.ctl ? { signal: ticket.ctl.signal } : undefined)
+      if (!ticket.live()) return
+      const out = classifyPoolRead(d, '当前筛选下暂无可用单选题')
+      setSampled(out.ok && Array.isArray(d && d.questions) && d.questions.length ? d : null)
+      setSampleNotice(out.message ? String(out.message) + poolReadNoticeSuffix(out) + (!out.ok && out.retryable !== false ? '（可点击「分层抽题」重试）' : '') : '')
+      if (out.ok) setErr('')
+      else setErr(String(out.message))
+    } catch (e: any) { if (ticket.live() && !(ticket.ctl?.signal.aborted)) setErr(String((e && e.message) || e)) }
+    finally { if (ticket.live()) setBusy(false) }
+  }, [api, module, beginRead])
 
   // cycle-37 T-032：重建走异步作业；观察者只轮询自己的作业，终态/超时都有可读结果。
   // UI-30：可取消等待交由策略，卸载或重复点击不叠起旧循环；done 再刷新主状态。
@@ -268,7 +299,7 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
             style={{ flex: 1, minWidth: 200, fontSize: 11.5, padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.35)' }}
           />
           <button style={KV_BTN} disabled={searching} onClick={doSearch}>{searching ? '⏳ 检索中…' : '检索'}</button>
-          <button style={KV_BTN} disabled={busy} onClick={doSample}>分层抽题</button>
+          <button style={{ ...KV_BTN, opacity: busy ? .65 : 1 }} disabled={busy} onClick={doSample}>{busy ? '处理中…' : '分层抽题'}</button>
           {/* 图片搜题并入统一检索区（用户反馈：不设独立视图）——与文本检索共用下方结果渲染 */}
           <button style={{ ...KV_BTN, opacity: imgOpen ? 1 : .75 }} onClick={() => setImgOpen((v: any) => !v)}>
             图片搜题{imgOpen ? ' ' : ' '}
@@ -286,6 +317,8 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
             ))}
           </div>
         ) : null}
+        {searchNotice ? <div data-kg-pool-search-notice="1" aria-live="polite" style={{ fontSize: 11, color: C_AMBER, marginTop: 8 }}>{searchNotice}{results && results.retryable === true ? '（可重试）' : results && results.retryable === false ? '（不可重试）' : ''}</div> : null}
+        {results && results.query && results.results && results.results.length && results.engine ? <div style={{ fontSize: 10, color: 'var(--text-faint,#94a3b8)', marginTop: 6 }}>{String(results.engine)}{results.ftsDegraded ? ' · FTS 降级已由 LIKE 兜底' : ''} · {results.rotation === 'source-round-robin' ? '跨源轮转' : '按相关度'}</div> : null}
         {results && results.results && results.results.length ? (
           <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
             {results.results.map((r: any) => <PoolSearchRow key={r.canonicalId} r={r} onPick={pick} />)}
@@ -307,6 +340,7 @@ import { observePoolRebuild, poolRebuildScope } from '../hooks/poolRebuildPoll.j
         </Card>
       ) : null}
 
+      {sampleNotice ? <div data-kg-pool-sample-notice="1" aria-live="polite" style={{ fontSize: 11, color: 'var(--text-faint,#94a3b8)', marginBottom: 6 }}>{sampleNotice}</div> : null}
       {detail ? <PoolDetail key={String(detail.canonicalId || detail.id || '')} d={detail} onClose={closeDetail} onGo={onGo} api={api} /> : null}
 
       <div style={{ fontSize: 9.5, color: 'var(--text-faint,#94a3b8)', lineHeight: 1.7 }}>

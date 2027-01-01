@@ -19,16 +19,15 @@
  *   既有端点字段零删改；新能力全部走 `/api/pool/*`。
  *   任何异常收敛为 `{ error }`（HTTP 200），绝不向路由层冒泡（崩溃安全纪律）。
  */
-import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding, migrationLog } from '../adapters/poolDb.js'
+import { poolDb, poolDbStatus, poolStats, poolDbBytes, getMeta, getCachedStats, invalidateStatsCache, studyEventStats, POOL_TABLES, POOL_SCHEMA_VERSION, setRebuilding, withReadConnAsync, isRebuilding } from '../adapters/poolDb.js'
 // v9：抽题配额与加权抽样收敛到内核（唯一事实源，srs 与本域共用）
-// weaknessWeight 一并从内核取（cycle-50 起公式单一事实源，勿在此另起一行 import）
-import { weightedPickIndex, weaknessWeight } from '../shared/kernel.js'
 // cycle-76 BL-ERR-01：统一错误码（rror/hint 文案不变，只追加可编程字段）
 import { errFields } from '../shared/errors.js'
 import { saveQuestionReview, normalizeReviewedAnswer } from '../adapters/questionReview.js'
 // v9-b：重建改由 worker 线程执行（主线程零阻塞）——本文件不再直接调用 rebuildPool/incrementalRebuild
 import { registrySnapshot } from '../adapters/poolIngest.js'
 import { poolHealth, REL_TYPE_META } from './poolObservability.js'
+import { getPoolSnapshot } from './poolSnapshot.js'
 /**
  * 深度题库读层（cycle-62 收敛）：`/api/naoku/*` 退役后，其 3 个「池没有等价能力」
  * 的语义（考点清单 / 按考点反查 / 考点→试卷反查）在 poolApi 内直接复用本读层。
@@ -36,13 +35,16 @@ import { poolHealth, REL_TYPE_META } from './poolObservability.js'
  */
 import { makePoolNaokuReader } from './poolNaoku.js'
 // 取题主查询面（按职责拆出，见 poolQuestions.ts 头注释）
-import { handlePoolQuestions } from './poolQuestions.js'
+import { handlePoolQuestions, weaknessOf, weightedPick } from './poolQuestions.js'
+import { allDomainStatus, withDomainRuntime } from './dataGate.js'
 import { handlePoolSearch } from './poolSearch.js'
 // 重建作业编排 + Worker 执行 + 轮询（态与读写它的代码必须同文件，见 poolRebuild.ts 头注释）
 import { handlePoolRebuild, handlePoolRebuildStatus, shutdownPoolRebuild, resetPoolRebuildHistory, rebuildStatusSnapshot } from './poolRebuild.js'
 // ── BL-SPLIT-03（AUDIT-03）：纯投影族与抽题器已外提，本文件保留同名再导出（消费方零改动）──
 import { questionToLegacyRow, poolRowToQuestion, poolQuestionDetail, normalizeOptions } from './poolProjection.js'
 import { makePoolSampler } from './poolSample.js'
+import { makePoolReadJobs } from './poolReadJobs.js'
+import { projectSampleQuestions } from '../adapters/repoData.js'
 export { poolRowToQuestion, poolQuestionDetail, normalizeOptions }
 
 
@@ -50,22 +52,13 @@ export { poolRowToQuestion, poolQuestionDetail, normalizeOptions }
  * 抽题权重：复用 kernel 弱点公式（cycle-50 收敛）。
  * 无数据先验 rate=0（新模块优先，与排程同）——由 moduleRate() 显式返回 0，此处不内置。
  */
-function weaknessOf(rate: any): number {
-  return weaknessWeight(rate)
-}
-
-/** 抽题策略：加权随机 + 无放回。
- *  v9：算法体收敛到内核 `weightedPickIndex`（与 SRS 模块选择共用同一实现）——
- *  此处只做「下标 → 元素」的搬运，不再有第二份转盘逻辑。 */
-function weightedPick<T>(items: T[], weights: number[], n: number): T[] {
-  const idx = weightedPickIndex(weights, n)
-  return idx.map(i => items[i]).filter(x => x !== undefined)
-}
-
 export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   const shutdown = new AbortController()
   let disposed = false
   let closing: Promise<{ timedOut: boolean }> | null = null
+  // 本代受管只读任务：每请求自有 worker/只读SQLite，关闭时取消并等待真实退出。
+  let readJobs: ReturnType<typeof makePoolReadJobs> | null = null
+  const jobsOf = () => (readJobs ??= makePoolReadJobs({ getDb: poolDb, getDbPath: () => String(poolDbStatus().path || '') }))
   /**
    * v9：数据变更广播（唯一失效触发点）。
    * 重建 / 人工校验写入后调用——缓存门面会沿失效图级联清掉图谱/检索/域矩阵等派生缓存，
@@ -79,6 +72,68 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
 
   /** 深度题库读层实例（3 个 kadian 语义端点用；无状态，见顶部 import 注释） */
   const poolNaokuReader = makePoolNaokuReader()
+
+  /**
+   * 给 /api/questions（兼容练题/SRS）使用的异步只读入口。
+   * 结果投影复用 repoData.projectSampleQuestions，worker 内部复用同一 makePoolSampler 与 makeSrsApi，
+   * 不建立第二套算法；同步 sampleQuestions/detailBatch 保留给直调与旧单测。
+   */
+  const readSampleCompat = async (args: { module?: string, count?: number }): Promise<any> => {
+    const r = await jobsOf().run('sample', { module: args.module ?? 'all', count: Number(args.count) || 1 })
+    if (!r.ok) return { error: r.error || '统一池只读任务失败', ready: false, ...(r.retryable ? { retryable: true } : {}) }
+    return projectSampleQuestions(r.result)
+  }
+  /**
+   * 统一池抽题：URL 参数在主线程解析，权重/SQL/投影在受管只读 worker 执行。
+   * 未就绪/无匹配仍走原 handlePoolQuestions 返回码和业务空集，不将业务响应误报成线程故障。
+   */
+  const poolQuestionsAsync = async (params: URLSearchParams, wsRaw: any): Promise<any> => {
+    const db = requireDb()
+    if (!db) {
+      return handlePoolQuestions({ requireDb, loadProgress, questionToLegacyRow, poolQuestionDetail, weaknessOf, weightedPick }, { params, wsRaw })
+    }
+    const names = ['source', 'module', 'kadian', 'category', 'has', 'count', 'limit']
+    const plain: Record<string, string> = {}
+    for (const key of names) { const value = params.get(key); if (value != null) plain[key] = value }
+    // 权重只读 progress.byModule；DB 已由 worker 自带连接打开，不需要传任何写能力或句柄。
+    const prog = loadProgress(wsRaw)
+    const r = await jobsOf().run('poolQuestions', { params: plain, wsKey: String(wsRaw ?? 'default'), progress: { byModule: (prog && prog.byModule) || {} } })
+    if (!r.ok) return { questions: [], count: 0, fallback: true, error: r.error || '统一池抽题只读任务失败', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    return r.result
+  }
+  /** 迁移诊断聚合（模块 GROUP BY/COUNT + 台账）在受管只读 worker；不缓存、非写路径。 */
+  const migrationAsync = async (): Promise<any> => {
+    if (!requireDb()) return { error: '统一池未就绪', code: 'POOL_NOT_READY', retryable: true, hint: '在「统一题库」视图点「重建」' }
+    const r = await jobsOf().run('poolMigration', {})
+    if (!r.ok) return { error: '迁移只读快照暂不可用：' + (r.error || '读取线程未返回结果'), retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    return r.result
+  }
+  /** 统一池关键词检索（FTS/LIKE）在受管只读 worker；直调 handlePoolSearch 仍可用作同步旧入口。 */
+  const searchAsync = async (params: URLSearchParams): Promise<any> => {
+    const db = requireDb()
+    if (!db) return handlePoolSearch({ requireDb, isRebuilding, withReadConnAsync, errFields }, { params })
+    const plain: Record<string, string> = {}
+    for (const key of ['q', 'limit']) { const value = params.get(key); if (value != null) plain[key] = value }
+    const r = await jobsOf().run('poolSearch', { params: plain })
+    if (!r.ok) return { results: [], count: 0, error: '检索只读快照暂不可用：' + (r.error || '读取线程未返回结果'), degraded: 'unavailable', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    return r.result
+  }
+  /** 数据域白盒的数据库快照在受管只读 worker；主线程只叠加此刻 ingestion gate/冷却状态。 */
+  const dataDomainsRead = async (): Promise<any> => {
+    if (!requireDb()) return { error: '统一池未就绪', ready: false, stats: null }
+    const r = await jobsOf().run('dataDomains', {})
+    if (!r.ok) return { error: '数据域只读快照暂不可用：' + (r.error || '读取线程未返回结果'), retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    // 运行态在响应前叠加，不能让已交付的快照锁住 ingesting=true/false。
+    const runtime = new Map(allDomainStatus(null, true).map((d: any) => [d.id, d.ingesting]))
+    const list = (r.result.domains || []).map((d: any) => ({ ...d, ingesting: runtime.get(d.id) === true }))
+    return withDomainRuntime(r.result, list)
+  }
+  /** SRS 队列在 worker 选到期题；错题写状态仍由既有 saveProgress 在 check/答对答错路径完成。 */
+  const srsQuestionsAsync = async (args: { wsKey?: string, progress?: any, moduleName?: string, count?: number }): Promise<any> => {
+    const r = await jobsOf().run('srs', args)
+    if (!r.ok) return { error: r.error || '错题回炉只读任务失败', ready: false, ...(r.retryable ? { retryable: true } : {}) }
+    return r.result
+  }
 
   // 注：重建作业状态（进行中单槽 + 归档环形 10）已随职责迁到 poolRebuild.ts。
   // 状态必须与读写它的代码同文件——这是本仓「模块级状态 + cleanup 竞态」事故的处置纪律。
@@ -106,9 +161,10 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           health: poolHealth(null, { bytes: poolDbBytes(dataDir) }),
         }
       }
-      // cycle-36 O1：统计走快照缓存（重建/写入时失效；二次查询 <5ms）
-      const statsSnap = getCachedStats('poolStats', () => poolStats(db))
-      const stats = statsSnap.data
+      // 大库的 poolStats/poolHealth 冷查询实测数秒（1.5GB 副本 pool/status 6.9s、poolStats 2.7s）；
+      // 主线程只读缓存或等待只读 worker，避免持有桌面更新控制消息的事件循环被同步扫描挂住。
+      const snap = await getPoolSnapshot(dataDir, { signal: shutdown.signal })
+      const stats = snap?.stats ?? null
       const builtAt = getMeta(db, 'built_at')
       const sourceFingerprint = getMeta(db, 'source_fingerprint')
       // cycle-50：源指纹改存 mtime（供增量判定），原「题数:边数」口径另存 poolSize 供白盒展示
@@ -120,7 +176,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
         builtAt, sourceFingerprint, poolSize, ingestStats,
         stats,
         // 白盒健康快照（可观测）：表行数/关系分布/数据质量指标/源覆盖
-        health: getCachedStats('poolHealth', () => poolHealth(db, { bytes: poolDbBytes(dataDir), path: poolDbStatus().path, builtAt })).data,
+        health: snap?.health ?? null,
         // 源注册表快照（可扩展性）：已注册哪些源、各自可用性——新增源无需改本文件
         registry: registrySnapshot({ repoRoot, dataDir }),
         // cycle-38 阶段 2：学习事件流水概览（双写期白盒观测——读侧尚未切，透明）
@@ -133,12 +189,16 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     if (path === '/api/pool/health') {
       const db = requireDb()
       const builtAt = db ? getMeta(db, 'built_at') : null
-      // cycle-36 O1：健康快照缓存（与 status 共享同一失效钩子）
-      const healthSnap = getCachedStats('poolHealth', () => poolHealth(db, { bytes: poolDbBytes(dataDir), path: poolDbStatus().path, builtAt }))
+      // 健康快照与 status 共用同一异步快照（只读 worker + 缓存）；不可用时保留原降级形状。
+      const snap = db ? await getPoolSnapshot(dataDir, { signal: shutdown.signal }) : null
+      if (!snap) {
+        const health = poolHealth(null, { bytes: poolDbBytes(dataDir), path: poolDbStatus().path, builtAt })
+        return { ...health, reason: '统一池统计快照暂不可用（只读线程未返回结果）', cached: false, snapshotBuiltAt: 0, relTypeMeta: REL_TYPE_META }
+      }
       return {
-        ...healthSnap.data,
-        cached: healthSnap.cached,
-        snapshotBuiltAt: healthSnap.builtAt,
+        ...snap.health,
+        cached: snap.cached,
+        snapshotBuiltAt: snap.healthBuiltAt,
         relTypeMeta: REL_TYPE_META,
       }
     }
@@ -146,18 +206,15 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     /* ── GET /api/pool/questions（多源分层抽题）── */
     /* ── GET /api/pool/questions（拆到 poolQuestions.ts：268 行取题逻辑）── */
     if (path === '/api/pool/questions') {
-      return handlePoolQuestions(
-        { requireDb, loadProgress, getCachedStats, questionToLegacyRow, poolQuestionDetail, weaknessOf, weightedPick },
-        { params, wsRaw },
-      )
+      // handlePoolApi 本身总是 async；首次请求也必须经 jobsOf() 初始化 worker 归属，不能因懒缓存尚空回退主线程。
+      // 统一池未就绪时 poolQuestionsAsync 复用原 handlePoolQuestions 的提示/错误码；同步直调保留。
+      return await poolQuestionsAsync(params, wsRaw)
     }
 
     /* ── GET /api/pool/search（拆到 poolSearch.ts：131 行跨源检索 + 重建期降级）── */
     if (path === '/api/pool/search') {
-      return await handlePoolSearch(
-        { requireDb, isRebuilding, withReadConnAsync, errFields },
-        { params },
-      )
+      // handlePoolApi 已是 async；首请求即由受管只读任务执行，未就绪由同源旧入口返回原提示。
+      return await searchAsync(params)
     }
 
     if (path === '/api/pool/analysis-versions') {
@@ -294,9 +351,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
       let rows: any[] = []
       try { rows = db.prepare(`SELECT rel_type, src_kind, src_id, dst_kind, dst_id, weight, evidence FROM relation ${w} LIMIT ?`).all(...args, limit) } catch { /* 忽略 */ }
-      // cycle-36 O1：relations 的 relTypes/total 与 status 共享同一快照（不再三处重复全算）
-      const stats = getCachedStats('poolStats', () => poolStats(db)).data
-      return { relations: rows, count: rows.length, relTypes: stats.relTypes, total: stats.relations }
+      // cycle-36 O1：relations 的 relTypes/total 与 status 共享同一异步快照（主线程不重跑全表聚合）
+      const snap = await getPoolSnapshot(dataDir, { signal: shutdown.signal })
+      return { relations: rows, count: rows.length, relTypes: snap?.stats?.relTypes || [], total: snap?.stats?.relations ?? null }
     }
 
     /* ── GET /api/pool/graph（关系子图）── */
@@ -380,32 +437,9 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
      * 两者都取运行期真实值，不缓存（诊断端点读陈旧数据等于撒谎）。
      */
     if (path === '/api/pool/migration') {
-      const db = requireDb()
-      if (!db) return { error: '统一池未就绪', ...errFields('POOL_NOT_READY', '在「统一题库」视图点「重建」') }
-      const q1 = (sql: string): any => { try { return db.prepare(sql).get() } catch { return null } }
-      const all = (sql: string): any[] => { try { return db.prepare(sql).all() as any[] } catch { return [] } }
-      const SIX = ['政治理论', '常识判断', '言语理解与表达', '数量关系', '判断推理', '资料分析']
-      const inSix = q1(`SELECT COUNT(*) c FROM question WHERE module IN (${SIX.map(m => "'" + m + "'").join(',')})`)
-      const total = q1('SELECT COUNT(*) c FROM question')
-      const stale = q1("SELECT COUNT(*) c FROM question WHERE module = '行测'")
-      const byModule = all("SELECT module m, COUNT(*) c FROM question WHERE LENGTH(COALESCE(module,''))>0 GROUP BY module ORDER BY c DESC")
-      const totalN = Number(total && total.c || 0)
-      const sixN = Number(inSix && inSix.c || 0)
-      return {
-        ok: true,
-        migration: migrationLog(db),
-        moduleCoverage: {
-          total: totalN,
-          inSixModules: sixN,
-          // 覆盖率 = 已归入考纲六模块的比例。分母是**全库**（含申论/其它科目），
-          // 因为用户问的是「我的题库有多少可用」而不是「行测里有多少可用」。
-          ratio: totalN ? Number((sixN / totalN).toFixed(4)) : 0,
-          // stale = 仍是科目名「行测」的题数。>0 表示回填未完成（题库目录缺失或迁移未跑），
-          // 这是**可执行**信号：装上题库后重启即自动修正。
-          staleSubjectName: Number(stale && stale.c || 0),
-          byModule: byModule.map((r: any) => ({ module: String(r.m), count: Number(r.c) })),
-        },
-      }
+      // HTTP 始终 async：主线程只检查就绪，同源聚合由受管只读 worker 跑自有只读连接。
+      // 未就绪返回既有错误码/提示；旧同步 helper 保留供直接构造/测试。
+      return await migrationAsync()
     }
 
     /* ── POST /api/pool/review（人工校验写入）── */
@@ -445,6 +479,14 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
   return {
     handle: handlePoolApi,
     sampleQuestions,
+    readSampleCompat,
+    poolQuestionsAsync,
+    searchAsync,
+    dataDomainsRead,
+    migrationAsync,
+    srsQuestionsAsync,
+    /** 受管只读任务状态（白盒/测试）；不是对外 HTTP 契约。 */
+    poolReadPending: () => jobsOf().pending(),
     /**
      * 按 canonicalId 批量取「练习链路出站形状」（cycle-64 架构收敛）。
      *
@@ -477,9 +519,12 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       disposed = true
       shutdown.abort(new DOMException('插件卸载', 'AbortError'))
       closing = (async () => {
-        const r = await shutdownPoolRebuild(900, shutdown.signal)
+        // 先取消只读抽题/回炉/SRS 任务并等真实退出（同一预算），再等重建回收，避免旧 worker 在新代/关库后继续跑。
+        const readReport = readJobs ? await readJobs.close(250) : { timedOut: false, active: 0 }
+        // 只从共享预算中扣除实际已等待的只读退出阶段（至多 250ms），不按任务个数错误扣减。
+        const rebuild = await shutdownPoolRebuild(Math.max(100, 900 - (readReport.timedOut ? 250 : 0)), shutdown.signal)
         resetPoolRebuildHistory()
-        return r
+        return { ...rebuild, timedOut: !!(readReport.timedOut || rebuild.timedOut), readTimedOut: readReport.timedOut }
       })()
       return closing
     },

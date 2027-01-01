@@ -17,6 +17,18 @@
 
 import type { SearchHit, SearchEnvelope } from '../shared/types.js'
 import { errFields } from '../shared/errors.js'
+import { clampInt } from './methodologySupport.js'
+
+/**
+ * 统一检索 limit 归一化（BL-API-28）：默认 20、夹紧到 [1, 50]。
+ * 0 / 负数 / NaN / 超大值不得透传给各 provider 或 SQL LIMIT。
+ */
+export function kgClampSearchLimit(raw: any): number {
+  // 编程式调用 opts.limit 为数值 0 时沿用旧契约 `opts.limit || 20`（视为未指定，走默认 20）；
+  // 显式字符串 '0'（例如 URLSearchParams 归一而来）仍夹紧到下界 1，负数也夹到 1。
+  if (raw === 0) return 20
+  return clampInt(raw, 20, 1, 50)
+}
 
 /** provider 实现契约（id 与 manifest 端点一一对应） */
 export interface SearchProviderSpec {
@@ -90,7 +102,7 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
       search: async (q, o) => {
         const pool = poolOf()
         if (!pool || typeof pool.handle !== 'function') return { query: q, results: [], total: 0 }
-        const out: any = await pool.handle('/api/pool/search', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
+        const out: any = await pool.handle('/api/pool/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, out, (r: any) => ({
           id: String(r.canonicalId || r.qid || r.file || ''), source: r.source || (r.sources?.[0] || 'pool'),
           title: snippetOf(r.stem)?.slice(0, 80), snippet: r.snippet || r.analysis, score: r.score,
@@ -102,7 +114,7 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
     register({
       id: 'huasheng13', endpoint: '/api/huasheng13/search', domain: 'method', requiresPool: true,
       search: async (q, o) => {
-        const raw = await ctx.methodologyApi.handle('/api/huasheng13/search', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
+        const raw = await ctx.methodologyApi.handle('/api/huasheng13/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.file || r.title || ''), source: 'huasheng13', title: r.title || r.file,
           snippet: r.highlight || r.snippets?.join(' '), score: r.score,
@@ -134,7 +146,7 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
         if (!pool || typeof pool.handle !== 'function') {
           return { query: q, results: [], total: 0, error: '统一池句柄缺失（poolApi/pool 均不可用）', ...errFields('POOL_NOT_READY', '重启插件使统一池重新装配') }
         }
-        const raw = await pool.handle('/api/pool/kadians', new URLSearchParams({ q, limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
+        const raw = await pool.handle('/api/pool/kadians', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.kadian || r.k || ''), source: 'naoku', title: String(r.kadian || r.k || ''),
           meta: { count: r.count, category: r.category, module: r.module },
@@ -145,7 +157,7 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
     register({
       id: 'history', endpoint: '/api/history/search', domain: 'pool', requiresPool: true,
       search: async (q, o) => {
-        const raw = await ctx.historyApi.handle('/api/history/search', new URLSearchParams({ q, ...(o.module ? { module: o.module } : {}), limit: String(o.limit || 20) }), null, 'GET', 'search-registry')
+        const raw = await ctx.historyApi.handle('/api/history/search', new URLSearchParams({ q, ...(o.module ? { module: o.module } : {}), limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.contentSig || r.id || r.qid || ''), source: r.source || r.matchSource || 'history',
           title: snippetOf(r.stem)?.slice(0, 80), snippet: r.analysis,
@@ -160,7 +172,9 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
     const p = providers.get(id)
     if (!p) return { query, results: [], total: 0 }
     try {
-      const env = await p.search(String(query || ''), opts)
+      // BL-API-28：limit 在唯一入口统一归一（默认20，夹紧[1,50]），任何 provider 都不收到越界值。
+      const safeOpts: SearchOpts = { ...opts, limit: kgClampSearchLimit(opts.limit) }
+      const env = await p.search(String(query || ''), safeOpts)
       // 每条命中带 provider 标注（与聚合检索同形——单查/聚合的消费方可以共用一套渲染）
       return { ...env, results: (env.results || []).map(h => ({ ...h, provider: id }) as any) }
     } catch { return { query, results: [], total: 0, confidence: undefined } }

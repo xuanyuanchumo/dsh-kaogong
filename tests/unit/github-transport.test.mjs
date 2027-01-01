@@ -149,8 +149,13 @@ describe('Git HTTPS 作业驱动：真实归属/超时/回退/安全提升', () 
     const handle = launchHttpsGitJob(input, { spawnGit: fakeSpawn, killTree, env: {}, policy, platform: process.platform })
     while (seen.length < 1) await pause(2)
     expect(h.state).toBe('running'); expect(h.url).toBe(repo); expect(seen[0]).toContain('https://github.com/vsakib/sakib.git')
-    await pause(10); expect(seen.length).toBe(2)
-    active[1].emit('close', 0, null)
+    // 重试经 setImmediate 且前面有一次 staging 异步清理；固定 pause(10) 在负载高时是时序竞态。
+    // 用有界轮询等待第二个进程真实启动，仍验证「首尝试 close 后才重试」与两条尝试记录。
+    const retryDeadline = Date.now() + 2000
+    while (seen.length < 2 && Date.now() < retryDeadline) await pause(2)
+    expect(seen.length).toBe(2)
+    expect(h.transportAttempts).toHaveLength(2)
+    // fakeSpawn 对第二次尝试同样注入网络错误并在 close(128) 后结算；不抢在它之前人为 emit 成功码。
     await settled; expect(h.state).toBe('failed'); expect(h.transportAttempts).toHaveLength(2); expect(h.code).toBe('REPO_NETWORK_FAILED')
     expect(readdirSync(dirname(input.target)).filter(x => x.startsWith('.kg-clone-'))).toEqual([])
     expect(h.log.join('\n')).toMatch(/\[https\]/); expect(handle).toBeTruthy()

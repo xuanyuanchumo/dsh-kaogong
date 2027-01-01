@@ -224,7 +224,8 @@ test('PERF-TOPICS-01 专题树走缓存（键含 root · 无 cache 退化 · 走
   const src = readSrc('src/server/poolTopics.ts')
   // ① 缓存入口存在，且无 cache 时退化
   expect(/export function poolBuildTopicTreeCached/.test(src), '缺缓存入口').toBe(true)
-  expect(/if \(!cache \|\| typeof cache\.get !== 'function'\) return buildTopicTreeUncached\(\)/.test(src),
+  // 无 cache 时不得因缓存入口缺失而失败：必须直接同步读池构造树（现名 buildTopicTreeFromDb(poolDb())）。
+  expect(/if \(!cache \|\| typeof cache\.get !== 'function'\) return buildTopicTree(?:Uncached|FromDb)\(/.test(src),
     '无 cache 时未退化为纯函数').toBe(true)
   // ② 键必须含 root
   expect(/domain: 'stats'/.test(src), '未使用既有 stats 域').toBe(true)
@@ -269,9 +270,12 @@ test('TRANSPARENT-01 抽题截断三件套（requested/capped/available）且中
   for (const f of ['requested', 'capped', 'available']) {
     expect(new RegExp('\\b' + f + '\\b').test(pdb), 'poolApi 缺字段 ' + f).toBe(true)
   }
-  // ② capped 必须由 50 上限派生（与 Math.min(50,...) 同源）
-  expect(/Math\.min\(50,\s*Math\.max\(1,/.test(pdb), '上限常量应为 50').toBe(true)
-  expect(/const capped = requested > 50/.test(pdb), 'capped 未由同一常量 50 派生').toBe(true)
+  // ② 上限与 capped 由统一 kgTakingCount 的 CORE_MAX=50 派生（端点在响应前解构 countPlan.capped）。
+  const kernel = readSrc('src/shared/kernel.ts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
+  expect(/const CORE_MIN = 1, CORE_MAX = 50/.test(kernel), '上限/下限未在统一请求计划中声明').toBe(true)
+  expect(/capped: requested > CORE_MAX/.test(kernel), 'capped 未由同一常量 50 派生且基于非负原请求').toBe(true)
+  expect(/const countPlan = kgTakingCount\(count, 1\)/.test(pdb) && /const capped = countPlan\.capped/.test(pdb),
+    'sampleQuestions 未用统一请求计划').toBe(true)
   // ③ available = picked.length
   expect(/available: picked\.length/.test(pdb), 'available 未等于实返量').toBe(true)
   // ④ 中间层必须透传（关键：逐字段重建对象会静默丢新字段）

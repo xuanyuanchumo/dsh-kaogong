@@ -32,6 +32,19 @@ export function recordMigration(db: any, id: string, ok = true, detail = ''): bo
 import { POOL_TABLES } from '../shared/storage.js'
 // 占位题/单选判定的 SQL 片段（与阅读侧 kgIsPlaceholderQuestion/kgIsSingleChoiceAnswerable 同源）
 import { KG_PLACEHOLDER_POSITIVE_SQL, KG_SINGLE_CHOICE_POSITIVE_SQL } from '../shared/kernel.js'
+import { QUESTION_IMAGE_EVIDENCE_SQL } from './questionImageEvidence.js'
+
+/**
+ * 存量 has_image 收敛（只由重建 worker 或显式受管维护执行，禁止宿主请求路径全表重算）。
+ * 返回实际翻转数；幂等第二遍应为 updated=0。与生产者共用同一证据 SQL，不算解析图。
+ */
+export function backfillQuestionImageFlags(db: any): any {
+  if (!db) return { updated: 0 }
+  const r = db.prepare(`UPDATE question SET has_image = CASE WHEN ${QUESTION_IMAGE_EVIDENCE_SQL} THEN 1 ELSE 0 END
+    WHERE COALESCE(has_image,-1) <> CASE WHEN ${QUESTION_IMAGE_EVIDENCE_SQL} THEN 1 ELSE 0 END`).run()
+  return { updated: Number((r as any).changes || 0) }
+}
+
 
 export function clearPoolTables(db: any): void {
   for (const t of POOL_TABLES) {

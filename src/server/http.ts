@@ -49,16 +49,16 @@ import { makeRepoManager, resetGitProbe } from './repoManager.js'
 import { makeHistoryApi } from './historyApi.js'
 import { makePoolApi } from './poolApi.js'
 import { createTelemetry } from './telemetry.js'
-import { initPoolDb, resetPoolDb, invalidateStatsCacheFor, runModuleBackfill, poolDbStatus, createWriteOwner, revokeWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../adapters/poolDb.js'
+import { initPoolDb, resetPoolDb, invalidateStatsCacheFor, runModuleBackfill, poolDbStatus, poolDb as poolDbHandle, createWriteOwner, revokeWriteOwner, drainOwnedWrites, discardOwnedWrites } from '../adapters/poolDb.js'
 import { createCache } from './cache.js'
 import { bindCache, emitDataChanged, resetDataEvents, subscribeDataEvents } from './dataEvents.js'
 import { createSearchRegistry } from './searchRegistry.js'
-import { resetPaperIndex } from '../adapters/paperData.js'
+import { resetPaperIndex, stopPaperPrewarm } from '../adapters/paperData.js'
 import { configureLifecycleLog, flushLifecycle, logLifecycle, lifecycleSnapshot, readLifecycleEvents } from './lifecycleLog.js'
 import { configureGraphSnapshot, graphSnapshot } from './graphSnapshot.js'
 import { graphQuery } from './graphQuery.js'
 import { configureCoreApi, coreApi, makeImgSearchDomain } from './httpCoreApi.js'
-import { configureHttpBootstrap, attachWebRoute, startServer } from './httpBootstrap.js'
+import { configureHttpBootstrap, attachWebRoute as attachBootstrapWebRoute, startServer as startBootstrapServer } from './httpBootstrap.js'
 import {
   KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES, cacheControlFor, readBody, sendBody,
 } from './httpTransport.js'
@@ -66,6 +66,8 @@ import { configureHttpMedia, normalizeKgImageRel } from './httpMedia.js'
 // cycle-76 BL-ERR-01：统一错误码（三层共用，零依赖；error 文案保持不变）
 import { errFields } from '../shared/errors.js'
 import { retireDataGate } from './dataRetirement.js'
+import { prewarmPoolSnapshot, stopPoolSnapshotWarm } from './poolSnapshot.js'
+import { makeImageBackfill } from './poolImageBackfill.js'
 import { currentGateEpoch } from './dataGate.js'
 import { writeQueueSnapshot } from '../adapters/poolDb.js'
 
@@ -82,8 +84,12 @@ const LIFECYCLE_FILE = join(DATA_DIR, 'lifecycle.jsonl')
 const PLAN_FILE = join(DATA_DIR, 'study-plan.md')
 const APP_NAME = 'dsh-kaogong'
 // bootTs 是本代挂载起点；runtime 信标、状态 uptime 与遥测共用同一个可替换时钟。
-/** 进程级迁移报告（启动时执行一次；/api/data-location 透出） */
-const MIGRATION = migratePkgData()
+/**
+ * 进程级迁移报告（仅在显式激活时执行一次；/api/data-location 透出）。
+ * 模块导入必须是惰性的：它不得解析/建表/迁移/写日志，尤其不能因探针误导入而触碰默认真实数据根。
+ */
+let MIGRATION: any = null
+let runtimeInitialized = false
 
 // ══ cycle-16 数据根动态化：域装配工厂（一键式安装的架构基座）══
 // npm/GitHub 安装态下题库数据不在包内；数据根 = env KG_REPOS_DIR > data/repos-config.json
@@ -128,6 +134,7 @@ function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signa
    * cycle-61 v9：统一数据门上下文（repoRoot + dataDir）。
    * 各域用它做「未就绪 → 按域摄入 → 重读」——**唯一**允许触及源文件的入口（摄入期）。
    */
+  // dataCtx 保持既有数据根字段；只给 paperApi 注入显式当前连接/路径访问器（不扩散到通用域上下文）。
   const dataCtx = { repoRoot: root, dataDir: DATA_DIR }
   Object.assign(d, {
     store,
@@ -136,7 +143,7 @@ function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signa
     // cycle-60 R9：方法论参考走 knowledge 表（v9 起无 md 回落——域未就绪时按需摄入）
     dataApi: makeDataApi({ repoRoot: root, planFile: PLAN_FILE, dataCtx }),
     // v9：真题卷唯一读路径 = 统一池（paper/paper_material/question 卷级列）
-    paperApi: makePaperApi({ repoRoot: root, store, dataCtx, cache: kgCache }),
+    paperApi: makePaperApi({ repoRoot: root, store, dataCtx, cache: kgCache, getDb: () => poolDbStatus().ready ? poolDbHandle() : null, getDbPath: () => String(poolDbStatus().path || '') }),
     // cycle-62 收敛：/api/naoku/* 六端点已退役（语义下沉为 /api/pool/kadians、
     // /api/pool/by-kadian、/api/pool/papers-by-kadian）。此处只保留 naokuApi 的
     // **图片服务**（/api/naoku-img）——图片是媒体引用，不属于「题目事实直读」。
@@ -179,6 +186,8 @@ function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signa
    * 回填**尽力而为**：失败静默降级（白盒 `/api/pool/migration` 可查状态），不阻塞启动。
    */
   let catchupReport: any = null
+  d.imageBackfill = null
+  d.imageBackfillReport = null
   d.aiBridge = aiBridge
   if (ownedSignal.aborted) return d
   initPoolDb(DATA_DIR)
@@ -187,13 +196,62 @@ function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signa
       if (ownedSignal.aborted || activeScope.signal !== ownedSignal || disposedGeneration) return null
       const r = await runModuleBackfill(DATA_DIR, { onDataChanged: (e, r) => { if (activeScope.signal === ownedSignal && !disposedGeneration) emitDataChanged(e as any, r) }, repoRoot: root, signal: ownedSignal })
       catchupReport = r || { status: 'failed', reason: '回填无报告' }
+      // 重统计预热在只读 worker 内完成：把首个统一题库/白盒冷请求的数秒等待挪出 Host 主线程。
+      if (activeScope.signal === ownedSignal && !disposedGeneration) prewarmPoolSnapshot(DATA_DIR)
+      // 仅对已存在数据根的旧库补一次图片标志（重启后 migration 幂等跳过）；在独立维护 worker 写，绝不占主线程。
+      if (activeScope.signal === ownedSignal && !disposedGeneration) {
+        const jobs = makeImageBackfill({
+          getDb: () => poolDbStatus().ready ? poolDbHandle() : null,
+          getDbPath: () => String(poolDbStatus().path || ''),
+          onCommitted: (result) => {
+            if (activeScope.signal !== ownedSignal || disposedGeneration) return
+            invalidateStatsCacheFor('question')
+            emitDataChanged('question', 'image-evidence:backfill')
+            if (d.imageBackfill === jobs) d.imageBackfillReport = result
+          },
+        })
+        d.imageBackfill = jobs
+        void jobs.start().then((res) => {
+          if (d.imageBackfill !== jobs) return
+          if (!res.ok) d.imageBackfillReport = { status: 'skipped-or-failed', reason: res.error || '' }
+        }).catch(() => {})
+      }
       return r
     }).catch((e) => { catchupReport = { status: 'failed', reason: String(e?.message || e) } })
   return d
 }
+/**
+ * 显式启动闸：导入只定义装配，不触发磁盘/数据库/后台 worker。
+ * 只有 beginMount、startServer、attachWebRoute（及显式 getRepoRoot）才允许激活。
+ * 激活前不安排任何维护/预热；异步初始化由 buildDomains 自己的受管链路负责。
+ */
+function ensureRuntimeInitialized(): void {
+  if (runtimeInitialized) return
+  runtimeInitialized = true
+  try {
+    MIGRATION = migratePkgData()
+    // 文件日志 sink 也延后到显式激活：只导入/清理不得创建真实根或将日志写盘。
+    configureLifecycleLog(DATA_DIR, LIFECYCLE_FILE)
+    getRepoRoot()
+  } catch (e) {
+    // 初始化失败不留下“已激活但无域”的假就绪：允许后续显式入口重新尝试，导入本身仍不抛出副作用。
+    runtimeInitialized = false
+    throw e
+  }
+}
 export function getRepoRoot(): string {
+  ensureRuntimeInitialized()
   if (!domains) domains = buildDomains(resolveReposRoot(Object.keys(REPOS)).root)
   return domains.root
+}
+/** 对外 bootstrap 入口保留同名导出，但先经过显式激活闸；原始实现仍由 httpBootstrap 拥有。 */
+export const startServer = async (preferredPort = 8400, options: any = {}) => {
+  ensureRuntimeInitialized()
+  return await startBootstrapServer(preferredPort, options)
+}
+export const attachWebRoute = (webServer: any, mountPath = '/kaogong', options: any = {}) => {
+  ensureRuntimeInitialized()
+  return attachBootstrapWebRoute(webServer, mountPath, options)
 }
 /** 数据根变更后重建（repoManager 回调；graphCache 一并作废） */
 function rebuildDomains() {
@@ -233,10 +291,11 @@ let generationMounted = false
 /** 由 Host apply 在启动资源前调用；超时/已活动的代不可重置，彻底收尾后才允许下一次挂载。 */
 export function beginMount(startedAt = Date.now()): void {
   if (disposedGeneration || generationMounted) return
+  // 由 Host 显式挂载才激活数据根与维护；裸 import 不再在建表/迁移前抢跑。
+  ensureRuntimeInitialized()
   generationMounted = true
   bootTs = startedAt
 }
-getRepoRoot()   // 模块加载即解析一次（后续只读复用）
 
 /**
  * v9：缓存门面绑定 + 本地快照清理器注册（模块装配期一次）。
@@ -281,7 +340,7 @@ subscribeDataEvents({
 })
 
 // ══ 生命周期日志（环形 300 行）：状态与读写它的代码同文件，故整块在 lifecycleLog.ts ══
-configureLifecycleLog(DATA_DIR, LIFECYCLE_FILE)
+// configureLifecycleLog 在 ensureRuntimeInitialized 中显式激活：导入仅保留内存空环，不开真实文件。
 /**
  * 报送方零改动：既有消费方（host 生命周期、smoke 守卫）从 http.ts 取这四个符号。
  * 这里是**再导出**而不是重新实现——状态必须与读写它的函数同文件（lifecycleLog.ts）。
@@ -335,7 +394,8 @@ configureCoreApi({
   telemetry,
   bootTs: () => bootTs,
   appName: APP_NAME,
-  migration: MIGRATION,
+  // 惰性求值：模块导入时 MIGRATION 尚未执行（避免 mere import 写真实根），激活后透出真实报告。
+  get migration() { return MIGRATION },
   graphSnapshot,
   graphQuery: (p, q, ws) => graphQuery(p, q, ws, graphSnapshot),
   lifecycleSnapshot,
@@ -560,6 +620,18 @@ function retireGeneration(signal: AbortSignal, graceMs = BG_WAIT_MS, oldDomains:
         return pool.status === 'fulfilled' && !pool.value?.timedOut && bridge.status === 'fulfilled' && !bridge.value?.timedOut
       } },
       { name: 'domain-ingest', stop: async () => await retireDataGate(left(), signalGateEpoch.get(signal)) },
+      { name: 'topics-read', stop: async () => {
+        const r = oldDomains?.paperApi?.closeTopics ? await oldDomains.paperApi.closeTopics(Math.min(left(), 250)) : true
+        return !!r
+      } },
+      { name: 'paper-prewarm', stop: async () => await stopPaperPrewarm(Math.min(left(), 300)) },
+      { name: 'pool-snapshot', stop: async () => await stopPoolSnapshotWarm(Math.min(left(), 300)) },
+    { name: 'image-backfill', stop: async () => {
+      const jobs = oldDomains?.imageBackfill
+      if (!jobs) return true
+      const r = await jobs.stop(Math.min(left(), 250))
+      return !r.timedOut
+    } },
       ...(recycle ? [{ name: 'git', stop: async () => !!(await repoManager.close(left())).closed }] : []),
     ]
     // 写队列必须与后台取消并行排空：若等所有组件耗尽预算后才开始，用户落盘会只剩零预算。
@@ -595,7 +667,8 @@ function retireGeneration(signal: AbortSignal, graceMs = BG_WAIT_MS, oldDomains:
       try { resetGateState() } catch { timedOut = true }
     }
     logLifecycle('plugin-cleanup', { completed: !timedOut, elapsedMs: Math.max(0, graceMs - left()) })
-    try { flushLifecycle(true) } catch { timedOut = true }
+    // 未显式激活时 lifecycle sink 未配置：清理只记内存，不得因关闭探针反而创建/写默认真实根。
+    if (runtimeInitialized) try { flushLifecycle(true) } catch { timedOut = true }
     return { timedOut, components }
   })()
   retirementTasks.set(signal, { recycle, promise: task })
@@ -605,6 +678,9 @@ function retireGeneration(signal: AbortSignal, graceMs = BG_WAIT_MS, oldDomains:
 /** 宿主卸载：先禁止新工作，再等待本代 HTTP、worker、写入队列、数据库和缓存释放。幂等。 */
 let shutdownTask: Promise<{ timedOut: boolean, components: string[] }> | null = null
 export async function shutdown(graceMs = 1500): Promise<{ timedOut: boolean, alreadyDisposed: boolean, components: string[] }> {
+  // shutdown 只回收已经存在的资源，不调用 ensureRuntimeInitialized，不创建/迁移真实根。
+  // 不能因 HTTP 未激活就跳过收尾：直调 initPoolDb/handlePoolRebuild 的同模块资源仍由本进程拥有
+  // （HOST-CLEANUP-01）；只 close 已有连接并写内存环形日志，纯导入后调用不会落盘。
   if (disposedGeneration) {
     const r = shutdownTask ? await shutdownTask : { timedOut: false, components: [] }
     return { ...r, alreadyDisposed: true }
@@ -637,6 +713,6 @@ export async function shutdown(graceMs = 1500): Promise<{ timedOut: boolean, alr
 
 // ══ 对外 API 再导出（拆分不改对外面：消费方 40+ 处零改动）══
 export { KG_GZIP_MIN_BYTES, KG_MAX_BODY_BYTES, cacheControlFor, readBody, sendBody }
-export { startServer, attachWebRoute }
+// startServer / attachWebRoute 已在上方以同名的显式激活包装导出；不再绕过激活闸直出。
 // AUDIT-03：kg-img 路径归一纯函数（跨平台守卫直测；跨端同源）
 export { normalizeKgImageRel }

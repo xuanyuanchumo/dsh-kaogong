@@ -42,8 +42,11 @@ afterAll(async () => {
  */
 test('SMOKE-IMG22-01 naoku 适配器占位化：stripHtmlKeepImg 覆盖 stem/options/analysis', () => {
   const ingest = readSrc('src/adapters/poolSourceImpls.ts')
-  // 摄入层：stripHtmlKeepImg 把内联 <img> 转 kgimg:// 占位，且 stem / options / analysis 都经它
-  expect(ingest.includes('stripHtmlKeepImg') && ingest.includes('kgimg://') && ingest.includes('export function stripHtmlKeepImg')).toBe(true)
+  // 摄入层：stripHtmlKeepImg 转调跨源共用的 kgStripHtmlKeepImg（唯一纯函数），
+  // 本地 <img> → kgimg:// 占位；stem / options / analysis 仍都经它。
+  const shared = readSrc('src/adapters/questionImageEvidence.ts')
+  expect(ingest.includes('export function stripHtmlKeepImg') && ingest.includes('kgStripHtmlKeepImg(s)')).toBe(true)
+  expect(shared.includes('export function kgStripHtmlKeepImg') && shared.includes('kgimg://') && shared.includes('IMG_RE')).toBe(true)
   expect(ingest.includes('const stem = stripHtmlKeepImg(r.stem)'), 'stem 未经占位化').toBe(true)
   expect(ingest.includes('stripHtmlKeepImg(o && o.html)'), 'options 未经占位化').toBe(true)
   expect(/putAnalysis\(db, mergeTarget, 'naoku', qid, stripHtmlKeepImg\(r\.analysis\)/.test(ingest), 'analysis 未经占位化').toBe(true)

@@ -6,6 +6,7 @@
 
 ### 修复
 
+- **BL-AUDIT-06 迭代 V（研究73）**：导入 HTTP 装配不再触发真实数据根迁移/建域/日志落盘，显式 `beginMount/startServer/attachWebRoute/getRepoRoot` 才激活；`shutdown` 仍回收已经直接打开的 DB/重建资源但不对未激活导入写日志根。`/api/data-location` 经 getter 读取激活后的迁移报告。修复测试夹具 `clearProgressNamespace` 漏 `await initPoolDb` 导致重跑沿用旧错题库行；新增自有临时根子进程回归，最终 Vitest162文件/1269tests绿。真实桌面升级与发布未认证、未提交/推送；研究72误写事故与未回滚处置保留。
 - **BL-LIFE-03**：有界、幂等、可取消的宿主插件收尾。原同步 `server.close()` + 重置改为共享截止线的异步回收；覆盖 HTTP 在途、晚到端口绑定、重建 worker、git 进程树、用户态写镜像、SQLite 打开/重置代际与只读连接、按域摄入回滚和图片识别 AI 请求。超时逐组件写入生命周期日志，不把超时报告为成功。
 - **评审修复**：写队列按数据根 owner 排空/丢弃，旧代不能误删新代镜像；异步根事务按连接严格排队；HTTP 自建端口和同源路由归插件 fiber 所有，换根不丢关闭句柄；关闭超时保持隔离、不武装新代；worker/git 等真实退出判据而非 UI 状态；晚到读连接返回受控不可用/当前句柄。真实测试覆盖 COMMIT 失败、嵌套回滚、跨代排空和 Loader 重挂载。
 - **诊断时钟与尾批审计**：`runtime.startedAt`、状态 uptime、遥测与图谱运行时归到同一个本代挂载时钟，同模块重挂后刷新而不沿用旧代；生命周期节流尾批由非阻塞补写 timer 自动持久化，force flush 清理 pending timer，阶段快照不把上一代 cleanup 误报为当前态。

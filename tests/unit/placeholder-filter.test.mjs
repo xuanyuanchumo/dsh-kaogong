@@ -127,24 +127,39 @@ describe('BL-DATA-06 两个抽题入口均接入过滤', () => {
     expect(layer[0]).not.toMatch(/joinWhere\(extraWhere\)/)
   })
 
-  it('/api/pool/questions 候选查询用 wSafe（含占位过滤）', () => {
+  it('/api/pool/questions 候选查询用 wSafe（含占位过滤）；随机 id 子查询也带同一 wSafe', () => {
     const src = POOL_API_SRC()
     expect(src).toMatch(/const wSafe = /)
-    expect(src).toMatch(/FROM question \$\{wSafe\} ORDER BY RANDOM\(\)/)
+    // 先取有界随机 id 再回表读宽列；全表/整域 ORDER BY RANDOM 的旧形态不再作为候选读取。
+    expect(src).toMatch(/FROM question WHERE id IN \(SELECT id FROM question \$\{wSafe\} ORDER BY RANDOM\(\) LIMIT 500\)/)
   })
 
-  it('rowid 采样分支用 JS 同源判据剔除（该分支拿不到 WHERE）', () => {
+  it('rowid 采样分支必须用物化列过滤单选/占位，JS 同源判据仅作二次兜底', () => {
     const src = POOL_API_SRC()
-    const branch = src.match(/while \(cand\.length < want[\s\S]*?\n        \}/)
-    expect(branch).toBeTruthy()
-    expect(branch[0]).toMatch(/kgIsPlaceholderQuestion/)
+    const at = src.indexOf('  if (where.length === 0) {')
+    expect(at).toBeGreaterThan(-1)
+    const branch = src.slice(at, src.indexOf('\n  } else {', at))
+    expect(branch).toMatch(/kgIsPlaceholderQuestion/)
+    expect(branch).toContain('WHERE is_placeholder = 0 AND is_single_choice = 1')
+    expect(branch).toContain('WHERE id >= ? AND is_placeholder = 0 AND is_single_choice = 1 LIMIT 1')
   })
 
-  it('imgPool 带图补足通道也过滤（防后门塞回）', () => {
+  it('带图补足按请求条件在 SQL 侧过滤（占位/单选/kadian/has 均不能从后门塞回）', () => {
     const src = POOL_API_SRC()
-    const img = src.match(/getCachedStats\('imgPool'[\s\S]*?\}\)\.data/)
-    expect(img).toBeTruthy()
-    expect(img[0]).toMatch(/is_placeholder = 0/)
+    const at = src.indexOf('export function loadQuestionImageWindow(')
+    expect(at, '带图有界窗口实现缺失').toBeGreaterThan(-1)
+    // 取函数体直到下一个 export 声明，避免只锚单行文本；补足两处都经 imagePool/getQuestionImageWindow 同源。
+    const end = src.indexOf('\nexport function handlePoolQuestions(', at)
+    const fn = src.slice(at, end)
+    expect(fn).toMatch(/has_image = 1/)
+    // 结果层以 kgimg:// 占位判断真正可显示图；窗口必须同时要求真实占位，否则 has_image 与题干不一致时抽样缺图。
+    expect(fn).toContain("stem LIKE '%kgimg://%'")
+    expect(fn).toMatch(/is_placeholder = 0/)
+    expect(fn).toMatch(/is_single_choice = 1/)
+    expect(fn).toMatch(/if \(filter\.kadian\)/)
+    expect(fn).toMatch(/if \(filter\.category\)/)
+    expect(src).toMatch(/const imagePool = \(\): any\[\] => \(imgRows \?\?= loadQuestionImageWindow\(db, \{ moduleName, source, kadian, category, hasCols \}\)\)/)
+    expect(src).not.toMatch(/getCachedStats\('imgPool'/)
   })
 })
 
