@@ -45,6 +45,38 @@ describe('AUDIT-10 同源修订与跨源合并', () => {
     expect(got.stem).toBe('修订后题干'); expect(got.answer).toBe('B'); expect(got.analysis).toBe('修订后解析'); expect(got.content_fp).toBe('fp-new-0002')
     db.close()
   })
+
+  it('详情出处链主来源置首：naoku 主行含字母序更早的 gwy-zhenti 时，sources[0]/source 仍为 naoku', async () => {
+    const { SCHEMA_SQL } = await import('../../dist/adapters/poolSchema.js')
+    const { prepareQuestionUpsert, upsertQuestionBundle } = await import('../../dist/adapters/poolUpsert.js')
+    const { poolQuestionDetail, questionToLegacyRow } = await import('../../dist/server/poolProjection.js')
+    const DatabaseSync = (await import('node:sqlite')).DatabaseSync
+    const db = new DatabaseSync(':memory:'); db.exec(SCHEMA_SQL)
+    const ins = prepareQuestionUpsert(db)
+    const cid = 'q:primary-order'
+    expect(upsertQuestionBundle(ins, {
+      qid: '10057', canonicalId: cid, sourceId: 'naoku', localKey: '10057', module: '判断推理',
+      stem: '原始题干', options: '{"A":"甲","B":"乙"}', answer: 'A', contentFp: '',
+    }, {}, { db, localKey: '10057', paper: '2026年重庆卷', seq: 8 }).ok).toBe(true)
+    db.prepare("INSERT INTO question_source(canonical_id,source_id,local_key,paper,region,year,seq,path) VALUES(?,?,?,?,?,?,?,?)")
+      .run(cid, 'gwy-zhenti', '卷#68', '省考/重庆/2016/行测-选调生', '重庆', '2016', 68, '')
+    db.prepare("INSERT INTO question_source(canonical_id,source_id,local_key,paper,region,year,seq,path) VALUES(?,?,?,?,?,?,?,?)")
+      .run(cid, 'xingcezhenti', 'f#8', '2026年重庆卷', '重庆', '2016', 8, '')
+    const detail = poolQuestionDetail(db, cid)
+    expect(detail.sourceCount).toBe(3)
+    expect(detail.sources[0].source_id, '主来源必须置首').toBe('naoku')
+    expect(detail.sources.filter((s) => s.source_id !== 'naoku').map((s) => s.source_id))
+      .toEqual(['gwy-zhenti', 'xingcezhenti']) // 其余来源保留既有字母序
+    const legacy = questionToLegacyRow(detail)
+    expect(legacy.source).toBe('naoku')
+    expect(legacy.sources[0].sourceId).toBe('naoku')
+    expect(legacy.sources.map((s) => s.sourceId)).toEqual(['naoku', 'gwy-zhenti', 'xingcezhenti'])
+    expect(legacy.exam).toBe('2026年重庆卷')
+    // 主来源缺失于 question_source 的异常行：不得造来源，回退既有行序
+    db.prepare("DELETE FROM question_source WHERE canonical_id=? AND source_id='naoku'").run(cid)
+    expect(poolQuestionDetail(db, cid).sources[0].source_id).toBe('gwy-zhenti')
+    db.close()
+  })
 })
 
 describe('AUDIT-10 生命周期日志尾部裁剪', () => {
