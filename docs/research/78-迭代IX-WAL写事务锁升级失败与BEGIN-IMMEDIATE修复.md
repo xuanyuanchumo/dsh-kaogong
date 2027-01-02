@@ -27,4 +27,6 @@ updated: 2027-01-02
 
 - 补丁后定向：`audit11-begin-immediate` 3/3；`write-queue` 8/8、`lifecycle-teardown` 20/20、`rebuild-safety` 5/5、`audit04-rebuild-cancel` 5/5、`audit09-quality-closure` 9/9，合计 6 文件 **50/50**（`_tmp/iter21-begin-immediate-target.log`）。
 - `audit09-quality-closure` 连续复跑 **12/12 通过**（修复前 5 次内 2 次失败）；相关数据/回归 `pool-review`、`history`、`review-projection`、`review-store`、`field-shape-regressions`、`audit08-data-flow`、`materialized-flags-fresh`、`pool-migration`、`data-integrity` 等 10 文件 **70/70**（`_tmp/iter21-tx-related-target.log`）。
-- 补丁后全量 `npm run test:all` 与 v1.58.1 发布后的实际 PR/CI/tag/Release/npm 结果将在完成后回填；真实宿主只读保持 1.57.0（8400）与真实库元数据未变。
+- **变异验证**：临时把编译产物 `dist/adapters/poolWriteQueue.js` 的 `BEGIN IMMEDIATE` 改回旧 `BEGIN` → `audit11-begin-immediate` 的 sync/async 持锁两项**立刻 database is locked 失败**（2 failed | 1 passed，`_tmp/iter21-audit11-mutation.log`）；恢复并由 `npm run build` 重新构建通过，证明回归真实守护锁升级语义而非只测当前成功。
+- **PR #122 CI**：head `288b0c5`（代码 `c1f62eb` + 研究78/索引/BACKLOG 文档），verify run **53265881061 SUCCESS（4m47s）**；随后 squash 合并 develop `81a545b`（2027-01-02 07:30:18Z）。版本三锚点/package-lock/CHANGELOG 正式 [1.58.1]/发行说明 v1.58.1/facts/README 受管区 → 1.58.1；**1.58.1 候选最终隔离全量** `_tmp/iter21-test-all-v1581.log`（KG_DATA_DIR=_tmp/iter19-fresh-root）：构建通过、Loader 21/21、Vitest **175/175 文件 / 1321/1321 测试**、EXIT=0、272.07s；docs:check 127 篇 C1–C7、facts:check 7 类、facts:sync:check、docs:api:check 83 端点、git diff --check 通过。release PR、tag、Release workflow、npm、回灌证据见发行说明与研究追加。
+- 真实宿主只读保持 1.57.0（8400 pid71000）与真实库元数据未变；不向真实宿主部署 1.58.1、未做桌面升级/NSIS；BL-LIFE-11/BL-PERF-09/BL-AUDIT-07 不认证。
