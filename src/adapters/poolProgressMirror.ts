@@ -47,6 +47,11 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   const now = new Date().toISOString()
   // 人工裁决覆盖旧 JSON 错题快照；旧最小化夹具可无该表 → 退回原 SQL。
   const canUseReview = hasQuestionReviewTable(db)
+  // v9-b（迭代VI）：旧最小化夹具/未迁移旧库可能没有 last_user_answer 列 → 有列才写，退回旧列集。
+  let hasLastUserAnswerCol = false
+  try {
+    hasLastUserAnswerCol = (db.prepare('PRAGMA table_info(wrong_book)').all() as any[]).some((r: any) => String(r.name) === 'last_user_answer')
+  } catch { hasLastUserAnswerCol = false }
   const protectedAnswerSql = canUseReview
     ? `CASE
          WHEN LENGTH(COALESCE(wrong_book.canonical_id, excluded.canonical_id, '')) > 0 THEN
@@ -58,7 +63,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
   try {
     withTx(db, () => {
     /**
-     * ① 错题管理：**逐行 UPSERT + 差集删除**（BL-ALGO-02）。
+     * ① 错题管理：**逐行 UPSERT（纯增量镜像，不做快照缺席删除）**（AUDIT-08）。
      *
      * ── 收敛前是「DELETE 全删 + 全量 INSERT」 ──
      * 那套语义会把**只有库侧才有的增强列**洗掉：JSON 快照里没有
@@ -74,7 +79,9 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
      * ── 新语义 ──
      *   · UPSERT 保留 JSON 权威的字段（wrong_count/box/mastered/last_at…）；
      *   · **增强列用 COALESCE 保住库侧现值**（JSON 没有 → 不覆盖）；
-     *   · 删除只针对「JSON 里已不存在的 sig」（差集），不再整本清空。
+     *   · 错题读路径库优先，JSON 快照缺席不能证明用户删除。显式移除走
+     *     `/api/wrong/remove` → `removeWrongEntry`；补录撤销走批次精确回滚；
+     *     因此本镜像绝不按快照差集删库，避免后台/旧快照/并发答错误删库内独有错题。
      */
     if (Array.isArray(progress.wrongBook)) {
       const keepSigs: string[] = []
@@ -86,8 +93,8 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
         `INSERT INTO wrong_book(ws, sig, module, type, stem, options, correct_answer, analysis,
            wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
            group_material, group_material_no, updated_at,
-           canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           canonical_id, kadian, dims, first_at, lapses, srs_due_at, last_result, historical, origin_batch${hasLastUserAnswerCol ? ', last_user_answer' : ''})
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${hasLastUserAnswerCol ? ',?' : ''})
          ON CONFLICT(ws, sig) DO UPDATE SET
            module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
            -- 个人人工裁决是有效答案：旧 progress JSON 快照不得把它覆盖回去。
@@ -108,7 +115,8 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             ),
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
-           historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+           ${hasLastUserAnswerCol ? "last_user_answer=COALESCE(NULLIF(excluded.last_user_answer,''), wrong_book.last_user_answer)," : ''}
            origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
       // 新插入的行不在 ON CONFLICT 分支内，也须先应用有效裁决，不能把旧值写进新镜像行。
@@ -139,23 +147,18 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
              */
             kgSrsDueAt(Number(w.lastAt || 0) || Date.now(), w.box), String(w.lastResult || ''),
             w.historical ? 1 : 0, w.fromImport || null,
+            ...(hasLastUserAnswerCol ? [w.lastUserAnswer == null ? null : String(w.lastUserAnswer)] : []),
           )
           keepSigs.push(String(w.sig || ''))
+          // 在线答错命中补录题：保留统计/排期，但清除 origin_batch（撤销旧批次不得误删）。
+          if (w.historicalOnline && !w.fromImport) {
+            db.prepare('UPDATE wrong_book SET origin_batch=NULL, historical=0 WHERE ws=? AND sig=?').run(key, String(w.sig))
+          }
           out.wrongRows++
         } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }
       }
-      /**
-       * 差集删除：只删「JSON 里已不存在」的行（用户移除错题）。
-       * 这是整本替换语义里**唯一必要**的那一半——保留它、删掉「先全删」。
-       */
-      try {
-        if (keepSigs.length) {
-          const placeholders = keepSigs.map(() => '?').join(',')
-          db.prepare(`DELETE FROM wrong_book WHERE ws=? AND sig NOT IN (${placeholders})`).run(key, ...keepSigs)
-        } else {
-          db.prepare('DELETE FROM wrong_book WHERE ws=?').run(key)
-        }
-      } catch { /* 差集删除失败不影响已 UPSERT 的行 */ }
+      // 显式删除只能经领域命令（/api/wrong/remove、补录撤销）。本镜像绝不按 JSON 缺席删库。
+      void keepSigs
     }
     // ② 刷题管理/进度快照/补录台账等域对象 → user_kv（JSON 原样，新增域零 DDL）
     // 域清单：progress(byModule)/memory/exam(examRecords)/essay(essayRecords)/import(importBatches)

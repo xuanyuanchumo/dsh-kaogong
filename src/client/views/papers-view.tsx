@@ -16,7 +16,7 @@
  * 纪律：hook 全部在组件顶部且数量恒定；早退（含 openId 分支）在全部 hooks 之后；
  * 子域一律 JSX 真组件挂载（R9）；props 口径 { api, onGo?, initial* }（父层不下发 data）。
  */
-import { React, entries } from '../ui-kit.js'
+import { React, entries, KgErr } from '../ui-kit.js'
 import type { ViewApi } from '../ui-kit.js'
 import { useApiData } from '../hooks/index.js'
 import { PapersLibrary } from './papers-library.js'
@@ -93,7 +93,7 @@ export function NativePapersView({ api, onGo, initialSubject = '', initialMode, 
    * 现在：URL 稳定 → 浏览器/中间缓存可复用 + 服务端 gzip（692 KB → 41 KB）。
    * 数据变化由 `tick` 显式刷新令牌驱动（用户点刷新/筛选变更时 URL 会带真实参数变化）。
    */
-  const { data: list } = useApiData(api, '/papers' + listQs, [], {
+  const { data: list, err: listErr, errMeta: listErrMeta, reload: reloadList } = useApiData(api, '/papers' + listQs, [], {
     fallback: { papers: [], total: 0, ready: false, ingesting: false, hint: '' },
   })
   /**
@@ -131,6 +131,15 @@ export function NativePapersView({ api, onGo, initialSubject = '', initialMode, 
         deepLinkAnswer={ppDeepLinkArmed}
         onDeepLinkConsumed={() => setPpDeepLinkArmed(false)}
       />
+    )
+  }
+
+  // 查询/业务错误与「未安装的空库」是两种状态：不得把真实故障误报为未安装题库。
+  if (listErr) {
+    return (
+      <div data-kg-papers-error="1">
+        <KgErr label="真题卷列表加载失败" msg={listErr + (listErrMeta && listErrMeta.hint ? '：' + String(listErrMeta.hint) : '')} onRetry={reloadList} />
+      </div>
     )
   }
 

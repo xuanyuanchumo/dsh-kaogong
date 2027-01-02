@@ -19,8 +19,11 @@
  *   源实现**只允许**认识上游格式（适配层职责）；
  *   存储层与内核层不认识任何具体上游。
  */
-import { existsSync, statSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { REPOS_META } from '../shared/manifest.js'
+import { naokuSourceFingerprint } from './naoku.js'
+import { defaultSourceFingerprint } from './poolSourceFingerprint.js'
 import { ingestNaokuSource, ingestXingceSource, ingestGwyZhentiSource } from './poolSourceImpls.js'
 import { ingestXingceAppSource, ingestTuxingSource, ingestQiuzhaoSource, ingestCeaSource } from './poolSourceJson.js'
 import { ingestMethodologySource, ingestKadianNodes, ingestDocAssetsSource } from './poolSourceKnowledge.js'
@@ -47,6 +50,8 @@ export interface SourceCounts {
   materials?: number
   appearances?: number
   reviews?: number
+  /** 可恢复的逐条失败数（如 SQLite 单行约束冲突）；>0 必须让整轮重建失败。 */
+  errorCount?: number
   skipped?: boolean
   reason?: string
   lastError?: string
@@ -73,10 +78,10 @@ export interface SourceSpec {
   /**
    * cycle-61 v9-b：**源指纹**（增量重建的判据）。
    *
-   * 语义：同一次内容对应同一个字符串；内容变了指纹必变。默认实现 = 源根目录的
-   * mtimeMs（目录项变更会刷新目录 mtime；子文件内容编辑不一定刷新——对本题库集合
-   * 足够，因为上游仓库更新以「新增/替换文件」为主）。需要更精确的源可自行覆盖
-   * （如 naoku 用 `.naoku.db` 文件 mtime）。
+   * 语义：同一次内容对应同一个字符串；内容变了指纹必变。默认实现 = 递归源目录树
+   * 元数据指纹（数据/文本文件相对路径+大小+mtime，媒体文件仅路径集合，跳过 .git/符号链接），
+   * 见 poolSourceFingerprint.ts——原地修改已有子文件也能检出，不再只依赖父目录 mtime。
+   * 需要更精确的源可自行覆盖（如 naoku 用分片/本地投影内容流式哈希）。
    *
    * 为什么放在注册表而不是编排器：增量判据与「这个源长什么样」强相关，
    * 属于源自己的知识；编排器只负责比对（可扩展性枢纽纪律）。
@@ -93,8 +98,8 @@ export function fingerprintOf(spec: SourceSpec, ctx: SourceContext): string {
   try {
     if (typeof spec.fingerprint === 'function') return String(spec.fingerprint(ctx) || '')
   } catch { return '' }
-  // 默认：源根目录 mtime（目录项增删会刷新；子文件内容编辑不一定——见 SourceSpec.fingerprint 注释）
-  try { return String(statSync(join(ctx.repoRoot, spec.id)).mtimeMs) } catch { return '' }
+  // 默认：递归目录树元数据指纹（见 poolSourceFingerprint.ts；失败 → '' → 上层保守重跑）
+  try { return defaultSourceFingerprint(ctx.repoRoot, spec.id) } catch { return '' }
 }
 
 /** 全部源的指纹快照（增量重建判据；不可用源不计入） */
@@ -132,7 +137,7 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
     id: 'naoku',
     tier: 'required',
     label: '深度题库（GongkaoNaoku）',
-    upstream: 'https://github.com/Hongyy177/GongkaoNaoku',
+    upstream: String(REPOS_META.GongkaoNaoku?.upstream || ''),
     /**
      * 可用判定（cycle-62）：投影库 `.naoku.db` **或**上游分片任一存在即算可用。
      *
@@ -151,13 +156,15 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
         return names.some(n => /^kaogong\.db\.part-\d+$/.test(n)) || names.includes('kaogong.db')
       } catch { return false }
     },
+    // 分片/单文件内容对应的稳定指纹：上游更新或本地旧投影变化都必须触发重新摄入。
+    fingerprint: (ctx) => naokuSourceFingerprint(ctx.repoRoot, ctx.dataDir),
     ingest: (ctx) => ingestNaokuSource(ctx),
   },
   {
     id: 'xingcezhenti',
     tier: 'required',
     label: '行测真题库（xingcezhenti）',
-    upstream: 'https://github.com/HuangJunJie/xingcezhenti',
+    upstream: String(REPOS_META.xingcezhenti?.upstream || ''),
     available: (ctx) => existsSync(join(ctx.repoRoot, 'xingcezhenti')),
     ingest: (ctx) => ingestXingceSource(ctx),
   },
@@ -213,7 +220,7 @@ export const SOURCE_REGISTRY: SourceSpec[] = [
     id: 'huasheng13',
     tier: 'required',
     label: '花生十三体系方法论（25 篇 · knowledge 节点）',
-    upstream: 'WangJunqing-coder/huasheng13-skill',
+    upstream: String(REPOS_META.huasheng13?.upstream || ''),
     available: (ctx) => existsSync(join(ctx.repoRoot, 'huasheng13')),
     ingest: (ctx) => ingestMethodologySource(ctx),
   },
@@ -292,9 +299,13 @@ export async function ingestAll(
       const r = await spec.ingest({ ...ctx, signal: opts.signal })
       opts.signal?.throwIfAborted()
       out[spec.id] = { source: spec.id, ...r }
-      // 源自己报告跳过（如 huasheng13 未安装）也不算异常
-      if (r && r.skipped && r.lastError) {
-        try { opts.failures && opts.failures.push({ source: spec.id, kind: 'unavailable', reason: String(r.lastError).slice(0, 200) }) } catch { /* ignore */ }
+      // 适配器部分失败（逐条错误被吞进计数/末条错误）不得伪装成跳过或成功：
+      // 统一记为 exception，由编排器回滚整轮，避免全量重建提交残缺数据或增量吞掉新失败。
+      const rowErrors = Number(r && r.errorCount) || 0
+      if (r && (r.lastError || rowErrors > 0)) {
+        const reason = String(r.lastError || `${rowErrors} 条记录写入/解析失败`).slice(0, 200)
+        r.lastError = reason
+        try { opts.failures && opts.failures.push({ source: spec.id, kind: 'exception', reason }) } catch { /* ignore */ }
       }
       report('done', { questions: Number((r && r.questions) || 0) })
     } catch (e: any) {

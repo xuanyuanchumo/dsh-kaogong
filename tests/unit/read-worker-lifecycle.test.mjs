@@ -19,6 +19,7 @@ import { createCache } from '../../dist/server/cache.js'
 import { makeSrsApi } from '../../dist/server/srs.js'
 import { projectSampleQuestions } from '../../dist/adapters/repoData.js'
 import { poolTopicsPayloadWithDb } from '../../dist/server/poolTopics.js'
+import { searchHistoryWithDb } from '../../dist/server/historyApi.js'
 
 const dirs = []
 let dbPath = ''
@@ -206,7 +207,7 @@ describe('read workers behavior & lifecycle', () => {
     expect(db.prepare("SELECT has_image FROM question WHERE canonical_id='q:corrupt'").get().has_image).toBe(0)
     // 迁移只在提交后登记；第二遍同库已应用，不重复改/覆盖记录。
     const mig = db.prepare("SELECT id, ok, detail FROM migration ORDER BY id").all()
-    expect(mig.map(x => x.id)).toEqual(['question-image-evidence-v1', 'xingce-app-options-html-v1'])
+    expect(mig.map(x => x.id)).toEqual(['question-derived-integrity-v1', 'question-image-evidence-v1', 'xingce-app-options-html-v1'])
     expect(mig.every(x => Number(x.ok) === 1)).toBe(true)
     expect(db.prepare("SELECT options FROM question WHERE canonical_id='q:fixture:0'").get().options).toBe(fixed.options)
     db.close(); db = null
@@ -326,5 +327,35 @@ describe('read workers behavior & lifecycle', () => {
     resetGateState()
     await new Promise(r => setTimeout(r, 10))
     expect(isAnyIngesting(currentGateEpoch())).toBe(false)
+  })
+
+  it('historySearch worker returns same candidates as sync searchHistoryWithDb; never touches main-thread DB; close refuses new jobs', async () => {
+    setupFixture(600)
+    db.prepare("UPDATE question SET stem=?, analysis=? WHERE canonical_id='q:fixture:5'").run('临时补录检索命中题 浙江 材料', '解析')
+    db.prepare("UPDATE question SET stem=?, analysis=? WHERE canonical_id='q:fixture:6'").run('普通题干里含补录检索关键词', '解析')
+    const jobs = makePoolReadJobs({ getDb: () => db, getDbPath: () => dbPath })
+    const [byStem, byAnalysis] = await Promise.all([
+      jobs.run('historySearch', { q: '浙江', module: '', limit: 12 }),
+      jobs.run('historySearch', { q: '补录检索', module: '', limit: 12 }),
+    ])
+    expect(byStem.ok).toBe(true)
+    expect(byAnalysis.ok).toBe(true)
+    const hitStem = (byStem.result.list || []).find((x) => x.contentSig && String(x.stem).includes('浙江'))
+    expect(hitStem, '题干 LIKE 命中未返回').toBeTruthy()
+    expect(byStem.result.sourceTier).toBe('pool')
+    // ≥3 字查询走 FTS5 trigram 路径命中题干；2 字走题干 LIKE 路径
+    const hitFts = (byAnalysis.result.list || []).find((x) => String(x.stem).includes('普通题干'))
+    expect(hitFts, 'FTS/题干命中未返回').toBeTruthy()
+    // 与同步同源函数结果一致（相同库同一查询，排除 worker 自带只读连接开销）
+    const direct = searchHistoryWithDb(db, '浙江', '', 12)
+    expect((byStem.result.list || []).map((x) => x.contentSig).sort()).toEqual((direct.list || []).map((x) => x.contentSig).sort())
+    // 空查询/缺库防御
+    const empty = await jobs.run('historySearch', { q: '   ', module: '', limit: 12 })
+    expect(empty.ok).toBe(true)
+    expect(empty.result.list).toEqual([])
+    await jobs.close(2000)
+    const refused = await jobs.run('historySearch', { q: '浙江', module: '', limit: 12 })
+    expect(refused.ok).toBe(false)
+    expect(refused.aborted).toBe(true)
   })
 })

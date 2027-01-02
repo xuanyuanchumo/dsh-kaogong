@@ -132,12 +132,18 @@ export const KG_MAX_BODY_BYTES = 1024 * 1024
  * 宿主同源通道里 destroy 会连带断开 keep-alive 复用连接，让同页后续请求莫名失败。
  * 改为「读完丢弃 + 标记」，语义更稳。
  */
-export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean }> {
+export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: string, tooLarge: boolean, incomplete?: boolean }> {
   return new Promise((resolvePromise) => {
     /** 按块累积原始字节；超限后停止累积（只置旗标，不再 push） */
     const chunks: Buffer[] = []
     let bytes = 0
     let tooLarge = false
+    let settled = false
+    const done = (result: { body: string, tooLarge: boolean, incomplete?: boolean }) => {
+      if (settled) return
+      settled = true
+      resolvePromise(result)
+    }
     req.on('data', (c: any) => {
       if (tooLarge) return
       const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
@@ -147,12 +153,19 @@ export function readBody(req: any, limit = KG_MAX_BODY_BYTES): Promise<{ body: s
       chunks.push(buf)
     })
     req.on('end', () => {
-      if (tooLarge) { resolvePromise({ body: '', tooLarge: true }); return }
+      if (tooLarge) { done({ body: '', tooLarge: true }); return }
       let body = ''
       try { body = Buffer.concat(chunks).toString('utf8') } catch { body = '' }
-      resolvePromise({ body, tooLarge: false })
+      // 声明了 Content-Length 但正常 end 前字节不足：属于截断，不可按空体/默认 JSON 执行业务动作。
+      const declared = Number(req.headers && req.headers['content-length'])
+      const incomplete = !tooLarge && Number.isFinite(declared) && declared >= 0 && bytes < declared
+      done({ body: incomplete ? '' : body, tooLarge: false, ...(incomplete ? { incomplete: true } : {}) })
     })
-    req.on('error', () => resolvePromise({ body: '', tooLarge: false }))
+    // 断连/截断从未完成：明确标记 incomplete，调用方必须 400 且不进入 handleApi；
+    // 只有完整结束（end）才允许将空串解释为兼容空对象 {}。
+    req.on('aborted', () => done({ body: '', tooLarge: false, incomplete: true }))
+    req.on('close', () => { if (!settled && !(req as any).complete) done({ body: '', tooLarge: false, incomplete: true }) })
+    req.on('error', () => done({ body: '', tooLarge: false, incomplete: true }))
   })
 }
 

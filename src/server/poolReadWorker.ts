@@ -47,6 +47,10 @@ try {
     const { handlePoolSearch } = await import('./poolSearch.js')
     const paramsLike = { get: (key: string) => Object.prototype.hasOwnProperty.call(args.params || {}, key) && args.params[key] != null ? String(args.params[key]) : null }
     terminal = { type: 'done', result: await handlePoolSearch({ isRebuilding: () => false, withReadConnAsync: async (fn: any) => fn(db), errFields }, { params: paramsLike }) }
+  } else if (task === 'historySearch') {
+    // 补录候选三段式检索（FTS5 trigram + stem LIKE + analysis LIKE）在自有只读连接上复用同源函数。
+    const { searchHistoryWithDb } = await import('./historyApi.js')
+    terminal = { type: 'done', result: searchHistoryWithDb(db, String(args.q || ''), String(args.module || ''), Number(args.limit) || 12) }
   } else if (task === 'dataDomains') {
     // data-domains 全矩阵就绪查询（COUNT/谓词）与整库质量门在自有只读连接上做，不触碰运行态 gate。
     const { dataDomainsSnapshot } = await import('./dataGate.js')

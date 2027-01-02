@@ -1,14 +1,14 @@
 ---
 title: API 参考（端点清单由 manifest 自动生成，语义说明手写）
 status: current
-updated: 2026-12-20
+updated: 2027-01-02
 ---
 # API 参考
 
 > 所有端点前缀：宿主通道 `/kaogong/api/*`，独立端口通道 `/api/*`（两侧都接受带前缀路径）。
 > 隔离参数：`?ws=<workspace>`（缺省为 `default`；服务端 slug+sha1-8 命名空间分文件）。
-> 错误约定：业务性失败返回 `{error: '…'}` 且 **HTTP 200**（UI 卡片级降级，绝不 5xx 冒泡）；仅基础设施异常才 500。
-> 路由准入：宿主同源通道显式 `auth: 'required'`（无凭证 401、恶意 Origin 403）；独立端口只绑 127.0.0.1 且不发 ACAO。
+> 错误约定：业务性失败返回 `{error, code?, retryable?, hint?}` 且通常 **HTTP 200**（如 `POOL_NOT_READY`；UI 卡片级降级，不 5xx 冒泡）；**路由层** `BAD_REQUEST` → **400**（缺参/非法参数/非法 JSON/不完整请求体；AUDIT-09 起 `/api/paper` 等已就绪域的不存在卷 id 也返回结构化 `BAD_REQUEST`）、`METHOD_NOT_ALLOWED` → 405、`UNKNOWN_API` → 404、`PAYLOAD_TOO_LARGE` → 413、`FORBIDDEN_*` → 403；基础设施异常才 500。媒体端点仅接受 GET，非 GET 返回结构化 405；HTTP 200 的业务软失败/未就绪/fallback 响应强制 `Cache-Control: no-store`。统一检索信封与 groups 透传 `error/code/retryable/hint/degraded/aborted`。
+> 路由准入：宿主同源通道显式 `auth: 'required'`（无凭证 401、恶意 Origin 403）；独立端口只绑 127.0.0.1，对可信本机来源/无 Origin 请求按需发 CORS 响应头，跨站写拒绝 403。请求体断开/Content-Length 不足一律 400 且不进入业务域。
 
 ## 〇、这份文档怎么保证不漂移
 
@@ -194,7 +194,7 @@ cycle-18 影子端点、cycle-19 UI 壳混入对账，同一条纪律在文档�
 |---|---|
 | `GET /api/questions?module=&count=` | 随机抽题（统一池就绪时走池，未就绪返回结构化未就绪 + `hint`） |
 | `GET /api/questions?module=&count=&sort=srs` | **两层语义**：① **到期优先**——`srsDueAt ≤ now` 的未掌握错题按逾期时长降序先回炉；② **降级 FIFO**——一道都没到期时退化为 `lastAt` 最久优先（不让用户空手而归）。两分支均强制 `!mastered`。无错题时按模块弱点加权 `1/(rate+0.15)`。响应附 `srsDueBased`/`srsDueCount`/`srsPendingCount` 供白盒与 UI 分辨「真到期 vs 提前复习」 |
-| `POST /api/check` | 判分 + 落进度 + 错题钩子。体 `{question:<完整题对象含 correctAnswer>, answer:'A', label?}` → `{isCorrect, correctAnswer, analysis, wrongEvent, progress}` |
+| `POST /api/check` | 判分 + 落进度 + 错题钩子。体 `{question:<题对象>, answer:'A', label?}`；服务端按 canonicalId 读取本机有效答案投影优先于客户端 `correctAnswer` → `{isCorrect, correctAnswer, analysis, wrongEvent, progress}`；仅 `typeof isCorrect==='boolean'` 且无 `error` 才是判分成功 |
 | `GET /api/wrong?module=` | 错题清单（五箱 1..5；`mastered = box≥3 ∧ 连对2`；300 环形淘汰）。每条带 `srsDueAt`/`lastAt`，UI 据此渲染「已到期 / 下次 MM-DD」。读路径**库优先**（`tier: 'db' \| 'json' \| 'none'` 可观测） |
 | `POST /api/wrong` | 主动标记为错题（不写 history、不标 import——与补录通道语义分离） |
 | `POST /api/wrong/remove` | 按 `{sig}` 移除（库侧同步删除，避免读时「删了又回来」） |

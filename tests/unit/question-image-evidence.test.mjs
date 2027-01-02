@@ -87,9 +87,10 @@ describe('question image evidence contract', () => {
       answer: 'A', analysis: '解析有![解析图](图片/x.png)', hasImage: 0, contentFp: '',
     }, {}, { db })
     expect(db.prepare('SELECT has_image FROM question WHERE canonical_id=?').get('q:formula').has_image).toBe(1)
-    // 已合并的主行已有题面图，后续解释文本无图不得被重算洗成 0。
+    // 已合并的主行已有题面图，后续跨源解释文本无图不得被重算洗成 0。
+    // AUDIT-10：同 source_id 是「同源修订」（允许更新题面），这里模拟跨源合并必须用他源 id。
     db.prepare("UPDATE question SET has_image=1, stem='![](图片/assets/g.png)' WHERE canonical_id='q:formula'").run()
-    upsertQuestionBundle(ins, { canonicalId: 'q:formula', sourceId: 'xingce-app', stem: '其他来源贡献', hasImage: 1, contentFp: '' }, {}, { db })
+    upsertQuestionBundle(ins, { canonicalId: 'q:formula', sourceId: 'gk-tuxing', stem: '其他来源贡献', hasImage: 1, contentFp: '' }, {}, { db })
     recomputeQuestionImageFlag(db, 'q:formula')
     expect(db.prepare('SELECT has_image FROM question WHERE canonical_id=?').get('q:formula').has_image).toBe(1)
     // malformed/object JSON 不把行误标为有图，也不抛错中断批量。
@@ -129,7 +130,10 @@ describe('question image evidence contract', () => {
     const r2 = db.prepare("SELECT options, has_image, images, group_material FROM question WHERE canonical_id='q:xingce-app:2'").get()
     expect(r2.has_image).toBe(1); expect(r2.group_material).toContain('【图:kgimg://90-图片/题目图/stem.png】')
     expect(JSON.parse(r2.images).map(x => x.relPath)).toContain('90-图片/题目图/stem.png')
-    expect(db.prepare("SELECT has_image FROM question WHERE canonical_id='q:xingce-app:3'").get().has_image).toBe(0)
+    // AUDIT-09：SVG 选项已转为安全 data:image/svg+xml 并作为可渲染配图，计入图片证据；
+    // 只有纯文本题（无图/无 SVG）才 has_image=0。
+    expect(db.prepare("SELECT has_image FROM question WHERE canonical_id='q:xingce-app:3'").get().has_image).toBe(1)
+    expect(String(db.prepare("SELECT options FROM question WHERE canonical_id='q:xingce-app:3'").get().options)).toContain('data:image/svg+xml')
     expect(backfillQuestionImageFlags(db).updated).toBe(0)
     // 模拟修复前旧库：第一行被旧提取丢失选项公式图 -> flag=0；随后后台回填只重算该派生列。
     db.prepare("UPDATE question SET has_image=0 WHERE canonical_id='q:xingce-app:1'").run()

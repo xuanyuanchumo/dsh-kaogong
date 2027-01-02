@@ -498,8 +498,17 @@ export function kgNormalizeOptions(raw: any): Record<string, string> {
     obj.forEach((item: any, i: number) => {
       if (item == null) return
       if (typeof item !== 'object') { out[String.fromCharCode(65 + i)] = String(item); return }
-      const key = String(item.key ?? item.k ?? item.letter ?? String.fromCharCode(65 + i))
-      const value = item.html ?? item.label ?? item.text ?? item.value ?? item.content ?? ''
+      // xingce-app/部分上游用 `label:'A', text:'正文'`：label 在 key 缺省时是键而不是正文；
+      // 真富数组 naoku 用 `key:'A', html:'正文'`，qiuzhao 用 `k:'A', t/svg:'正文'`。
+      const structuredKey = item.key ?? item.k ?? item.letter
+      const labelLooksKey = typeof item.label === 'string' && /^[A-Za-z]$/.test(item.label.trim())
+      const explicitKey = structuredKey ?? (labelLooksKey ? item.label.trim() : undefined)
+      const key = String(explicitKey ?? String.fromCharCode(65 + i))
+      const candidates = [
+        item.html, item.text, item.t, item.value, item.content, item.svg,
+      ]
+      if (!labelLooksKey || structuredKey != null) candidates.push(item.label)
+      const value = candidates.find(v => v != null && String(v) !== '')
       out[key] = String(value == null ? '' : value)
     })
     return out
@@ -686,4 +695,22 @@ export function kgTrimWrongBook(list: any, max: number = 300): any[] {
     .map((w, i) => ({ w, i, m: w && w.mastered ? 1 : 0, t: Number(w && w.lastAt) || 0 }))
     .sort((a, b) => (a.m - b.m) || (b.t - a.t) || (a.i - b.i))
   return ranked.slice(0, cap).map(r => r.w)
+}
+
+/**
+ * 显式淘汰差集：返回旧错题集合里不再被新集合保留的 sig（trim / reset 后调用方据此清理库镜像）。
+ * 仅作显式容量/重置操作使用；普通旧快照镜像不得调用它做差集删除。
+ */
+export function kgDroppedWrongSigs(previous: any, next: any): string[] {
+  const keep = new Set<string>()
+  for (const w of (Array.isArray(next) ? next : [])) {
+    if (w && typeof w === 'object' && w.sig != null && String(w.sig)) keep.add(String(w.sig))
+  }
+  const out: string[] = []
+  for (const w of (Array.isArray(previous) ? previous : [])) {
+    if (!w || typeof w !== 'object' || w.sig == null) continue
+    const s = String(w.sig)
+    if (s && !keep.has(s) && !out.includes(s)) out.push(s)
+  }
+  return out
 }

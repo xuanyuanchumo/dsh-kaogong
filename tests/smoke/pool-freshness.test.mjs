@@ -80,5 +80,5 @@ test('C60-FRESH-04 补录搜索（v9）：唯一通道 = 统一池，外源直�
   expect(hist.includes('SELECT canonical_id, paper, region, year, seq, path FROM question_source')).toBe(true)
   expect(hist.includes("matchSource: 'pool'")).toBe(true)
   // 数据门从域工厂注入（唯一按需摄入入口）
-  expect(http.includes('historyApi: makeHistoryApi({ store, repoRoot: root, dataCtx })')).toBe(true)
+  expect(/historyApi:\s*makeHistoryApi\(\{\s*store,\s*repoRoot:\s*root,\s*dataCtx[\s\S]*?\}\)/.test(http)).toBe(true)
 })

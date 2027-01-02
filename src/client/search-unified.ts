@@ -39,7 +39,7 @@ export interface UnifiedEnvelope {
   results?: UnifiedHit[]
   total?: number
   took?: number
-  groups?: Array<{ provider?: string, label?: string, total?: number, took?: number, confidence?: any, hits?: UnifiedHit[] }>
+  groups?: Array<{ provider?: string, label?: string, total?: number, took?: number, confidence?: any, hits?: UnifiedHit[], error?: string, degraded?: any, hint?: string }>
   providers?: string[]
   unknown?: string[]
 }
@@ -162,7 +162,7 @@ export function unifiedRows(env: UnifiedEnvelope | null | undefined): UnifiedRow
  * @param env   服务端信封
  * @param rows  投影后的行（用于在 total 缺失时回落计数，并标注来源）
  */
-export function unifiedGroupStats(env: UnifiedEnvelope | null | undefined, rows: UnifiedRow[]): Array<{ provider: string, label: string, total: number, shown: number, took?: number }> {
+export function unifiedGroupStats(env: UnifiedEnvelope | null | undefined, rows: UnifiedRow[]): Array<{ provider: string, label: string, total: number, shown: number, took?: number, error?: string, hint?: string }> {
   const groups = (env && Array.isArray(env.groups)) ? env.groups : []
   const shownByProvider = new Map<string, number>()
   for (const r of rows) shownByProvider.set(r.provider, (shownByProvider.get(r.provider) || 0) + 1)
@@ -175,6 +175,8 @@ export function unifiedGroupStats(env: UnifiedEnvelope | null | undefined, rows:
         total: typeof g.total === 'number' && Number.isFinite(g.total) ? g.total : 0,
         shown: shownByProvider.get(id) || 0,
         took: typeof g.took === 'number' && Number.isFinite(g.took) ? g.took : undefined,
+        ...(g.error ? { error: String(g.error) } : {}),
+        ...(g.hint ? { hint: String(g.hint) } : {}),
       }
     })
   }

@@ -61,8 +61,9 @@ export function apiTrace(ctx: any, c: WsCounter, wsKey: string): any {
   const declaredSet = new Set((CAPABILITIES.endpoints || []).map((x: any) => x.path))
   const declaration = HS13_ENDPOINTS.map(p => ({ path: p, declared: declaredSet.has(p) }))
 
-  /** 当前索引代快照（idxSlot 本身归 methodologyApi 持有，此处只读） */
-  const idx = indexState()
+  /** 当前索引代快照（idxSlot 本身归 methodologyApi 持有，此处只读；未构建过时为 null） */
+  const slot = indexState() || null
+  const idx = slot && slot.idx ? slot.idx : null
   const snapshotPath = join(dataDir, '.huasheng13-index.json')
 
   return {
@@ -92,12 +93,12 @@ export function apiTrace(ctx: any, c: WsCounter, wsKey: string): any {
       dirPresent: existsSync(corpusDir),
       snapshot: snapshotPath,
       snapshotPresent: existsSync(snapshotPath),
-      indexed: !!idx.raw,
-      degraded: idx.raw ? idx.degraded : null,
-      builtAt: idx.raw && idx.idx ? num(idx.idx.builtAt) : 0,
-      source: idx.raw && idx.idx ? String(idx.idx.source || '') : 'none',
-      buildMs: idx.raw && idx.idx ? num(idx.idx.buildMs) : 0,
-      error: idx.raw ? idx.error : '',
+      indexed: !!idx,
+      degraded: slot ? slot.degraded : null,
+      builtAt: idx ? num(idx.builtAt) : 0,
+      source: idx ? String(idx.source || 'db') : 'none',
+      buildMs: idx ? num(idx.buildMs) : 0,
+      error: slot ? slot.error : '',
       // cycle-30（T-031 清偿）：语料更新提示——磁盘目录 mtime 探测（题库管理 pull 后
       // 语料文件 mtime 会刷新）+ 上游 repo 信息，方法论视图据此显示「语料版本/更新时间」
       // 与「去题库管理更新」入口链接（不重复造安装器，T-031 硬门槛）。

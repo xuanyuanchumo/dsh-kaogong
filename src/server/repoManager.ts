@@ -431,7 +431,9 @@ export function makeRepoManager({ getRoot, onRootChanged, gitTransport }: any = 
       if (patch.root !== undefined) previousRoot = getRoot()
       let saved: any
       try { saved = writeReposConfig(patch, { throwOnError: true }) } catch { return { error: '配置未能持久化到数据根，请检查目录权限后重试', ...errFields('DATA_ROOT_INVALID', '确认用户数据根与磁盘可写；当前内存回显不代表配置已保存') } }
-      try { if (onRootChanged) onRootChanged() } catch {}
+      // mirror-only 配置不触发整套域重建；根变化/安装/删除才刷新内容与域代次。
+      const rootChanged = Object.prototype.hasOwnProperty.call(patch, 'root')
+      try { if (onRootChanged && rootChanged) onRootChanged() } catch {}
       return { ok: true, config: saved, root: getRoot() }
     }
     return undefined

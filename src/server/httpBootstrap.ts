@@ -219,11 +219,14 @@ export async function startServer(preferredPort = 8400, options: any = {}) {
       logLifecycle(publishRuntime ? 'server-listen' : 'server-listen-probe', { port })
       // cycle-14 性能：启动后后台分块预热真题卷索引（快照命中即毫秒级；无快照分块构建不阻塞事件循环）。
       // smoke 传 prewarm:false 关闭——避免预热与 R-P-03 快照实验互踩（预热会把缓存热好，耗时断言失真）。
-      if (prewarm) prewarmPaperIndex(getRepoRoot())
+      if (prewarm) prewarmPaperIndex(getRepoRoot(), needDeps().dataDir)
       const scope = (server as any).__kgScope as HttpScope
       const owned: { shutdown: (graceMs?: number) => Promise<{ closed: boolean, timedOut: boolean, alreadyClosed?: boolean }>, retired?: boolean } = {
     shutdown: async (graceMs = 1500) => {
-      if (owned.retired) return { closed: await confirmQuiet(server, scope, Math.min(150, graceMs)), timedOut: false, alreadyClosed: true }
+      if (owned.retired) {
+        const closed = await confirmQuiet(server, scope, Math.min(150, graceMs))
+        return { closed, timedOut: !closed, alreadyClosed: true }
+      }
       const r = await closeNodeServer(server, scope, graceMs)
       owned.retired = r.closed
       if (publishRuntime && r.closed) clearRuntime({ port, pid: process.pid })
@@ -318,7 +321,11 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     const wsRaw = params.get('ws') || undefined
     const finish = (status: any, type: any, body: any) => {
       // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
-      if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
+      // AUDIT-09：HTTP 200 的业务软失败/未就绪/空降级也不得被 30 秒内容缓存复用，
+      // 否则临时未就绪或空结果会粘在浏览器缓存上，重试/安装后仍读到旧失败。
+      if (Number(status) >= 400 || /"(?:error"\s*:|"ready"\s*:\s*false|"fallback"\s*:\s*true)/.test(String(body || ''))) {
+        res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
+      }
       sendBody(res, status, type, body, req)
       // 遥测路径口径（v1.8.0 修复）：统一记「相对挂载点的逻辑路径」（/api/graph），
       // 与 CAPABILITIES.endpoints 声明口径一致。此前记 mountPath+rel（/kaogong/api/graph）
@@ -351,11 +358,12 @@ export function attachWebRoute(webServer: any, mountPath = '/kaogong', options: 
     }
     if (rel.startsWith('/api/')) {
       // 图片端点走二进制流（T-018），不进 JSON 链路
-      if (dispatchMediaEndpoint(rel, params, res, getDomains())) return
-      scope.track(readBody(req).then(async ({ body, tooLarge }) => {
+      if (dispatchMediaEndpoint(rel, params, res, getDomains(), req.method)) return
+      scope.track(readBody(req).then(async ({ body, tooLarge, incomplete }) => {
         // 排空期间已读取的请求不再执行；沿用版本/缓存头与结构化错误码。
         if (scope.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
         if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+        if (incomplete) { finish(400, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体未完整接收', ...errFields('BAD_REQUEST', '客户端连接中断或请求体被截断，请重试') })); return }
         // AUDIT-04：严格 JSON 解析在 try 外——语法/非对象错误是客户端问题，不能被内部异常兜底
         const post = body ? parseJsonObjectBody(body) : {}
         if (!post) { finish(400, 'application/json; charset=utf-8', badJsonBody()); return }
@@ -525,7 +533,9 @@ export function buildHttpServer(port: any) {
       }
       const finish = (status: any, type: any, body: any) => {
         // AUDIT-04：错误响应绝不被缓存（缓存策略本身仍由 cacheControlFor 单一事实源决定）
-        if (Number(status) >= 400) res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
+        if (Number(status) >= 400 || /"(?:error"\s*:|"ready"\s*:\s*false|"fallback"\s*:\s*true)/.test(String(body || ''))) {
+          res.setHeader('Cache-Control', KG_NO_STORE_CACHE_CONTROL)
+        }
         sendBody(res, status, type, body, req)
         /**
          * BL-ERR-02：记账收敛到 `recordFinished`（与同源通道同一个实现）。
@@ -543,10 +553,11 @@ export function buildHttpServer(port: any) {
       }
       if (path.startsWith('/api/')) {
         // 图片端点走二进制流（T-018），不进 JSON 链路
-        if (dispatchMediaEndpoint(path, params, res, getDomains())) return
-        void scope?.track(readBody(req).then(async ({ body, tooLarge }) => {
+        if (dispatchMediaEndpoint(path, params, res, getDomains(), req.method)) return
+        void scope?.track(readBody(req).then(async ({ body, tooLarge, incomplete }) => {
           if (scope?.retiring) { finish(503, 'application/json; charset=utf-8', JSON.stringify({ error: '服务正在更新，请稍后刷新', ...errFields('SERVICE_UPDATING', '插件重载完成后重试') })); return }
           if (tooLarge) { finish(413, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体超过 ' + KG_MAX_BODY_BYTES + ' 字节上限', ...errFields('PAYLOAD_TOO_LARGE', '精简请求体后重试') })); return }
+          if (incomplete) { finish(400, 'application/json; charset=utf-8', JSON.stringify({ error: '请求体未完整接收', ...errFields('BAD_REQUEST', '客户端连接中断或请求体被截断，请重试') })); return }
           try {
             // AUDIT-04：两通道共用 parseJsonObjectBody（非法 JSON / null / 数组 / 原始值 → 400）
             const post = body ? parseJsonObjectBody(body) : {}

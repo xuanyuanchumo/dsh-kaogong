@@ -28,7 +28,7 @@ export interface OwnedWorkerTask<T> {
 }
 
 export interface OwnedWorkerOptions<T> {
-  /** 工厂在 await 后若 task.active 已为 false，应返回 null、不要构造线程。 */
+  /** 工厂在 await 后若 task.cancelRequested 已为 true（或 active=false），应返回 null、不要构造线程。 */
   spawn(task: OwnedWorkerTask<T>): Promise<TerminableWorker | null>
   onMessage(message: any, task: OwnedWorkerTask<T>): void
   onFailure(reason: string): T
@@ -43,6 +43,7 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
   let whyCanceled = false
   let stoppedFlag = false
   let worker: TerminableWorker | null = null
+  let spawnSettled = false
   let grace: ReturnType<typeof setTimeout> | null = null
   let resolveOutcome: (result: T) => void = () => {}
   let resolveStopped: () => void = () => {}
@@ -61,7 +62,12 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
   }
   const requestTerminate = () => {
     const held = worker
-    if (!held || stoppedFlag) { if (!held) markStopped(); return }
+    if (!held || stoppedFlag) {
+      // 工厂尚未返回时不能提前兑现 stopped：真实句柄可能马上被构造，
+      // 必须等 spawn 落定并经 terminate 完成后再标记回收。
+      if (!held && spawnSettled) markStopped()
+      return
+    }
     try {
       Promise.resolve(held.terminate()).then(markStopped, () => { /* 仍等真实 exit；等待方会如实报超时 */ })
     } catch { /* 同上：不把请求失败伪装成线程已退出 */ }
@@ -85,7 +91,8 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
       cancelReason = reason
       whyCanceled = true
       if (!worker) {
-        // spawn 尚未完成：立即关闭结果入口，迟到工厂用 active=false 拒绝建线程。
+        // spawn 尚未完成：关闭结果入口，取消旗标让迟到工厂拒绝建线程；
+        // stopped 仍等待 spawn 真正落定（返回 null 或终止迟到句柄）。
         task.finish(opts.hardCancel(reason))
         return
       }
@@ -100,6 +107,7 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
   ;(async () => {
     try {
       const w = await opts.spawn(task)
+      spawnSettled = true
       if (!w) {
         // 工厂约定此时不建线程；即使外部给了句柄它也未被接管，不伪称为本任务释放。
         markStopped()
@@ -108,7 +116,7 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
       }
       if (!task.active || outcomeSet) {
         // 句柄已构造但启动窗口内取消：必须回收，不能把它留作无人接管的线程。
-        try { await w.terminate() } catch { /* 等待方仍不把失败当真实 exit */ }
+        try { await w.terminate() } catch { /* 终止未确认：保留 stopped 等待，由上层如实报超时 */ return }
         markStopped()
         return
       }
@@ -123,6 +131,7 @@ export function startOwnedWorker<T>(opts: OwnedWorkerOptions<T>): OwnedWorkerTas
         }
       })
     } catch (error: any) {
+      spawnSettled = true
       markStopped()
       task.finish(opts.onFailure((whyCanceled ? cancelReason + ': ' : '') + '无法启动 worker: ' + String(error?.message || error)))
     }

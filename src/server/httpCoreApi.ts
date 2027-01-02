@@ -40,7 +40,7 @@ import {
 import { kgSrsDueAt, kgDayKey, kgNormalizeAnswer } from '../shared/kernel.js'
 import { normalizeModuleName } from '../shared/modules.js'
 import { dataEventSubscribers } from './dataEvents.js'
-import { upsertWrongEntry } from './reviewStore.js'
+import { upsertWrongEntry, removeWrongEntry, clearWrongBook } from './reviewStore.js'
 import { allDomainStatus, ensureDomain } from './dataGate.js'
 import { auditDomains } from '../shared/domains.js'
 import { poolFresh } from './poolNaoku.js'
@@ -211,12 +211,33 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     if (progress.history.length > 500) progress.history = progress.history.slice(-500)
     // 错题本闭环钩子（srs 域）：答错收集降箱；回炉答对升箱判掌握
     let wrongEvent: any = null
-    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, q) }
+    if (!isCorrect) wrongEvent = { type: 'collected', sig: srsHooks.upsertWrong(progress, { ...q, userAnswer: answer }) }
     else if (q.fromWrongBook) {
       const item = srsHooks.resolveRetry(progress, q)
       if (item) wrongEvent = { type: item.mastered ? 'mastered' : 'promoted', sig: item.sig, box: item.box, consecutive: item.consecutive }
     }
     domains.store.saveProgress(wsRaw, progress)
+    // 在线答错触发 300 容量淘汰时，被淘汰条目已离开 JSON 权威集合；显式删除库行，
+    // 复用 writeLatest 排在本轮 saveProgress 镜像之后，避免库优先读让它“删了又回来”。
+    try {
+      const dropped = srsHooks.droppedSigsOf(progress)
+      if (dropped.length) {
+        const wsKey = domains.store.wsKey(wsRaw)
+        const kept = srsHooks.keptSigsOf ? srsHooks.keptSigsOf(progress) : []
+        writeLatest(() => {
+          for (const s of dropped) removeWrongEntry(wsKey, s)
+          if (kept.length) {
+            try {
+              const db = poolDb()
+              if (db) {
+                const rows = db.prepare('SELECT sig FROM wrong_book WHERE ws=?').all(wsKey)
+                for (const row of rows) if (!kept.includes(String(row.sig))) removeWrongEntry(wsKey, String(row.sig))
+              }
+            } catch { /* 尽力而为；JSON 已是权威 */ }
+          }
+        })
+      }
+    } catch { /* 库侧清理尽力而为；JSON 已按权威裁剪 */ }
     /**
      * v9：错题本**库侧同步写**（单条 upsert）。
      *
@@ -301,6 +322,14 @@ export async function coreApi(path: any, params: any, post: any, method: any, ws
     if (post.label) p.label = String(post.label).slice(0, 64)
     if (post.reset) { p.answered = 0; p.correct = 0; p.wrong = 0; p.history = []; p.byModule = {}; p.wrongBook = [] }
     domains.store.saveProgress(wsRaw, p)
+    // reset 是显式清空（不是旧快照缺席）：库侧镜像现在纯增量，必须显式删掉被重置的错题，
+    // 否则 /api/wrong 库优先仍会返回旧行，而 /api/stats 读取 JSON 却显示 0，两套读口径分裂。
+    if (post.reset) {
+      try {
+        const wsKey = domains.store.wsKey(wsRaw)
+        writeLatest(() => { clearWrongBook(wsKey) })
+      } catch { /* JSON 已重置；库清理失败由写队列状态可观测 */ }
+    }
     return { ...p, ws: domains.store.wsKey(wsRaw), rate: p.answered ? Math.round(p.correct / p.answered * 100) : 0 }
   }
   // cycle-60 统一检索层：单一入口 + 统一信封；provider 从 manifest 声明派生，旧五端点零删改

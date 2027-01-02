@@ -45,9 +45,9 @@ export function makeTopicsReadJobs({ cache, getDb, getDbPath }: TopicsJobsDeps) 
     const epoch = statsEpoch(cache)
     const task = startOwnedWorker<TopicsReadResult>({
       async spawn(owner) {
-        if (!owner.active || closed) return null
+        if (!owner.active || owner.cancelRequested || closed) return null
         const { Worker } = await import('node:worker_threads')
-        if (!owner.active || closed) return null
+        if (!owner.active || owner.cancelRequested || closed) return null
         const w: any = new Worker(new URL('./poolTopicsWorker.js', import.meta.url), {
           workerData: { dbPath },
           resourceLimits: { maxOldGenerationSizeMb: 128 },

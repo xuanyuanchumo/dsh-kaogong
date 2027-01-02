@@ -1,7 +1,7 @@
 {
   "_comment": "文档事实源（自动生成，勿手改）。生成：node scripts/docs/gen-facts.mjs",
   "_source": "dist/shared/manifest.js（运行时真值）+ package.json",
-  "_generatedAt": "2027-01-01 05:12:51",
+  "_generatedAt": "2027-01-02 05:51:59",
   "version": "1.57.0",
   "capabilities": {
     "endpoints": 83,
@@ -10,9 +10,9 @@
     "repos": 16
   },
   "corpus": {
-    "questions": 86668,
-    "papers": 1648,
-    "relations": 571434
+    "questions": 62367,
+    "papers": 1669,
+    "relations": 482195
   },
   "_note": "测试质量不由本文件保证——唯一质量门是 npm run test:all 的退出码。"
 }

@@ -7,7 +7,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { backfillQuestionImageFlags, recordMigration } from './poolMaintenance.js'
+import { backfillQuestionImageFlags, recordMigration, pruneDanglingQuestionDerivatives } from './poolMaintenance.js'
 import { backfillLegacyXingceOptions } from './questionImageEvidence.js'
 
 const MIG_ID = 'question-image-evidence-v1'
@@ -35,7 +35,15 @@ try {
       updated = backfillQuestionImageFlags(db).updated
       recordMigration(db, MIG_ID, true, JSON.stringify({ updated }))
     }
-    result = { status: (updated || optionsUpdated) ? 'applied' : 'already-applied', updated, optionsUpdated }
+    let danglingPruned = { relations: 0, sources: 0, analyses: 0 }
+    const DERIVED_MIG_ID = 'question-derived-integrity-v1'
+    const derivedPrev = db.prepare('SELECT ok FROM migration WHERE id=? LIMIT 1').get(DERIVED_MIG_ID) as any
+    if (!(derivedPrev && Number(derivedPrev.ok))) {
+      danglingPruned = pruneDanglingQuestionDerivatives(db)
+      recordMigration(db, DERIVED_MIG_ID, true, JSON.stringify({ status: 'applied', ...danglingPruned }))
+    }
+    const changed = !!(updated || optionsUpdated || danglingPruned.analyses || danglingPruned.sources || danglingPruned.relations)
+    result = { status: changed ? 'applied' : 'already-applied', updated, optionsUpdated, danglingPruned }
     db.exec('COMMIT')
   } catch (e) {
     try { db.exec('ROLLBACK') } catch { /* 已回滚 */ }

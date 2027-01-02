@@ -383,6 +383,13 @@ export interface SearchEnvelope {
   took?: number
   /** 相关性置信度（仅 BM25 类源有；低置信度不丢弃，见教训㉜） */
   confidence?: 'high' | 'medium' | 'low'
+  /** 结构化错误/降级（AUDIT-09）：源暂不可用或内部失败不得伪装成「无命中」 */
+  error?: string
+  code?: string
+  retryable?: boolean
+  hint?: string
+  degraded?: boolean | string
+  aborted?: boolean
 }
 
 /**

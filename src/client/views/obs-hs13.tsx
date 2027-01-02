@@ -77,9 +77,16 @@ export function Obs13Stat(props: any) {
 
 export function ObsMethodologyCard(props: any) {
   const hs: any = (props && props.hs13) || {}
-  const trace: any = hs.trace || null
-  const covRaw: any = hs.coverage || null
-  const cat: any = hs.catalog || null
+  const traceRaw: any = hs.trace || null
+  const covSource: any = hs.coverage || null
+  const catSource: any = hs.catalog || null
+  const traceErr = traceRaw && traceRaw.error ? String(traceRaw.hint || traceRaw.error) : ''
+  const covErr = covSource && covSource.error ? String(covSource.hint || covSource.error) : ''
+  const catErr = catSource && catSource.error ? String(catSource.hint || catSource.error) : ''
+  const trace: any = traceErr ? null : traceRaw
+  const covRaw: any = covErr ? null : covSource
+  const cat: any = catErr ? null : catSource
+  const onGo = props && props.onGo
 
   const mods: any[] = covRaw && Array.isArray(covRaw.modules) ? covRaw.modules : []
   const overall = covRaw && typeof covRaw.overall === 'number' ? covRaw.overall : null
@@ -98,7 +105,8 @@ export function ObsMethodologyCard(props: any) {
 
   // 三块独立降级提示（各自只影响自己那行）
   const miss = (what: string) => h('div', { style: { fontSize: 11, color: 'var(--text-faint)', padding: '6px 0' } },
-    what + '未就绪（/api/huasheng13/' + (what === '覆盖矩阵' ? 'coverage' : what === '链路追踪' ? 'trace' : 'catalog') + ' 未返回）—— 服务可用，仅该块降级')
+    what + (what === '覆盖矩阵' ? covErr : what === '链路追踪' ? traceErr : catErr || '未就绪')
+    + '（/api/huasheng13/' + (what === '覆盖矩阵' ? 'coverage' : what === '链路追踪' ? 'trace' : 'catalog') + '）')
 
   return h('div', { style: OBS_GLASS },
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
@@ -107,7 +115,8 @@ export function ObsMethodologyCard(props: any) {
       docCount != null
         ? h('span', { style: { ...G_TAG, fontSize: 10 } }, `语料 ${avail == null ? docCount : avail}/${docCount} 篇`)
         : null,
-      degraded ? h('span', { style: { ...G_TAG, fontSize: 10, background: 'rgba(245,158,11,.16)', color: C_AMBER } }, '语料降级') : null),
+      degraded ? h('span', { style: { ...G_TAG, fontSize: 10, background: 'rgba(245,158,11,.16)', color: C_AMBER } }, '语料降级') : null,
+      covSource && covSource.degraded ? h('span', { key: 'covdeg', style: { ...G_TAG, fontSize: 10, background: 'rgba(245,158,11,.16)', color: C_AMBER } }, '覆盖矩阵降级：' + String(covSource.error || '索引未就绪')) : null),
 
     // ① 量化三指标
     h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 11 } },
@@ -129,6 +138,11 @@ export function ObsMethodologyCard(props: any) {
           covRaw.gaps.slice(0, 3).map((g: any) => String(g.label || g.module) + '·' + String(g.detail || '')).join('；'))
       : null,
     !mods.length && !trace ? h('div', {}, miss('链路追踪')) : null,
+    covRaw && covRaw.updateHint && covRaw.updateHint.stale
+      ? h('div', { key: 'm-update', style: { fontSize: 10.5, color: C_AMBER, marginTop: 6 } },
+          '语料超期未更新',
+          onGo ? h('button', { type: 'button', onClick: () => onGo('repos', {}), style: { marginLeft: 8, cursor: 'pointer' } }, '去题库管理更新') : null)
+      : null,
     h('div', { style: { fontSize: 10, color: 'var(--text-faint)', marginTop: 8, lineHeight: 1.7 } },
       '覆盖率 = presentDims / expectedDims（常识/申论不考公式，不把不考公式的模块判缺失）· ' +
       '命中率 = hit/total（空查询不进分母）· p50/p95 仅统计真实被调用过的端点。'))

@@ -66,8 +66,9 @@ test('HS13-10 包内不得再携带方法论语料（统一走题库管理——
   expect(leaked, '包内语料残留').toEqual([])
 })
 
-test('HS13-10 META 声明的 25 篇逐条可解析到实体文件（零断链）', async () => {
+test('HS13-10 META 声明的全部篇目逐条可解析到实体文件（零断链）', async () => {
   const { HUASHENG13_META } = await import('../../dist/shared/manifest.js')
+  const { HUASHENG13_CORPUS_COUNT } = await import('../../dist/adapters/huasheng13.js')
   const root = corpusRoot()
   const declared = []
   for (const m of (HUASHENG13_META.modules || [])) {
@@ -77,12 +78,13 @@ test('HS13-10 META 声明的 25 篇逐条可解析到实体文件（零断链）
   for (const st of (HUASHENG13_META.strategy || [])) declared.push(['references', st.file])
   for (const e of (HUASHENG13_META.examples || [])) declared.push(['references', e.file])
   const missing = declared.filter(x => !fs.existsSync(path.join(root, x[0], x[1] + '.md')))
-  expect(declared.length).toBe(25)
+  expect(declared.length).toBe(HUASHENG13_CORPUS_COUNT)
   expect(missing, 'META 声明但磁盘缺失').toEqual([])
 })
 
-test('HS13-10 磁盘 .md 全部被 META 声明（无孤立死语料）', async () => {
+test('HS13-10 磁盘已声明 .md 与 META 对账（上游新增未声明示例记录为 orphans，不算断链）', async () => {
   const { HUASHENG13_META } = await import('../../dist/shared/manifest.js')
+  const { HUASHENG13_CORPUS_COUNT } = await import('../../dist/adapters/huasheng13.js')
   const root = corpusRoot()
   const declared = []
   for (const m of (HUASHENG13_META.modules || [])) {
@@ -98,7 +100,12 @@ test('HS13-10 磁盘 .md 全部被 META 声明（无孤立死语料）', async (
     if (!fs.existsSync(p)) continue
     for (const f of fs.readdirSync(p)) if (/\.md$/.test(f)) onDisk.push([dir, f.replace(/\.md$/, '')])
   }
-  const orphans = onDisk.filter(x => !declaredKey.has(x[0] + '/' + x[1]))
-  expect(onDisk.length).toBe(25)
-  expect(orphans, '孤立死语料').toEqual([])
+  // 上游语料会新增未登记示例（如 2026 真题图片版）：声明集合固定由 META 决定，
+  // 磁盘孤儿如实透出到 catalog.meta.orphans 即可，不再要求磁盘总数恒等于声明数（BL-DATA-07）。
+  expect(declared.length).toBe(HUASHENG13_CORPUS_COUNT)
+  expect(onDisk.length).toBeGreaterThanOrEqual(declared.length)
+  expect(declared.filter(x => !onDisk.some(y => y[0] === x[0] && y[1] === x[1])), 'META 声明但磁盘缺失').toEqual([])
+  // declaredKey 仍用于确认「磁盘上不存在未声明的同名跨目录冲突」之外无额外约束；
+  // 孤儿（磁盘有、META 无）由 buildIndex 的 orphans 字段白盒透出（见 tests/smoke/huasheng13-runtime.test.mjs）。
+  expect([...declaredKey].length).toBe(declared.length)
 })

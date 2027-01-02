@@ -83,6 +83,8 @@ function rowToWrong(w: any): any {
     lapses: w.lapses == null ? undefined : Number(w.lapses),
     // 补录来源批次（在线答错为 undefined）——统计隔离/撤销/工作台筛选都依赖它
     fromImport: w.origin_batch || undefined,
+    // 最近一次作答（供错题复盘展示「你选的/你的答案」；旧库/旧快照缺列时为 undefined）
+    lastUserAnswer: w.last_user_answer || undefined,
   }
 }
 
@@ -107,7 +109,7 @@ export function readWrongBookWithDb(db: any, wsKey: string, jsonFallback?: any[]
         `SELECT sig, module, type, stem, options, correct_answer, analysis, wrong_count, box,
            consecutive, mastered, last_at, source, exam, year, paper_file, group_material,
            group_material_no, canonical_id, kadian, historical, last_result, srs_due_at, first_at, lapses,
-           origin_batch
+           origin_batch, last_user_answer
          FROM wrong_book WHERE ws=? ORDER BY last_at`,
       ).all(String(wsKey)) as any[]
       // 人工裁决是同一数据根内的有效答案；库/JSON 回退都不得让旧错题快照盖过它。
@@ -164,7 +166,7 @@ export function readImportBatches(wsKey: string, jsonFallback?: any): { list: an
   const obj = jsonFallback && typeof jsonFallback === 'object' ? jsonFallback : {}
   const list = Object.entries(obj)
     .sort((a: any, b: any) => (b[1].at || 0) - (a[1].at || 0))
-    .map(([id, b]: any) => ({ batchId: id, at: b.at, count: b.count, source: b.source || null, status: 'active', items: b.count }))
+    .map(([id, b]: any) => ({ batchId: id, at: b.at, count: b.count ?? b.accepted ?? 0, source: b.source || null, status: 'active', items: b.count ?? b.accepted ?? 0 }))
   return { list, tier: list.length ? 'json' : 'none' }
 }
 
@@ -210,8 +212,8 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
       `INSERT INTO wrong_book(ws, sig, module, type, stem, options, correct_answer, analysis,
          wrong_count, box, consecutive, mastered, last_at, source, exam, year, paper_file,
          group_material, group_material_no, updated_at, canonical_id, kadian, dims,
-         first_at, lapses, srs_due_at, last_result, historical, origin_batch)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         first_at, lapses, srs_due_at, last_result, historical, origin_batch, last_user_answer)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(ws, sig) DO UPDATE SET
          module=excluded.module, type=excluded.type, stem=excluded.stem, options=excluded.options,
          correct_answer=excluded.correct_answer, analysis=excluded.analysis,
@@ -225,6 +227,7 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
          last_result=excluded.last_result,
          historical=CASE WHEN wrong_book.historical=1 THEN 1 ELSE excluded.historical END,
          origin_batch=COALESCE(wrong_book.origin_batch, excluded.origin_batch),
+         last_user_answer=COALESCE(NULLIF(excluded.last_user_answer,''), wrong_book.last_user_answer),
          updated_at=excluded.updated_at`,
     ).run(
       String(wsKey), String(w.sig), String(w.module || ''), String(w.type || ''),
@@ -241,7 +244,12 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
       String(w.lastResult || ''),
       w.historical ? 1 : 0,
       w.fromImport || null,
+      w.lastUserAnswer == null ? null : String(w.lastUserAnswer),
     )
+    // 在线答错命中旧补录错题后，origin_batch 表示历史导入来源，不应再驱动撤销删除。
+    if (w.historicalOnline && !w.fromImport) {
+      db.prepare('UPDATE wrong_book SET origin_batch=NULL, historical=0 WHERE ws=? AND sig=?').run(String(wsKey), String(w.sig))
+    }
     return true
   } catch { return false }
 }
@@ -251,6 +259,14 @@ export function removeWrongEntry(wsKey: string, sig: string): boolean {
   const db = poolDb()
   if (!db || !sig) return false
   try { db.prepare('DELETE FROM wrong_book WHERE ws=? AND sig=?').run(String(wsKey), String(sig)); return true }
+  catch { return false }
+}
+
+/** 显式重置整个工作区的错题镜像（仅 /api/progress reset 使用；普通快照同步不得全删）。 */
+export function clearWrongBook(wsKey: string): boolean {
+  const db = poolDb()
+  if (!db) return false
+  try { db.prepare('DELETE FROM wrong_book WHERE ws=?').run(String(wsKey)); return true }
   catch { return false }
 }
 

@@ -38,7 +38,7 @@ const REPO = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const readSrc = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '').replace(/^[ \t]*\*.*$/gm, '')
 
-/* ══ 静态：镜像必须是 UPSERT + 差集删除，不得先全删 ══ */
+/* ══ 静态：镜像必须是纯增量 UPSERT，不得按快照缺席删除 ══ */
 
 test('MIRROR-01 镜像用 ON CONFLICT UPSERT（不是 DELETE 全删 + 全量 INSERT）', () => {
   const src = stripComments(readPdbFamily())
@@ -48,8 +48,9 @@ test('MIRROR-01 镜像用 ON CONFLICT UPSERT（不是 DELETE 全删 + 全量 INS
   expect(/ON CONFLICT\(ws,\s*sig\) DO UPDATE SET/.test(body), '镜像未用 UPSERT（增强列会被洗掉）').toBe(true)
   // 负向：不得在插入前无条件全删（那会把库侧独有列一起删掉）
   expect(/DELETE FROM wrong_book WHERE ws=\?`\)\s*\n\s*del\.run/.test(body), '仍先整本全删（增强列必被冲掉）').toBe(false)
-  // 差集删除必须保留（否则用户移除的错题会「删了又回来」）
-  expect(/NOT IN \(\$\{placeholders\}\)/.test(body), '缺差集删除（移除的错题会复活）').toBe(true)
+  // JSON 快照缺席不能证明用户删除（库优先读，后台/旧快照可能不含库独有行）。
+  // 显式删除走 /api/wrong/remove，镜像不得按差集删除。
+  expect(/NOT IN \(\$\{placeholders\}\)/.test(body), '镜像按快照差集删除会抹掉库内独有错题').toBe(false)
 })
 
 test('MIRROR-02 UPSERT 必须用 COALESCE 保住库侧增强列', () => {
@@ -116,7 +117,7 @@ test('MIRROR-03 真实 round-trip：镜像后 lapses/last_result/dims/first_at �
   expect(row.box).toBe(3)
 })
 
-test('MIRROR-04 真实 round-trip：差集删除生效（移除的错题不得复活）', async () => {
+test('MIRROR-04 真实 round-trip：快照缺席不删库内独有错题；显式删除只删目标', async () => {
   const db = await makeDb()
   const M = await import('../../dist/adapters/poolDb.js')
   M.mirrorProgressToDb(db, 'ws1', { wrongBook: [
@@ -124,10 +125,14 @@ test('MIRROR-04 真实 round-trip：差集删除生效（移除的错题不得�
     { sig: 'b', module: 'm', stem: 'B', box: 1, lastAt: 1 },
   ] })
   expect(db.prepare('SELECT COUNT(*) c FROM wrong_book WHERE ws=?').get('ws1').c).toBe(2)
-  // 用户移除 b
+  // 旧/缩减 JSON 快照未包含 b：镜像只能增量，不得删除库内独有行
   M.mirrorProgressToDb(db, 'ws1', { wrongBook: [{ sig: 'a', module: 'm', stem: 'A', box: 1, lastAt: 1 }] })
   const sigs = db.prepare('SELECT sig FROM wrong_book WHERE ws=? ORDER BY sig').all('ws1').map(r => r.sig)
-  expect(sigs, '被移除的错题复活了').toEqual(['a'])
+  expect(sigs, '未在 JSON 出现的库内独有错题被误删').toEqual(['a', 'b'])
+  // 显式移除（API 路径）才删除目标，其它行不动。
+  // 显式移除（单位级等价 DB 语句；HTTP 端点同语义经写队列顺序执行）
+  db.prepare('DELETE FROM wrong_book WHERE ws=? AND sig=?').run('ws1', 'b')
+  expect(db.prepare('SELECT sig FROM wrong_book WHERE ws=? ORDER BY sig').all('ws1').map(r => r.sig)).toEqual(['a'])
 })
 
 test('MIRROR-05 其他工作区的行不受影响（ws 隔离）', async () => {
@@ -135,7 +140,7 @@ test('MIRROR-05 其他工作区的行不受影响（ws 隔离）', async () => {
   const M = await import('../../dist/adapters/poolDb.js')
   M.mirrorProgressToDb(db, 'wsA', { wrongBook: [{ sig: 'x', module: 'm', stem: 'X', box: 1, lastAt: 1 }] })
   M.mirrorProgressToDb(db, 'wsB', { wrongBook: [{ sig: 'y', module: 'm', stem: 'Y', box: 1, lastAt: 1 }] })
-  M.mirrorProgressToDb(db, 'wsA', { wrongBook: [] })   // wsA 清空
-  expect(db.prepare('SELECT COUNT(*) c FROM wrong_book WHERE ws=?').get('wsA').c).toBe(0)
+  M.mirrorProgressToDb(db, 'wsA', { wrongBook: [] })   // wsA 快照为空：镜像不推断删除
+  expect(db.prepare('SELECT COUNT(*) c FROM wrong_book WHERE ws=?').get('wsA').c).toBe(1)
   expect(db.prepare('SELECT COUNT(*) c FROM wrong_book WHERE ws=?').get('wsB').c, 'wsB 被误删').toBe(1)
 })
