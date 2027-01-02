@@ -218,6 +218,10 @@ ctx.effect(() => {
 
 所有视图挂载都带 `key={view + tick}`，保证切换即**干净重挂载**（R9 修复）。
 
+**请求归属补充（2027 AUDIT-10 迭代 IX）**：申论列表/材料/评分各自使用 `useKgSearchSlot` 请求槽（`begin()` 递增代次并 abort 上一请求，回调仅在 `live()` 时写状态，`finally` 调 `done()`，卸载 cleanup 使旧闭包永久失效）；结构化 `{error,hint}` 与网络异常各落到 `listErr/paperErr/gradeErr` 可见错误并以 `role=status aria-live=polite` 暴露，列表/材料提供重试入口，评分成功按发起时的题目快照清草稿。专项刷题抽题同样使用 `drawSlot`+Abort，旧卷/迟到回包不覆盖新卷；判分按题键去重本卷统计，重答只修正对错不重复增加 `done`；考点深链按单题设分母。详见研究 77。
+
+**生命周期日志补充（2027 AUDIT-10 迭代 IX）**：`server/lifecycleLog.ts` 裁剪从旧「读头部 900k 再写回」改为尾部反向分块读完整行、过滤无法 `JSON.parse` 的坏行、仅保留最新 300 条有效事件并以临时文件+`renameSync` 原子替换；`configureLifecycleLog` 取消旧代节流定时器并复位 trim 计数；不写回截断哨兵行。读取仍内存优先，冷读回落尾读文件 300 行后灌回内存。
+
 ## 7. 版本演进
 
 | 版本 | 主题 | 关键产出 |

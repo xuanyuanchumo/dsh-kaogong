@@ -66,11 +66,12 @@ jobs:
           path: ${{ runner.temp }}/kg-repos
           key: kg-repos-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
 
+      # AUDIT-10：缓存键升到 v3，让固定上游经迭代 VII/VIII 统一指纹/归并后的全新池口径（62,367 题 / 1,669 卷 / 482,195 边）进入 CI；v2 旧池含未充分归并重复，会遮挡当前源码行为。上游快照仍由 scripts/ci/question-banks.txt 固定 SHA 控制，清单变化会换键。
       - name: Cache built pool
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/kaogong-data
-          key: kg-pool-v2-${{ hashFiles('scripts/ci/question-banks.txt') }}
+          key: kg-pool-v3-${{ hashFiles('scripts/ci/question-banks.txt') }}
 
       # 题库克隆：**并发**（串行 9 仓要好几分钟；并发后约 1 分钟）+
       # 缓存命中时整段跳过（目录已存在即跳过）。

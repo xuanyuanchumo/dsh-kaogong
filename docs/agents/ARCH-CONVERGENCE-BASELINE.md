@@ -68,7 +68,7 @@ updated: 2026-12-29
 ### 1.1 现状（实测 · 数字为 cycle-49 快照，当前题量以 `/api/pool/health` 为准）
 | DB | 位置 | 内容 | 状态 |
 |---|---|---|---|
-| `.kaogong.db` | `~/.dsh/kaogong/` | cycle-49 快照 86534 题；当前以 `/api/pool/health` 实测为准（市场条目镜像记 87,434+） | **统一池（唯一事实源）** |
+| `.kaogong.db` | `~/.dsh/kaogong/` | cycle-49 快照 86534 题；当前以 `/api/pool/health` 实测为准（2027-01-02 固定上游全新建池实测 62,367 题；市场条目镜像同步此口径） | **统一池（唯一事实源）** |
 | `.naoku.db` | 用户数据根 | 27506 题 / 58890 appearances | 上游投影；**6 个 `/api/naoku/*` 端点已于 cycle-62 退役**，运行期仅剩 `/api/naoku-img` 媒体流（非题目事实直读） |
 | `.paper-index.json` / `.huasheng13-index.json` | 构建期产物 | 卷索引 / 语料索引快照 | 构建期产物，运行期读 |
 

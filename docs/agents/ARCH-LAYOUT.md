@@ -44,7 +44,7 @@ src/
 │   ├── httpScope.ts    请求/响应账本、在途有界排空和独立端口关闭（已替代退役的 httpRuntimeState）
 │   ├── httpTransport.ts 传输原语（cacheControlFor/readBody/sendBody/KG_*）
 │   ├── httpMedia.ts    二进制媒体（/api/*-img 四判据）· httpSupport.ts statusForPayload
-│   ├── lifecycleLog.ts 生命周期环形日志 · graphSnapshot.ts 图谱快照（注入式）
+│   ├── lifecycleLog.ts 生命周期环形日志（尾部完整行读取+原子裁剪，AUDIT-10 迭代 IX） · graphSnapshot.ts 图谱快照（注入式）
 │   ├── dataApi.ts      题库/练习/判分域端点
 │   ├── paperApi.ts     真题卷域
 │   ├── naokuApi.ts     深度题库域（仅图片服务；六端点已退役）
@@ -53,7 +53,7 @@ src/
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
 │   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
 │   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
-│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）+ backfillMergedQuestion 跨源归并统一回填 + content_fp 家族回填 · 人工裁决投影在 adapters/questionReview.ts
+│   ├── poolUpsert.ts   多源共享题行 UPSERT（跨源只填空位）+ applySameSourceRevision 同源非空修订 + backfillMergedQuestion 跨源归并统一回填 + content_fp 家族回填 · 人工裁决投影在 adapters/questionReview.ts
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── ownedWorker.ts 一次性线程的所有权：结果交付、取消、真实退出分离，不把超时报为回收

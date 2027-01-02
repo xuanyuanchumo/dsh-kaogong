@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### 修复
+- **AUDIT-10 PR #119 首轮 CI 暴露的详情主来源与池口径**：`poolQuestionDetail` 的出处链改为主来源 `question.source_id` 置首（其余保持 source_id,paper 相对序），`questionToLegacyRow` 的 `source` 直接以 `d.source_id` 优先，修复跨源归并后 naoku 主行徽章/筛选来源被字母序更早的 gwy-zhenti 覆盖；新增 audit10 单测覆盖混合来源与回退序。固定上游全新池实测 62,367 题 / 1,669 卷 / 482,195 边，市场条目 en/zh 与 README 口径同步、MKT-06 量级下限改 5 万（保留同环境偏差/卷数断言）、docs/facts.json 与 README 受管区重生成，CI 池缓存键升 kg-pool-v3；隔离 `_tmp/iter19-fresh-root` 定向 audit10 3/3、market-entry 6/6、pool.test 12/12。日志 _tmp/pr119-ci-full.log、_tmp/iter19-fresh-target.log。
 
 - **AUDIT-10 迭代 IX 修订闭环、日志尾部与前端请求归属（研究77）**：新增共享 `applySameSourceRevision`——共享 `upsertQuestionBundle` 与 naoku/xingcezhenti 直写源在 UPSERT 后仅当既有行 `source_id` 与本次一致，才用非空入站值更新可变题干/选项/答案/解析/富字段/内容指纹并重算 `has_image`，跨源合并仍只填空位、空值不洗白旧值；`lifecycleLog` 改从文件尾反向分块读完整行、过滤损坏 JSON、有效行超过 300 时经临时文件+rename 原子保留最新 300 条，不写回截断哨兵并取消旧代节流定时器；申论列表/材料/评分各自用请求槽与 Abort/卸载取消、结构化错误可见并带重试恢复、按发起题目快照清草稿；专项刷题抽题取消/代次/异常提示、「重新抽题」忙态禁用、重答按题键去重统计不重复累加 `done`、考点深链卷分母为 1；新增 `audit10` 单测 2 项与真实 React 5 项，按新语义更新旧守卫。保留边界：源删题回收、写入失败计数门控、方法论截断透明化和全 UI a11y 矩阵。
 
