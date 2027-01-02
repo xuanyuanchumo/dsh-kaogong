@@ -115,7 +115,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
             ),
            srs_due_at=COALESCE(excluded.srs_due_at, wrong_book.srs_due_at),
            last_result=COALESCE(NULLIF(excluded.last_result,''), wrong_book.last_result),
-           historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
+            historical=MAX(COALESCE(wrong_book.historical,0), COALESCE(excluded.historical,0)),
            ${hasLastUserAnswerCol ? "last_user_answer=COALESCE(NULLIF(excluded.last_user_answer,''), wrong_book.last_user_answer)," : ''}
            origin_batch=COALESCE(excluded.origin_batch, wrong_book.origin_batch)`,
       )
@@ -152,7 +152,7 @@ export function mirrorProgressToDb(db: any, ws: string, progress: any): { ok: bo
           keepSigs.push(String(w.sig || ''))
           // 在线答错命中补录题：保留统计/排期，但清除 origin_batch（撤销旧批次不得误删）。
           if (w.historicalOnline && !w.fromImport) {
-            db.prepare('UPDATE wrong_book SET origin_batch=NULL WHERE ws=? AND sig=?').run(key, String(w.sig))
+            db.prepare('UPDATE wrong_book SET origin_batch=NULL, historical=0 WHERE ws=? AND sig=?').run(key, String(w.sig))
           }
           out.wrongRows++
         } catch { /* 单行脏数据跳过，不拖垮整本镜像 */ }

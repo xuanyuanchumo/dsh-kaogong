@@ -38,8 +38,9 @@ function optionsArrayToMap(arr: any): { options: string, derivedAnswer: string }
     const text = kgStripHtmlKeepImg(o.text ?? o.t ?? o.html ?? '')
     if (!key) continue
     // SVG 选项图（qiuzhao graphics）：svg 入文本走 RichText 渲染（图片只引用不复制）；不可经 HTML strip 丢失标签
-    const svg = o.svg ? String(o.svg) : ''
-    out[key] = text || (svg ? svg : '')
+    const svg = o.svg ? svgToSafeDataUri(o.svg) : ''
+    // 选项同时有文字与配图时两者都保留（svg 转 data 图走 img 白名单），不能因 text 非空丢弃图。
+    out[key] = text + (svg ? (text ? ' ' : '') + '![选项图](' + svg + ')' : '')
     if (o.is_correct === true) derived = key
   }
   return { options: JSON.stringify(out), derivedAnswer: derived }
@@ -49,6 +50,26 @@ function optionsArrayToMap(arr: any): { options: string, derivedAnswer: string }
 function optionsObjectToJson(obj: any): string {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return ''
   try { return JSON.stringify(obj) } catch { return '' }
+}
+
+/**
+ * 把上游内联 SVG 清洗并编码成 data:image/svg+xml（供 <img> 白名单显示，不直接注入 DOM）。
+ * 拒绝 script/foreignObject/事件属性/javascript: 外链/dangerous URL 与超长负载；
+ * 清洗后失败返回 ''，绝不把可疑标记写进题面。
+ */
+export function svgToSafeDataUri(rawSvg: any): string {
+  let s = String(rawSvg ?? '').trim()
+  if (!s || s.length > 400000) return ''
+  if (!/^<svg\b[\s\S]*<\/svg>$/i.test(s)) return ''
+  s = s
+    .replace(/<\s*(script|foreignObject|iframe|object|embed|style)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|foreignObject|iframe|object|embed)\b[^>]*\/>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(href|xlink:href)\s*=\s*(["'])\s*(?:javascript:|data:text\/html|https?:|\/\/)[^"']*\2/gi, '')
+  if (/<\s*script\b|foreignObject|javascript:|on[a-z]+\s*=/i.test(s)) return ''
+  try {
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s)
+  } catch { return '' }
 }
 
 /** 提取已归一文本中的图片引用（原始本地 <img> 或已转出的 kgimg 占位；只引用不复制）。 */
@@ -236,6 +257,9 @@ export function ingestQiuzhaoSource(ctx: any): any {
   const stats = { questions: 0, relations: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'qiuzhao-epi-bank', rule: 'json' })
+  const updSourceExtras = db.prepare(
+    `UPDATE question SET source_extras = CASE WHEN LENGTH(source_extras) > 0 THEN source_extras ELSE ? END WHERE canonical_id = ?`,
+  )
 
   withTx(db, () => {
     for (const name of QIUZHAO_FILES) {
@@ -251,21 +275,29 @@ export function ingestQiuzhaoSource(ctx: any): any {
       for (const q of qs) {
         const qid = String(q.id ?? '').trim()
         const stem = String(q.stem ?? '').trim()
+        // 秋招图形题有独立顶层 svg（不在 options 内）：转入可经 img 白名单渲染的 data:image/svg+xml，
+        // 与选项 SVG 同走「图片引用」而非把大段 `<svg>` 标签当正文；先做安全白名单清洗。
+        const topSvg = q.svg ? svgToSafeDataUri(q.svg) : ''
+        const stemFace = topSvg ? (stem ? stem + '![[配图](' + topSvg + ')]' : '![[配图](' + topSvg + ')') : stem
+        const materialHtml = stripKeepImg(q.materialHtml ?? '')
+        const materialTitle = String(q.materialTitle ?? '').trim()
         if (!qid && !stem) continue
-        const cfp = contentFingerprint(q.stem, q.options)
+        const cfp = contentFingerprint(stemFace, q.options)
         const canon = deriveCanonicalId(qid, '', stem || undefined, { namespace: 'qiuzhao', contentFp: cfp || undefined })
         const { options } = optionsArrayToMap(q.options)
         // 秋招等来源可能是公式/图形题；选项中的本地 HTML/img 占位也归一为同一证据口径。
-        const hasFaceImage = questionHasImageEvidence({ stem, options, groupMaterial: '' })
+        const hasFaceImage = questionHasImageEvidence({ stem: stemFace, options, groupMaterial: materialHtml })
         const relations: Array<{ type: any, dstKind: string, dstId: string, weight?: number }> = []
         const moduleName = String(q.module ?? '').trim()
         if (moduleName) relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: moduleName })
         const topic = String(q.topic ?? '').trim()
         if (topic) relations.push({ type: 'IN_MODULE', dstKind: 'category', dstId: topic })
+        if (materialHtml) relations.push({ type: 'HAS_MATERIAL', dstKind: 'material', dstId: materialTitle || qid || name })
         const r = upsertQuestionBundle(insQ, {
           qid, canonicalId: canon, sourceId: 'qiuzhao-epi-bank', localKey: qid || name + '#' + stats.questions,
           module: moduleName, qtype: topic,
-          stem, options, hasImage: hasFaceImage ? 1 : 0,
+          stem: stemFace, options, hasImage: hasFaceImage ? 1 : 0,
+          groupMaterial: materialHtml, materialRef: materialTitle,
           answer: String(q.answer ?? '').trim().toUpperCase(),
           analysis: stripKeepImg(q.analysis), contentFp: cfp,
         }, { evidence: ev, relations }, { db, localKey: qid || name })
@@ -277,6 +309,13 @@ export function ingestQiuzhaoSource(ctx: any): any {
           if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
         }
         putAnalysis(db, String(r.mergedInto || canon), 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
+        try {
+          // 上游对象无损保留（含 tip/diff/source/sectionTip 与 SVG 原字段语义），便于审计回放；扩展列独立 UPDATE。
+          updSourceExtras.run(JSON.stringify(q), String(r.mergedInto || canon))
+        } catch (e: any) {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '秋招 source_extras 写入失败 qid=' + (qid || name) + ': ' + String((e && e.message) || e)
+        }
         stats.relations += relations.length
       }
     }

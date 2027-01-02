@@ -1,7 +1,7 @@
 ---
 title: 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 status: current
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 # 统一题目池（`.kaogong.db`）· 开发规范与设计契约
 
@@ -11,7 +11,7 @@ updated: 2027-01-01
 > [../../docs/research/15-全局整合分析.md](../../docs/research/15-全局整合分析.md)
 > 设计契约：[../../docs/design/unified-storage-architecture.md](../../docs/design/unified-storage-architecture.md) §9c
 
-**当前基线**：v1.57.0 开发线（AUDIT-08 迭代 VII；schema v10；端点/工具/视图计数以 `docs/facts.json` 与 manifest 为准；摄入源 10 项含派生 kadian/doc-assets）。统一库规模随数据根变化，不在此写死易漂移数字。
+**当前基线**：v1.57.0 开发线（AUDIT-09 迭代 VIII；schema v10；端点/工具/视图计数以 `docs/facts.json` 与 manifest 为准；摄入源 10 项含派生 kadian/doc-assets）。统一库规模随数据根变化，不在此写死易漂移数字。
 
 ---
 
@@ -125,6 +125,18 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 - **用户态一致性**：`poolProgressMirror` 错题改为**纯增量 UPSERT**，不再按 JSON 快照差集删库（显式删除由领域命令负责）；`saveProgress` 同步入队（import + enqueue 不跨 await 时序）；`/api/wrong/remove` 与补录撤销删除也在同一写队列中排在镜像之后执行；在线答错命中旧补录错题清除 `origin_batch`、保留统计/箱位，撤销只删纯补录错题；`importedSigs` 过滤 `undone` 批次且撤销释放本批指纹以便重补。补录身份统一 `questionSig` v4（stem前200字+归一选项），服务端重算并拒绝不一致 `contentSig`；`/api/paper/exam/submit` 分模块只统计实际作答，模考错题写 `canonicalId||id`、`lastResult='wrong'` 并同步库/JSON；`question.analysis` 在任何来源都写到实际合并目标。
 - **HTTP/生命周期**：`statusForPayload` 将路由层 `BAD_REQUEST` 映射 400（POOL_NOT_READY 等业务码仍 200）；`readBody` 标记 aborted/incomplete 与 Content-Length 不足，两侧通道 400 且不进 handleApi；`ownedWorker` 启动窗口取消不提前兑现 stopped（等迟到句柄真实 terminate/exit）；`shutdownPoolRebuild` 消费超时竞态、poolApi close 共享绝对预算；`rebuildDomains`/repoManager 同根 mirror 配置刷新不替换域代次；所有 spawn 工厂检查 `cancelRequested`。
 - **客户端数据流**：`useApiMany` 弱依赖（fallbackNull）结构化 error 仅置该键 null、不拖垮整页；`useApiData` 结构化业务 error 保留 error/hint/retryable 不被 fallback 吞，papers-view 错误不误报“未安装”；`study-tuxing` 空/未就绪/分类错误安全态，`/api/check` 错误不计数且以服务端 correctAnswer 为准；`study-view` 仅布尔 isCorrect 且无 error 才计分/揭示，请求 Abort+代次；新增 `hooks/search-slot` 为统一检索/方法论文档检索/补录搜索提供请求槽+卸载取消；方法论 trace 过期语料入口变真 button 并透传 onGo，coverage 错误不再展示“齐全”；obs 弱项卡片级降级。回归见 `tests/unit/audit08-data-flow.test.mjs`、`tests/render/audit08-client-regressions.test.mjs` 及研究75。
+
+### 3.3g 迭代 VIII 全链路质量审计与跨层守卫（研究76）
+
+- **错题显式同步**：`POST /api/progress {reset:true}` 同队列显式 `clearWrongBook(ws)`；在线答错/补录/模考触发 300 容量淘汰时除逐条删被淘汰 sig 外，再按最终 JSON 保留集合清理该 ws 中不在保留集的镜像残留（幂等、仅该 ws）。普通 `mirrorProgressToDb` 仍纯增量不按快照差集删库。显式清理/移除/撤销走 `store.enqueueWrite`（携带本代写 owner）。
+- **在线接管标记**：`upsertWrongEntry`/镜像对 `historicalOnline && !origin_batch` 显式 UPDATE `origin_batch=NULL, historical=0`，JSON 同为非历史在线条目；UPSERT 自身仍用保留旧 historical 的 CASE 防旧快照覆盖。
+- **默认源指纹**：`poolSourceFingerprint.defaultSourceFingerprint` 递归记录文本/数据文件相对路径+size+mtime、媒体路径集合，跳过 `.git`/符号链接，输出 `tree-v1:<sha>:files:dirs`；`fingerprintOf` 优先源自定义（naoku 仍内容哈希），空串保守重跑。实测约 14 源总耗时约 1.4s（摄入 worker 内）。
+- **跨源归并回填**：`poolUpsert.backfillMergedQuestion(db, canon, q)` 为 `upsertQuestionBundle`/naoku/xingcezhenti 归并分支共用，只填空位补齐富字段/材料/图片/卷级维度并重算 has_image；`backfillContentFpFamilies` 增 images 回填（非空数组，无图默认 `[]`），重复计数幂等。同源同 canonical 的可变字段修订与删题回收尚未改造（见 BACKLOG）。
+- **秋招 SVG/材料**：`svgToSafeDataUri` 清洗 script/foreignObject/iframe/object/embed/style/on*/危险 URL 后转 `data:image/svg+xml`；顶层/选项 SVG 作为可显示图片与 `contentFingerprint` 的 `svg:<hash>` 因子；`materialHtml→group_material`、`materialTitle→material_ref`、`HAS_MATERIAL`、原字段 `source_extras`。
+- **快照隔离**：`paperData.buildPaperIndex/prewarmPaperIndex` 接受显式 `dataDir`（HTTP/摄入传 `DATA_DIR`），快照含 `sourceHash=tree:<sha1(rel|size|mtime)>`，读取同时校验 schema/root/sourceHash；无 sourceHash 旧快照失效重建。`huasheng13` 摄入 `buildIndex(..., {dataDir})`，快照落隔离数据根；`methodologyTrace` 同根。
+- **装配/重挂载/关闭**：`http.ts wireDataEvents()` 每代 `buildDomains` 幂等重绑 `bindCache(kgCache)` 与 3 个本地快照订阅；换根先显式 abort 旧 `AbortSignal`；`rebuild/bridge` 仅最终卸载（recycle=true）关闭 fiber 级 `aiBridge`；同步/异步重建成功且未 abort 时都由主线程 `broadcast('question','rebuild')`；`dataGate` task 先 `await Promise.resolve()` 再入 `inflight.set`，单飞等待/外层均检查 epoch/canceled，`poolDb` 未就绪快失败不再永久锁死；独立端口二次 shutdown 以 `confirmQuiet` 结果决定 timedOut。
+- **API 语义**：200 业务软失败（含 error/ready:false/fallback:true）强制 `no-store`，不让 30s 内容缓存粘住失败；四媒体端点非 GET 在 `dispatchMediaEndpoint` 返回 405 `METHOD_NOT_ALLOWED`；paper 域就绪后空筛选返回 `ready:true`，不存在卷返回结构化 `BAD_REQUEST`，仅域未就绪发入库提示；统一检索信封/分组透传 `error/code/retryable/hint/degraded/aborted`，huasheng13 优先 `handleAsync`，catch 为结构化错误；`/api/pool/graph` BFS 受全局 `limit` 节点与 `maxEdges=min(2000,limit*2)` 约束并返回 `truncated`。
+- **前端**：跨源检索 provider 清单错误保持 `choices=[]` 并显示错误/重试；学习计划写进度检查 error/catch 并 `aria-live` 提示，`loading && !dApi` 才整页加载；错题本补录/撤销 `onChanged` 刷新父级 `/wrong`，已有数据重取不卸载补录卡；repos 配置草稿 dirty 保护、`post` finally 清 busy、安装/更新/删除忙态禁用；判分错误提示改 `role=status aria-live=polite`。
 
 ### 3.1 canonical_id 派生（统一口径）
 

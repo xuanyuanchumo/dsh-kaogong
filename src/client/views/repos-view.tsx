@@ -152,6 +152,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
   const [busyKey, setBusyKey] = React.useState('')
   const [browse, setBrowse] = React.useState(null)   // { key, sub, items, total, truncated, error? }
   const [cfgDraft, setCfgDraft] = React.useState({ root: '', mirror: '' })
+  const cfgDirtyRef = React.useRef(false)
   const [batch, setBatch] = React.useState(null)     // cycle-20 G2：一键批量安装进度 { id,state,items,done,total }
   const [jobsOpen, setJobsOpen] = React.useState(false) // cycle-20 G3：最近作业折叠开关
   const aliveRef = React.useRef(true)
@@ -177,7 +178,8 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
       if (!aliveRef.current) return
       setData(d)
       setErr('')
-      setCfgDraft({ root: (d && d.root) || '', mirror: (d && d.mirror) || '' })
+      // 用户正在编辑草稿时，2 秒轮询/动作后 load() 只刷新仓库状态，不覆写未保存输入。
+      if (!cfgDirtyRef.current) setCfgDraft({ root: (d && d.root) || '', mirror: (d && d.mirror) || '' })
     } catch (e: any) { if (aliveRef.current) setErr(String((e && e.message) || e)) }
   }, [api])
 
@@ -221,9 +223,9 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
   }, [data, batch, load])
 
   const post = React.useCallback(async (path: string, body: any) => {
-    setBusyKey('')
     try {
       const r = await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      if (path === '/repos/config' && r && !r.error) cfgDirtyRef.current = false
       if (r && r.error) {
         setErr(String(r.error) + (r.hint ? ' · ' + String(r.hint) : ''))
         // 失败时保留草稿供修正（例如去掉 HTTPS 前缀中的凭据）；不先 load 把它覆回旧配置。
@@ -232,11 +234,14 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
       await load()
       return r
     } catch (e: any) { setErr(String((e && e.message) || e)); return null }
+    finally { setBusyKey('') }
   }, [api, load])
 
-  const doInstall = (key: string) => { setBusyKey(key); post('/repos/install', { key }) }
+  const doInstall = (key: string) => { if (busyKey) return; setBusyKey(key); return post('/repos/install', { key }) }
   /** cycle-20 G2：一键批量安装必选——单次请求交给服务端队列，UI 只跟踪 batchId 进度 */
   const doInstallBatch = async () => {
+    if (busyKey) return
+    setBusyKey('__batch__')
     setErr('')
     try {
       const r = await api('/repos/install-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
@@ -244,11 +249,13 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
       if (r && r.batch) { setBatch(r.batch); batchRef.current = r.batchId }
       await load()
     } catch (e: any) { setErr(String((e && e.message) || e)) }
+    finally { setBusyKey('') }
   }
   const doCancel = (key: string) => post('/repos/cancel', { key })
   /** cycle-20 G4：一键切回旧数据根（消解「换根后数据消失」恐慌） */
   const doSwitchBack = (root: string) => post('/repos/config', { root })
   const doRemove = (key: string) => {
+    if (busyKey) return
     if (!window.confirm('确定删除本地目录 ' + key + '？（仅删除已下载数据，不影响学习进度）')) return
     post('/repos/remove', { key })
   }
@@ -318,7 +325,7 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
   const showReady = requiredReady && Number(sum.total || 0) > 0
 
   const btn = (label: any, on: any, fn: any, style?: any) => (
-    <button key={String(label)} onClick={fn} style={Object.assign({}, KV_BTN, style || {})}>{label}</button>
+    <button key={String(label)} onClick={fn} disabled={!!on} style={Object.assign({}, KV_BTN, style || {}, on ? { opacity: .45, cursor: 'default' } : {})}>{label}</button>
   )
 
   return (
@@ -383,11 +390,11 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
           {data.rootSource ? <span style={KV_TAG}>{'来源: ' + data.rootSource}</span> : null}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-          <input value={cfgDraft.root} placeholder="自定义数据根目录（绝对路径，留空=自动）" onChange={(e: any) => setCfgDraft((c: any) => Object.assign({}, c, { root: e.target.value }))} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
+          <input value={cfgDraft.root} placeholder="自定义数据根目录（绝对路径，留空=自动）" onChange={(e: any) => { cfgDirtyRef.current = true; setCfgDraft((c: any) => Object.assign({}, c, { root: e.target.value })) }} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
           {btn('保存根目录', false, () => post('/repos/config', { root: cfgDraft.root }))}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <input aria-label="HTTPS 镜像前缀" value={cfgDraft.mirror} placeholder="可选：自备 HTTPS 镜像前缀；留空=GitHub HTTPS 直连" onChange={(e: any) => setCfgDraft((c: any) => Object.assign({}, c, { mirror: e.target.value }))} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
+          <input aria-label="HTTPS 镜像前缀" value={cfgDraft.mirror} placeholder="可选：自备 HTTPS 镜像前缀；留空=GitHub HTTPS 直连" onChange={(e: any) => { cfgDirtyRef.current = true; setCfgDraft((c: any) => Object.assign({}, c, { mirror: e.target.value })) }} style={{ flex: '1 1 240px', padding: '6px 10px', borderRadius: 8, border: '1.5px solid rgba(148,163,184,.35)', fontSize: 12, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
           {btn('保存镜像', false, () => post('/repos/config', { mirror: cfgDraft.mirror }))}
         </div>
         <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 6 }}>Git 下载仅走 HTTPS，保留证书校验；用户 SSH 与证书覆写不传入。留空直连，有已验证可达的自备 HTTPS 镜像时再填写。</div>
@@ -477,10 +484,10 @@ export function NativeReposView({ api, onGo }: NativeReposViewProps) {
               {rp2Ago(r.lastCommitAt) ? <span style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>{rp2Ago(r.lastCommitAt)}</span> : null}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 {running ? btn(r.job.cancelRequested ? '取消中…' : '⏹ 取消', false, () => doCancel(r.key)) : null}
-                {!running ? btn(busyKey === r.key ? '…' : (r.present && r.isGit ? '更新' : '安装'), false, () => doInstall(r.key),
+                {!running ? btn(busyKey === r.key ? '…' : (r.present && r.isGit ? '更新' : '安装'), !!busyKey, () => doInstall(r.key),
                   r.present && r.isGit ? {} : { background: 'rgba(99,102,241,.1)', color: '#4f46e5', borderColor: 'rgba(99,102,241,.4)', fontWeight: 700 }) : null}
                 {r.present ? btn('浏览', false, () => doBrowse(r.key, '')) : null}
-                {r.present ? btn('删除', false, () => doRemove(r.key)) : null}
+                {r.present ? btn('删除', !!busyKey, () => doRemove(r.key)) : null}
                 {r.upstream ? <a href={r.upstream} target="_blank" rel="noreferrer" title="上游仓库（致敬原作者）" style={{ fontSize: 11, color: C_BRAND, textDecoration: 'none', alignSelf: 'center' }}></a> : null}
               </span>
               <RpJobLog job={r.job} />

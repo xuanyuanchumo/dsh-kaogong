@@ -117,6 +117,9 @@ function setAiBridge(bridge: any) { aiBridge = bridge || null; if (domains) doma
 /** 统一缓存实例（进程内；换根时按域失效，不跨 fiber 共享可变状态——R7） */
 const kgCache = createCache()
 function buildDomains(root: string, ownedSignal: AbortSignal = activeScope.signal, owner: symbol | null = activeOwner) {
+  // 同模块实例成功 shutdown 后再挂载：先确保缓存门面绑定/本地快照订阅已重新武装
+  // （resetDataEvents 在收尾时清空过；订阅按 name 幂等，不会跨代累积）。
+  wireDataEvents()
   signalGateEpoch.set(ownedSignal, currentGateEpoch())
   const d: any = { root, writeOwner: owner }
   const store = makeWsStore(PROGRESS_DIR, () => d.writeOwner)
@@ -265,6 +268,8 @@ function rebuildDomains() {
     activeScope = new AbortController()
     activeOwner = createWriteOwner()
     try { resetGateState() } catch { /* 冷却清除失败只延长重建，不阻断换根 */ }
+    // 换根先显式作废旧代令牌：retireGeneration 看到 activeScope 已换代，不能替旧 signal 兜底 abort。
+    try { oldScope.abort(new DOMException('数据根更新', 'AbortError')) } catch { /* 已取消 */ }
     void retireGeneration(oldScope.signal, BG_WAIT_MS, oldDomains, false, oldOwner)
   }
   if (changed) {
@@ -311,7 +316,8 @@ export function beginMount(startedAt = Date.now()): void {
  *   statsCache），它们不是门面持有时序的对象，只能由宿主模块自己清。
  *   统一事件总线让「谁缓存谁负责清」成为契约，而不是靠人记住每个写入点补一行。
  */
-bindCache(kgCache)
+function wireDataEvents(): void {
+  bindCache(kgCache)
 /**
  * v9-b：本地快照清理器**必须按实体过滤**。
  *
@@ -321,7 +327,7 @@ bindCache(kgCache)
  * 正解：订阅者声明「我关心哪些实体」，只在这些实体变化时清自己。
  * 这也是「谁缓存谁负责清」契约的完整形态（漏了实体维度就等于过度失效）。
  */
-subscribeDataEvents({
+  subscribeDataEvents({
   name: 'poolDb.statsCache',
   /**
    * BL-PERF-07：**按实体失效**，不再一律清空。
@@ -333,17 +339,19 @@ subscribeDataEvents({
    * 未登记依赖的 key 由 `invalidateStatsCacheFor` 保守清掉并可在白盒发现漏登记。
    */
   clear: (entity: any) => { invalidateStatsCacheFor(String(entity || '')) },
-})
-subscribeDataEvents({
+  })
+  subscribeDataEvents({
   name: 'methodology.idxSlot',
   // 只有知识层变化才需要重建方法论索引（question/paper/user 变化与它无关）
   clear: (entity: any) => { if (entity === 'knowledge') resetMethodologyIndex() },
-})
-subscribeDataEvents({
+  })
+  subscribeDataEvents({
   name: 'dataApi.moduleCounts',
   // 模块分布来自 question 表
   clear: (entity: any) => { if (entity === 'question') kgCache.invalidate({ domain: 'stats' }) },
-})
+  })
+}
+wireDataEvents()
 
 // ══ 生命周期日志（环形 300 行）：状态与读写它的代码同文件，故整块在 lifecycleLog.ts ══
 // configureLifecycleLog 在 ensureRuntimeInitialized 中显式激活：导入仅保留内存空环，不开真实文件。
@@ -622,7 +630,12 @@ function retireGeneration(signal: AbortSignal, graceMs = BG_WAIT_MS, oldDomains:
         return ok
       } },
       { name: 'rebuild/bridge', stop: async () => {
-        const [pool, bridge] = await Promise.allSettled([oldDomains?.poolApi?.close?.(left()), oldDomains?.aiBridge?.close?.()])
+        // aiBridge 属于 Host fiber，不随数据根换代退役；换根时只关旧域池资源，
+        // 最终卸载（recycle=true）才关闭共享 AI 桥，避免中止正在进行的图片识别。
+        const [pool, bridge] = await Promise.allSettled([
+          oldDomains?.poolApi?.close?.(left()),
+          recycle ? oldDomains?.aiBridge?.close?.() : Promise.resolve({ timedOut: false }),
+        ])
         return pool.status === 'fulfilled' && !pool.value?.timedOut && bridge.status === 'fulfilled' && !bridge.value?.timedOut
       } },
       { name: 'domain-ingest', stop: async () => await retireDataGate(left(), signalGateEpoch.get(signal)) },

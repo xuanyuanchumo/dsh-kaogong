@@ -89,7 +89,7 @@ export function materializeQuestionFlags(db: any, canonicalId: string, probe: { 
  */
 export function backfillContentFpFamilies(db: any): number {
   if (!db) return 0
-  const RICH_COLS = ['fp', 'kadian', 'reasoning', 'fastest', 'pitfalls', 'mother', 'doubt', 'group_material', 'material_ref']
+  const RICH_COLS = ['fp', 'kadian', 'reasoning', 'fastest', 'pitfalls', 'mother', 'doubt', 'group_material', 'material_ref', 'images']
   const NUM_COLS = ['has_image', 'n_paper']
   try {
     // 家族 = 相同 content_fp 且非空；只处理多行家族（单行无补齐对象）
@@ -111,6 +111,7 @@ export function backfillContentFpFamilies(db: any): number {
          doubt = CASE WHEN LENGTH(doubt) = 0 THEN ? ELSE doubt END,
          group_material = CASE WHEN LENGTH(group_material) = 0 THEN ? ELSE group_material END,
          material_ref = CASE WHEN LENGTH(material_ref) = 0 THEN ? ELSE material_ref END,
+         images = CASE WHEN LENGTH(images) <= 2 THEN ? ELSE images END,
          has_image = CASE WHEN has_image = 0 THEN ? ELSE has_image END,
          n_paper = CASE WHEN n_paper = 0 THEN ? ELSE n_paper END
        WHERE canonical_id = ?`,
@@ -123,19 +124,26 @@ export function backfillContentFpFamilies(db: any): number {
       for (const col of [...RICH_COLS, ...NUM_COLS]) {
         union[col] = sorted.find(r => {
           const v = r[col]
-          return NUM_COLS.includes(col) ? Number(v) > 0 : String(v ?? '').length > 0
-        })?.[col] ?? (NUM_COLS.includes(col) ? 0 : '')
+          if (NUM_COLS.includes(col)) return Number(v) > 0
+          if (col === 'images') { try { const arr = JSON.parse(String(v ?? '')); return Array.isArray(arr) && arr.length > 0 } catch { return false } }
+          return String(v ?? '').length > 0
+        })?.[col] ?? (NUM_COLS.includes(col) ? 0 : (col === 'images' ? '[]' : ''))
       }
       for (const row of sorted) {
         // 幂等计数：只有确实存在「空位且家族有值可补」时才 UPDATE——否则 SQL changes
         // 会把「值没变但仍执行 UPDATE」也计入，导致连续两次 rebuild 的 enrichedRows
         // 数字不同（违反同输入两次深相等纪律）。
-        const need = [...RICH_COLS].some(col => String(row[col] ?? '').length === 0 && String(union[col] ?? '').length > 0)
+        const emptyRich = (v: any) => {
+          const s = String(v ?? '').trim()
+          if (!s) return true
+          try { const arr = JSON.parse(s); return Array.isArray(arr) && arr.length === 0 } catch { return false }
+        }
+        const need = [...RICH_COLS].some(col => emptyRich(row[col]) && union[col] != null && !emptyRich(union[col]))
           || NUM_COLS.some(col => Number(row[col] || 0) === 0 && Number(union[col] || 0) > 0)
         if (!need) continue
         const r = upd.run(
           union.fp, union.kadian, union.reasoning, union.fastest, union.pitfalls,
-          union.mother, union.doubt, union.group_material, union.material_ref,
+          union.mother, union.doubt, union.group_material, union.material_ref, union.images,
           Number(union.has_image) || 0, Number(union.n_paper) || 0,
           String(row.canonical_id),
         )
@@ -171,6 +179,43 @@ export function questionRow(q: {
   ]
 }
 
+/**
+ * 内容指纹归并后的只填空位回填（跨源同题合并唯一实现）。
+ * 不覆盖主行已有的题干/选项/解析版本正文；只补齐主行缺失的材料、图片、富字段与出处维度，
+ * 之后按合并结果重算 has_image。调用方须在摄入事务内。
+ */
+export function backfillMergedQuestion(db: any, canonicalId: string, q: any): void {
+  if (!db || !canonicalId) return
+  try {
+    const rawImages = q && q.images
+    const images = typeof rawImages === 'string' ? rawImages : (rawImages == null ? '[]' : JSON.stringify(rawImages))
+    db.prepare(`UPDATE question SET
+      fp=CASE WHEN COALESCE(LENGTH(question.fp),0) = 0 THEN ? ELSE question.fp END,
+      kadian=CASE WHEN COALESCE(LENGTH(question.kadian),0) = 0 THEN ? ELSE question.kadian END,
+      reasoning=CASE WHEN COALESCE(LENGTH(question.reasoning),0) = 0 THEN ? ELSE question.reasoning END,
+      fastest=CASE WHEN COALESCE(LENGTH(question.fastest),0) = 0 THEN ? ELSE question.fastest END,
+      pitfalls=CASE WHEN COALESCE(LENGTH(question.pitfalls),0) = 0 THEN ? ELSE question.pitfalls END,
+      mother=CASE WHEN COALESCE(LENGTH(question.mother),0) = 0 THEN ? ELSE question.mother END,
+      doubt=CASE WHEN COALESCE(LENGTH(question.doubt),0) = 0 THEN ? ELSE question.doubt END,
+      group_material=CASE WHEN COALESCE(LENGTH(question.group_material),0) = 0 THEN ? ELSE question.group_material END,
+      group_material_no=CASE WHEN COALESCE(question.group_material_no,0) = 0 THEN ? ELSE question.group_material_no END,
+      material_ref=CASE WHEN COALESCE(LENGTH(question.material_ref),0) = 0 THEN ? ELSE question.material_ref END,
+      images=CASE WHEN question.images IS NULL OR NOT json_valid(question.images) OR json_type(question.images) != 'array' OR json_array_length(question.images) = 0 THEN ? ELSE question.images END,
+      paper=CASE WHEN COALESCE(LENGTH(question.paper),0) = 0 THEN ? ELSE question.paper END,
+      region=CASE WHEN COALESCE(LENGTH(question.region),0) = 0 THEN ? ELSE question.region END,
+      year=CASE WHEN COALESCE(LENGTH(question.year),0) = 0 THEN ? ELSE question.year END,
+      seq=CASE WHEN COALESCE(question.seq,0) = 0 THEN ? ELSE question.seq END,
+      n_paper=CASE WHEN COALESCE(question.n_paper,0) = 0 THEN ? ELSE question.n_paper END
+      WHERE canonical_id = ?`).run(
+      String(q.fp ?? ''), String(q.kadian ?? ''), String(q.reasoning ?? ''), String(q.fastest ?? ''),
+      String(q.pitfalls ?? ''), String(q.mother ?? ''), String(q.doubt ?? ''), String(q.groupMaterial ?? ''),
+      Number(q.groupMaterialNo ?? 0), String(q.materialRef ?? ''), images, String(q.paper ?? ''),
+      String(q.region ?? ''), String(q.year ?? ''), Number(q.seq ?? 0), Number(q.nPaper ?? 0), String(canonicalId),
+    )
+    recomputeQuestionImageFlag(db, canonicalId)
+  } catch { /* 回填是富字段增强，不阻断出处归并；主行已有字段保持不变 */ }
+}
+
 /** 写一条题 + 出处 + 基础关系（大多数源的同构路径；在调用方事务内执行） */
 export function upsertQuestionBundle(
   insQ: any,
@@ -188,6 +233,7 @@ export function upsertQuestionBundle(
       const existing = db.prepare('SELECT canonical_id FROM question WHERE content_fp = ? LIMIT 1').get(cfp)
       if (existing && existing.canonical_id && String(existing.canonical_id) !== String(q.canonicalId)) {
         const canon = String(existing.canonical_id)
+        backfillMergedQuestion(db, canon, q)
         if (putQs && putQs.db) {
           putQuestionSource(db, canon, String(q.sourceId), putQs.localKey || String(q.localKey ?? ''),
             putQs.paper || String(q.paper ?? ''), putQs.region || String(q.region ?? ''),

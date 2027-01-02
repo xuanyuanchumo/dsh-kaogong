@@ -46,6 +46,8 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
   const [progTick, setProgTick] = React.useState(0)
   /** 写日进度中（防重复点击 + 按钮 loading 态） */
   const [dayBusy, setDayBusy] = React.useState(false)
+  const [dayErr, setDayErr] = React.useState('')
+  const [dayOk, setDayOk] = React.useState('')
   /**
    * cycle-75 BL-UI-14：**新增第三个数据源 `/progress`**。
    *
@@ -76,7 +78,8 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
   const prog = dApi && dApi.prog
   const err = schedErr || (!plan && loading ? '' : (!plan ? '计划数据不可用' : ''))
 
-  if (loading) return <KgLoad flex />
+  // 已有数据时重取只保留局部 busy（不把日历整页闪成 loading，避免丢失滚动与焦点）。
+  if (loading && !dApi) return <KgLoad flex />
   if (err || !plan) return <KgErr msg={err || '无数据'} label="学习计划加载失败" onRetry={reloadPlan} />
 
   const days: any[] = Array.isArray(plan.days) ? plan.days : []
@@ -103,6 +106,7 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
     const d = Math.min(maxDay, Math.max(1, Math.floor(next)))
     if (dayBusy || d === curDay) return
     setDayBusy(true)
+    setDayErr(''); setDayOk('')
     try {
       /**
        * ⚠️ body 必须 `JSON.stringify` + 显式 `Content-Type`：
@@ -115,8 +119,9 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ day: d }),
       })
-      void r
-    } catch { /* 写失败：下面统一重取，界面回到服务端真实值（不做乐观假设） */ }
+      if (r && r.error) setDayErr(String(r.hint || r.error))
+      else setDayOk('已保存进度：第 ' + d + ' 天')
+    } catch (e: any) { setDayErr(String((e && e.message) || e || '保存失败，请稍后重试')) }
     finally {
       /**
        * 无论成败都在 finally 里重取一次：
@@ -137,6 +142,8 @@ export function NativePlanView({ api, onGo }: PlanViewProps) {
           {sched ? ' · 智能排程已按画像重排侧重' : ''}
         </span>
       </div>
+      {dayErr ? <div role="status" aria-live="polite" data-kg-plan-day-err="1" style={{ fontSize: 11.5, color: '#dc2626', marginBottom: 10 }}>{'进度保存失败：' + dayErr}<button type="button" className="kg-navbtn" style={{ marginLeft: 8, fontSize: 11 }} onClick={() => setDay(curDay + 1)}>重试</button></div> : null}
+      {dayOk ? <div role="status" aria-live="polite" data-kg-plan-day-ok="1" style={{ fontSize: 11.5, color: '#059669', marginBottom: 10 }}>{dayOk}</div> : null}
 
       {/*
         cycle-75 BL-UI-14：**日进度控件**（此前完全缺失）。
@@ -326,10 +333,10 @@ function renderUniStats(env: any, rows: any[]) {
   return (
     <div data-kg-uni-stats="1" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
       {stats.map((g: any) => (
-        <span key={g.provider} data-kg-uni-group={g.provider}
-          title={'真实命中 ' + g.total + ' 条' + (g.took != null ? ' · ' + g.took + 'ms' : '')}
-          style={{ fontSize: 10.5, padding: '2px 9px', borderRadius: 20, background: 'rgba(99,102,241,.10)', color: 'var(--text-brand,#4338ca)', fontWeight: 600 }}>
-          {g.label + ' · ' + g.total + ' 条' + (g.took != null ? ' · ' + g.took + 'ms' : '')}
+        <span key={g.provider} data-kg-uni-group={g.provider} data-kg-uni-group-error={g.error ? '1' : undefined}
+          title={g.error ? ('来源失败：' + g.error + (g.hint ? ' · ' + g.hint : '')) : ('真实命中 ' + g.total + ' 条' + (g.took != null ? ' · ' + g.took + 'ms' : ''))}
+          style={{ fontSize: 10.5, padding: '2px 9px', borderRadius: 20, background: g.error ? 'rgba(245,158,11,.12)' : 'rgba(99,102,241,.10)', color: g.error ? C_WARN : 'var(--text-brand,#4338ca)', fontWeight: 600 }}>
+          {g.label + ' · ' + (g.error ? '暂不可用' : (g.total + ' 条')) + (g.took != null ? ' · ' + g.took + 'ms' : '')}
         </span>
       ))}
       {note ? <span data-kg-uni-unknown="1" style={{ fontSize: 10.5, color: C_WARN, fontWeight: 700 }}>{note}</span> : null}
@@ -353,6 +360,8 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
   const [uniEnv, setUniEnv] = React.useState(null)
   const [uniPicked, setUniPicked] = React.useState([])
   const [choices, setChoices] = React.useState([])
+  const [choicesErr, setChoicesErr] = React.useState('')
+  const [choicesTick, setChoicesTick] = React.useState(0)
   const searchSlot = useKgSearchSlot()
   /**
    * 源清单懒加载：只在首次切到 unified 档时取一次。
@@ -366,14 +375,23 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
   React.useEffect(() => {
     if (!needChoices) return
     let cancelled = false
+    setChoicesErr('')
     api('/search/providers').then((r: any) => {
       if (cancelled) return
-      if (r && r.error) { setChoices(null as any); return }
+      if (r && r.error) {
+        // 保持数组不变量：null 会让下方 choices.length 崩溃进整页 ErrorBoundary。
+        setChoices([])
+        setChoicesErr(String(r.hint || r.error))
+        return
+      }
       const list = unifiedProviderChoices(r)
       if (list.length) setChoices(list)
-    }).catch(() => { /* 静默：无源清单也能检索（默认全部源） */ })
+    }).catch((e: any) => {
+      // 出错表示清单不可用但默认全源检索仍可用；给可见提示/重试，不把异常留成 unhandled。
+      if (!cancelled) { setChoices([]); setChoicesErr(String((e && e.message) || e || '来源清单加载失败')) }
+    })
     return () => { cancelled = true }
-  }, [api, needChoices])
+  }, [api, needChoices, choicesTick])
 
   const run = React.useCallback(async (kw: string) => {
     const k = String(kw || '').trim()
@@ -453,7 +471,14 @@ export function NativeSearchView({ api, onGo }: SearchViewProps) {
           ))}
         </span>
       </div>
-      {source === 'unified' && choices.length ? renderPicker(choices, uniPicked, setUniPicked) : null}
+      {source === 'unified' && choicesErr ? (
+        <div data-kg-uni-choices-err="1" role="status" style={{ fontSize: 11.5, color: C_WARN, marginBottom: 10 }}>
+          {'来源清单加载失败：' + choicesErr}
+          <button type="button" className="kg-navbtn" style={{ marginLeft: 8, fontSize: 11 }} onClick={() => setChoicesTick((n: number) => n + 1)}>重试</button>
+          <span style={{ marginLeft: 6, color: 'var(--text-faint)' }}>（仍可直接检索全部来源）</span>
+        </div>
+      ) : null}
+      {source === 'unified' && !choicesErr && Array.isArray(choices) && choices.length ? renderPicker(choices, uniPicked, setUniPicked) : null}
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
         <input
           value={q}

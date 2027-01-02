@@ -24,8 +24,8 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
      * ③ 补录 对/错/结果未知（可选书名页码/原始日期）→ ④ 批次撤销（环形 30）。
      * 纪律：历史补录不进「今日新刷」（服务端统计隔离）；重复补录=冲突提示；可整批撤销。
      */
-    interface KgHistoryImportProps { api: ViewApi }
-    function KgHistoryImport({ api }: KgHistoryImportProps) {
+    interface KgHistoryImportProps { api: ViewApi; onChanged?: () => void }
+    function KgHistoryImport({ api, onChanged }: KgHistoryImportProps) {
       const [kw, setHikw] = React.useState('')
       const [results, setHiResults] = React.useState(null)     // 搜索结果
       const [picks, setHiPicks] = React.useState({})           // sig → {question, result}
@@ -84,6 +84,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
               + ' · 错题已进错题本（历史练习不计入今日新刷）' })
             setHiPicks({}); setHiResults(null); setHikw(''); setHiSrc(''); setHiDate('')
             loadBatches()
+            if (typeof onChanged === 'function') onChanged()
           }
         } catch (e: any) { setHiMsg({ ok: false, text: '补录失败: ' + ((e && e.message) || e) }) }
         finally { setHiBusy(false) }
@@ -95,6 +96,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
           const r = await api('/history/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ batchId: id }) })
           setHiMsg(r && r.error ? { ok: false, text: r.error } : { ok: true, text: '已撤销批次：移除 ' + (r.removedHistory || 0) + ' 条历史 + ' + (r.removedWrong || 0) + ' 条错题' })
           loadBatches()
+          if (!(r && r.error) && typeof onChanged === 'function') onChanged()
         } catch (e: any) { setHiMsg({ ok: false, text: '撤销失败: ' + ((e && e.message) || e) }) }
         finally { setHiBusy(false) }
       }
@@ -158,7 +160,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 保存补录']}</button>
           </div> : null}
-          {msg ? <div style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '' : '') + msg.text}</div> : null}
+          {msg ? <div role="status" aria-live="polite" style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '' : '') + msg.text}</div> : null}
           {/* ④ 批次台账 + 撤销 */}
           {batches && batches.importedTotal > 0
             ? <div style={{ marginTop: 10, borderTop: '1px dashed rgba(148,163,184,.2)', paddingTop: 8 }}>
@@ -228,7 +230,9 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
-      if (loading) return <KgLoad flex />
+      // 已有旧数据时重取只保留局部 busy（补录/撤销后父列表刷新不闪回 loading，
+      // 避免内嵌补录卡被卸载、成功/失败提示丢失）。
+      if (loading && !wb) return <KgLoad flex />
       if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" onRetry={reloadWb} />
       const { wrong, summary } = wb as any
       /**
@@ -296,7 +300,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             */}
             {rmErr ? <span data-kg-wb-rm-err="1" style={{ fontSize: 10.5, color: C_DANGER }}>{rmErr}</span> : null}
           </div>
-          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} /></div> : null}
+          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} onChanged={() => setWbTick((k: any) => k + 1)} /></div> : null}
           {/* cycle-33 筛选条：模块 chips + 状态三态（cycle-44：chips 走 ui-kit 基建组件，
               active 态与配色由调用方声明——组件不做场景推断） */}
           <KgChips items={[

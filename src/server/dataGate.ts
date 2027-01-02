@@ -186,6 +186,9 @@ export async function ensureDomain(
       return { ready: false, ingested: true, domain: key, ingesting: true, ingest: { state: 'running' }, hint: hintOf(spec.label, spec.sources, true) }
     }
     const ingest = await running
+    if (epoch !== gateEpoch || ingest?.canceled) {
+      return { ready: false, ingested: false, domain: key, ingest, hint: hintOf(spec.label, spec.sources) }
+    }
     const after = domainReady(key)
     return { ready: after.ready, ingested: true, ingest, domain: key, hint: after.ready ? undefined : hintOf(spec.label, spec.sources) }
   }
@@ -227,6 +230,9 @@ export async function ensureDomain(
   void ownedTask.stopped.then(() => { ownedIngests.delete(owned) })
   let task: Promise<any> | undefined
   task = (async () => {
+    // 先让出一个微任务：让 inflight.set 在本任务首次 settle 前完成；
+    // 否则 poolDb 未就绪的同步快失败会在 finally 中删不到尚未发布的 inflight 条目。
+    await Promise.resolve()
     try {
       if (!poolDb()) {
         ownedTask.cancel('统一库未就绪')
@@ -261,6 +267,9 @@ export async function ensureDomain(
     return { ready: false, ingested: true, domain: key, ingesting: true, ingest: { state: 'running' }, hint: hintOf(spec.label, spec.sources, true) }
   }
   const ingest = await task
+  if (epoch !== gateEpoch || ingest?.canceled) {
+    return { ready: false, ingested: false, domain: key, ingest, hint: hintOf(spec.label, spec.sources) }
+  }
   const after = domainReady(key)
   return {
     ready: after.ready, ingested: true, ingest, domain: key,

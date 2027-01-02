@@ -146,6 +146,17 @@ export function makeWsStore(progressDir: any, writeOwner?: () => any) {
       else withWriteOwner(owner, () => enqueueUserWrite(job))
     } catch { /* 入队失败不影响已落盘 JSON 权威 */ }
   }
+  /**
+   * 显式用户态清理/删除也要带本代写 owner：若只用公共入队（owner=null），
+   * 域退役排空/丢弃不会覆盖它，迟到任务可能在新代或新库上执行。
+   */
+  function enqueueWrite(job: () => void): void {
+    try {
+      const owner = writeOwner?.()
+      if (owner === undefined) enqueueUserWrite(job)
+      else withWriteOwner(owner, () => enqueueUserWrite(job))
+    } catch { /* 入队失败不拖垮调用方；队列状态可观测 */ }
+  }
   function listWorkspaces() {
     try {
       mkdirSync(progressDir, { recursive: true })
@@ -160,6 +171,6 @@ export function makeWsStore(progressDir: any, writeOwner?: () => any) {
       }).filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0))
     } catch { return [] }
   }
-  return { wsKey, loadProgress, saveProgress, listWorkspaces }
+  return { wsKey, loadProgress, saveProgress, enqueueWrite, listWorkspaces }
 }
 export { existsSync }

@@ -14,7 +14,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { deriveCanonicalId, putRelation, putQuestionSource, putSource, putAnalysis, contentFingerprint, setMeta, withTx } from './poolDb.js'
-import { prepareQuestionUpsert, upsertQuestionBundle, materializeQuestionFlags } from './poolUpsert.js'
+import { prepareQuestionUpsert, upsertQuestionBundle, materializeQuestionFlags, backfillMergedQuestion } from './poolUpsert.js'
 import { parseQuestions, XINGCE_MODULES } from './repoData.js'
 import { kgStripHtmlKeepImg, recomputeQuestionImageFlag } from './questionImageEvidence.js'
 import { REPOS_META } from '../shared/manifest.js'
@@ -211,29 +211,15 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
           // 正好由 naoku 补齐（跨源合并的第二重红利：富源后到也能 enrich 主行）。
           putQuestionSource(db, mergeTarget, 'naoku', qid, String(r.paper ?? ''), String(r.region ?? ''), String(r.year ?? ''), 0, String(r.path ?? ''))
           putAnalysis(db, mergeTarget, 'naoku', qid, stripHtmlKeepImg(r.analysis), String(r.answer ?? ''))
-          // 富字段回填（只填空位——与 UPSERT 合并语义一致）
-          // cycle-43（本分支）：回填列**补 group_material/has_image**——上游 naoku 99.6%
-          // 资料分析题带 material 正文（3636/3649 实测），归并行若此前由无材料源先入库，
-          // 不回填 = 用户抽到「有题无材料」的死题（本缺陷的用户报修点①）。
-          db.prepare(
-            `UPDATE question SET
-               fp=CASE WHEN LENGTH(question.fp) = 0 THEN ? ELSE question.fp END,
-               reasoning=CASE WHEN LENGTH(question.reasoning) = 0 THEN ? ELSE question.reasoning END,
-               fastest=CASE WHEN LENGTH(question.fastest) = 0 THEN ? ELSE question.fastest END,
-               pitfalls=CASE WHEN LENGTH(question.pitfalls) = 0 THEN ? ELSE question.pitfalls END,
-               mother=CASE WHEN LENGTH(question.mother) = 0 THEN ? ELSE question.mother END,
-               doubt=CASE WHEN LENGTH(question.doubt) = 0 THEN ? ELSE question.doubt END,
-               kadian=CASE WHEN LENGTH(question.kadian) = 0 THEN ? ELSE question.kadian END,
-               n_paper=CASE WHEN question.n_paper = 0 THEN ? ELSE question.n_paper END,
-               group_material=CASE WHEN LENGTH(question.group_material) = 0 THEN ? ELSE question.group_material END,
-               group_material_no=CASE WHEN question.group_material_no = 0 THEN ? ELSE question.group_material_no END,
-               images=CASE WHEN LENGTH(question.images) > 2 THEN question.images ELSE ? END
-             WHERE canonical_id = ?`,
-          ).run(fp, stripHtmlKeepImg(r.reasoning), stripHtmlKeepImg(r.fastest), stripHtmlKeepImg(r.pitfalls),
-            stripHtmlKeepImg(r.mother), stripHtmlKeepImg(r.doubt), String(r.kadian ?? ''),
-            Number(r.n_paper || 0), matText, matNo, JSON.stringify(imgs), mergeTarget)
-          // 归并行后以合并后正文重算统一标志（纳库主行可能无图但贡献材料图；不能只信源自身的 stem imgs）。
-          recomputeQuestionImageFlag(db, mergeTarget)
+          // 归并统一只填空位回填（同一共享实现）：后到 naoku 的五维、材料、图片与回填字段不丢，不覆盖主行正文。
+          backfillMergedQuestion(db, mergeTarget, {
+            fp: fp, kadian: String(r.kadian ?? ''), reasoning: stripHtmlKeepImg(r.reasoning),
+            fastest: stripHtmlKeepImg(r.fastest), pitfalls: stripHtmlKeepImg(r.pitfalls),
+            mother: stripHtmlKeepImg(r.mother), doubt: stripHtmlKeepImg(r.doubt),
+            groupMaterial: matText, groupMaterialNo: matNo, materialRef: materialRef, images: imgs,
+            paper: String(r.paper ?? ''), region: String(r.region ?? ''), year: String(r.year ?? ''),
+            nPaper: Number(r.n_paper || 0),
+          })
           // 归并行也登记 HAS_MATERIAL 边（材料真实存在即登记；putRelation 唯一键幂等，重复登记无害）
           const evMerge = JSON.stringify({ src: 'naoku.db', rule: 'field' })
           if (matText) { putRelation(db, 'HAS_MATERIAL', 'question', mergeTarget, 'material', materialRef || mergeTarget, 1.0, evMerge); stats.relations++ }
@@ -428,8 +414,13 @@ export function ingestXingceSource(ctx: any): any {
           if (mergeTarget) {
             putQuestionSource(db, mergeTarget, 'xingcezhenti', f + '#' + q.number, String(q.paperFile || f), String(q.region || ''), String(q.year || ''), Number(q.number || 0), full)
             putAnalysis(db, mergeTarget, 'xingcezhenti', f + '#' + q.number, String(q.analysis || ''), String(q.correctAnswer || ''))
+            // 同一共享归并回填：先到主行缺材料/图片时由后到 xingcezhenti 行补齐，并重算 has_image。
+            backfillMergedQuestion(db, mergeTarget, {
+              groupMaterial: String(q.groupMaterial || ''), groupMaterialNo: Number(q.groupMaterialNo || 0),
+              images: imgs, paper: String(q.paperFile || f), region: String(q.region || ''), year: String(q.year || ''),
+              seq: Number(q.number || 0),
+            })
             stats.questions++
-            recomputeQuestionImageFlag(db, mergeTarget)
             continue
           }
           const finalCanon = canon
@@ -489,7 +480,7 @@ export function ingestXingceSource(ctx: any): any {
  *   loadPaper 首查触发 paperIndex 构建（快照命中 ~ms/卷）；1683 卷全量摄入走单事务。
  */
 export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
-  const { repoRoot, db, opts = {} } = ctx
+  const { repoRoot, dataDir, db, opts = {} } = ctx
   // 动态 import（paperData 体量大；R33 教训：必须在事务外 await）
   let loadPaper: any = null, buildPaperIndex: any = null
   try {
@@ -500,7 +491,7 @@ export async function ingestGwyZhentiSource(ctx: any): Promise<any> {
   }
   let papers: any[] = []
   try {
-    const idx = buildPaperIndex(repoRoot)
+        const idx = buildPaperIndex(repoRoot, false, dataDir)
     papers = idx.papers || []
   } catch (e: any) {
     const reason = '卷索引构建失败: ' + (e && e.message ? e.message : String(e))

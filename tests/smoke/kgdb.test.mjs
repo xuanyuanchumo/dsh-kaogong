@@ -77,7 +77,10 @@ test('SMOKE-KGDB-08b 源规格声明 id/tier/label/available/ingest（可扩展�
 
 test('SMOKE-MAT-04 naoku 摄入材料正文保真（主行 insQ + 归并回填均含 group_material）', () => {
   expect(implSrc.includes('matText, matNo, materialRef')).toBe(true)
-  expect(implSrc.includes("group_material=CASE WHEN LENGTH(question.group_material) = 0 THEN ? ELSE question.group_material END")).toBe(true)
+  // AUDIT-09：归并回填 SQL 收敛到共享 backfillMergedQuestion，naoku 归并分支通过同一函数只填空位回填材料/图片/富字段。
+  const upsertSrc = readSrc('src/adapters/poolUpsert.ts')
+  expect(upsertSrc.includes('export function backfillMergedQuestion') && upsertSrc.includes('group_material=CASE WHEN COALESCE(LENGTH(question.group_material),0) = 0 THEN ? ELSE question.group_material END')).toBe(true)
+  expect(implSrc.includes('backfillMergedQuestion(db, mergeTarget') && implSrc.includes('groupMaterial: matText')).toBe(true)
 })
 
 test('SMOKE-MAT-05 错题快照/回炉/补录三路材料保真', () => {

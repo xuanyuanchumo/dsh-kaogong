@@ -19,10 +19,11 @@
  *   源实现**只允许**认识上游格式（适配层职责）；
  *   存储层与内核层不认识任何具体上游。
  */
-import { existsSync, statSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { REPOS_META } from '../shared/manifest.js'
 import { naokuSourceFingerprint } from './naoku.js'
+import { defaultSourceFingerprint } from './poolSourceFingerprint.js'
 import { ingestNaokuSource, ingestXingceSource, ingestGwyZhentiSource } from './poolSourceImpls.js'
 import { ingestXingceAppSource, ingestTuxingSource, ingestQiuzhaoSource, ingestCeaSource } from './poolSourceJson.js'
 import { ingestMethodologySource, ingestKadianNodes, ingestDocAssetsSource } from './poolSourceKnowledge.js'
@@ -77,10 +78,10 @@ export interface SourceSpec {
   /**
    * cycle-61 v9-b：**源指纹**（增量重建的判据）。
    *
-   * 语义：同一次内容对应同一个字符串；内容变了指纹必变。默认实现 = 源根目录的
-   * mtimeMs（目录项变更会刷新目录 mtime；子文件内容编辑不一定刷新——对本题库集合
-   * 足够，因为上游仓库更新以「新增/替换文件」为主）。需要更精确的源可自行覆盖
-   * （如 naoku 用 `.naoku.db` 文件 mtime）。
+   * 语义：同一次内容对应同一个字符串；内容变了指纹必变。默认实现 = 递归源目录树
+   * 元数据指纹（数据/文本文件相对路径+大小+mtime，媒体文件仅路径集合，跳过 .git/符号链接），
+   * 见 poolSourceFingerprint.ts——原地修改已有子文件也能检出，不再只依赖父目录 mtime。
+   * 需要更精确的源可自行覆盖（如 naoku 用分片/本地投影内容流式哈希）。
    *
    * 为什么放在注册表而不是编排器：增量判据与「这个源长什么样」强相关，
    * 属于源自己的知识；编排器只负责比对（可扩展性枢纽纪律）。
@@ -97,8 +98,8 @@ export function fingerprintOf(spec: SourceSpec, ctx: SourceContext): string {
   try {
     if (typeof spec.fingerprint === 'function') return String(spec.fingerprint(ctx) || '')
   } catch { return '' }
-  // 默认：源根目录 mtime（目录项增删会刷新；子文件内容编辑不一定——见 SourceSpec.fingerprint 注释）
-  try { return String(statSync(join(ctx.repoRoot, spec.id)).mtimeMs) } catch { return '' }
+  // 默认：递归目录树元数据指纹（见 poolSourceFingerprint.ts；失败 → '' → 上层保守重跑）
+  try { return defaultSourceFingerprint(ctx.repoRoot, spec.id) } catch { return '' }
 }
 
 /** 全部源的指纹快照（增量重建判据；不可用源不计入） */

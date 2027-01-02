@@ -116,6 +116,9 @@ export async function handlePoolRebuild(ctx: any, query: any): Promise<any> {
         try { invalidateMain('rebuild:worker-done') } catch { /* 失效失败由下次按需重算兜底 */ }
         if (job.state !== 'canceled') {
           job.state = 'done'
+          // 后台（默认异步）重建与同步分支共用统一失效广播：worker 内的广播是独立模块实例，
+          // 不会清主线程 kgCache/本地订阅缓存；这里必须在提交完成后补发一次。
+          if (!signal?.aborted && job.state !== 'canceled') { try { if (typeof broadcast === 'function') broadcast('question', 'rebuild') } catch { /* 失效不覆盖提交结果 */ } }
           // 可选观测预热不挂在重建作业完成/退出路径上；它有自己的受管任务与卸载取消。
           if (dataDir) { try { prewarmPoolSnapshot(dataDir, 0) } catch { /* 仅影响缓存冷热，按需可取数 */ } }
         }

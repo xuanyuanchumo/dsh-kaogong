@@ -248,7 +248,7 @@ export function upsertWrongEntry(wsKey: string, w: any): boolean {
     )
     // 在线答错命中旧补录错题后，origin_batch 表示历史导入来源，不应再驱动撤销删除。
     if (w.historicalOnline && !w.fromImport) {
-      db.prepare('UPDATE wrong_book SET origin_batch=NULL WHERE ws=? AND sig=?').run(String(wsKey), String(w.sig))
+      db.prepare('UPDATE wrong_book SET origin_batch=NULL, historical=0 WHERE ws=? AND sig=?').run(String(wsKey), String(w.sig))
     }
     return true
   } catch { return false }
@@ -259,6 +259,14 @@ export function removeWrongEntry(wsKey: string, sig: string): boolean {
   const db = poolDb()
   if (!db || !sig) return false
   try { db.prepare('DELETE FROM wrong_book WHERE ws=? AND sig=?').run(String(wsKey), String(sig)); return true }
+  catch { return false }
+}
+
+/** 显式重置整个工作区的错题镜像（仅 /api/progress reset 使用；普通快照同步不得全删）。 */
+export function clearWrongBook(wsKey: string): boolean {
+  const db = poolDb()
+  if (!db) return false
+  try { db.prepare('DELETE FROM wrong_book WHERE ws=?').run(String(wsKey)); return true }
   catch { return false }
 }
 

@@ -53,7 +53,7 @@ src/
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
 │   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
 │   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
-│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）· 人工裁决投影在 adapters/questionReview.ts
+│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）+ backfillMergedQuestion 跨源归并统一回填 + content_fp 家族回填 · 人工裁决投影在 adapters/questionReview.ts
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── ownedWorker.ts 一次性线程的所有权：结果交付、取消、真实退出分离，不把超时报为回收
@@ -91,7 +91,7 @@ src/
 │   ├── naoku.ts / naokuImage.ts      深度题库投影原子合并/来源指纹校验（无 sqlite 运行时连接）+ 配图媒体引用
 │   ├── tuxing.ts       图推
 │   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
-│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移 · poolMaintenance.ts 派生引用清理/回填/FTS
+│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移 · poolMaintenance.ts 派生引用清理/回填/FTS · poolSourceFingerprint.ts 默认递归源指纹 · huasheng13Index.ts 快照 dataDir
 │   ├── questionReview.ts 人工答案本机裁决（question_review 用户态）+ 统一有效答案投影 + 重建回放
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META

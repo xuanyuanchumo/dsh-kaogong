@@ -217,7 +217,14 @@ export function contentFingerprint(stem: any, options: any): string {
       while ((m = re.exec(raw)) !== null) {
         // 取 basename 去扩展名（内容寻址文件名主体）：kgimg:///path 形态统一取末段；
         // 去扩展名规避「DB 记 .webp / 磁盘 .png」差异（cycle-21 实测）破坏跨源合并。
-        const src = String(m[1] || '').split(/[\\/]/).pop() || ''
+        const rawSrc = String(m[1] || '')
+        // data:image/svg+xml 内联图没有文件名，取内容哈希作为稳定因子（不同顶层 SVG 不误并，同 SVG 同因子）。
+        if (/^data:image\/svg\+xml/i.test(rawSrc)) {
+          const h = createHash('sha1').update(rawSrc).digest('hex').slice(0, 16)
+          if (h) srcs.push('svg:' + h)
+          return
+        }
+        const src = rawSrc.split(/[\\/]/).pop() || ''
         const stemName = src.replace(/\.[a-z0-9]+$/i, '')
         if (stemName) srcs.push(stemName.toLowerCase())
       }

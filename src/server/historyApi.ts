@@ -29,7 +29,7 @@ import { poolDb, putImportBatch, undoSImportBatch, enqueueUserWrite } from '../a
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readImportBatches, upsertWrongEntry, removeWrongEntry } from './reviewStore.js'
 // cycle-72 BL-API-10：补录错题也要按五箱间隔写 srsDueAt（否则永不到期，研究 33 §4.4）
-import { kgSrsDueAt, kgTrimWrongBook, kgLikeContains } from '../shared/kernel.js'
+import { kgSrsDueAt, kgTrimWrongBook, kgDroppedWrongSigs, kgLikeContains } from '../shared/kernel.js'
 import { poolRowToQuestion } from './poolProjection.js'
 import { applyEffectiveReview } from '../adapters/questionReview.js'
 import { kgDayKey } from '../shared/kernel.js'
@@ -224,6 +224,7 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
     const list = Array.isArray(post && post.entries) ? post.entries : (post && post.contentSig ? [post] : [])
     if (!list.length) return { error: '缺少 entries（至少一条 {contentSig|question, result}）', ...errFields('BAD_REQUEST', '补录需要至少一条记录') }
     const p = loadProgress(wsRaw)
+    const wrongBeforeImport = Array.isArray(p.wrongBook) ? p.wrongBook.slice() : []
     p.wrongBook = p.wrongBook || []
     p.importedSigs = p.importedSigs || {}      // sig → batchId（幂等台账）
     p.importBatches = p.importBatches || {}    // batchId → { sigs, at, source }（撤销索引）
@@ -338,6 +339,28 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
         for (const k of sigKeys.slice(0, sigKeys.length - IMPORT_SIG_CAP)) delete p.importedSigs[k]
       }
       saveProgress(wsRaw, p)
+      // 补录把错题推过容量上限时，被淘汰项只从 JSON 删除会留下库侧“幽灵错题”；
+      // 显式清理与 saveProgress 同队列，排在镜像之后（在线/撤销删除仍各自负责）。
+      try {
+        const trimmed = kgDroppedWrongSigs(wrongBeforeImport, p.wrongBook)
+        if (trimmed.length) {
+          const key = store.wsKey ? store.wsKey(wsRaw) : String(wsRaw || 'default')
+          const enqueue = typeof store.enqueueWrite === 'function' ? store.enqueueWrite : enqueueUserWrite
+          const kept = new Set<string>((p.wrongBook || []).map((w: any) => String(w && w.sig || '')).filter(Boolean))
+          enqueue(() => {
+            for (const s of trimmed) removeWrongEntry(key, s)
+            if (trimmed.length && kept.size) {
+              try {
+                const db = poolDb()
+                if (db) {
+                  const rows = db.prepare('SELECT sig FROM wrong_book WHERE ws=?').all(key)
+                  for (const row of rows) if (!kept.has(String(row.sig))) removeWrongEntry(key, String(row.sig))
+                }
+              } catch { /* 尽力而为 */ }
+            }
+          })
+        }
+      } catch { /* 库侧清理失败不阻断补录，JSON 权威已裁剪 */ }
       // v9：镜像到实体表（可 SQL 审计；失败静默——JSON 台账仍是兼容写回）
       try {
         const key = store.wsKey ? store.wsKey(wsRaw) : String(wsRaw || 'default')
@@ -393,7 +416,8 @@ export function makeHistoryApi({ store, repoRoot = '', dataCtx, readHistorySearc
       undoSImportBatch(poolDb(), key, batchId)
       // 只删本批次实际从 JSON 移除的错题；在线接管的条目不在 removedWrongSigs 中，库行保留。
       // 与 saveProgress 镜像同队列且排在其后，旧镜像不得把已撤销行写回。
-      enqueueUserWrite(() => {
+      const enqueue = typeof store.enqueueWrite === 'function' ? store.enqueueWrite : enqueueUserWrite
+      enqueue(() => {
         for (const s of removedWrongSigs) removeWrongEntry(key, s)
       })
     } catch { /* 镜像失败不影响撤销主链路 */ }

@@ -23,6 +23,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { join, basename, relative, dirname, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { parseFrontmatter, parseOverview, parsePaperText, } from './paperParse.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
@@ -32,11 +33,13 @@ const PAPER_REPO = 'gwy-zhenti'
 const INDEX_TTL = 60_000
 
 let paperIndex: any = { ts: 0, data: null }
+let paperDataDir: string | null = null
 
 /** cycle-16 数据根热变更：作废内存索引缓存并取消在途预热（旧线程不等待，shutdown 另走有界真实回收） */
 export function resetPaperIndex() {
   cancelPaperPrewarm()
   paperIndex = { ts: 0, data: null }
+  paperDataDir = null
 }
 
 function safeRead(p: any, max = 400000) {
@@ -46,7 +49,8 @@ function safeReaddir(p: any) { try { return readdirSync(p) } catch { return [] }
 function isDir(p: any) { try { return statSync(p).isDirectory() } catch { return false } }
 
 /** 构建真题卷索引：递归遍历 gwy-zhenti；磁盘快照缓存（1683 卷约 30s→首建一次，之后 ~10ms） */
-const INDEX_FILE = () => join(process.cwd(), 'data', '.paper-index.json')
+/** 快照写入的隔离数据根；旧调用未传时保留 cwd/data 兼容，HTTP/摄入生产调用必须传 DATA_DIR。 */
+const INDEX_FILE = () => join(paperDataDir || join(process.cwd(), 'data'), '.paper-index.json')
 
 /* ── cycle-14 性能改造：把「扫盘 → 逐文件解析 → 聚合」拆成三段可复用助手 ──
  * 同步 buildPaperIndex 仍用于摄入 worker 与索引一致性测试（保留原行为）。
@@ -106,6 +110,21 @@ function buildPaperRecord(root: any, full: any) {
 }
 
 /** 第三段：聚合维度（按科目/省份）+ 快照落盘 + 写进程缓存。sync/分块两路径共用同一实现。 */
+function sourceTreeHash(repoRoot: any): string {
+  try {
+    const root = join(String(repoRoot || ''), PAPER_REPO)
+    const files = collectPaperFiles(root)
+    const h = createHash('sha1')
+    for (const f of files) {
+      try {
+        const st = statSync(f)
+        h.update(relative(root, f).replace(/\\/g, '/') + '|' + st.size + '|' + st.mtimeMs + '\n')
+      } catch { /* 扫描间隙消失 */ }
+    }
+    return 'tree:' + h.digest('hex')
+  } catch { return '' }
+}
+
 function aggregateIndex(now: any, papers: any, repoRoot: any = '') {
   const bySubject: any = {}
   for (const p of papers) (bySubject[p.subject] = bySubject[p.subject] || []).push(p)
@@ -137,7 +156,7 @@ function aggregateIndex(now: any, papers: any, repoRoot: any = '') {
     }
   }).sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 
-  const data = { schemaVersion: 2, root: String(repoRoot || ''), papers, subjects, provinces, total: papers.length, builtAt: new Date().toISOString() }
+  const data = { schemaVersion: 2, root: String(repoRoot || ''), sourceHash: sourceTreeHash(repoRoot), papers, subjects, provinces, total: papers.length, builtAt: new Date().toISOString() }
   // 落盘快照（失败不影响业务：下次现场重建）。先写临时文件再原子替换，预热 worker 与摄入线程不会让读者看到半截 JSON。
   try {
     const f = INDEX_FILE()
@@ -155,7 +174,8 @@ function aggregateIndex(now: any, papers: any, repoRoot: any = '') {
   return data
 }
 
-export function buildPaperIndex(repoRoot: any, force = false) {
+export function buildPaperIndex(repoRoot: any, force = false, dataDir?: string) {
+  if (dataDir) paperDataDir = String(dataDir)
   const now = Date.now()
   // 代际令牌：同步重建一经启动即作废进行中的分块预热（否则两路并发扫盘互相争抢，首查反而变慢——cycle-14 实测 31.5s 教训）
   prewarmRun++
@@ -198,7 +218,22 @@ const livePrewarmWorkers = new Map<Worker, Promise<void>>()
 function isValidSnapshotFor(snap: any, repoRoot: any): boolean {
   if (!snap || snap.schemaVersion !== 2 || !(snap.total > 0) || !Array.isArray(snap.papers)) return false
   const want = resolve(String(repoRoot || ''))
-  return typeof snap.root === 'string' && snap.root.length > 0 && resolve(snap.root) === want
+  if (!(typeof snap.root === 'string' && snap.root.length > 0 && resolve(snap.root) === want)) return false
+  // 源内容变化（同名卷修订/增删）必须让快照失效。旧快照无 sourceHash 时允许一次重建，
+  // 重建后写入新指纹；只校验 root 会让陈旧索引永久命中。
+  try {
+    if (!snap.sourceHash) return false
+    const root = join(String(repoRoot || ''), PAPER_REPO)
+    const files = collectPaperFiles(root)
+    const h = createHash('sha1')
+    for (const f of files) {
+      try {
+        const st = statSync(f)
+        h.update(relative(root, f).replace(/\\/g, '/') + '|' + st.size + '|' + st.mtimeMs + '\n')
+      } catch { /* 文件在扫描后消失：不纳入清单，下一次重建会重新确认 */ }
+    }
+    return String(snap.sourceHash) === 'tree:' + h.digest('hex')
+  } catch { return false }
 }
 
 function readValidSnapshot(repoRoot: any): any | null {
@@ -236,7 +271,8 @@ export async function stopPaperPrewarm(timeoutMs = 300): Promise<boolean> {
   finally { if (timer) clearTimeout(timer) }
 }
 
-export function prewarmPaperIndex(repoRoot: any) {
+export function prewarmPaperIndex(repoRoot: any, dataDir?: string) {
+  if (dataDir) paperDataDir = String(dataDir)
   if (prewarmStarted) return
   prewarmStarted = true
   const myRun = ++prewarmRun
@@ -253,7 +289,7 @@ export function prewarmPaperIndex(repoRoot: any) {
       if (snap) { paperIndex = { ts: now, data: snap }; return }
       // ③ 快照缺失/失效：在独立受管线程内重建并原子落盘，主线程零同步扫盘
       const w = new Worker(new URL('./paperIndexWorker.js', import.meta.url), {
-        workerData: { repoRoot: String(repoRoot || '') },
+        workerData: { repoRoot: String(repoRoot || ''), dataDir: paperDataDir || join(process.cwd(), 'data') },
         resourceLimits: { maxOldGenerationSizeMb: 256 },
       })
       prewarmWorker = w

@@ -696,3 +696,21 @@ export function kgTrimWrongBook(list: any, max: number = 300): any[] {
     .sort((a, b) => (a.m - b.m) || (b.t - a.t) || (a.i - b.i))
   return ranked.slice(0, cap).map(r => r.w)
 }
+
+/**
+ * 显式淘汰差集：返回旧错题集合里不再被新集合保留的 sig（trim / reset 后调用方据此清理库镜像）。
+ * 仅作显式容量/重置操作使用；普通旧快照镜像不得调用它做差集删除。
+ */
+export function kgDroppedWrongSigs(previous: any, next: any): string[] {
+  const keep = new Set<string>()
+  for (const w of (Array.isArray(next) ? next : [])) {
+    if (w && typeof w === 'object' && w.sig != null && String(w.sig)) keep.add(String(w.sig))
+  }
+  const out: string[] = []
+  for (const w of (Array.isArray(previous) ? previous : [])) {
+    if (!w || typeof w !== 'object' || w.sig == null) continue
+    const s = String(w.sig)
+    if (s && !keep.has(s) && !out.includes(s)) out.push(s)
+  }
+  return out
+}

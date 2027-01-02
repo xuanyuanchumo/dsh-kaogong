@@ -5,7 +5,7 @@ updated: 2027-01-02
 ---
 # dsh-kaogong 数据流向与交互业务图
 
-> 现行基线：v1.57.0 开发线 + AUDIT-08（迭代 VII 数据流向收敛）。本文只描述当前实码；旧 v1.31 的“文件直读/保留直读面”矩阵已由现实现取代（I-DB-1）。
+> 现行基线：v1.57.0 开发线 + AUDIT-09（迭代 VIII 全链路质量收敛）。本文只描述当前实码；旧 v1.31 的“文件直读/保留直读面”矩阵已由现实现取代（I-DB-1）。
 
 ## 1. 全链路
 
@@ -43,11 +43,11 @@ updated: 2027-01-02
 |---|---|---|
 | 题目/关系/出处/解析版本/试卷/知识节点 | `.kaogong.db` 派生域（重建可重灌） | 只经适配摄入；`/api/pool/rebuild` 受管 worker；域未就绪 `dataGate.ensureDomain` 按需摄入 |
 | 人工答案裁决 | `question_review`（用户态，本机持久） | `/api/pool/review` 事务写 + 派生标记、错题答案快照同步；所有读/判分经 `applyEffectiveReview` 优先投影，不覆写上游题 |
-| 错题本 | `wrong_book` 库优先；库空/旧 ws 才 JSON 兜底 | 在线判分/回炉/主动标记/模考写；整本镜像**纯增量 UPSERT**，绝不以 JSON 缺席删库；显式删除 `/api/wrong/remove` 与撤销经统一写队列在旧镜像之后执行 |
+| 错题本 | `wrong_book` 库优先；库空/旧 ws 才 JSON 兜底 | 在线判分/回炉/主动标记/模考写；整本镜像**纯增量 UPSERT**，绝不以 JSON 缺席删库；显式删除 `/api/wrong/remove`、撤销、`/api/progress reset` 与 300 容量淘汰的残留清理经统一写队列在旧镜像之后执行 |
 | 标量进度/学习计划/记忆/统计快照 | `progress/<ws>.json`（per-ws，原子写）为主；学习事件流水 `study_event` 为辅 | `saveProgress` 原子写后同步入队镜像 `user_kv`/`wrong_book`，失败计数可查不阻断用户操作；统计/计划仍读 JSON，错题/补录库优先 |
 | 补录台账 | JSON `importedSigs/importBatches` 兼容 + `import_batch/import_item` 库侧可审计 | 服务端用 `questionSig`（v4：stem前200字+归一选项）重算，拒绝伪造/不一致 contentSig；撤销释放批次指纹并仅移除纯补录错题，在线接管后的错题保留；库台账过滤 undone |
 | 方法论 | `knowledge` SQL 表（`buildIndexFromRows` 读库，不再读磁盘语料）；BM25/覆盖/trace 同源 | 适配层在摄入时将方法论/技能/考点/文档写入 knowledge/asset/relation；素材媒体仍按路径引用由安全媒体端点流式读取 |
-| 真题卷 | `paper/paper_material/question` 池表；浏览/模考/专题均 `poolLoadPaper`/池读层 | gwy-zhenti 适配快照按 repoRoot 归属校验；媒体 `/api/paper-img` 按安全边界流式读取上游文件，不属于题目事实直读 |
+| 真题卷 | `paper/paper_material/question` 池表；浏览/模考/专题均 `poolLoadPaper`/池读层 | gwy-zhenti 适配快照隔离在显式 dataDir，并按 repoRoot+sourceHash 校验；域就绪后筛选空集为正常 `ready:true`，不存在卷结构化 `BAD_REQUEST`；媒体 `/api/paper-img` 仅 GET 读取上游文件，不属于题目事实直读 |
 | 图片 | 内容寻址文件只引用不复制；题面 `stem/options/group_material` 转 `kgimg://`；`images` 资产清单仅题面/选项/材料/有效上游 `img_refs`，不含解析图 | 媒体端点（`/api/kg-img` 等）只读、路径归一+白名单扩展名；`has_image` 是候选证据聚合，不代表文件可读或可展示配额 |
 
 ## 2. 抽题与学习闭环

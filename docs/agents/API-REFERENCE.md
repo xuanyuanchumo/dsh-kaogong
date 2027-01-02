@@ -1,13 +1,13 @@
 ---
 title: API 参考（端点清单由 manifest 自动生成，语义说明手写）
 status: current
-updated: 2026-12-20
+updated: 2027-01-02
 ---
 # API 参考
 
 > 所有端点前缀：宿主通道 `/kaogong/api/*`，独立端口通道 `/api/*`（两侧都接受带前缀路径）。
 > 隔离参数：`?ws=<workspace>`（缺省为 `default`；服务端 slug+sha1-8 命名空间分文件）。
-> 错误约定：业务性失败返回 `{error, code?, retryable?, hint?}` 且通常 **HTTP 200**（如 `POOL_NOT_READY`；UI 卡片级降级，不 5xx 冒泡）；**路由层** `BAD_REQUEST` → **400**（缺参/非法参数/非法 JSON/不完整请求体）、`METHOD_NOT_ALLOWED` → 405、`UNKNOWN_API` → 404、`PAYLOAD_TOO_LARGE` → 413、`FORBIDDEN_*` → 403；基础设施异常才 500。
+> 错误约定：业务性失败返回 `{error, code?, retryable?, hint?}` 且通常 **HTTP 200**（如 `POOL_NOT_READY`；UI 卡片级降级，不 5xx 冒泡）；**路由层** `BAD_REQUEST` → **400**（缺参/非法参数/非法 JSON/不完整请求体；AUDIT-09 起 `/api/paper` 等已就绪域的不存在卷 id 也返回结构化 `BAD_REQUEST`）、`METHOD_NOT_ALLOWED` → 405、`UNKNOWN_API` → 404、`PAYLOAD_TOO_LARGE` → 413、`FORBIDDEN_*` → 403；基础设施异常才 500。媒体端点仅接受 GET，非 GET 返回结构化 405；HTTP 200 的业务软失败/未就绪/fallback 响应强制 `Cache-Control: no-store`。统一检索信封与 groups 透传 `error/code/retryable/hint/degraded/aborted`。
 > 路由准入：宿主同源通道显式 `auth: 'required'`（无凭证 401、恶意 Origin 403）；独立端口只绑 127.0.0.1，对可信本机来源/无 Origin 请求按需发 CORS 响应头，跨站写拒绝 403。请求体断开/Content-Length 不足一律 400 且不进入业务域。
 
 ## 〇、这份文档怎么保证不漂移

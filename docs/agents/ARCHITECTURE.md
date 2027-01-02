@@ -67,7 +67,7 @@ ctx.inject(['webServer'], (injected) => {
 async function handleApi(path, params, post, method, wsRaw, port) {
   // OPTIONS/方法准入读 manifest；未声明路径返回 404；错误统一经 statusForPayload
   if (path.startsWith('/api/repos')) { const r = await repoManager.handle(...); if (r) return r }
-  for (const d of API_DOMAINS) {       // 域顺序：methodology、srs、history、paper、pool、tuxing、naoku-img 等
+  for (const d of API_DOMAINS) {       // 域顺序：methodology、srs、history、pool、tuxing、paper、data、imgsearch；显式 await 每域，undefined 表示不接管
     const r = await d.handle(path, params, post, method, wsRaw)
     if (r !== undefined) return r
   }
@@ -82,7 +82,7 @@ async function handleApi(path, params, post, method, wsRaw, port) {
   root 由 `dataRoot.resolveReposRoot()` 解析（env `KG_REPOS_DIR` > `data/repos-config.json`
   > 开发态上级目录 > `<用户数据根>/repos` 托管默认）。安装/删除/换根 → `rebuildDomains()`：
   新 root 重建域 + 三级缓存失效（`resetPaperIndex` / `resetNaoku` / `graphCache.clear`）。
-  新根换代 `buildDomains` + 缓存失效 + 旧代受管资源退役。**同根 mirror 配置刷新不更换域代次**（AUDIT-08：避免旧回填/只读 worker 逃过关闭）。**纪律：路径是运行期事实，不是加载期常量**（教训⑫⑬）。
+  新根换代 `buildDomains`（先幂等 `wireDataEvents()` 重绑缓存订阅）+ 缓存失效 + 旧代受管资源退役；换根显式 abort 旧 token，`aiBridge` 仅在最终卸载关闭。**同根 mirror 配置刷新不更换域代次**（AUDIT-08/09）。**纪律：路径是运行期事实，不是加载期常量**（教训⑫⑬）。
 - 域模块返回 `undefined` 表示「不是我的路由」，继续下一个；返回对象即响应体。
 - **二进制端点**（`/api/paper-img`、`/api/naoku-img`、`/api/tuxing-img`、`/api/kg-img`）在 JSON 链路**之前**分流，直接 `pipe` 文件流。
 - 隔离：所有写路径按 `?ws=<workspace>` 哈希命名，落 `<用户数据根>/progress/<slug>-<hash8>.json`；

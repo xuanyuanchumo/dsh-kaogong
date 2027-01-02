@@ -68,7 +68,7 @@ function mdTitle(content: string, fallback: string): string {
  * 题 ↔ 方法论的连接在 ingestKadianNodes 做（题的 kadian → 考点节点 → 考点所属方法论文档）。
  */
 export async function ingestMethodologySource(ctx: any): Promise<any> {
-  const { repoRoot, db } = ctx
+  const { repoRoot, dataDir, db } = ctx
   const stats = { knowledge: 0, assets: 0, relations: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   if (!existsSync(join(repoRoot, 'huasheng13'))) {
     return { source: 'huasheng13', ...stats, skipped: true, reason: 'huasheng13 语料未安装（题库管理可装）' }
@@ -90,7 +90,7 @@ export async function ingestMethodologySource(ctx: any): Promise<any> {
 
     if (buildIndex) {
       try {
-        const idx = buildIndex(join(repoRoot, 'huasheng13'))
+        const idx = buildIndex(join(repoRoot, 'huasheng13'), { dataDir })
         for (const doc of idx.docs) {
           const ok = putKnowledge(db,
             'hs13:' + doc.id, 'methodology', String(doc.moduleLabel || ''),

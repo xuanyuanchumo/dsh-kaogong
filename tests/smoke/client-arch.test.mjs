@@ -73,7 +73,8 @@ test('cycle-14 索引预热：分块构建不阻塞 + 启动接线可关 + harne
   // 本次修复：预热迁到受管 worker（主线程不再 setImmediate 分片扫盘）；意图仍是「启动可关 + 后台预热不阻塞」。
   expect(/export function prewarmPaperIndex/.test(paperData) && /new Worker\(/.test(paperData) && /paperIndexWorker\.js/.test(paperData)).toBe(true)
   expect(/export async function stopPaperPrewarm/.test(paperData)).toBe(true)
-  expect(httpSrc.includes('prewarmPaperIndex(getRepoRoot())') && /prewarm = options\.prewarm !== false/.test(httpSrc)).toBe(true)
+  // AUDIT-09：预热快照必须落到隔离数据根（数据根随调用显式传参，不能写死包内 cwd/data）。
+  expect(httpSrc.includes('prewarmPaperIndex(getRepoRoot(), needDeps().dataDir)') && /prewarm = options\.prewarm !== false/.test(httpSrc)).toBe(true)
 })
 
 test('C29-02/03 展示契约细项：纯函数防御 ≥2 + 隐藏隔离键', () => {
