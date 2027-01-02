@@ -112,7 +112,7 @@ export function practiceSessionStats(db: any, ws: string): any {
 export function putImportBatch(db: any, ws: string, batch: any, items: any[] = []): boolean {
   if (!db || !ws || !batch || !batch.batchId) return false
   try {
-    db.exec('BEGIN')
+    db.exec('BEGIN IMMEDIATE')
     db.prepare(
       `INSERT INTO import_batch(ws,batch_id,at,source,book,total,accepted,conflicts,rejected,imported_total,status,undone_at)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)

@@ -194,7 +194,7 @@ export async function openPoolDb(dataDir: string, opts: { rebuild?: boolean } = 
     // 在**事务内**清空，失败整体回滚 → 旧数据完好。
     if (opts.rebuild) {
       try {
-        db.exec('BEGIN')
+        db.exec('BEGIN IMMEDIATE') // 写锁从开头取得，避免升级写锁时绕过 busy_timeout
         clearPoolTables(db)
         db.exec('COMMIT')
       } catch (e: any) {
