@@ -99,7 +99,8 @@ export function questionToLegacyRow(d: any): any {
      * 原实现读 `d.sources[0].source`，而 `poolQuestionDetail` 的出处行用 **`source_id`**
      * ——读错字段 → 恒落 `'pool'` 兜底 → 徽章只说「统一题库」，看不出真实外源库。
      */
-    source: (s0 && (s0.source_id || s0.source)) || d.source_id || '',
+    // AUDIT-10：主来源以 question.source_id 为准；多源合并/筛选时不得被字母序的其他来源覆盖。
+    source: d.source_id || (s0 && (s0.source_id || s0.source)) || '',
     /** 出处链：按 sourceId 去重合并（一题可能在多套卷/多源出现，逐条列会刷屏） */
     sources: mergeSources(d.sources),
     sourceCount: (d.sources || []).length,
@@ -238,9 +239,19 @@ export function poolQuestionDetail(db: any, canonicalId: string): any {
     if (!raw) return null
     // 所有调用此函数的池视图/练习/回炉/试卷读层都经同一有效答案投影。
     const [q] = applyEffectiveReview(db, [raw]) as any[]
-    const sources = db.prepare(
+    const sourceRows = db.prepare(
       'SELECT source_id, local_key, paper, region, year, seq FROM question_source WHERE canonical_id = ? ORDER BY source_id, paper',
     ).all(canonicalId)
+    /**
+     * AUDIT-10：主来源置首（其余保持既有 source_id,paper 相对顺序）。
+     * 跨源归并后 gwy-zhenti 字母序早于 naoku；若仍按字母序，sources[0]/source 徽章
+     * 会把 naoku 主行显示成 gwy-zhenti，并使按主来源过滤的断言与用户可见来源漂移。
+     */
+    const primarySource = String(q.source_id || '')
+    const sources = primarySource
+      ? [...sourceRows.filter((s: any) => String(s.source_id || '') === primarySource),
+         ...sourceRows.filter((s: any) => String(s.source_id || '') !== primarySource)]
+      : sourceRows
     const relations = db.prepare(
       'SELECT rel_type, src_kind, src_id, dst_kind, dst_id, weight FROM relation WHERE src_id = ? OR dst_id = ? LIMIT 60',
     ).all(canonicalId, canonicalId)

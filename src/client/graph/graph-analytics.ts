@@ -203,6 +203,9 @@ import { C_BRAND, C_DANGER, C_MUTED, C_SUCCESS, C_WARN } from '../components/pri
         const l = raw && raw.layout
         if (!l || typeof l !== 'object') return null
         if (l.nodes && typeof l.nodes === 'object') return l.nodes
+        // 服务端 layeredLayout 输出 { id: { [nodeId]: {x,y} }, width, height }：
+        // 命中这个形态时取嵌套映射，不再遍历顶层键（顶层键为 'id'/'width'/'height'，永远读不到坐标）。
+        if (l.id && typeof l.id === 'object') return l.id
         let found = false
         for (const k of Object.keys(l)) {
           const v = l[k]

@@ -127,7 +127,8 @@ test('C33-01..04 补录真题卷通道 + 溯源元数据 + 错题本工作台', 
   expect(/buildPaperIndex/.test(histSrc33.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')), '真题卷目录扫描通道复辟').toBe(false)
   expect(histSrc33.includes('SELECT canonical_id, paper, region, year, seq, path FROM question_source'), '缺出处溯源').toBe(true)
   expect(svSrc33.includes('setModFilter') && svSrc33.includes("stateFilter === 'open'") && svSrc33.includes('当前筛选无条目')).toBe(true)
-  expect(svSrc33.includes('<KgHistoryImport api={api} />') && svSrc33.includes('data-kg-wb-srs') && svSrc33.includes('data-kg-wb-import')).toBe(true)
+  // AUDIT-09：补录卡显式接入 onChanged 回调以在补录/撤销后刷新父级错误本列表；仍须真实挂载组件。
+  expect(/<KgHistoryImport\s+api=\{api\}[^>]*\bonChanged=/.test(svSrc33) && svSrc33.includes('data-kg-wb-srs') && svSrc33.includes('data-kg-wb-import')).toBe(true)
   expect(svSrc33.includes('setExpanded') && svSrc33.includes('纸质补录')).toBe(true) // emoji 前缀已清理
 })
 

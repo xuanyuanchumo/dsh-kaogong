@@ -12,12 +12,12 @@ import { XINGCE_MODULES, getRandomQuestions } from '../adapters/repoData.js'
 // cycle-50 内核收敛：弱点权重公式走 shared/kernel 单一事实源
 import { moduleWeakness, weightedPickIndex, kgTakingCount } from '../shared/kernel.js'
 // cycle-72 BL-API-10：五箱间隔调度（间隔档 1/2/3/7/15 天的唯一事实源）
-import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgSrsBox, kgDayKey, kgPreviousDayKey, kgNormalizeOptions } from '../shared/kernel.js'
+import { kgSrsDueAt, kgSrsIsDue, kgSrsIntervalDays, kgSrsDueAtOf, kgTrimWrongBook, kgDroppedWrongSigs, kgSrsBox, kgDayKey, kgPreviousDayKey, kgNormalizeOptions } from '../shared/kernel.js'
 // v9：统一错题/补录层（库为权威读源，JSON 为兼容镜像）
 import { readWrongBook, wrongSummary, wrongDiagnostics, removeWrongEntry } from './reviewStore.js'
 // BL-ERR-03：统一错误码（响应追加 code/retryable/hint；既有 error 文案零改动）
 import { errFields } from '../shared/errors.js'
-import { poolDb } from '../adapters/poolDb.js'
+import { poolDb, enqueueUserWrite } from '../adapters/poolDb.js'
 import { effectiveQuestionForReview } from '../adapters/questionReview.js'
 
 /** T-022：Object.entries 在动态对象上会退化为 unknown，统一走此辅助保持 any 语义 */
@@ -50,7 +50,7 @@ const entries = (o: any): Array<[string, any]> => Object.entries(o || {})
  *   模板题干靠 options（每个题组的四个选项各不相同）自然区分——实测 296 题组
  *   的「选项唯一数 = 296」，拆得干干净净。
  */
-function questionSig(q: any) {
+export function questionSig(q: any) {
   return createHash('sha1')
     .update('v4|' + (q.stem || '').slice(0, 200) + '|' + kgOptionsKey(q.options))
     .digest('hex').slice(0, 12)
@@ -87,14 +87,18 @@ export function kgOptionsKey(options: any): string {
       try { obj = JSON.parse(s) } catch { return s }
     } else return s
   }
-  // 数组形态（富选项 [{key,label,html,is_answer}]）→ 归一成 {A:'文本'}
+  // 数组形态（naoku 富数组 key/html、xingce-app label/text、qiuzhao k/t/svg）→ {A:'文本'}
   if (Array.isArray(obj)) {
     const pairs: Array<[string, string]> = []
     obj.forEach((it: any, i: number) => {
       if (it == null) return
       if (typeof it !== 'object') { pairs.push([String.fromCharCode(65 + i), String(it)]); return }
-      const k = String(it.key ?? it.k ?? it.letter ?? String.fromCharCode(65 + i))
-      const v = it.label ?? it.html ?? it.text ?? it.value ?? it.content ?? ''
+      const structuredKey = it.key ?? it.k ?? it.letter
+      const labelLooksKey = typeof it.label === 'string' && /^[A-Za-z]$/.test(it.label.trim())
+      const k = String(structuredKey ?? (labelLooksKey ? it.label.trim() : String.fromCharCode(65 + i)))
+      const candidates = [it.html, it.text, it.t, it.value, it.content, it.svg]
+      if (!labelLooksKey || structuredKey != null) candidates.push(it.label)
+      const v = candidates.find(x => x != null && String(x) !== '') ?? ''
       pairs.push([k, String(v == null ? '' : v)])
     })
     // 键序归一（富选项数组本身有序，但仍统一走排序，与对象形态对齐）
@@ -143,8 +147,19 @@ function findWrongItem(list: any[], q: any): any {
   }
   return undefined
 }
+/** 每次请求的 progress 对象独立；累积 trim 淘汰的 sig，由写路径在同一 saveProgress 之后显式清库。 */
+const droppedWrongByProgress = new WeakMap<any, string[]>()
+function droppedSigsOf(progress: any): string[] {
+  return progress && typeof progress === 'object' ? (droppedWrongByProgress.get(progress) || []) : []
+}
+/** 容量裁剪后的权威保留集合：清理库侧时使用，覆盖旧库中未被本轮快照见过的残留行。 */
+const keptWrongByProgress = new WeakMap<any, string[]>()
+function keptSigsOf(progress: any): string[] {
+  return progress && typeof progress === 'object' ? (keptWrongByProgress.get(progress) || []) : []
+}
 function upsertWrong(progress: any, q: any) {
   progress.wrongBook = progress.wrongBook || []
+  const beforeTrim = progress.wrongBook.slice()
   const sig = questionSig(q)
   let item = findWrongItem(progress.wrongBook, q)
   if (!item) {
@@ -164,10 +179,22 @@ function upsertWrong(progress: any, q: any) {
       seq: Number(q.no || q.number || 0) || null,
       kadian: q.kadian || null,
       materialRef: q.materialRef || '',
-      groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0 }
+      groupMaterial: q.groupMaterial || '', groupMaterialNo: q.groupMaterialNo || 0,
+      lastUserAnswer: q.userAnswer != null && String(q.userAnswer).trim() ? String(q.userAnswer).trim().toUpperCase() : null }
     progress.wrongBook.push(item)
   }
   item.wrongCount++
+  // 在线答错命中「补录进入」的旧错题：转为在线所有，撤销原补录批次只撤历史流水，
+  // 不得删除当前在线错题/箱位/漏题计数；数据库镜像以 onlineOwned 清 origin_batch。
+  if (item.fromImport && !q.fromImport) {
+    item.historicalOnline = true
+    item.fromImport = null
+    item.historical = false
+  }
+  if (q.fromImport && !item.fromImport) item.fromImport = q.fromImport
+  item.lastResult = 'wrong'
+  // 每次答错都刷新「最近一次作答」，让错题复盘能显示「你选的/你的答案」（旧快照无该字段时按可选处理）。
+  if (q.userAnswer != null && String(q.userAnswer).trim()) item.lastUserAnswer = String(q.userAnswer).trim().toUpperCase()
   /**
    * 答错降箱：复习间隔缩短。
    *
@@ -200,11 +227,18 @@ function upsertWrong(progress: any, q: any) {
    * 不是「已掌握里最旧的」；而且补录路径压根没调它（可被灌到任意大）。
    */
   progress.wrongBook = kgTrimWrongBook(progress.wrongBook, 300)
+  keptWrongByProgress.set(progress, [...new Set<string>((progress.wrongBook || []).map((w: any) => String(w && w.sig || '')).filter(Boolean))])
+  const dropped = kgDroppedWrongSigs(beforeTrim, progress.wrongBook)
+  if (dropped.length) {
+    const prev = droppedSigsOf(progress)
+    droppedWrongByProgress.set(progress, [...new Set([...prev, ...dropped])])
+  }
   return sig
 }
 function resolveRetry(progress: any, q: any) {
   const item = findWrongItem(progress.wrongBook || [], q)
   if (!item) return null
+  item.lastResult = 'right'
   item.consecutive++
   // 答对升箱：间隔拉长。同 MA-03：走内核归一，避免 NaN/null 传播（见上条注释）
   item.box = kgSrsBox(kgSrsBox(item.box) + 1)
@@ -488,10 +522,20 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx, readWrong: readWron
       }
       p.wrongBook = (p.wrongBook || []).filter((w: any) => !removedSigs.has(String(w.sig)))
       saveProgress(wsRaw, p)
-      // v9：库侧同步删除（否则读路径库优先会「删了又回来」——经典双写不一致）
-      // cycle-75：库侧也要按实际命中的 sig 删（可能是升级后的新 sig，与入参不同）
-      let removedDb = removeWrongEntry(wsKeyOf(wsRaw), target)
-      for (const s of removedSigs) { if (s !== target) { try { removedDb = removeWrongEntry(wsKeyOf(wsRaw), s) || removedDb } catch { /* 单条失败不阻塞 */ } } }
+      // 库侧删除必须与 saveProgress 镜像同队列、排在其后：否则更早入队的旧整本镜像
+      // 可在同步 DELETE 之后把行重新写回（删了复活）。目标含三代 sig 兼容实际命中集合。
+      let removedDb = false
+      try {
+        const key = wsKeyOf(wsRaw)
+        const sigs = new Set<string>(removedSigs)
+        if (target) sigs.add(target)
+        const enqueue = typeof store.enqueueWrite === 'function' ? store.enqueueWrite : enqueueUserWrite
+        enqueue(() => {
+          for (const s of sigs) removeWrongEntry(key, s)
+        })
+        // 语义：已交给统一写队列顺序执行（成功/失败由队列白盒计数）。
+        removedDb = sigs.size > 0
+      } catch { removedDb = false }
       return { removed: before - p.wrongBook.length, remaining: p.wrongBook.length, dbSynced: removedDb }
     }
     /**
@@ -543,6 +587,28 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx, readWrong: readWron
       })
       saveProgress(wsRaw, p)
       const item = (p.wrongBook || []).find((w: any) => w.sig === sig)
+      // 容量裁剪是用户数据的显式淘汰，不能只从 JSON 移除而留库行（库优先读会立即复活）。
+      try {
+        const dropped = droppedSigsOf(p)
+        if (dropped.length) {
+          const key = wsKeyOf(wsRaw)
+          const enqueue = typeof store.enqueueWrite === 'function' ? store.enqueueWrite : enqueueUserWrite
+          const kept = keptSigsOf(p)
+          enqueue(() => {
+            for (const s of dropped) removeWrongEntry(key, s)
+            // 若确有淘汰，按最终权威集合精确清理；仅清理本 ws，不碰其它 ws 或 JSON 缺席的其它来源。
+            if (kept.length) {
+              const db = poolDb()
+              try {
+                if (db) {
+                  const rows = db.prepare('SELECT sig FROM wrong_book WHERE ws=?').all(key)
+                  for (const row of rows) if (!kept.includes(String(row.sig))) removeWrongEntry(key, String(row.sig))
+                }
+              } catch { /* 尽力而为；JSON 已是权威 */ }
+            }
+          })
+        }
+      } catch { /* 库侧清理尽力而为；JSON 已按权威裁剪 */ }
       return {
         ok: true, sig,
         box: item ? item.box : 1,
@@ -563,4 +629,4 @@ export function makeSrsApi({ repoRoot, store, pool, dataCtx, readWrong: readWron
 }
 
 /** 判分钩子：答错收集 / 错题回炉升箱（http.js 与 srs 域的唯一耦合点） */
-export const srsHooks = { upsertWrong, resolveRetry, questionSig }
+export const srsHooks = { upsertWrong, resolveRetry, questionSig, droppedSigsOf, keptSigsOf }

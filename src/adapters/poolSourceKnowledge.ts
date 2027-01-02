@@ -68,8 +68,8 @@ function mdTitle(content: string, fallback: string): string {
  * 题 ↔ 方法论的连接在 ingestKadianNodes 做（题的 kadian → 考点节点 → 考点所属方法论文档）。
  */
 export async function ingestMethodologySource(ctx: any): Promise<any> {
-  const { repoRoot, db } = ctx
-  const stats = { knowledge: 0, assets: 0, relations: 0, skipped: false, files: 0, lastError: '' }
+  const { repoRoot, dataDir, db } = ctx
+  const stats = { knowledge: 0, assets: 0, relations: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   if (!existsSync(join(repoRoot, 'huasheng13'))) {
     return { source: 'huasheng13', ...stats, skipped: true, reason: 'huasheng13 语料未安装（题库管理可装）' }
   }
@@ -90,13 +90,17 @@ export async function ingestMethodologySource(ctx: any): Promise<any> {
 
     if (buildIndex) {
       try {
-        const idx = buildIndex(join(repoRoot, 'huasheng13'))
+        const idx = buildIndex(join(repoRoot, 'huasheng13'), { dataDir })
         for (const doc of idx.docs) {
           const ok = putKnowledge(db,
             'hs13:' + doc.id, 'methodology', String(doc.moduleLabel || ''),
             doc.title, String(doc.text || '').slice(0, 65536), String(doc.rel || ''), 'huasheng13',
             JSON.stringify({ tables: doc.tables, formulas: doc.formulas, sections: doc.sectionCount, weight: doc.weight }))
           if (ok) { stats.knowledge++; stats.relations++ }
+          else {
+            stats.errorCount++
+            if (!stats.lastError) stats.lastError = '方法论文档写入失败: ' + String(doc.id || doc.rel || '')
+          }
           // 考点 MOC ↔ 原文（REFERENCES_DOC：知识节点层内连接）
           putRelation(db, 'REFERENCES_DOC', 'knowledge', 'hs13:' + doc.id, 'asset', 'huasheng13/' + String(doc.rel || ''), 1.0,
             JSON.stringify({ src: 'huasheng13', rule: 'doc-asset' }))
@@ -112,6 +116,10 @@ export async function ingestMethodologySource(ctx: any): Promise<any> {
       const dir = join(repoRoot, 'huasheng13', sub)
       for (const f of listFiles(dir, ['.md'], 1)) {
         if (putAsset(db, 'huasheng13', sub + '/' + f.rel, 'methodology-doc', f.size, '', f.mtime)) stats.assets++
+        else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '方法论资产写入失败: ' + sub + '/' + f.rel
+        }
       }
     }
 
@@ -125,7 +133,15 @@ export async function ingestMethodologySource(ctx: any): Promise<any> {
         const knId = 'skill:' + f.rel.replace(/\.md$/, '')
         if (putKnowledge(db, knId, 'skill', '通用', mdTitle(content, f.rel), content.slice(0, 65536),
           'kaogong-skill/skills/kaogong/references/' + f.rel, 'kaogong-skill')) stats.knowledge++
+        else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '技能文档写入失败: ' + knId
+        }
         if (putAsset(db, 'kaogong-skill', 'skills/kaogong/references/' + f.rel, 'skill-doc', f.size, '', f.mtime)) stats.assets++
+        else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '技能资产写入失败: ' + f.rel
+        }
       }
     }
   })
@@ -144,7 +160,7 @@ export async function ingestMethodologySource(ctx: any): Promise<any> {
  */
 export function ingestKadianNodes(ctx: any): any {
   const { db } = ctx
-  const stats = { knowledge: 0, relations: 0, skipped: false }
+  const stats = { knowledge: 0, relations: 0, skipped: false, errorCount: 0, lastError: '' }
   try {
     const kadians = db.prepare(
       `SELECT DISTINCT dst_id k FROM relation WHERE rel_type = 'BELONGS_TO' AND dst_kind = 'kadian' AND LENGTH(dst_id) > 0`,
@@ -157,6 +173,10 @@ export function ingestKadianNodes(ctx: any): any {
         const kadian = String(r.k)
         const module = String(kadian).split('/')[0].trim()
         if (putKnowledge(db, 'kadian:' + kadian, 'kadian', module, kadian, '', '', 'derived')) stats.knowledge++
+        else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '考点节点写入失败: ' + kadian
+        }
       }
       // ② 考点 → 方法论文档（数据驱动连接——cycle-35 v2 修正）。
       // ⚠️ kadian 首段是**大类**（图形推理/人文常识/倍数…），不是模块名——按字面猜永远 miss
@@ -192,7 +212,10 @@ export function ingestKadianNodes(ctx: any): any {
             stats.relations++
           }
         }
-      } catch { /* 连接失败不阻塞节点入库 */ }
+      } catch (e: any) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '考点→方法论连接失败: ' + String((e && e.message) || e)
+      }
     })
   } catch (e: any) {
     return { source: 'kadian', ...stats, skipped: true, reason: '考点节点摄入异常: ' + (e && e.message) }
@@ -273,7 +296,7 @@ const DOC_ONLY_SOURCES: Array<{ id: string, tier: string, upstream: string }> = 
 
 export function ingestDocAssetsSource(ctx: any): any {
   const { repoRoot, db } = ctx
-  const stats = { assets: 0, knowledge: 0, relations: 0, skipped: false, files: 0 }
+  const stats = { assets: 0, knowledge: 0, relations: 0, skipped: false, files: 0, errorCount: 0, lastError: '' }
   withTx(db, () => {
     for (const s of DOC_ONLY_SOURCES) {
       const root = join(repoRoot, s.id)
@@ -281,6 +304,10 @@ export function ingestDocAssetsSource(ctx: any): any {
       putSource(db, s.id, s.tier, s.upstream, root)
       for (const f of listFiles(root, ['.md', '.txt'], 2)) {
         if (putAsset(db, s.id, f.rel, 'doc', f.size, '', f.mtime)) { stats.assets++; stats.files++ }
+        else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '文档资产写入失败: ' + s.id + '/' + f.rel
+        }
       }
     }
   })

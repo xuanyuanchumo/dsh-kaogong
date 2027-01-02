@@ -29,7 +29,7 @@ function PoolAddWrongBtn({ d, api }: any) {
         stem: d.stem, module: d.module || '', type: d.type || d.qtype || '',
         options: poolOptionsOf(d.options), correctAnswer: d.answer || d.correctAnswer || '',
         analysis: d.analysis || '', kadian: d.kadian || '', canonicalId: d.canonicalId || '',
-        groupMaterial: d.groupMaterial || '', no: d.no || d.number || 0,
+        groupMaterial: d.groupMaterial || '', no: d.seq || d.no || d.number || 0,
       }
       /**
        * cycle-79 BL-API-17：改走 `POST /api/wrong`（**主动标记为错题**），
@@ -534,7 +534,7 @@ export function PoolDetail({ d, onClose, onGo, api }: any) {
   ].filter((x: any) => x[1])
   const optEntries = Object.entries(poolOptionsOf(view.options))
   const answer = String(view.answer || view.correctAnswer || '').trim()
-  const no = view.no || view.number || ''
+  const no = view.no || view.number || view.seq || ''
   return (
     <Card title="单题聚合视图">
       <div style={{ textAlign: 'right', marginTop: -6, marginBottom: 6, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>

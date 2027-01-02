@@ -15,7 +15,7 @@
  */
 
 import { React, entries, Card, KV_TAG, KV_BTN, KgEmpty } from '../ui-kit.js'
-import { useApiData, useKgMem } from '../hooks/index.js'
+import { useApiData, useKgMem, useKgSearchSlot } from '../hooks/index.js'
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // cycle-25：题目七段渲染接入统一组件域 question-kit（组装器 + QwZoomHost 图片放大宿主）
@@ -27,6 +27,7 @@ import { NativeDashboardView } from './study-dashboard.js'
 import { KgMemBanner } from './study-memory.js'
 import { NativeWrongbookView } from './study-wrongbook.js'
 import { NativeTuxingView } from './study-tuxing.js'
+const kgErrMsg = (e: any, fallback = '请求失败') => String((e && e.message) || e || fallback)
     interface NativePracticeViewProps {
       api: ViewApi; onGoWrongbook: any; initialModule?: any
       /**
@@ -70,7 +71,14 @@ import { NativeTuxingView } from './study-tuxing.js'
       const [busy, setBusy] = React.useState(false)
       // BL-BIZ-04：判分失败态（此前 try/finally 无 catch → 失败静默、用户「点了没反应」）
       const [submitErr, setSubmitErr] = React.useState(null)
+      const [authAnswer, setAuthAnswer] = React.useState('')
       const [stat, setStat] = React.useState({ done: 0, right: 0 })
+      const submitSlot = useKgSearchSlot()
+      const drawSlot = useKgSearchSlot()
+      const [drawErr, setDrawErr] = React.useState('')
+      const [drawBusy, setDrawBusy] = React.useState(false)
+      /** 本卷每个题键只计一次；重答本题只修正该题对错，不重复累加 done。 */
+      const answeredOutcomeRef = React.useRef(new Map())
       // cycle-15：专项刷题记忆（上次练到 xx 的 xx 题；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'practice')
       const [memOff, setMemOff] = React.useState(false)
@@ -97,6 +105,8 @@ import { NativeTuxingView } from './study-tuxing.js'
   const [quotaInfo, setQuotaInfo] = React.useState(null as any)
 
       const takeNext = () => {
+        submitSlot.cancel()
+        setBusy(false); setSubmitErr(null); setAuthAnswer('')
         const rest = queueRef.current.slice(1)
         queueRef.current = rest
         setQueueLen(rest.length)
@@ -126,10 +136,32 @@ import { NativeTuxingView } from './study-tuxing.js'
         // 专题-行测频道的细分题型（片段阅读/法律常识/逻辑判断…）现在直接落到本视图，
         // 带 category 抽一张该题型的卷（而不是把用户丢进「统一题库」的检索页）。
         const catQ = cat ? '&category=' + encodeURIComponent(cat) : ''
+        submitSlot.cancel()
+        const req = drawSlot.begin()
+        setBusy(false); setSubmitErr(null); setAuthAnswer(''); setDrawErr(''); setDrawBusy(true)
+        setStat({ done: 0, right: 0 }); answeredOutcomeRef.current = new Map()
+        queueRef.current = []; setPaperTotal(0); setQueueLen(0); setQ(null); setEmptyInfo(null)
         const url = useSrs
           ? '/questions?module=' + encodeURIComponent(mod || '判断推理') + '&count=' + PAPER_SIZE + '&sort=srs'
           : '/pool/questions?module=' + encodeURIComponent(mod || '判断推理') + '&count=' + PAPER_SIZE + catQ
-        const data = await api(url)
+        let data: any
+        try {
+          data = await api(url, { signal: req.signal })
+        } catch (e: any) {
+          if (req.live()) {
+            const msg = kgErrMsg(e)
+            setDrawErr(msg)
+            setEmptyInfo({ hint: msg, ingesting: false })
+          }
+          return
+        } finally { req.done(); if (req.live()) setDrawBusy(false) }
+        if (!req.live()) return
+        if (data && data.error) {
+          const msg = String(data.hint || data.error)
+          setDrawErr(msg)
+          setEmptyInfo({ hint: msg, ingesting: !!(data.ingesting || data.ready === false) })
+          return
+        }
         const list = data.questions || []
         /**
          * cycle-75 BL-UI-14：抽不到题时**保留服务端的降级信息**，不再静默清空。
@@ -203,7 +235,7 @@ import { NativeTuxingView } from './study-tuxing.js'
             : null,
         )
         remember(list[0], mod)   // cycle-15：抽题即记忆
-      }, [api])
+      }, [api, drawSlot, submitSlot])
 
       // v1.7.1：从专题入口带 initialModule 进来时自动抽题（无需再点模块）
       const bootRef = React.useRef(false)
@@ -267,6 +299,8 @@ import { NativeTuxingView } from './study-tuxing.js'
         const dq = ((kadBootData as any).questions || [])[0] || null
         queueRef.current = dq ? [dq] : []
         setQueueLen(0)
+        setPaperTotal(dq ? 1 : 0)
+        setStat({ done: 0, right: 0 }); answeredOutcomeRef.current = new Map()
         setQ(dq)
         setSel(null)
         setResult(null)
@@ -288,14 +322,39 @@ import { NativeTuxingView } from './study-tuxing.js'
 
       const submit = async () => {
         if (!q || !sel || busy) return
+        const req = submitSlot.begin()
+        const question = q
+        const answer = sel
         setBusy(true)
+        setSubmitErr(null)
         try {
           const r = await api('/check', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question: q, answer: sel }),
+            signal: req.signal,
+            body: JSON.stringify({ question, answer }),
           })
+          if (!req.live()) return
+          if (!r || r.error || typeof r.isCorrect !== 'boolean') {
+            setSubmitErr(String((r && (r.hint || r.error)) || '判分服务未返回有效结果，请重试'))
+            return
+          }
+          const right = String(r.correctAnswer || r.answer || question.correctAnswer || '').trim().toUpperCase()
+          setAuthAnswer(right)
+          if (right) {
+            question.correctAnswer = right
+            const inQueue = queueRef.current.find((x: any) => x && (x === question || (x.id && question.id && x.id === question.id)))
+            if (inQueue) inQueue.correctAnswer = right
+          }
           setResult(r)
-          setStat((st: any) => ({ done: st.done + 1, right: st.right + (r.isCorrect ? 1 : 0) }))
+          const qKey = String(question.id || question.canonicalId || question.qid || question.stem || '')
+          const prev = answeredOutcomeRef.current.get(qKey)
+          if (prev === undefined) {
+            answeredOutcomeRef.current.set(qKey, !!r.isCorrect)
+            setStat((st: any) => ({ done: st.done + 1, right: st.right + (r.isCorrect ? 1 : 0) }))
+          } else if (prev !== !!r.isCorrect) {
+            answeredOutcomeRef.current.set(qKey, !!r.isCorrect)
+            setStat((st: any) => ({ ...st, right: Math.max(0, st.right + (r.isCorrect ? 1 : -1)) }))
+          }
         } catch (e: any) {
           /**
            * ── BL-BIZ-04：判分失败必须让用户看见（UX 审计实测的静默失败）──
@@ -307,8 +366,8 @@ import { NativeTuxingView } from './study-tuxing.js'
            *
            * 修法：置错误态（在题目卡下方渲染，带重试入口），并保留 busy 复位。
            */
-          setSubmitErr(String((e && e.message) || e || '判分失败'))
-        } finally { setBusy(false) }
+          if (req.live()) setSubmitErr(String((e && e.message) || e || '判分失败'))
+        } finally { req.done(); if (req.live()) setBusy(false) }
       }
 
       // 模块选择面板
@@ -341,7 +400,7 @@ import { NativeTuxingView } from './study-tuxing.js'
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
                 {MODULES.map(m2 => <div
                   key={m2} style={{ border: '1.5px solid rgba(148,163,184,.25)', borderRadius: 12, padding: 14, cursor: 'pointer', textAlign: 'center' }}
-                  onClick={() => { setModule(m2); queueRef.current = []; setQueueLen(0); draw(m2, srs) }}
+                  onClick={() => { setModule(m2); queueRef.current = []; setQueueLen(0); setEmptyInfo(null); draw(m2, srs) }}
                 >
                   <div style={{ fontWeight: 800, fontSize: 13.5 }}>{m2}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{'点击开始'}</div>
@@ -371,18 +430,19 @@ import { NativeTuxingView } from './study-tuxing.js'
         return (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <button style={KV_BTN} onClick={() => setModule('')}>{'换模块'}</button>
+              <button style={KV_BTN} onClick={() => { drawSlot.cancel(); setDrawBusy(false); setDrawErr(''); setModule('') }}>{'换模块'}</button>
               {/* 重试：重新走 draw（成功后 emptyInfo 会被清空、题目进来） */}
-              <button style={KV_BTN} onClick={() => { setEmptyInfo(null); draw(module, srs) }}>{'重新抽题'}</button>
+              <button style={KV_BTN} disabled={drawBusy} onClick={() => { setEmptyInfo(null); draw(module, srs) }}>{drawBusy ? '抽题中…' : '重新抽题'}</button>
               {/* 去题库管理：题库没装/池未建时的正解入口（onGo 由父层注入） */}
               {onGo ? <button style={KV_BTN} onClick={() => onGo('repos')}>{'去题库管理'}</button> : null}
             </div>
             <KgEmpty
-              text={hint || (ingesting
+              text={(drawBusy ? '正在抽题…' : '') || (drawErr ? '' : hint) || (ingesting
                 ? '题库正在后台入库，稍等片刻点「重新抽题」'
                 : '该模块暂无题目：可能题库未安装，或统一题库尚未建立')}
               pad={40}
             />
+            {drawErr ? <div role="status" aria-live="polite" data-kg-draw-err="1" style={{ fontSize: 11.5, color: C_AMBER, textAlign: 'center', marginTop: -12 }}>{'抽题失败：' + drawErr}</div> : null}
             {/* 结构化说明（不是 role=alert——本面板禁用 alert 角色，见 render 守卫） */}
             {ingesting
               ? <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: -18 }} data-kg-empty-state="ingesting">
@@ -433,7 +493,7 @@ import { NativeTuxingView } from './study-tuxing.js'
       return (
         <div style={{ maxWidth: 780 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-            <button style={KV_BTN} onClick={() => setModule('')}>{'模块'}</button>
+            <button style={KV_BTN} onClick={() => { drawSlot.cancel(); setDrawBusy(false); setDrawErr(''); setModule('') }}>{'模块'}</button>
             <span style={KV_TAG}>{q.module || module}</span>
             {q.type ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.type}</span> : null}
             {q.fromWrongBook ? <span style={{ ...KV_TAG, background: 'rgba(239,68,68,.12)', color: C_DANGER }}>{'错题回炉·箱' + q.box}</span> : null}
@@ -492,6 +552,7 @@ import { NativeTuxingView } from './study-tuxing.js'
               ]}
               current={0}
               onJump={(i) => {
+                submitSlot.cancel(); setBusy(false); setSubmitErr(null); setAuthAnswer('')
                 // 跳转 = 重排队列头（保持既有 takeNext 单一数据源语义；i>0 时把前面的题移到队尾循环）
                 const arr = queueRef.current.slice()
                 if (i > 0 && i < arr.length) { const head = arr.splice(0, i); arr.push(...head); queueRef.current = arr; setQueueLen(arr.length - 1) }
@@ -501,7 +562,7 @@ import { NativeTuxingView } from './study-tuxing.js'
               }}
               paperMeta={{ subject: q.module || module }}
               selected={sel}
-              right={result ? (result.correctAnswer || result.answer || (q as any).correctAnswer) : undefined}
+              right={result ? (authAnswer || result.correctAnswer || result.answer || (q as any).correctAnswer) : undefined}
               revealed={!!result}
               disabled={!!result}
               onSelect={(L: string) => { if (!result) setSel(L) }}
@@ -540,8 +601,8 @@ import { NativeTuxingView } from './study-tuxing.js'
           {answered ? <Card title={correct ? '回答正确' : '回答错误'}>
             <div style={{ display: 'flex', gap: 10, marginBottom: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
               <span style={{ color: correct ? C_SUCCESS : C_DANGER, fontWeight: 700 }}>{'你的答案 ' + sel}</span>
-              <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{'正确答案 ' + q.correctAnswer}</span>
-              {result.wrongEvent ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: C_BRAND }}>
+              <span style={{ color: C_SUCCESS, fontWeight: 700 }}>{'正确答案 ' + (authAnswer || result.correctAnswer || result.answer || q.correctAnswer || '')}</span>
+              {result.wrongEvent && ['collected', 'mastered', 'promoted'].includes(result.wrongEvent.type) ? <span style={{ ...KV_TAG, background: 'rgba(99,102,241,.12)', color: C_BRAND }}>
                 {result.wrongEvent.type === 'mastered' ? '错题已掌握' : result.wrongEvent.type === 'promoted' ? '升箱至 ' + result.wrongEvent.box : '已入错题本'}</span> : null}
             </div>
             {/* cycle-25：解析改由 QwQuestionCard 第 6 段呈现；无解析题的诚实占位保留（旧文案契约，render 提交后断言锚定） */}
@@ -554,12 +615,12 @@ import { NativeTuxingView } from './study-tuxing.js'
               {queueLen > 0
                 ? <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 18px' }} onClick={() => takeNext()}>{'下一题 '}</button>
                 : <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#10b981,#059669)', color: '#fff', border: 0, padding: '8px 18px' }} onClick={() => draw(module, srs)}>{'本卷已答完 · 再来一张'}</button>}
-              <button style={KV_BTN} onClick={() => { setSel(null); setResult(null) }}>{'重答本题'}</button>
+              <button style={KV_BTN} onClick={() => { submitSlot.cancel(); setBusy(false); setSubmitErr(null); setAuthAnswer(''); setSel(null); setResult(null) }}>{'重答本题'}</button>
               {onGoWrongbook ? <button style={KV_BTN} onClick={onGoWrongbook}>{'去错题本'}</button> : null}
             </div>
             {/* 本卷完成横幅：明确「这一轮结束」，而不是让用户以为还要无限答下去 */}
             {queueLen === 0 ? <div style={{ marginTop: 10, padding: '8px 12px', background: 'rgba(16,185,129,.1)', borderRadius: 8, fontSize: 12, color: '#059669' }}>
-              {'本卷（' + paperTotal + ' 题）已完成：答对 ' + stat.right + '/' + stat.done + ' 题' + (stat.done > stat.right ? '，错题已入错题本' : '')}
+              {'本卷（' + paperTotal + ' 题）已完成：答对 ' + stat.right + '/' + stat.done + ' 题' + (stat.done > stat.right ? '，错题已记入练习记录' : '')}
             </div> : null}
           </Card> : null}
         </div>

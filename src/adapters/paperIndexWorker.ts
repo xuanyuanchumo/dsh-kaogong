@@ -7,7 +7,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 async function main(): Promise<void> {
   try {
     const mod: any = await import('./paperData.js')
-    const idx = mod.buildPaperIndex(String(workerData?.repoRoot || ''))
+    const idx = mod.buildPaperIndex(String(workerData?.repoRoot || ''), false, workerData?.dataDir ? String(workerData.dataDir) : undefined)
     parentPort?.postMessage({ type: 'done', total: Number(idx?.total || 0) })
   } catch (error: any) {
     parentPort?.postMessage({ type: 'error', error: String(error?.message || error) })

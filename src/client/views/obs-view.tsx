@@ -73,7 +73,7 @@ export function NativeObsView({ api, onGo }: ObsViewProps) {
     cache: rawData.cache || null,
   } : null
   const ins: any = { essay: rawData && rawData.eh, exam: rawData && rawData.xh }
-  const hs: any = { trace: rawData && rawData.trace, coverage: rawData && rawData.coverage, catalog: rawData && rawData.catalog }
+  const hs: any = { trace: rawData && rawData.trace, coverage: rawData && rawData.coverage, catalog: rawData && rawData.catalog, onGo }
   const [sortKey, setSortKey] = React.useState('p95')     // p95 | count | p50 | errRate | path
   const [sortAsc, setSortAsc] = React.useState(false)
   const [filter, setFilter] = React.useState('')
@@ -409,7 +409,7 @@ export function NativeObsView({ api, onGo }: ObsViewProps) {
         : h('div', { style: { fontSize: 12, color: 'var(--text-faint)' } }, '生命周期端点未就绪（/api/lifecycle 未返回 stages）—— 服务可用，仅该卡片降级')),
 
     /* ── C2 cycle-18 方法论链路（六模块覆盖热力条 + 检索命中率 + p50/p95） ── */
-    h(ObsMethodologyCard, { hs13: hs }),
+    h(ObsMethodologyCard, { hs13: hs, onGo }),
 
     /* ── D 能力对账 + E 端点性能表（共用一张表，一屏看全；W2c 三态灯列） ── */
     h(ObsEndpointTable, {

@@ -155,7 +155,7 @@ export function PoolSamplePractice({ questions, api, onPickDetail }: any) {
         </div>
       )}
       {submitErr ? (
-        <div role="alert" data-kg-practice-error="1" style={{ fontSize: 11.5, color: C_AMBER, marginTop: 8 }}>
+        <div role="status" aria-live="polite" data-kg-practice-error="1" style={{ fontSize: 11.5, color: C_AMBER, marginTop: 8 }}>
           {'判分未完成：' + submitErr}
           {!busy && sel ? <button style={{ ...KV_BTN, marginLeft: 8 }} onClick={submit}>重试判分</button> : null}
         </div>

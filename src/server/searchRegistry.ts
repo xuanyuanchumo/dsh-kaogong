@@ -61,6 +61,14 @@ function envelope(query: string, raw: any, map: (r: any) => SearchHit, totalOf?:
   if (raw?.took != null) out.took = Number(raw.took) || 0
   else if (raw?.tookMs != null) out.took = Number(raw.tookMs) || 0
   if (raw?.confidence) out.confidence = raw.confidence
+  // 结构化错误/降级不可被信封吞掉：provider 直连错误、只读 worker 暂不可用等
+  // 必须可由统一接口与 UI 区分「真的无命中」和「这个源没查成功」。
+  if (raw?.error) (out as any).error = String(raw.error)
+  if (raw?.code) (out as any).code = String(raw.code)
+  if (raw?.retryable !== undefined) (out as any).retryable = !!raw.retryable
+  if (raw?.hint) (out as any).hint = String(raw.hint)
+  if (raw?.degraded !== undefined) (out as any).degraded = raw.degraded
+  if (raw?.aborted) (out as any).aborted = true
   return out
 }
 
@@ -114,10 +122,17 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
     register({
       id: 'huasheng13', endpoint: '/api/huasheng13/search', domain: 'method', requiresPool: true,
       search: async (q, o) => {
-        const raw = await ctx.methodologyApi.handle('/api/huasheng13/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
+        // 统一检索必须与 HTTP 主链一样走 handleAsync（按需摄入/库重建后重查），
+        // 否则语料未入库时只返回空信封，绕开 ensureCorpus 且吞掉 degraded/error。
+        const methodApi: any = ctx.methodologyApi
+        const raw = typeof methodApi.handleAsync === 'function'
+          ? await methodApi.handleAsync('/api/huasheng13/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
+          : await methodApi.handle('/api/huasheng13/search', new URLSearchParams({ q, limit: String(kgClampSearchLimit(o.limit)) }), null, 'GET', 'search-registry')
         return envelope(q, raw, (r: any) => ({
           id: String(r.file || r.title || ''), source: 'huasheng13', title: r.title || r.file,
-          snippet: r.highlight || r.snippets?.join(' '), score: r.score,
+          snippet: r.highlight || (Array.isArray(r.snippets)
+            ? r.snippets.map((s: any) => (s && typeof s === 'object' ? String(s.text || s.heading || '') : String(s || ''))).filter(Boolean).join(' ')
+            : ''), score: r.score,
           meta: { moduleId: r.moduleId, kind: r.kind, coverage: raw?.coverage, phraseHit: r.phraseHit },
         }))
       },
@@ -177,7 +192,10 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
       const env = await p.search(String(query || ''), safeOpts)
       // 每条命中带 provider 标注（与聚合检索同形——单查/聚合的消费方可以共用一套渲染）
       return { ...env, results: (env.results || []).map(h => ({ ...h, provider: id }) as any) }
-    } catch { return { query, results: [], total: 0, confidence: undefined } }
+    } catch (e: any) {
+      // 保留结构化内部错误：不再把 provider 崩溃伪装成「确实没有结果」。
+      return { query, results: [], total: 0, error: '检索源内部错误: ' + String((e && e.message) || e), ...errFields('INTERNAL', '稍后重试；若持续失败可在可观测面板查看端点错误统计') }
+    }
   }
 
   /**
@@ -203,14 +221,23 @@ export function createSearchRegistry(declaredEndpoints: Array<{ path: string; la
       const env = await search(id, query, opts)
       return { id, env }
     }))
-    const groups = settled.map(({ id, env }) => ({
-      provider: id,
-      label: (providers.get(id) as any)?.label || id,
-      total: env.total,
-      took: env.took,
-      confidence: env.confidence,
-      hits: (env.results || []).map(h => ({ ...h, provider: id })),
-    }))
+    const groups = settled.map(({ id, env }) => {
+      const g: any = {
+        provider: id,
+        label: (providers.get(id) as any)?.label || id,
+        total: env.total,
+        took: env.took,
+        confidence: env.confidence,
+        hits: (env.results || []).map(h => ({ ...h, provider: id })),
+      }
+      if ((env as any).error) g.error = String((env as any).error)
+      if ((env as any).code) g.code = String((env as any).code)
+      if ((env as any).degraded !== undefined) g.degraded = (env as any).degraded
+      if ((env as any).retryable !== undefined) g.retryable = (env as any).retryable
+      if ((env as any).hint) g.hint = String((env as any).hint)
+      if ((env as any).aborted) g.aborted = true
+      return g
+    })
     // 交替合并（round-robin）：保证各源都有曝光位，不被单一源霸屏
     const merged: any[] = []
     const seen = new Set<string>()

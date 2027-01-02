@@ -1,4 +1,4 @@
-# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.57.0
+# dsh-kaogong — 考公备考整合插件（DSH 宿主原生面板）· v1.58.0
 
 [![npm](https://img.shields.io/npm/v/dsh-kaogong.svg?label=npm&color=cb3837)](https://www.npmjs.com/package/dsh-kaogong)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -166,7 +166,7 @@ curl -s http://127.0.0.1:51093/kaogong/api/capabilities | head -c 300
 | | |
 |---|---|
 | 🏠 **宿主原生** | DSH Web GUI 双入口：左栏「考公学习」全屏沉浸面板 + 右侧 Sidebar 并排标签；同源路由零 CORS，**非 iframe** |
-| 🗄️ **统一题目池** | **`.kaogong.db` 项目自有知识库**（v1.31 起）：**86,668 题**（跨源内容级去重，140,465 → 86,668，−38.3%）+ **571,434 条关系边** + **229,312 处出处** + 跨源解析多版本对照（`/api/pool/analysis-versions`）（保留差异并溯源到 source_id）· **跨源聚合**（34,204 题跨源出现 → 合并为 1 条 + 列出 N 处出处）· **FTS5 中文全文检索**（19–38ms）· **分层抽题**（复用 SRS 弱点权重）· 白盒健康快照（8 项质量指标，判据来自 SQL）· **可重建**（上游只读；v1.34 起重建跑 **worker 线程**，全量重建期间宿主零阻塞、读请求走只读连接照常服务） |
+| 🗄️ **统一题目池** | **`.kaogong.db` 项目自有知识库**（v1.31 起）：**62,367 题**（统一指纹/跨源内容级去重后实测；2027-01-02 固定上游全新建池口径，随安装题库集合与上游版本变化）+ **482,195 条关系边** + **230,871 处出处** + 跨源解析多版本对照（`/api/pool/analysis-versions`）（保留差异并溯源到 source_id）· **跨源聚合**（27,453 题跨源出现 → 合并为 1 条 + 列出 N 处出处）· **FTS5 中文全文检索**（19–38ms）· **分层抽题**（复用 SRS 弱点权重）· 白盒健康快照（8 项质量指标，判据来自 SQL）· **可重建**（上游只读；v1.34 起重建跑 **worker 线程**，全量重建期间宿主零阻塞、读请求走只读连接照常服务） |
 | 📦 **一键式题库管理** | 必选/推荐/可选三级分装 · `git` 浅克隆/更新/删除 · 目录浏览 · 自定义数据根 · 镜像代理 · 作业实时日志与取消 · **「关于本项目」卡**（GitHub/Release/Issue/npm 一键跳转） |
 | 🔒 **跨项目隔离** | 进度 / 专项记忆 / 图谱缓存 / 方法论链路计数全部按工作区命名空间分槽——不同项目互不污染；Windows 子进程静默（`windowsHide`，无控制台闪现） |
 | ✏️ **智能刷题** | 58,890 题行测真题 · 五箱 SRS 错题本（答错收集 → 回炉升箱 → 掌握）· 弱点加权抽题 · 键盘流 |
@@ -389,9 +389,9 @@ ANIC 质量流程：`.cycles/`（intent → spec → plan → G0–G3 门禁 →
 
 | 规模项 | 数值 | 数据来源 |
 |---|---|---|
-| 统一题库池 | **86,668 题** | 本机 `.kaogong.db` 的 `question` 表实测 |
-| 真题卷 | **1,648 套** | 本机 `.kaogong.db` 的 `paper` 表实测 |
-| 知识关系边 | **571,434 条** | 本机 `.kaogong.db` 的 `relation` 表实测 |
+| 统一题库池 | **62,367 题** | 本机 `.kaogong.db` 的 `question` 表实测 |
+| 真题卷 | **1,669 套** | 本机 `.kaogong.db` 的 `paper` 表实测 |
+| 知识关系边 | **482,195 条** | 本机 `.kaogong.db` 的 `relation` 表实测 |
 | 上游数据仓库 | **16 个上游仓库** | `REPOS_META`（manifest 单一事实源） |
 | 服务端点 | **83 个端点** | `CAPABILITIES.endpoints`（manifest 单一事实源） |
 | 宿主 AI 工具 | **6 个 AI 工具** | `CAPABILITIES.tools`（manifest 单一事实源） |

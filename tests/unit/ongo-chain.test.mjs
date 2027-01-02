@@ -54,8 +54,9 @@ test('ONGO-02 专题枢纽的每个分区挂载点必须透传 onGo', () => {
 
 test('ONGO-03 图形推理降级卡必须给可点去路（不得只有灰字）', () => {
   const sv = stripComments(readViewFamily('study'))
-  // 定位 `if (!cats.ready)` 到下一个 `// ──` 分节注释之间的降级分支
-  const start = sv.indexOf('if (!cats.ready)')
+  // 定位图推未就绪/空分类降级分支（AUDIT-08：同时守卫 !Array.isArray(cats.cats)）
+  const fallback = sv.match(/if \(!cats\.ready/)
+  const start = fallback ? fallback.index : -1
   expect(start, '未找到图形推理降级分支').toBeGreaterThan(-1)
   const seg = sv.slice(start, start + 2400)
   expect(/onClick=/.test(seg), '图形推理降级卡没有任何可点按钮（纯死路）').toBe(true)

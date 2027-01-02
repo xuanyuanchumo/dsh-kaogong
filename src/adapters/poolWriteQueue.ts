@@ -300,15 +300,40 @@ export function enqueueUserWrite(job: QueuedWrite): void {
 const txDepth = new WeakMap<any, number>()
 /** 内层已失败而外层又 catch 吞掉时，不得提交半成事务；外层仍须收到失败。 */
 const txFailure = new WeakMap<any, unknown>()
+/** 已由根事务成功回滚的连接：同一错误向上冒泡时不得二次 ROLLBACK 并误标 commitUnknown。 */
+const txRolledBack = new WeakSet<any>()
 /** 根 ROLLBACK 失败或嵌套失败需留机器可读标记，领域层不得仍称已确定回滚。 */
 function rollbackOrMark(db: any, cause: any): void {
-  try { db.exec('ROLLBACK') } catch (rollbackError) {
+  if (txRolledBack.has(db)) {
+    if (cause && typeof cause === 'object') (cause as any).rolledBack = true
+    return
+  }
+  // SQLite 在部分错误下会自动回滚；isTransaction===false 或明确的“无活动事务”
+  // 都证明当前已不在事务中，不能把二次 ROLLBACK 的报错误判为提交结果未知。
+  const markKnownRollback = () => {
+    markRolledBack(db)
+    if (cause && typeof cause === 'object') (cause as any).rolledBack = true
+  }
+  if (db && typeof db === 'object' && (db as any).isTransaction === false) {
+    markKnownRollback(); return
+  }
+  try {
+    db.exec('ROLLBACK')
+    markKnownRollback()
+  } catch (rollbackError) {
+    const message = String((rollbackError as any)?.message || rollbackError)
+    if ((db && typeof db === 'object' && (db as any).isTransaction === false) || /no transaction is active|cannot rollback/i.test(message)) {
+      markKnownRollback(); return
+    }
     if (cause && typeof cause === 'object') {
       cause.rollbackFailed = true
       cause.commitUnknown = true
-      cause.rollbackCause = String((rollbackError as any)?.message || rollbackError)
+      cause.rollbackCause = message
     }
   }
+}
+function markRolledBack(db: any): void {
+  if (db && typeof db === 'object') txRolledBack.add(db)
 }
 /** 不误报确定回滚：COMMIT 失败时尝试 ROLLBACK，仍失败附在异常上由领域层检视。 */
 function beginGate(db: any): void { db.exec('BEGIN'); txFailure.delete(db) }
@@ -324,6 +349,8 @@ function commitGate(db: any): void {
       }
       throw Object.assign(new Error('内层事务已失败且 ROLLBACK 失败：' + String((rollbackError as any)?.message || rollbackError)), { cause: nested, commitUnknown: true, rollbackFailed: true })
     }
+    markRolledBack(db)
+    if (nested && typeof nested === 'object') (nested as any).rolledBack = true
     throw nested
   }
   try { db.exec('COMMIT') } catch (e) {
@@ -331,6 +358,7 @@ function commitGate(db: any): void {
     try { db.exec('ROLLBACK') } catch { outcomeUnknown = true }
     const wrapped = new Error(String((e as any)?.message || e), { cause: e }) as any
     if (outcomeUnknown) { wrapped.rollbackFailed = true; wrapped.commitUnknown = true }
+    else { markRolledBack(db); wrapped.rolledBack = true }
     throw wrapped
   }
 }
@@ -341,7 +369,7 @@ export function withTx<T>(db: any, fn: () => T): T {
   if (lease && lease.ctx !== asyncContext.getStore()) {
     throw Object.assign(new Error('同一数据库连接已有进行中的异步事务'), { code: 'KG_TX_BUSY' })
   }
-  if (depth === 0) beginGate(db)
+  if (depth === 0) { beginGate(db); txRolledBack.delete(db) }
   txDepth.set(db, depth + 1)
   try {
     const out = fn()
@@ -403,6 +431,7 @@ function runLeasedRoot<T>(db: any, fn: () => Promise<T>): Promise<T> {
     const own = asyncContext.getStore()!
     if (txDepth.get(db) || txLease.has(db)) throw Object.assign(new Error('同一数据库连接已有进行中的事务'), { code: 'KG_TX_BUSY' })
     txLease.set(db, { ctx: own })
+    txRolledBack.delete(db)
     try { return await runRootTx(db, fn) }
     finally { txLease.delete(db) }
   })

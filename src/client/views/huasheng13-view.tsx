@@ -31,6 +31,7 @@
  *  ⑦ 响应式：卡片网格 repeat(auto-fit,minmax(...)) 自适应（<720px 自然单列，>=720px 两栏）。
  */
 import { React, KV_TAG, KV_BTN } from '../ui-kit.js';
+import { useKgSearchSlot } from '../hooks/index.js'
 import { C_AMBER, C_BRAND } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 // 常量与纯辅助、练习/链路 tab 按职责外提（本族统一 hs13/Hs13 前缀）
@@ -48,8 +49,10 @@ function Hs13Search(props: Hs13SearchProps) {
     const [busy, setBusy] = React.useState(false);
     const [err, setErr] = React.useState('');
     const [openFile, setOpenFile] = React.useState('');
+    const searchSlot = useKgSearchSlot();
     const run = async (text: any) => {
         const query = String(text == null ? '' : text).trim();
+        searchSlot.cancel()
         setOpenFile('');
         setErr('');
         if (!query) {
@@ -60,16 +63,20 @@ function Hs13Search(props: Hs13SearchProps) {
             setErr('学习服务通道未就绪');
             return;
         }
+        const req = searchSlot.begin()
         setBusy(true);
         try {
-            const d = await api('/huasheng13/search?q=' + encodeURIComponent(query) + '&limit=10');
+            const d: any = await api('/huasheng13/search?q=' + encodeURIComponent(query) + '&limit=10', { signal: req.signal });
+            if (!req.live()) return
+            if (d && d.error) { setRes(null); setErr(String(d.hint || d.error)); return }
             setRes(d && typeof d === 'object' ? d : null);
         }
         catch (e) {
-            setErr(String((e && (e as Error).message) || e));
+            if (req.live()) { setRes(null); setErr(String((e && (e as Error).message) || e)); }
         }
         finally {
-            setBusy(false);
+            req.done()
+            if (req.live()) setBusy(false);
         }
     };
     const results = res && Array.isArray(res.results) ? res.results : [];
@@ -157,6 +164,7 @@ function Hs13Search(props: Hs13SearchProps) {
 /** 配套练习分区 props（initialFile 供检索跳题注入） */
 export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
     const api = props && props.api;
+    const onGo = props?.onGo
     const [sec, setSec] = React.useState(String((props && props.initialSection) || 'overview'));
     const [visited, setVisited] = React.useState({ overview: true });
     // 跨分区跳转参数：总览点模块 目录浏览定位到该模块；检索/练习共用同一注入口
@@ -191,7 +199,7 @@ export function NativeHuasheng13View(props: NativeHuasheng13ViewProps) {
                 api={api} initialModule={catalogSeed.moduleId} initialFile={catalogSeed.file} />) : null}
             {visited.search ? wrap('search', <Hs13Search {...{ key: 'hs13-search' }} api={api} />) : null}
             {visited.practice ? wrap('practice', <Hs13Practice {...{ key: 'hs13-practice' }} api={api} />) : null}
-            {visited.trace ? wrap('trace', <Hs13Trace {...{ key: 'hs13-trace' }} api={api} />) : null}
+            {visited.trace ? wrap('trace', <Hs13Trace {...{ key: 'hs13-trace' }} api={api} onGo={onGo} />) : null}
         </div>
     );
 }

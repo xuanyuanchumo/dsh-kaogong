@@ -87,23 +87,16 @@ export function useApiData(fetcher: (p: string, opts?: any) => Promise<any>, pat
         const d = await fetcher(path)
         if (cancelled) return
         if (d && d.error) {
-          // 未指定 fallback 时保持旧语义（err 收敛、data=null）；指定 fallback 时走降级值（旧手写 .catch 形态）
-          if (hasFallback) useFallback()
-          else {
-            setErr(String(d.error))
-            setData(null)
-            /**
-             * 只在服务端**真的给了**这些字段时才记录——缺省即 null，
-             * 让视图能区分「可重试」与「这个端点还没迁移（不知道）」。
-             * 不臆造 `retryable: true`（那是「假装知道」，与 kgSrsDueAtOf 对非法 lastAt
-             * 返回 null 是同一条纪律）。
-             */
-            setErrMeta(
-              (d.code || d.retryable !== undefined || d.hint)
-                ? { code: d.code || '', retryable: d.retryable, hint: d.hint || '' }
-                : null,
-            )
-          }
+          // 结构化业务错误必须保留 error/hint/retryable，不能被 fallback 当成功静默吞掉；
+          // fallback 只提供可选的安全占位（兼容下游读取数组/对象），错误态由 err 显式呈现。
+          setErr(String(d.error))
+          if (hasFallback) setData(opt!.fallback)
+          else setData(null)
+          setErrMeta(
+            (d.code || d.retryable !== undefined || d.hint)
+              ? { code: d.code || '', retryable: d.retryable, hint: d.hint || '' }
+              : null,
+          )
         } else { setData(opt?.transform ? opt.transform(d) : d); setErr(''); setErrMeta(null) }
       } catch (e: any) {
         if (!cancelled) {

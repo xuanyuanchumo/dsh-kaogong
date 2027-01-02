@@ -100,6 +100,7 @@ export function Hs13Overview(props: Hs13OverviewProps) {
      * 重试驱动点抽成 reload 函数，useAutoRetry 到期调用它。
      */
     const [reloadTick, setReloadTick] = React.useState(0);
+    const [covErr, setCovErr] = React.useState('');
     React.useEffect(() => {
         let dead = false;
         if (typeof api !== 'function') {
@@ -109,6 +110,7 @@ export function Hs13Overview(props: Hs13OverviewProps) {
         setErr('');
         setCat(null);
         setCov(null);
+        setCovErr('');
         (async () => {
             try {
                 const [c1, c2] = await Promise.all([
@@ -119,9 +121,11 @@ export function Hs13Overview(props: Hs13OverviewProps) {
                     return;
                 const primaryOk = !!c1 && typeof c1 === 'object' && !c1.error;
                 setCat(primaryOk ? c1 : null);
-                setCov((c2 && typeof c2 === 'object' && !c2.error) ? c2 : null);
+                const covOk = !!(c2 && typeof c2 === 'object' && !c2.error)
+                setCov(covOk ? c2 : null);
                 if (!primaryOk) setErr(String((c1 && c1.error) || '体系目录暂时不可用'));
                 else setErr('');
+                if (!covOk) setCovErr(String((c2 && (c2.hint || c2.error)) || '覆盖矩阵暂时不可用'))
             }
             catch (e) {
                 if (!dead)
@@ -132,6 +136,7 @@ export function Hs13Overview(props: Hs13OverviewProps) {
     }, [api, reloadTick]);
     // 通道未就绪不重试（api 引用不变，重试必然复现）；请求失败才自动恢复
     const auto = useAutoRetry(!!err && typeof api === 'function', () => setReloadTick((t: any) => t + 1));
+    const covAuto = useAutoRetry(!!covErr && typeof api === 'function', () => setReloadTick((t: any) => t + 1));
     React.useEffect(() => {
       if (!err && cat) auto.reset()
     }, [err, cat, auto.reset])
@@ -172,6 +177,10 @@ export function Hs13Overview(props: Hs13OverviewProps) {
                 {typeof api === 'function' ? <button style={Object.assign({}, KV_BTN, { marginLeft: 8 })} onClick={auto.retryNow}>立即重试</button> : null}
             </div> : null}
             {cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>{'覆盖矩阵降级：' + String(cov.error || '索引未就绪')}</div> : null}
+            {covErr ? <div data-kg-hs13-coverr="1" style={{ fontSize: 11.5, color: C_AMBER, marginBottom: 10 }}>
+                {'覆盖矩阵暂不可用：' + covErr}
+                <button className="kg-navbtn" type="button" style={{ marginLeft: 8 }} onClick={covAuto.retryNow}>重试</button>
+            </div> : null}
             {/* ── 覆盖率环 + 量化卡 ── */}
             <Card title="体系覆盖率">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12, alignItems: 'center' }}>
@@ -203,7 +212,10 @@ export function Hs13Overview(props: Hs13OverviewProps) {
                             {'· ' + String(g.label || g.module || '模块') + '：' + String(g.detail || '')}
                         </div>)}
                     </div>
-                    : <div style={{ fontSize: 11.5, color: '#059669' }}>六模块语料维度齐全，无覆盖缺口</div>}
+                    : covErr ? <div style={{ fontSize: 11.5, color: C_AMBER }}>覆盖矩阵暂不可用，无法判断缺口</div>
+                    : cov && cov.degraded ? <div style={{ fontSize: 11.5, color: C_AMBER }}>覆盖矩阵降级，暂无法判断缺口</div>
+                    : cov ? <div style={{ fontSize: 11.5, color: '#059669' }}>六模块语料维度齐全，无覆盖缺口</div>
+                    : <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>覆盖矩阵加载中…</div>}
             </Card>
         </div>
     );

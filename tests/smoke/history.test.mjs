@@ -45,6 +45,7 @@ test('SMOKE-HIST-02..06 补录 wrong 全旅程（入库/隔离/幂等/撤销/清
   const src = await J1(H('/search?q=最接近'))
   const cand = (src.list || [])[0]
   if (!cand) return // 环境降级：深度题库/真题库均无候选（旧 HIST-01b 三态语义）
+  const candSig = cand.contentSig
 
   // 02 补录 wrong → accepted=1 + batchId + 错题入本
   const r1 = await P2(H('/entries'), { entries: [
@@ -66,7 +67,8 @@ test('SMOKE-HIST-02..06 补录 wrong 全旅程（入库/隔离/幂等/撤销/清
   const r3 = await P2(H('/undo'), { batchId: r1.batchId })
   expect(r3 && r3.undone === true && r3.removedHistory === 1 && r3.removedWrong === 1).toBe(true)
   const wrongAfter = await J1(H('/wrong').replace('/api/history', '/api'))
-  expect((wrongAfter.wrong || []).some(w => w.sig === cand.contentSig)).toBe(false)
+  // 搜索候选指纹与 SRS v4 单一事实源一致（上面负向/幂等已用服务端重算校验）。
+  expect((wrongAfter.wrong || []).some(w => w.sig === candSig)).toBe(false)
 })
 
 test('SMOKE-HIST-07..08 result=unknown 可补录（不虚构对错）+ 统计隔离 + 撤销清尾', async () => {
@@ -195,7 +197,8 @@ test('C61-REV-02 错题移除：JSON 与库两侧同步（不得「删了又回�
 })
 
 test('C61-REV-03 补录批次：库台账可查（tier 可观测）+ 撤销后错题同步移除', async () => {
-  const ws = 'PROJ_C61REV_C'
+  // 独立命名空间防上一轮 import_batch/JSON 残留误判幂等（同文件其它用例已用独立 ws）。
+  const ws = 'PROJ_C61REV_C_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
   const src = await J(base, `/api/history/search?q=${encodeURIComponent('最接近')}&limit=2&ws=${ws}`)
   const cand = (src.list || [])[0]
   if (!cand) return expect(true).toBe(true)   // 无候选（环境降级）
@@ -209,6 +212,7 @@ test('C61-REV-03 补录批次：库台账可查（tier 可观测）+ 撤销后�
   expect(['db', 'json']).toContain(bs.tier)
   const un = await P(base, `/api/history/undo?ws=${ws}`, { batchId: r1.batchId })
   expect(un.undone).toBe(true)
+  await new Promise(r => setTimeout(r, 60)) // 等统一写队列的显式库删除落盘后再读
   const wl = await J(base, `/api/wrong?ws=${ws}`)
   expect((wl.wrong || []).some(w => w.sig === cand.contentSig), '撤销后错题仍在（库侧未同步）').toBe(false)
 })

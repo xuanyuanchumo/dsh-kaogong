@@ -118,6 +118,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     if (!r.ok) return { results: [], count: 0, error: '检索只读快照暂不可用：' + (r.error || '读取线程未返回结果'), degraded: 'unavailable', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
     return r.result
   }
+  /** 补录搜索在受管只读 worker 内执行（三段式 FTS/LIKE 不再阻塞主线程）。 */
+  const historySearchAsync = async (args: { q: string, module: string, limit: number }): Promise<any> => {
+    if (!requireDb()) return { ok: false, notReady: true }
+    const r = await jobsOf().run('historySearch', { q: String(args.q || ''), module: String(args.module || ''), limit: Number(args.limit) || 12 })
+    if (!r.ok) return { ok: false, error: r.error || '补录检索只读任务失败', retryable: true, ...(r.aborted ? { aborted: true } : {}) }
+    return { ok: true, result: r.result }
+  }
   /** 数据域白盒的数据库快照在受管只读 worker；主线程只叠加此刻 ingestion gate/冷却状态。 */
   const dataDomainsRead = async (): Promise<any> => {
     if (!requireDb()) return { error: '统一池未就绪', ready: false, stats: null }
@@ -363,9 +370,11 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       const node = params.get('node') || ''
       const depth = Math.min(3, Math.max(1, parseInt(params.get('depth') || '1')))
       const relType = params.get('rel_type') || ''
-      const limit = Math.min(800, Math.max(10, parseInt(params.get('limit') || '200')))
+      const limit = Math.min(800, Math.max(1, parseInt(params.get('limit') || '200')))
       const nodes = new Map<string, any>()
       const edges: any[] = []
+      let truncated = false
+      const maxEdges = Math.min(2000, Math.max(1, limit * 2))
       const addNode = (id: string, kind: string, label: string) => {
         if (!id || nodes.has(id)) return
         nodes.set(id, { id, kind, label: String(label || id).slice(0, 80) })
@@ -377,23 +386,31 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           let frontier = [node]
           const visited = new Set<string>([node])
           for (let d = 0; d < depth; d++) {
+            if (nodes.size >= limit) { truncated = true; break }
             const next: string[] = []
             for (const cur of frontier) {
+              if (nodes.size >= limit) { truncated = true; break }
+              const remaining = Math.max(1, limit - nodes.size + 1)
               const rows = db.prepare(
                 `SELECT rel_type, src_kind, src_id, dst_kind, dst_id, weight FROM relation
-                 WHERE (src_id = ? OR dst_id = ?)${relType ? ' AND rel_type = ?' : ''} LIMIT 200`,
-              ).all(cur, cur, ...(relType ? [relType] : []))
+                 WHERE (src_id = ? OR dst_id = ?)${relType ? ' AND rel_type = ?' : ''} LIMIT ?`,
+              ).all(cur, cur, ...(relType ? [relType] : []), Math.min(200, remaining))
               for (const r of rows as any[]) {
-                addNode(String(r.src_id), String(r.src_kind), String(r.src_id))
-                addNode(String(r.dst_id), String(r.dst_kind), String(r.dst_id))
+                if (nodes.size >= limit || edges.length >= maxEdges) { truncated = true; break }
+                const sid = String(r.src_id), did = String(r.dst_id)
+                const nextCount = (nodes.has(sid) ? 0 : 1) + (did !== sid && !nodes.has(did) ? 1 : 0)
+                if (nodes.size + nextCount > limit) { truncated = true; break }
+                addNode(sid, String(r.src_kind), sid)
+                addNode(did, String(r.dst_kind), did)
                 edges.push({ type: r.rel_type, source: r.src_id, target: r.dst_id, weight: Number(r.weight || 1) })
                 for (const nxt of [String(r.src_id), String(r.dst_id)]) {
                   if (!visited.has(nxt)) { visited.add(nxt); next.push(nxt) }
                 }
               }
+              if (truncated) break
             }
             frontier = next
-            if (!frontier.length) break
+            if (!frontier.length || truncated) break
           }
         } else {
           // 无指定节点 → 全局子图（按边数降序取前 N 条，保证有信息量）
@@ -408,7 +425,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
           }
         }
       } catch { /* 忽略 */ }
-      return { nodes: [...nodes.values()], edges, nodeCount: nodes.size, edgeCount: edges.length, focus: node, depth }
+      return { nodes: [...nodes.values()], edges, nodeCount: nodes.size, edgeCount: edges.length, focus: node, depth, limit, maxEdges, truncated: node ? truncated : false }
     }
 
     /* ── POST /api/pool/rebuild（拆到 poolRebuild.ts：作业编排 + Worker + 轮询）── */
@@ -482,6 +499,7 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
     readSampleCompat,
     poolQuestionsAsync,
     searchAsync,
+    historySearchAsync,
     dataDomainsRead,
     migrationAsync,
     srsQuestionsAsync,
@@ -519,10 +537,13 @@ export function makePoolApi({ repoRoot, dataDir, store, onDataChanged }: any) {
       disposed = true
       shutdown.abort(new DOMException('插件卸载', 'AbortError'))
       closing = (async () => {
+        const startedAt = Date.now()
+        const budgetMs = 900
+        const remaining = () => Math.max(0, budgetMs - (Date.now() - startedAt))
         // 先取消只读抽题/回炉/SRS 任务并等真实退出（同一预算），再等重建回收，避免旧 worker 在新代/关库后继续跑。
-        const readReport = readJobs ? await readJobs.close(250) : { timedOut: false, active: 0 }
-        // 只从共享预算中扣除实际已等待的只读退出阶段（至多 250ms），不按任务个数错误扣减。
-        const rebuild = await shutdownPoolRebuild(Math.max(100, 900 - (readReport.timedOut ? 250 : 0)), shutdown.signal)
+        const readReport = readJobs ? await readJobs.close(Math.min(250, remaining())) : { timedOut: false, active: 0 }
+        // 从同一绝对预算扣实际已耗时（不是只按是否超时估算），避免慢退出拖过宿主总宽限。
+        const rebuild = await shutdownPoolRebuild(remaining(), shutdown.signal)
         resetPoolRebuildHistory()
         return { ...rebuild, timedOut: !!(readReport.timedOut || rebuild.timedOut), readTimedOut: readReport.timedOut }
       })()

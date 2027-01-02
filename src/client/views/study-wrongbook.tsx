@@ -13,7 +13,7 @@ import { React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, KgErr, KgChips } f
 import { C_AMBER, C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
-import { useApiData } from '../hooks/index.js'
+import { useApiData, useKgSearchSlot } from '../hooks/index.js'
 import { kgSrsIntervalDays } from '../../shared/kernel.js'
 import { kgSrsDay, kgSrsDue } from './study-memory.js'
 
@@ -24,8 +24,8 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
      * ③ 补录 对/错/结果未知（可选书名页码/原始日期）→ ④ 批次撤销（环形 30）。
      * 纪律：历史补录不进「今日新刷」（服务端统计隔离）；重复补录=冲突提示；可整批撤销。
      */
-    interface KgHistoryImportProps { api: ViewApi }
-    function KgHistoryImport({ api }: KgHistoryImportProps) {
+    interface KgHistoryImportProps { api: ViewApi; onChanged?: () => void }
+    function KgHistoryImport({ api, onChanged }: KgHistoryImportProps) {
       const [kw, setHikw] = React.useState('')
       const [results, setHiResults] = React.useState(null)     // 搜索结果
       const [picks, setHiPicks] = React.useState({})           // sig → {question, result}
@@ -34,6 +34,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
       const [msg, setHiMsg] = React.useState(null)             // {ok, text}
       const [batches, setHiBatches] = React.useState(null)
       const [busy, setHiBusy] = React.useState(false)
+      const searchSlot = useKgSearchSlot()
 
       const loadBatches = React.useCallback(() => {
         api('/history/batches').then((d: any) => setHiBatches(d)).catch(() => setHiBatches(null))
@@ -42,13 +43,18 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
 
       const doSearch = async () => {
         if (!kw.trim()) return
+        const req = searchSlot.begin()
         setHiBusy(true)
+        setHiMsg(null)
         try {
-          const d = await api('/history/search?q=' + encodeURIComponent(kw.trim()) + '&limit=12')
-          setHiResults(d && d.list ? d : { list: [] })
+          const d: any = await api('/history/search?q=' + encodeURIComponent(kw.trim()) + '&limit=12', { signal: req.signal })
+          if (!req.live()) return
+          if (d && d.error) {
+            setHiResults({ list: [], error: String(d.error), hint: String(d.hint || d.error), retryable: d.retryable })
+          } else setHiResults(d && d.list ? d : { list: [] })
           setHiPicks({})
-        } catch (e: any) { setHiMsg({ ok: false, text: '搜索失败: ' + ((e && e.message) || e) }) }
-        finally { setHiBusy(false) }
+        } catch (e: any) { if (req.live()) setHiMsg({ ok: false, text: '搜索失败: ' + ((e && e.message) || e) }) }
+        finally { req.done(); if (req.live()) setHiBusy(false) }
       }
 
       const pick = (item: any, result: string) => {
@@ -78,6 +84,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
               + ' · 错题已进错题本（历史练习不计入今日新刷）' })
             setHiPicks({}); setHiResults(null); setHikw(''); setHiSrc(''); setHiDate('')
             loadBatches()
+            if (typeof onChanged === 'function') onChanged()
           }
         } catch (e: any) { setHiMsg({ ok: false, text: '补录失败: ' + ((e && e.message) || e) }) }
         finally { setHiBusy(false) }
@@ -89,6 +96,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
           const r = await api('/history/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ batchId: id }) })
           setHiMsg(r && r.error ? { ok: false, text: r.error } : { ok: true, text: '已撤销批次：移除 ' + (r.removedHistory || 0) + ' 条历史 + ' + (r.removedWrong || 0) + ' 条错题' })
           loadBatches()
+          if (!(r && r.error) && typeof onChanged === 'function') onChanged()
         } catch (e: any) { setHiMsg({ ok: false, text: '撤销失败: ' + ((e && e.message) || e) }) }
         finally { setHiBusy(false) }
       }
@@ -108,7 +116,13 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
           </div>
           {/* ② 核对候选 */}
           {results ? <div style={{ marginBottom: 8 }}>
-            {results.list && results.list.length
+            {results.error
+              ? <div data-kg-import-hint="error" style={{ fontSize: 12, color: '#dc2626', padding: '10px 0', lineHeight: 1.7 }}>
+                  <div>{'检索失败：' + String(results.error)}</div>
+                  {results.hint && results.hint !== results.error ? <div style={{ color: 'var(--text-muted)' }}>{String(results.hint)}</div> : null}
+                  <button className="kg-navbtn" type="button" style={{ marginTop: 6 }} onClick={doSearch} disabled={busy}>重试</button>
+                </div>
+              : results.list && results.list.length
               ? results.list.map((it: any) => {
                   const picked = picks[it.contentSig]
                   const stemPlain = String(it.stem || '').slice(0, 110)
@@ -146,7 +160,7 @@ import { kgSrsDay, kgSrsDue } from './study-memory.js'
             <input value={happenedAt} onChange={(e: any) => setHiDate(e.target.value)} placeholder="原始作答日期 YYYY-MM-DD（可选）" style={{ flex: '1 1 180px', padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(148,163,184,.3)', fontSize: 11, fontFamily: 'inherit', background: 'var(--surface-card,#fff)', color: 'var(--text-primary,#0f172a)' }} />
             <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, fontWeight: 700, padding: '6px 14px' }} onClick={submit} disabled={busy}>{busy ? '保存中…' : [React.createElement(KgIcon, { key: 'ic', name: 'save', decorative: true }), ' 保存补录']}</button>
           </div> : null}
-          {msg ? <div style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '' : '') + msg.text}</div> : null}
+          {msg ? <div role="status" aria-live="polite" style={{ fontSize: 11.5, marginTop: 8, color: msg.ok ? '#059669' : '#dc2626' }}>{(msg.ok ? '' : '') + msg.text}</div> : null}
           {/* ④ 批次台账 + 撤销 */}
           {batches && batches.importedTotal > 0
             ? <div style={{ marginTop: 10, borderTop: '1px dashed rgba(148,163,184,.2)', paddingTop: 8 }}>
@@ -216,7 +230,9 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
       const [stateFilter, setStateFilter] = React.useState('all')
       const [expanded, setExpanded] = React.useState({})   // sig → 展开全文
       const [importOpen, setImportOpen] = React.useState(false)
-      if (loading) return <KgLoad flex />
+      // 已有旧数据时重取只保留局部 busy（补录/撤销后父列表刷新不闪回 loading，
+      // 避免内嵌补录卡被卸载、成功/失败提示丢失）。
+      if (loading && !wb) return <KgLoad flex />
       if (err || !wb) return <KgErr msg={err || '无数据'} label="错题本加载失败" onRetry={reloadWb} />
       const { wrong, summary } = wb as any
       /**
@@ -284,7 +300,7 @@ export function NativeWrongbookView({ api, onGoPractice, onGo }: NativeWrongbook
             */}
             {rmErr ? <span data-kg-wb-rm-err="1" style={{ fontSize: 10.5, color: C_DANGER }}>{rmErr}</span> : null}
           </div>
-          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} /></div> : null}
+          {importOpen ? <div style={{ marginBottom: 14 }}><KgHistoryImport api={api} onChanged={() => setWbTick((k: any) => k + 1)} /></div> : null}
           {/* cycle-33 筛选条：模块 chips + 状态三态（cycle-44：chips 走 ui-kit 基建组件，
               active 态与配色由调用方声明——组件不做场景推断） */}
           <KgChips items={[

@@ -319,8 +319,8 @@ function KaogongMainPanel(props: any) {
         ;(async () => {
           try {
             const r = await fetch(`${channel.base}/api/stats?ws=${encodeURIComponent(wsKey)}`, { signal: AbortSignal.timeout(4000) })
-            const j = await r.json()
-            if (!cancelled) setStats(j && typeof j === 'object' ? j : null)
+            const j = await r.json().catch(() => null)
+            if (!cancelled) setStats(j && typeof j === 'object' && !j.error ? j : null)
           } catch { if (!cancelled) setStats(null) }
         })()
         return () => { cancelled = true }

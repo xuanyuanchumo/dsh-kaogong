@@ -44,7 +44,7 @@ src/
 │   ├── httpScope.ts    请求/响应账本、在途有界排空和独立端口关闭（已替代退役的 httpRuntimeState）
 │   ├── httpTransport.ts 传输原语（cacheControlFor/readBody/sendBody/KG_*）
 │   ├── httpMedia.ts    二进制媒体（/api/*-img 四判据）· httpSupport.ts statusForPayload
-│   ├── lifecycleLog.ts 生命周期环形日志 · graphSnapshot.ts 图谱快照（注入式）
+│   ├── lifecycleLog.ts 生命周期环形日志（尾部完整行读取+原子裁剪，AUDIT-10 迭代 IX） · graphSnapshot.ts 图谱快照（注入式）
 │   ├── dataApi.ts      题库/练习/判分域端点
 │   ├── paperApi.ts     真题卷域
 │   ├── naokuApi.ts     深度题库域（仅图片服务；六端点已退役）
@@ -53,7 +53,7 @@ src/
 │   │                   Counters+Catalog+Search+Coverage+Practice+Trace
 │   ├── poolApi.ts      统一题目池域工厂+路由分发（BL-SPLIT-03 拆后 ~297 有效行）
 │   ├── poolProjection.ts 池纯投影族（poolRowToQuestion/poolQuestionDetail/mergeSources/questionToLegacyRow）
-│   ├── poolUpsert.ts   多源共享题行 UPSERT（只填空位）· 人工裁决投影在 adapters/questionReview.ts
+│   ├── poolUpsert.ts   多源共享题行 UPSERT（跨源只填空位）+ applySameSourceRevision 同源非空修订 + backfillMergedQuestion 跨源归并统一回填 + content_fp 家族回填 · 人工裁决投影在 adapters/questionReview.ts
 │   ├── poolSample.ts   供数给练习链路的抽题器（sampleQuestions；四层配额+材料组快照）
 │   ├── poolQuestions.ts/poolSearch.ts/poolRebuild.ts/poolObservability.ts  取题/检索/重建/白盒（同族）
 │   ├── ownedWorker.ts 一次性线程的所有权：结果交付、取消、真实退出分离，不把超时报为回收
@@ -73,6 +73,7 @@ src/
 ├── client/        Client 半 —— Web GUI 插件（combo factory 格式）
 │   ├── client.tsx      ★ 唯一 Client 入口；VIEW_ROUTES 视图注册表（唯一分发事实源）
 │   ├── ui-kit.tsx      基建：全 bundle 唯一 require('react') 在此
+│   ├── hooks/          取数/状态/请求槽（useApiData/useApiMany/useKgSearchSlot…），卸载取消与代次归属
 │   ├── views/          视图组件层（按**视图族**命名：<family>-view.tsx + <family>-<role>.tsx）
 │   │                   · papers-*   (view/exam/detail/essay/library/topics)
 │   │                   · study-*    (view/dashboard/memory/tuxing/wrongbook)
@@ -87,10 +88,10 @@ src/
 ├── adapters/      数据源适配层 —— 每个上游仓库一个适配器
 │   ├── repoData.ts     16 仓库注册与字段映射
 │   ├── paperData.ts / paperParse.ts  真题卷索引与解析
-│   ├── naoku.ts / naokuImage.ts      深度题库（node:sqlite）
+│   ├── naoku.ts / naokuImage.ts      深度题库投影原子合并/来源指纹校验（无 sqlite 运行时连接）+ 配图媒体引用
 │   ├── tuxing.ts       图推
 │   ├── huasheng13.ts（barrel 18 行）→ huasheng13{Model,Parse,Index,Search,Practice}.ts + huasheng13-text.ts
-│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移
+│   ├── pool*.ts        统一池摄入/去重/源实现 · poolWriteQueue.ts 写队列/事务 · poolSchema.ts 迁移 · poolMaintenance.ts 派生引用清理/回填/FTS · poolSourceFingerprint.ts 默认递归源指纹 · huasheng13Index.ts 快照 dataDir
 │   ├── questionReview.ts 人工答案本机裁决（question_review 用户态）+ 统一有效答案投影 + 重建回放
 ├── shared/        跨半共享 —— 单一事实源
 │   ├── manifest.ts     ★ CAPABILITIES（端点/工具/视图/lifecycle）+ 各种 META

@@ -444,7 +444,15 @@ export function apply(ctx: any) {
         for (const m of cov.modules) {
           lines.push(`- ${m.icon || '·'} **${m.label}** ${pct(m.coverage)} · ${m.docCount} 篇 · 目标 ${m.targetMinutes} 分钟/${m.targetQuestions} 题`)
         }
-        if (cov.gaps && cov.gaps.length) lines.push('', '**已知缺口**: ' + cov.gaps.join('；'))
+        if (cov.gaps && cov.gaps.length) {
+          lines.push('', '**已知缺口**: ' + cov.gaps.map((g: any) => {
+            if (g == null) return ''
+            if (typeof g === 'string') return g
+            const label = String(g.label || g.module || g.kind || '')
+            const detail = String(g.detail || '')
+            return detail ? (label ? label + '·' + detail : detail) : label
+          }).filter(Boolean).join('；'))
+        }
         lines.push('')
       }
 

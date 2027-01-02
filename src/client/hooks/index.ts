@@ -16,4 +16,5 @@ import { useApiMany } from './useApiMany.js'
 import { useChannel } from './useChannel.js'
 import { useKgMem } from './useKgMem.js'
 import { useAutoRetry } from './useAutoRetry.js'
-export { useApiData, useApiMany, useChannel, useKgMem, useAutoRetry }
+import { useKgSearchSlot } from './search-slot.js'
+export { useApiData, useApiMany, useChannel, useKgMem, useAutoRetry, useKgSearchSlot }

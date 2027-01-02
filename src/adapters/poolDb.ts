@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto'
 // cycle-61 v9：库名/schema 版本/表分组常量外提到 shared/storage（零依赖，client 侧也能引用）——
 // 本文件 re-export 保持既有 import 点零改动，且杜绝「版本号/库名」第二处字面量。
 import { POOL_DB_NAME, POOL_SCHEMA_VERSION, POOL_TABLES, USER_TABLES, META_TABLES, ALL_TABLES } from '../shared/storage.js'
+import { kgNormalizeOptions } from '../shared/kernel.js'
 
 /* ══ schema 契约再导出（BL-SPLIT-01：拆分到 poolSchema.ts，对外 API 不变）══
  *
@@ -210,19 +211,35 @@ export function contentFingerprint(stem: any, options: any): string {
    */
   const imgRefs = (t: any): string => {
     const srcs: string[] = []
-    const re = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi
-    let m: RegExpExecArray | null
-    while ((m = re.exec(String(t ?? ''))) !== null) {
-      // 取 basename 去扩展名（内容寻址文件名主体）：kgimg:///path 形态统一取末段；
-      // 去扩展名规避「DB 记 .webp / 磁盘 .png」差异（cycle-21 实测）破坏跨源合并。
-      const src = String(m[1] || '').split(/[\\/]/).pop() || ''
-      const stemName = src.replace(/\.[a-z0-9]+$/i, '')
-      if (stemName) srcs.push(stemName)
+    const raw = String(t ?? '')
+    const collect = (re: RegExp) => {
+      let m: RegExpExecArray | null
+      while ((m = re.exec(raw)) !== null) {
+        // 取 basename 去扩展名（内容寻址文件名主体）：kgimg:///path 形态统一取末段；
+        // 去扩展名规避「DB 记 .webp / 磁盘 .png」差异（cycle-21 实测）破坏跨源合并。
+        const rawSrc = String(m[1] || '')
+        // data:image/svg+xml 内联图没有文件名，取内容哈希作为稳定因子（不同顶层 SVG 不误并，同 SVG 同因子）。
+        if (/^data:image\/svg\+xml/i.test(rawSrc)) {
+          const h = createHash('sha1').update(rawSrc).digest('hex').slice(0, 16)
+          if (h) srcs.push('svg:' + h)
+          return
+        }
+        const src = rawSrc.split(/[\\/]/).pop() || ''
+        const stemName = src.replace(/\.[a-z0-9]+$/i, '')
+        if (stemName) srcs.push(stemName.toLowerCase())
+      }
     }
+    // 同一题在 HTML 源、已转 kgimg 占位源、Markdown 源之间图片写法不同；
+    // 三种写法必须归成同一内容因子（naoku 是 kgimg 占位，xingce-app 是原始 <img>）。
+    collect(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)
+    collect(/【图:kgimg:\/\/([^】]+)】/g)
+    collect(/!\[[^\]]*\]\(([^)]+)\)/g)
     return srcs.sort().join(',')
   }
   const norm = (t: any) => String(t ?? '')
     .replace(/<[^>]+>/g, '')                    // 剥 HTML（图片引用已在 imgRefs 中提取）
+    .replace(/【图:kgimg:\/\/[^】]*】/g, '')     // 占位文本不参与正文等价，仅由 imgRefs 表示
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')       // Markdown 图同理只进内容因子
     .replace(/\s+/g, '')                        // 去全部空白（含全角空格差异）
     .toLowerCase()
   // 图区分因子附在 stem 后：同图→同因子（跨源可并）；不同图→不同因子（不误并）
@@ -231,12 +248,17 @@ export function contentFingerprint(stem: any, options: any): string {
   let optN = ''
   try {
     const parsed = typeof options === 'string' ? JSON.parse(options || '{}') : (options || {})
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      optN = Object.keys(parsed).sort().map(k => k + ':' + norm(parsed[k])).join('|')
-    } else if (Array.isArray(parsed)) {
-      optN = parsed.map((o: any) => String((o && (o.label ?? o.k ?? o.key)) || '') + ':' + norm(o && (o.text ?? o.t ?? o.html))).sort().join('|')
-    }
-  } catch { optN = norm(options) }
+    // 富数组 `[{key,label,html}]` 与对象 `{A:text}` 必须先走同一 options 归一（kgNormalizeOptions）。
+    // 旧数组分支把 `label` 当选项键、把 `html` 当文本，naoku 与 xingce-app 同题指纹交集为 0；
+    // 这里统一按键排序后归一文本，防止跨源去重与富字段回填继续打偏。
+    const normalized = kgNormalizeOptions(parsed)
+    optN = Object.keys(normalized).sort()
+      .map(k => {
+        const refs = imgRefs(normalized[k])
+        return norm(k) + ':' + norm(normalized[k]) + (refs ? '|i:' + refs : '')
+      })
+      .join('|')
+  } catch { optN = norm(options) + (imgRefs(options) ? '|i:' + imgRefs(options) : '') }
   // cycle-40b：长度判据放**组合后**而非仅 stem——资料分析「材料+公式图+短问」剥图后
   // stem 只剩 9 字（实测），但 options 内容足够区分 → 组合指纹照样唯一。
   // 仅当组合后仍过短（<40）才放弃指纹（真·退化行：空题干/纯占位）。

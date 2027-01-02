@@ -13,10 +13,11 @@
  *   （实测 `/api/status` 峰值 2316ms → 就是它）。
  *
  * ── 现语义 ──
- *   · 事件先进**内存环形**（有界：最多 `RING_MAX * 2`，超出截断到 `RING_MAX`），
+ *   · 事件先进**内存环形**（有界：最多 `RING_MAX * 2`，超过上限时保留最新 `RING_MAX * 2` 条），
  *     对外读取（`/api/lifecycle`、白盒面板）先读内存——**读路径不再碰文件**；
  *   · 刷盘节流：最多每 2 秒追加一次（一次性 append 本批事件）；
- *   · 裁剪按「每 100 次追加」执行，且只读一次文件；
+ *   · 裁剪按「每 100 次追加」执行：从文件尾读取完整行（不是头部截断），
+ *     过滤损坏行、仅保留最后 RING_MAX 条有效事件并临时文件+rename 原子替换；
  *   · 进程退出/热重载前 flush（`flushLifecycle`），保证审计链不丢。
  *   语义等价性：内存环形 == 文件尾部 300 条（字段与顺序不变）。
  *
@@ -24,9 +25,8 @@
  *   `STAGE_EVENTS` 把「阶段」映射到「可判定其完成的事件名」。一个阶段允许多种事件来源
  *   （如 `server-start` 接受 listen / listen-probe / adopt），因为启动路径有三条。
  */
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, writeFileSync, openSync, closeSync, readSync, fstatSync, renameSync, existsSync, unlinkSync } from 'node:fs'
 import { CAPABILITIES } from '../shared/manifest.js'
-import { safeReadFile } from '../adapters/repoData.js'
 
 /** 环形容量（对外承诺：`/api/lifecycle` 最多返回这么多条） */
 const RING_MAX = 300
@@ -47,8 +47,10 @@ let lifecycleFile = ''
  * 「模块加载不读盘」的纪律（AGENTS.md §2.6：禁止模块加载期硬编码路径）。
  */
 export function configureLifecycleLog(dir: string, file: string): void {
+  cancelScheduledFlush()
   dataDir = dir
   lifecycleFile = file
+  appendsSinceTrim = 0
 }
 
 const lifecycleMem: any[] = []
@@ -61,6 +63,54 @@ function cancelScheduledFlush(): void {
   if (!scheduledFlush) return
   try { clearTimeout(scheduledFlush) } catch { /* 已触发 */ }
   scheduledFlush = null
+}
+
+/**
+ * 从文件尾部读取最多 maxLines 行完整文本（64KB 反向分块）。
+ * 不把头部截断误当尾部；UTF-8 在整段 Buffer 上一次性解码，避免多字节字符被块边界切坏。
+ */
+function readTailLines(file: string, maxLines: number): string[] {
+  let fd: number | null = null
+  try {
+    fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (!size) return []
+    const chunk = 64 * 1024
+    let pos = size
+    let newlines = 0
+    const bufs: Buffer[] = []
+    while (pos > 0 && newlines <= maxLines) {
+      const len = Math.min(chunk, pos)
+      const buf = Buffer.allocUnsafe(len)
+      const got = readSync(fd, buf, 0, len, pos - len)
+      if (got <= 0) break
+      bufs.unshift(buf.subarray(0, got))
+      pos -= got
+      for (let i = 0; i < got; i++) if (buf[i] === 10) newlines++
+    }
+    let lines = Buffer.concat(bufs).toString('utf8').split('\n').filter(Boolean)
+    // 从中间截入时首行可能是半行：pos>0 表示前面还有字节，丢弃首个不完整行。
+    if (pos > 0 && lines.length) lines = lines.slice(1)
+    return lines.slice(-maxLines)
+  } catch { return [] } finally { try { if (fd !== null) closeSync(fd) } catch { /* 已关闭 */ } }
+}
+
+/** 原子裁剪生命周期日志：仅保留最新 RING_MAX 条可解析 JSON，不把坏哨兵写回。 */
+function trimLifecycleFile(): void {
+  if (!lifecycleFile) return
+  const lines = readTailLines(lifecycleFile, RING_MAX * 4)
+  const valid: string[] = []
+  for (const line of lines) {
+    try { JSON.parse(line); valid.push(line) } catch { /* 单行损坏：跳过，不写回坏行 */ }
+  }
+  if (valid.length <= RING_MAX) return
+  const tmp = lifecycleFile + '.tmp-trim-' + process.pid + '-' + Date.now().toString(36)
+  try {
+    writeFileSync(tmp, valid.slice(-RING_MAX).join('\n') + '\n')
+    renameSync(tmp, lifecycleFile)
+  } catch {
+    try { if (existsSync(tmp)) unlinkSync(tmp) } catch { /* 清理失败不影响主流程 */ }
+  }
 }
 
 export function flushLifecycle(force = false): void {
@@ -89,8 +139,7 @@ export function flushLifecycle(force = false): void {
     // 裁剪节流：每 100 次追加做一次（读文件也只在这里发生）
     if (appendsSinceTrim >= TRIM_EVERY) {
       appendsSinceTrim = 0
-      const all = safeReadFile(lifecycleFile, 900000)?.split('\n').filter(Boolean) || []
-      if (all.length > RING_MAX) writeFileSync(lifecycleFile, all.slice(-RING_MAX).join('\n') + '\n')
+      trimLifecycleFile()
     }
   } catch { /* 日志失败不影响业务 */ }
 }
@@ -114,9 +163,8 @@ export function readLifecycleEvents(limit = 50): any[] {
     // 内存优先（读路径零文件 IO）；内存为空（冷启动首读）才回落文件
     if (lifecycleMem.length) return lifecycleMem.slice(-limit)
     if (!lifecycleFile) return []
-    const raw = safeReadFile(lifecycleFile, 900000) || ''
     const list: any[] = []
-    for (const line of raw.split('\n')) {
+    for (const line of readTailLines(lifecycleFile, RING_MAX)) {
       if (!line.trim()) continue
       try { list.push(JSON.parse(line)) } catch { /* 单行损坏：跳过 */ }
     }

@@ -286,6 +286,8 @@ CREATE TABLE IF NOT EXISTS wrong_book (
   -- first_at/lapses/last_result 是遗忘曲线的必需统计量（漏一次 ≠ 只错一次）。
   canonical_id TEXT, kadian TEXT, dims TEXT,
   first_at INTEGER, lapses INTEGER, srs_due_at INTEGER, last_result TEXT, historical INTEGER,
+  -- 最近一次作答（用户选项字母/答案，供错题复盘展示「你选的/你的答案」；仅用户态数据）
+  last_user_answer TEXT,
   -- cycle-61 v9：来源批次（补录产生的错题记 batch_id；在线答错为 NULL）。
   -- 「这条错题是纸质补录进来的还是在线做错的」是可筛选事实（统计隔离与撤销都要它）。
   origin_batch TEXT,
@@ -467,6 +469,8 @@ const V9_COL_MIGRATIONS: Array<[string, Array<[string, string]>]> = [
     ['last_result', 'TEXT'], ['historical', 'INTEGER'],
     // v9：来源批次（补录错题可追溯、可撤销；在线答错为 NULL）
     ['origin_batch', 'TEXT'],
+    // v9-b（迭代VI）：最近一次作答，供错题复盘展示（旧库只追加列，幂等）
+    ['last_user_answer', 'TEXT'],
   ]],
 ]
 

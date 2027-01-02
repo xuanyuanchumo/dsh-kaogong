@@ -178,7 +178,7 @@ export function listImportBatches(db: any, ws: string, limit = 30): any[] {
        FROM import_batch b WHERE b.ws=? ORDER BY b.at DESC LIMIT ?`,
     ).all(String(ws), Math.max(1, Math.min(200, Number(limit || 30)))) as any[]).map(r => ({
       batchId: String(r.batch_id), at: Number(r.at || 0), source: r.source || null, book: r.book || null,
-      total: Number(r.total || 0), accepted: Number(r.accepted || 0),
+    total: Number(r.total || 0), accepted: Number(r.accepted || 0), count: Number(r.accepted ?? r.total ?? 0),
       conflicts: Number(r.conflicts || 0), rejected: Number(r.rejected || 0),
       importedTotal: Number(r.imported_total || 0), status: String(r.status || 'active'),
       undoneAt: r.undone_at == null ? null : Number(r.undone_at), items: Number(r.items || 0),
@@ -191,7 +191,11 @@ export function importedSigs(db: any, ws: string): Set<string> {
   const out = new Set<string>()
   if (!db || !ws) return out
   try {
-    for (const r of db.prepare("SELECT DISTINCT sig FROM import_item WHERE ws=? AND result <> ''").all(String(ws)) as any[]) {
+    for (const r of db.prepare(
+      `SELECT DISTINCT i.sig FROM import_item i JOIN import_batch b
+       ON b.ws=i.ws AND b.batch_id=i.batch_id
+       WHERE i.ws=? AND i.result <> '' AND COALESCE(b.status,'active') <> 'undone'`
+    ).all(String(ws)) as any[]) {
       out.add(String(r.sig))
     }
   } catch { /* 降级为空集（调用方回退 JSON 台账） */ }
@@ -415,5 +419,3 @@ export function getAttrs(db: any, kind: string, ref: string): Record<string, any
 }
 
 /* ══ cycle-61 v9：迁移台账 ══ */
-
-

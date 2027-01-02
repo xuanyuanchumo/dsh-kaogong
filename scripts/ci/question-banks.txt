@@ -1,6 +1,9 @@
 # scripts/ci/question-banks.txt — CI 题库清单（单一事实源）
 #
-# 格式：<目录名> <上游 URL>   （每行一条，# 开头为注释）
+# 格式：<目录名> <上游 URL> <commit SHA>   （每行一条，# 开头为注释）
+#   · 第三列 SHA 为**已实测通过回归的固定 commit**（BL-DATA-07）：上游是外部可变数据，
+#     不钉 commit 会让 CI 在任意上游推送后突然变红（huasheng13 25→32 篇、naoku 形态变化）。
+#   · CI 按该列 `git fetch <url> <sha>` 检出固定快照；SHA 无效时克隆步骤显式失败，不静默退回 HEAD。
 #
 # 为什么单独成文件（cycle-62）：
 #   ① CI cache key 用**本文件的哈希** → 改 CI workflow（注释/步骤顺序）不会让
@@ -18,12 +21,12 @@
 #   xingcezhenti  354MB  58,890 题（行测主力源）
 #   GongkaoNaoku  239MB  27,506 题五维 + kadian 边（深度题库）
 #   gwy-zhenti   1211MB  1,683 套真题卷（真题卷域全部断言）
-huasheng13 https://github.com/WangJunqing-coder/huasheng13-skill
-kaogong-skill https://github.com/KeWang0622/kaogong-skill
-qiuzhao-epi-bank https://github.com/Timothy-yqw19/qiuzhao-epi-bank
-civil-exam-agent https://github.com/tongnian0666-code/civil-exam-agent
-gk-tuxing https://github.com/Cha551/gk-tuxing
-xingce-app https://github.com/YMDHZBSJ/xingce-app
-xingcezhenti https://github.com/ERRRC/xingcezhenti
-GongkaoNaoku https://github.com/jangviktor-web/GongkaoNaoku
-gwy-zhenti https://github.com/ProfessorZhi/gwy-zhenti
+huasheng13 https://github.com/WangJunqing-coder/huasheng13-skill 6a43d776741f69a231eb2d75f9d5d59efe870659
+kaogong-skill https://github.com/KeWang0622/kaogong-skill 2af2115291bdd0f9973554e04102636f82984827
+qiuzhao-epi-bank https://github.com/Timothy-yqw19/qiuzhao-epi-bank c52a22b9a1171993e33423c656083443cddb0d32
+civil-exam-agent https://github.com/tongnian0666-code/civil-exam-agent 9456d8bd4772945d7d6abb847c7c84ceccea9dbf
+gk-tuxing https://github.com/Cha551/gk-tuxing 8b865277abea112e4b0d7e5ef4ce6ba000be4bd4
+xingce-app https://github.com/YMDHZBSJ/xingce-app 33a62e00ca9c8c921e706c56525a0c0b081f3326
+xingcezhenti https://github.com/ERRRC/xingcezhenti 278984401124db40da5163a31275b8deb9c282f4
+GongkaoNaoku https://github.com/jangviktor-web/GongkaoNaoku 788dbc80263da5f910f39c6569c3baf6679e322f
+gwy-zhenti https://github.com/ProfessorZhi/gwy-zhenti 9ebfb7ca9ec8473391445bde3758945d8b3337a8

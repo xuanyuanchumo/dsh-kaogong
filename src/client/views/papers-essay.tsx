@@ -13,6 +13,9 @@ import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/u
 import type { ViewApi } from '../ui-kit.js'
 import { KgIcon } from '../components/primitives/KgIcon.js'
 import { QwQuestionCard } from '../question/question-kit.js'
+import { useKgSearchSlot } from '../hooks/index.js'
+
+const kgEssayErr = (e: any, fallback = '请求失败') => String((e && e.message) || e || fallback)
 
 /** BL-UI-19：补 `onGo`（申论视图的评价历史空态需要「去整卷模考」等出口） */
 interface NativeEssayViewProps { api: ViewApi; initialType?: any; onGo?: (v: string, params?: any) => void }
@@ -26,6 +29,11 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
   // BL-BIZ-06：评分失败态（原 try/finally 无 catch，失败时用户停在作答页且零提示）
   const [gradeErr, setGradeErr] = React.useState(null)
   const [paperDetail, setPaperDetail] = React.useState(null)   // v1.7：材料区
+  const [listErr, setListErr] = React.useState('')
+  const [paperErr, setPaperErr] = React.useState('')
+  const listSlot = useKgSearchSlot()
+  const paperSlot = useKgSearchSlot()
+  const gradeSlot = useKgSearchSlot()
   const [showMaterials, setShowMaterials] = React.useState(true)
   // cycle-14 体验：申论草稿本地暂存（localStorage，按 paperId:no 键）——误关/切题不丢作答
   const essayDraftKey = (q: any) => 'kg-essay-draft:' + (q && (q.id || (q.paperId + ':' + q.no)) || 'unknown')
@@ -88,24 +96,58 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
   }
 
   const load = React.useCallback((t: any) => {
-    setType(t); setList(null); setCur(null); setResult(null)
-    api('/essay/list?limit=40' + (t ? '&type=' + encodeURIComponent(t) : '')).then(setList).catch(() => setList({ questions: [] }))
-  }, [api])
+    cancelMaterialJump(); paperSlot.cancel(); gradeSlot.cancel()
+    const req = listSlot.begin()
+    setType(t); setList(null); setCur(null); setResult(null); setListErr(''); setGradeErr(null); setBusy(false)
+    api('/essay/list?limit=40' + (t ? '&type=' + encodeURIComponent(t) : ''), { signal: req.signal }).then((d: any) => {
+      if (!req.live()) return
+      if (d && d.error) { setList(null); setListErr(String(d.hint || d.error)); return }
+      setList(d && typeof d === 'object' ? { ...d, questions: Array.isArray(d.questions) ? d.questions : [] } : { questions: [] })
+    }).catch((e: any) => { if (req.live()) { setList(null); setListErr(kgEssayErr(e, '申论题目列表加载失败')) } })
+      .finally(() => { req.done() })
+  }, [api, listSlot, paperSlot, gradeSlot])
   React.useEffect(() => { load(initialType || '') }, [load])
+
+  const openQuestion = (q: any) => {
+    cancelMaterialJump(); gradeSlot.cancel(); setBusy(false); setGradeErr(null)
+    setCur(q); setAnswer(readDraft(q)); setResult(null); setPaperDetail(null); setPaperErr(''); setShowMaterials(true); setCollapsedMats({})
+    const req = paperSlot.begin()
+    api('/paper?id=' + encodeURIComponent(q.paperId), { signal: req.signal }).then((d: any) => {
+      if (!req.live()) return
+      if (d && d.error) { setPaperDetail(null); setPaperErr(String(d.hint || d.error)); return }
+      setPaperErr(''); setPaperDetail(d && typeof d === 'object' ? { ...d, materials: Array.isArray(d.materials) ? d.materials : [] } : { materials: [] })
+    }).catch((e: any) => { if (req.live()) { setPaperDetail(null); setPaperErr(kgEssayErr(e, '材料加载失败')) } })
+      .finally(() => { req.done() })
+  }
+  const leaveQuestion = () => {
+    if (cur) writeDraft(cur, '')
+    cancelMaterialJump(); paperSlot.cancel(); gradeSlot.cancel(); setBusy(false); setGradeErr(null)
+    setCur(null); setResult(null); setAnswer(''); setPaperDetail(null); setPaperErr('')
+  }
 
   const submit = async () => {
     if (!answer.trim() || !cur) return
+    const question = cur
+    const text = answer
+    const req = gradeSlot.begin()
     setBusy(true)
+    setGradeErr(null)
     try {
       // 大作文（分值≥35 或题干含「文章/议论文/自拟标题」）走结构论证制评分
-      const isArticle = (cur.score || 0) >= 35 || /文章|议论文|自拟标题|联系实际/.test(cur.stem || '')
+      const isArticle = (question.score || 0) >= 35 || /文章|议论文|自拟标题|联系实际/.test(question.stem || '')
       const r = await api(isArticle ? '/essay/article' : '/essay/grade', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paperId: cur.paperId, no: cur.no, answer, requirement: cur.requirement }),
+        signal: req.signal,
+        body: JSON.stringify({ paperId: question.paperId, no: question.no, answer: text, requirement: question.requirement }),
       })
+      if (!req.live()) return
+      if (!r || typeof r !== 'object' || r.error) {
+        setGradeErr(String((r && (r.hint || r.error)) || '评分服务未返回有效结果'))
+        return
+      }
       setResult({ ...r, isArticle })
       // cycle-14：提交评分成功 → 清掉该题草稿（评分结果页已留存内容，重答从零开始）
-      if (!r || !r.error) kgStorage.remove(essayDraftKey(cur))
+      kgStorage.remove(essayDraftKey(question))
     } catch (e: any) {
       /**
        * ── BL-BIZ-06：申论评分失败不得静默（业务审计实测的阻断项）──
@@ -117,8 +159,8 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
        *
        * 修法：置错误态（作答区上方渲染，带重试）。
        */
-      setGradeErr(String((e && e.message) || e || '评分失败'))
-    } finally { setBusy(false) }
+      if (req.live()) setGradeErr(kgEssayErr(e, '评分失败'))
+    } finally { req.done(); if (req.live()) setBusy(false) }
   }
 
   if (result && !result.error) {
@@ -128,7 +170,7 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
       <div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <button style={KV_BTN} onClick={() => { setResult(null); setAnswer(''); if (cur) writeDraft(cur, '') }}>{'重新作答'}</button>
-          <button style={KV_BTN} onClick={() => { if (cur) writeDraft(cur, ''); setCur(null); setResult(null); setAnswer('') }}>{'换一题'}</button>
+          <button style={KV_BTN} onClick={leaveQuestion}>{'换一题'}</button>
         </div>
         <Card title="评分结果">
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 14 }}>
@@ -137,11 +179,13 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
             <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{'(' + pct + '% · ' + result.chars + ' 字' + (result.limit ? ' / 限 ' + result.limit : '') + ')'}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8, marginBottom: 14 }}>
-            {[['要点覆盖', result.dims.coverage, '权重50%'], ['结构条理', result.dims.structure, '权重20%'], ['字数合规', result.dims.length, '权重15%'], ['语言规范', result.dims.language, '权重15%']].map(([k, v, w]) =>
+            {(result.isArticle
+              ? [['结构条理', result.dims.structure, '权重40%'], ['论证深度', result.dims.argument, '权重30%'], ['语言规范', result.dims.language, '权重30%']]
+              : [['要点覆盖', result.dims.coverage, '权重50%'], ['结构条理', result.dims.structure, '权重20%'], ['字数合规', result.dims.length, '权重15%'], ['语言规范', result.dims.language, '权重15%']]).map(([k, v, w]) =>
               <div key={k} style={{ background: 'rgba(148,163,184,.08)', borderRadius: 10, padding: 10 }}>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{k + ' ' + w}</div>
-                <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>{v}</div>
-                <Bar pct={v} color={v >= 70 ? 'linear-gradient(135deg,#10b981,#34d399)' : v >= 40 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
+                <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>{Number.isFinite(Number(v)) ? v : '—'}</div>
+                <Bar pct={Number.isFinite(Number(v)) ? Number(v) : 0} color={Number(v) >= 70 ? 'linear-gradient(135deg,#10b981,#34d399)' : Number(v) >= 40 ? undefined : 'linear-gradient(135deg,#f59e0b,#fbbf24)'} />
               </div>)}
           </div>
           <div style={{ marginBottom: 12 }}>
@@ -165,7 +209,7 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
     return (
       <div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <button style={KV_BTN} onClick={() => { cancelMaterialJump(); setCur(null); setAnswer('') }}>{'返回题目列表'}</button>
+          <button style={KV_BTN} onClick={leaveQuestion}>{'返回题目列表'}</button>
           <span style={KV_TAG}>{cur.year + ' ' + cur.exam + ' ' + cur.paperType}</span>
           {cur.score ? <span style={{ ...KV_TAG, background: 'rgba(16,185,129,.12)', color: C_SUCCESS }}>{cur.score + ' 分'}</span> : null}
         </div>
@@ -226,7 +270,11 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
             })() : null}
             {paperDetail && paperDetail.materials && paperDetail.materials.length > 0 ? <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{'点击「材料 N」标题可单独折叠 · 阅读材料后在下方作答区作答'}</span> : null}
           </div>
-          {!paperDetail ? <KgLoad label="加载材料…" /> : null}
+          {paperErr ? <div role="status" aria-live="polite" data-kg-paper-err="1" style={{ fontSize: 12, color: C_DANGER }}>
+            {'材料加载失败：' + paperErr}
+            <button type="button" className="kg-navbtn" style={{ marginLeft: 8, fontSize: 11 }} onClick={() => cur && openQuestion(cur)}>重试</button>
+          </div> : null}
+          {!paperDetail && !paperErr ? <KgLoad label="加载材料…" /> : null}
           {paperDetail && (!paperDetail.materials || paperDetail.materials.length === 0) ? <div style={{ fontSize: 12, color: C_WARN }}>{'该卷未附带材料（部分年份采集稿缺材料）'}</div> : null}
           {showMaterials && paperDetail && (paperDetail.materials || []).map((mm: any) => {
             const isCollapsed = !!collapsedMats[mm.no]
@@ -275,7 +323,7 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
             <span style={{ fontSize: 10.5, color: 'var(--text-faint)' }} title="作答内容已自动暂存在本机浏览器，误关页面或切换题目不会丢失">{'草稿已本地暂存，误关不丢'}</span>
           </div>
           {/* BL-BIZ-06：评分失败必须可见（原 try/finally 无 catch，失败时停在作答页零提示） */}
-          {gradeErr ? <div data-kg-grade-err="1" style={{
+          {gradeErr ? <div role="status" aria-live="polite" data-kg-grade-err="1" style={{
             marginTop: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12,
             background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', color: C_DANGER,
             display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
@@ -300,16 +348,16 @@ export function NativeEssayView({ api, initialType = '', onGo }: NativeEssayView
               onClick={() => load(t)}
             >{t || '全部'}</button>)}
         </div>
-        {!list ? <KgLoad label="加载中…" /> : null}
+        {!list && !listErr ? <KgLoad label="加载中…" /> : null}
+        {listErr ? <div role="status" aria-live="polite" data-kg-essay-list-err="1" style={{ padding: '12px 0', fontSize: 12.5, color: C_DANGER }}>
+          {'申论题目列表加载失败：' + listErr}
+          <button type="button" className="kg-navbtn" style={{ marginLeft: 8, fontSize: 11.5 }} onClick={() => load(type)}>重试</button>
+        </div> : null}
         {list ? (list.questions || []).map((q: any, i: any) =>
           <div
             key={i}
             style={{ padding: '9px 11px', borderRadius: 9, marginBottom: 5, background: 'rgba(148,163,184,.06)', cursor: 'pointer', fontSize: 12.5, lineHeight: 1.65 }}
-            onClick={() => {
-            cancelMaterialJump()
-            setCur(q); setAnswer(readDraft(q)); setResult(null); setPaperDetail(null); setShowMaterials(true); setCollapsedMats({})
-            api('/paper?id=' + encodeURIComponent(q.paperId)).then((d: any) => setPaperDetail(d)).catch(() => setPaperDetail({ materials: [] }))
-          }}
+            onClick={() => openQuestion(q)}
           >
             <div style={{ display: 'flex', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
               <span style={KV_TAG}>{String(q.year)}</span>

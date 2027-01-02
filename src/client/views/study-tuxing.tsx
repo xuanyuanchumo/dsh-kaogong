@@ -10,7 +10,7 @@
 import { React, Stat, Card, RichText, KV_TAG, KV_BTN, KgLoad, SourceBadge } from '../ui-kit.js'
 import { C_BRAND, C_DANGER, C_SUCCESS, C_WARN } from '../components/primitives/ui-tokens.js'
 import type { ViewApi } from '../ui-kit.js'
-import { useKgMem } from '../hooks/index.js'
+import { useKgMem, useKgSearchSlot } from '../hooks/index.js'
 import { KgMemBanner } from './study-memory.js'
 
     /**
@@ -48,14 +48,36 @@ import { KgMemBanner } from './study-memory.js'
       // cycle-15：图形推理记忆（规律类型 + 题号 + idx；hook 数恒定，R9）
       const { data: memData, loaded: memLoaded, save: memSave } = useKgMem(api, 'tuxing')
       const [memOff, setMemOff] = React.useState(false)
+      const [catsErr, setCatsErr] = React.useState('')
+      const [catsNonce, setCatsNonce] = React.useState(0)
+      const [submitErr, setSubmitErr] = React.useState('')
+      const [authAnswer, setAuthAnswer] = React.useState('')
+      const slot = useKgSearchSlot()
+      const submitSlot = useKgSearchSlot()
 
       React.useEffect(() => {
-        api('/tuxing/cats').then((d: any) => setCats(d)).catch(() => setCats({ ready: false, cats: [] }))
-      }, [api])
+        let dead = false
+        setCatsErr('')
+        Promise.resolve(api('/tuxing/cats')).then((d: any) => {
+          if (dead) return
+          if (d && d.error) {
+            setCats({ ready: false, cats: [], hint: String(d.hint || d.error), ingesting: !!d.ingesting })
+            setCatsErr(String(d.hint || d.error))
+          } else setCats(d)
+        }).catch((e: any) => {
+          if (dead) return
+          const msg = String((e && e.message) || e || '图形推理分类加载失败')
+          setCats({ ready: false, cats: [], hint: msg, ingesting: false })
+          setCatsErr(msg)
+        })
+        return () => { dead = true }
+      }, [api, catsNonce])
 
       const load = React.useCallback(async (c: string, resumeIdx?: number) => {
+        const req = slot.begin()
         setBusy(true)
         setListErr(null)   // BL-BIZ-07：重试/切换类别先清旧错误，否则旧错会一直挂着
+        setSubmitErr(''); submitSlot.cancel(); setAuthAnswer('')
         try {
           /**
            * ── BL-API-26：改为「按需分页」而不是固定取 20 条 ──
@@ -70,13 +92,27 @@ import { KgMemBanner } from './study-memory.js'
            * 单页量仍受服务端 TUXING_PAGE_MAX=50 约束——这里用 20 是为了首屏够快，
            * 与上限无关（上限是服务端事实，客户端不重复声明）。
            */
-          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + (c ? '&cat=' + encodeURIComponent(c) : ''))
+          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + (c ? '&cat=' + encodeURIComponent(c) : ''), { signal: req.signal })
+          if (!req.live()) return
+          const qs = Array.isArray(d && d.questions) ? d.questions : []
+          if (d && d.error) {
+            setList(null)
+            setListErr(String(d.hint || d.error))
+            return
+          }
+          if (!qs.length) {
+            setList(null)
+            setIdx(0)
+            setListErr(String((d && d.hint) || (d && d.ingesting ? '图形推理数据正在入库，请稍后重试' : '当前规律类型暂无题目，换一个规律试试')))
+            return
+          }
           setList(d)
           // cycle-15：记忆恢复路径——按上次的 idx 落位（clamp 到列表长度内；非恢复路径 idx=0）
           const ri = Number(resumeIdx) > 0 ? Math.min(Math.floor(Number(resumeIdx)), ((d && d.questions) || []).length - 1) : 0
           setIdx(ri < 0 ? 0 : ri)
           setSel('')
           setRevealed(false)
+          setAuthAnswer('')
         } catch (e: any) {
           /**
            * ── BL-BIZ-07：图推列表加载失败不得静默（同族缺陷）──
@@ -86,9 +122,9 @@ import { KgMemBanner } from './study-memory.js'
            * 用户既看不到错误也看不到「去题库管理」的指路。
            * 图推是「必选包未装」时最常撞到的视图，这条静默尤其伤。
            */
-          setListErr(String((e && e.message) || e || '图形推理题库加载失败'))
-        } finally { setBusy(false) }
-      }, [api])
+          if (req.live()) setListErr(String((e && e.message) || e || '图形推理题库加载失败'))
+        } finally { req.done(); if (req.live()) setBusy(false) }
+      }, [api, slot, submitSlot])
 
       /**
        * 追加下一页（BL-API-26）。
@@ -103,9 +139,12 @@ import { KgMemBanner } from './study-memory.js'
         const have = cur.length
         const tot = Number(list.total) || 0
         if (have >= tot) return    // 已取尽：不发无意义请求
+        const req = slot.begin()
         setBusy(true); setListErr(null)
         try {
-          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + '&offset=' + have + (cat ? '&cat=' + encodeURIComponent(cat) : ''))
+          const d = await api('/tuxing/list?limit=' + TUXING_PAGE + '&offset=' + have + (cat ? '&cat=' + encodeURIComponent(cat) : ''), { signal: req.signal })
+          if (!req.live()) return
+          if (d && d.error) { setListErr(String(d.hint || d.error)); return }
           const more = Array.isArray(d && d.questions) ? d.questions : []
           setList((prev: any) => {
             if (!prev) return prev
@@ -138,9 +177,9 @@ import { KgMemBanner } from './study-memory.js'
             setRevealed(false)
           }
         } catch (e: any) {
-          setListErr(String((e && e.message) || e || '加载更多失败'))
-        } finally { setBusy(false) }
-      }, [api, list, cat, busy])
+          if (req.live()) setListErr(String((e && e.message) || e || '加载更多失败'))
+        } finally { req.done(); if (req.live()) setBusy(false) }
+      }, [api, list, cat, busy, slot])
 
       // cycle-15：翻题即记忆（写「上次练到 xx 类 · 第 N 题」；save 稳定引用，不引发循环）
       React.useEffect(() => {
@@ -151,6 +190,15 @@ import { KgMemBanner } from './study-memory.js'
       const q = list && list.questions ? list.questions[idx] : null
 
       if (!cats) return <KgLoad label="加载图形推理题库…" />
+      if (catsErr) {
+        return <div data-kg-tuxing-err="cats" style={{ fontSize: 12.5, color: C_DANGER }}>
+          <div>{'图形推理分类加载失败：' + catsErr}</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <button className="kg-navbtn" type="button" onClick={() => setCatsNonce((n: number) => n + 1)}>重试</button>
+            {onGo ? <button className="kg-navbtn" type="button" onClick={() => onGo('repos', {})}>去题库管理</button> : null}
+          </div>
+        </div>
+      }
 
       /**
        * BL-BIZ-07：图推列表加载失败 → 显式错误 + 去题库管理出口。
@@ -174,7 +222,7 @@ import { KgMemBanner } from './study-memory.js'
         )
       }
 
-      if (!cats.ready) {
+      if (!cats.ready || !Array.isArray(cats.cats)) {
         /**
          * BL-UI-19：**降级必须给可点的去路**（C32「降级≠死路」）。
          *
@@ -196,6 +244,7 @@ import { KgMemBanner } from './study-memory.js'
                 : '未安装 gk-tuxing 题库，或统一池尚未摄入该源。可先去题库管理安装，或用下面的替代入口。')}
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+              <button className="kg-navbtn" type="button" onClick={() => setCatsNonce((n: number) => n + 1)}>重试</button>
               {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="pool"
                 onClick={() => onGo('pool', {})}>去统一题库</button> : null}
               {onGo ? <button className="kg-navbtn" data-kg-tuxing-go="practice"
@@ -257,15 +306,29 @@ import { KgMemBanner } from './study-memory.js'
        * 收敛前只有 `total`，被同时当作「位置分母」和「总题量」用，
        * 于是「3 / 354」在只加载 20 条时是错的（该 354 里 334 道翻不到）。
        */
-      const loadedN = (list.questions || []).length
+      const loadedN = (Array.isArray(list.questions) ? list.questions : []).length
       const totalN = Number(list.total) || 0
       const remainN = Math.max(0, totalN - loadedN)
       const pct = stat.done ? Math.round(stat.right / stat.done * 100) : 0
+      if (!q) {
+        return (
+          <div data-kg-tuxing-empty="1">
+            <div style={{ fontSize: 12.5, color: C_WARN, marginBottom: 10 }}>
+              {list.hint || '当前规律类型暂无题目，请换一个规律或重试。'}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="kg-navbtn" type="button" onClick={() => { setList(null); setListErr(null) }}>换规律</button>
+              <button className="kg-navbtn" type="button" onClick={() => void load(cat)}>重试</button>
+              {onGo ? <button className="kg-navbtn" type="button" onClick={() => onGo('repos', {})}>去题库管理</button> : null}
+            </div>
+          </div>
+        )
+      }
 
       const header = (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
           <button style={KV_BTN} onClick={() => { setList(null); setSel(''); setRevealed(false) }}>{'换规律'}</button>
-          <span style={KV_TAG}>{q.catName}</span>
+          <span style={KV_TAG}>{q.catName || ''}</span>
           {q.src ? <span style={{ ...KV_TAG, background: 'rgba(139,92,246,.12)', color: '#8b5cf6' }}>{q.src}</span> : null}
           {/**
            * 位置指示必须**同时**说明「本组位置」与「该类总量」，否则两个数字互相打架：
@@ -284,9 +347,10 @@ import { KgMemBanner } from './study-memory.js'
       )
 
       // 选项（图片题：选项文字在题干图内，这里只给 A/B/C/D 按钮）
+      const rightAns = String(authAnswer || q.ans || '').toUpperCase()
       const optRows = ['A', 'B', 'C', 'D'].map((L) => {
-        const isRight = revealed && L === q.ans
-        const isWrong = revealed && L === sel && L !== q.ans
+        const isRight = revealed && L === rightAns
+        const isWrong = revealed && L === sel && L !== rightAns
         const chosen = !revealed && L === sel
         const border = isRight ? C_SUCCESS : isWrong ? C_DANGER : chosen ? C_BRAND : 'rgba(148,163,184,.3)'
         const bg = isRight ? 'rgba(16,185,129,.09)' : isWrong ? 'rgba(239,68,68,.08)' : chosen ? 'rgba(99,102,241,.08)' : 'transparent'
@@ -303,11 +367,11 @@ import { KgMemBanner } from './study-memory.js'
       // 解析区（答案 + 思路 + 分析 + 陷阱）
       const dims: any[] = []
       if (revealed) {
-        dims.push(<div key="ans" style={{ marginBottom: 10, padding: 12, background: q.ans === sel ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.06)', borderRadius: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: q.ans === sel ? C_SUCCESS : C_DANGER }}>
-            {q.ans === sel ? '回答正确' : '回答错误（你选 ' + (sel || '—') + '）'}
+        dims.push(<div key="ans" style={{ marginBottom: 10, padding: 12, background: rightAns === sel ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.06)', borderRadius: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4, color: rightAns === sel ? C_SUCCESS : C_DANGER }}>
+            {rightAns === sel ? '回答正确' : '回答错误（你选 ' + (sel || '—') + '）'}
           </div>
-          <div style={{ fontSize: 12.5 }}>{'正确答案：' + q.ans + (q.fmt ? ' · ' + q.fmt : '')}</div>
+          <div style={{ fontSize: 12.5 }}>{'正确答案：' + rightAns + (q.fmt ? ' · ' + q.fmt : '')}</div>
         </div>)
         if (q.exp) dims.push(<div key="exp" style={{ marginBottom: 10, padding: 12, background: 'rgba(14,165,233,.06)', borderRadius: 10, borderLeft: '3px solid #0ea5e9' }}>
           <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 5, color: '#0ea5e9' }}>{'解题思路（本站原创）'}</div>
@@ -337,20 +401,20 @@ import { KgMemBanner } from './study-memory.js'
       const actionRow = revealed
         ? <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
             {idx < (loadedN - 1)
-              ? <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => { setIdx(idx + 1); setSel(''); setRevealed(false) }}>{'下一题 '}</button>
+              ? <button style={{ ...KV_BTN, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => { setIdx(idx + 1); setSel(''); setRevealed(false); setAuthAnswer('') }}>{'下一题 '}</button>
               : (remainN > 0
                 ? <button data-kg-tuxing-more="1" disabled={busy} style={{ ...KV_BTN, background: 'linear-gradient(135deg,#0ea5e9,#22d3ee)', color: '#fff', border: 0, padding: '8px 20px', opacity: busy ? 0.6 : 1 }} onClick={() => loadMore()}>
                     {busy ? '加载中…' : ('加载更多（还剩 ' + remainN + ' 题）')}
                   </button>
                 : <button data-kg-tuxing-restart="1" style={{ ...KV_BTN, background: 'linear-gradient(135deg,#10b981,#34d399)', color: '#fff', border: 0, padding: '8px 20px' }} onClick={() => load(cat)}>{'重新开始 '}</button>)}
-            <button style={KV_BTN} onClick={() => { setSel(''); setRevealed(false) }}>{'重做本题'}</button>
+            <button style={KV_BTN} onClick={() => { setSel(''); setRevealed(false); setAuthAnswer('') }}>{'重做本题'}</button>
           </div>
         : <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 10 }}>{sel ? '' : '先选一个答案'}</div>
 
       return (
         <div>
           {header}
-          <Card title={'第 ' + q.no + ' 题 · ' + q.catName}>
+          <Card title={'第 ' + (q.no || '—') + ' 题 · ' + (q.catName || '')}>
             {/* cycle-21：图形推理题出处（gk-tuxing + 上游原始出处 src） */}
             <SourceBadge {...({ source: q.source || 'gk-tuxing', exam: q.src, paperFile: q.src ? String(q.src).replace(/\.md$/, '') : null } as any)} />
             <img
@@ -361,8 +425,10 @@ import { KgMemBanner } from './study-memory.js'
             {!revealed && sel ? <button
               style={{ ...KV_BTN, marginTop: 10, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', color: '#fff', border: 0, padding: '8px 20px' }}
               onClick={() => {
-                setRevealed(true)
-                setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (sel === q.ans ? 1 : 0) }))
+                if (busy) return
+                const answer = sel
+                const req = submitSlot.begin()
+                setBusy(true); setSubmitErr('')
                 /**
                  * ── BL-BIZ-02：图推作答必须进统计与错题本（业务闭环审计实测的阻断项）──
                  *
@@ -381,11 +447,12 @@ import { KgMemBanner } from './study-memory.js'
                  */
                 void (async () => {
                   try {
-                    await api('/check', {
+                    const r: any = await api('/check', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
+                      signal: req.signal,
                       body: JSON.stringify({
-                        answer: sel,
+                        answer,
                         question: {
                           ...q,
                           module: '判断推理',
@@ -395,11 +462,25 @@ import { KgMemBanner } from './study-memory.js'
                         },
                       }),
                     })
-                  } catch { /* 统计失败不阻断看思路 */ }
+                    if (!req.live()) return
+                    if (!r || r.error || typeof r.isCorrect !== 'boolean') {
+                      setSubmitErr(String((r && (r.hint || r.error)) || '判分服务未返回有效结果，请重试'))
+                      return
+                    }
+                    setRevealed(true)
+                    setStat((st2: any) => ({ done: st2.done + 1, right: st2.right + (r.isCorrect ? 1 : 0) }))
+                    setAuthAnswer(String(r.correctAnswer || r.answer || q.ans || '').toUpperCase())
+                  } catch (e: any) {
+                    if (req.live()) setSubmitErr(String((e && e.message) || e || '判分失败，请重试'))
+                  } finally { req.done(); if (req.live()) setBusy(false) }
                 })()
               }}
             >{'提交并看思路'}</button> : actionRow}
           </Card>
+          {submitErr ? <div data-kg-tuxing-submit-err="1" style={{ marginTop: 10, padding: '8px 12px', borderRadius: 9, fontSize: 12, color: C_DANGER, background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>{'提交判分失败：' + submitErr}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>请重新点击「提交并看思路」重试</span>
+          </div> : null}
           {dims.length ? <div style={{ marginTop: 14 }}>{dims}</div> : null}
         </div>
       )

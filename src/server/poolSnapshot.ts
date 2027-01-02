@@ -71,9 +71,9 @@ export async function getPoolSnapshot(dataDir: string, opts: { signal?: AbortSig
   if (!dbPath) return syncSnapshot(dataDir)
   const task = startOwnedWorker<PoolSnapshot | null>({
     async spawn(owner) {
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       const { Worker } = await import('node:worker_threads')
-      if (!owner.active) return null
+      if (!owner.active || owner.cancelRequested) return null
       const w: any = new Worker(new URL('./poolSnapshotWorker.js', import.meta.url), { workerData: { dataDir, dbPath } })
       // 兜底：清理超时也不因后台只读线程拖住宿主进程自然退出。
       try { w.unref?.() } catch { /* 旧 Node */ }

@@ -23,6 +23,7 @@ import { extname } from 'node:path'
 import { safeImagePath, resolveNaokuImage } from '../adapters/naokuImage.js'
 // 图片 MIME 白名单统一走 shared/media（四个出图端点同口径，杜绝 415 判据漂移）
 import { imageMime, pipeFileToResponse } from '../shared/media.js'
+import { errFields } from '../shared/errors.js'
 
 /** 装配期注入的依赖（一次性配置，避免模块级 import 造成循环） */
 export interface HttpMediaDeps {
@@ -117,7 +118,20 @@ export function normalizeKgImageRel(raw: any): string | null {
  * 为什么用「传 domains」而不是注入 getter：本函数是**每条请求一次**的纯分发，
  * 由调用方在请求上下文里把当前代 domains 递进来即可，不需要持有可变状态。
  */
-export function dispatchMediaEndpoint(relPath: string, params: any, res: any, domains: any): boolean {
+export function dispatchMediaEndpoint(relPath: string, params: any, res: any, domains: any, method?: any): boolean {
+  // 媒体端点也受 manifest 的只读 GET 契约约束；此前在 handleApi 方法守卫前直接接管，
+  // POST/DELETE 等会被当作图片流读取并返回 404/文件字节，而不是可编程的 405。
+  if (String(relPath || '').startsWith('/api/') && ['/api/paper-img', '/api/naoku-img', '/api/tuxing-img', '/api/kg-img'].includes(relPath)) {
+    // 调用方应已通过 methodAllowed；这里再做一层兜底，兼容直接调用 dispatch 的测试/未来路由。
+    const m = String(method || 'GET').toUpperCase()
+    if (m !== 'GET') {
+      try {
+        res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: `方法不允许：${relPath} 声明 GET，收到 ${m}`, ...errFields('METHOD_NOT_ALLOWED', '媒体端点只读，请改用 GET') }))
+      } catch { /* 头已发 */ }
+      return true
+    }
+  }
   if (relPath === '/api/paper-img') { domains.paperApi.serveImage(params, res); return true }
   if (relPath === '/api/naoku-img') { domains.naokuApi.serveImage(params, res); return true }
   if (relPath === '/api/tuxing-img') { domains.tuxingApi.serveImage(params, res); return true }

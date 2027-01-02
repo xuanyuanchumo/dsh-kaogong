@@ -38,8 +38,9 @@ function optionsArrayToMap(arr: any): { options: string, derivedAnswer: string }
     const text = kgStripHtmlKeepImg(o.text ?? o.t ?? o.html ?? '')
     if (!key) continue
     // SVG 选项图（qiuzhao graphics）：svg 入文本走 RichText 渲染（图片只引用不复制）；不可经 HTML strip 丢失标签
-    const svg = o.svg ? String(o.svg) : ''
-    out[key] = text || (svg ? svg : '')
+    const svg = o.svg ? svgToSafeDataUri(o.svg) : ''
+    // 选项同时有文字与配图时两者都保留（svg 转 data 图走 img 白名单），不能因 text 非空丢弃图。
+    out[key] = text + (svg ? (text ? ' ' : '') + '![选项图](' + svg + ')' : '')
     if (o.is_correct === true) derived = key
   }
   return { options: JSON.stringify(out), derivedAnswer: derived }
@@ -49,6 +50,26 @@ function optionsArrayToMap(arr: any): { options: string, derivedAnswer: string }
 function optionsObjectToJson(obj: any): string {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return ''
   try { return JSON.stringify(obj) } catch { return '' }
+}
+
+/**
+ * 把上游内联 SVG 清洗并编码成 data:image/svg+xml（供 <img> 白名单显示，不直接注入 DOM）。
+ * 拒绝 script/foreignObject/事件属性/javascript: 外链/dangerous URL 与超长负载；
+ * 清洗后失败返回 ''，绝不把可疑标记写进题面。
+ */
+export function svgToSafeDataUri(rawSvg: any): string {
+  let s = String(rawSvg ?? '').trim()
+  if (!s || s.length > 400000) return ''
+  if (!/^<svg\b[\s\S]*<\/svg>$/i.test(s)) return ''
+  s = s
+    .replace(/<\s*(script|foreignObject|iframe|object|embed|style)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|foreignObject|iframe|object|embed)\b[^>]*\/>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(href|xlink:href)\s*=\s*(["'])\s*(?:javascript:|data:text\/html|https?:|\/\/)[^"']*\2/gi, '')
+  if (/<\s*script\b|foreignObject|javascript:|on[a-z]+\s*=/i.test(s)) return ''
+  try {
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s)
+  } catch { return '' }
 }
 
 /** 提取已归一文本中的图片引用（原始本地 <img> 或已转出的 kgimg 占位；只引用不复制）。 */
@@ -76,15 +97,20 @@ export function ingestXingceAppSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataDir = join(repoRoot, 'xingce-app', 'web', 'public', 'data')
   const manifest = readJson(join(dataDir, 'manifest.json'))
-  if (!manifest || !manifest.modules) return { source: 'xingce-app', skipped: true, reason: 'manifest.json 缺失或损坏' }
+  if (!manifest || !manifest.modules) return { source: 'xingce-app', skipped: true, reason: 'manifest.json 缺失或损坏', lastError: 'manifest.json 缺失或损坏' }
 
-  const stats = { questions: 0, relations: 0, materials: 0, skipped: false, files: 0 }
+  const stats = { questions: 0, relations: 0, materials: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'xingce-app', rule: 'json-modules' })
 
   withTx(db, () => {
     for (const [moduleName, mi] of Object.entries(manifest.modules as Record<string, any>)) {
       const rows = readJson(join(dataDir, mi.file))
+      if (rows == null) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '模块文件缺失/损坏: ' + String(mi && mi.file || '')
+        continue
+      }
       const qs: any[] = Array.isArray(rows) ? rows : (rows && rows.questions) || []
       if (!qs.length) continue
       stats.files++
@@ -128,8 +154,11 @@ export function ingestXingceAppSource(ctx: any): any {
           stats.questions++
           // 跨源命中时不覆盖主行正文；但本次贡献的题面/材料图仍须反映到统一标志里。
           recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        } else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
         }
-        putAnalysis(db, canon, 'xingce-app', String(q.id), String(q.analysis || ''), answer)
+        putAnalysis(db, String(r.mergedInto || canon), 'xingce-app', String(q.id), String(q.analysis || ''), answer)
         stats.relations += relations.length
         if (matTitle && matBody) stats.materials++
       }
@@ -151,15 +180,15 @@ export function ingestTuxingSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataFile = join(repoRoot, 'gk-tuxing', 'assets', 'data.js')
   let raw = ''
-  try { raw = readFileSync(dataFile, 'utf-8') } catch { return { source: 'gk-tuxing', skipped: true, reason: 'data.js 读取失败' } }
+  try { raw = readFileSync(dataFile, 'utf-8') } catch { return { source: 'gk-tuxing', skipped: true, reason: 'data.js 读取失败', lastError: 'data.js 读取失败' } }
   // QDATA 是 window 全局数组（`window.QDATA = [...]`）——不 eval（E6 安全纪律），用受控提取
   const m = raw.match(/window\.QDATA\s*=\s*(\[[\s\S]*?\])\s*;?\s*$/)
-  if (!m) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 形态不识别（window.QDATA = [...]）' }
+  if (!m) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 形态不识别（window.QDATA = [...]）', lastError: 'QDATA 公式不识别' }
   let items: any[] = []
-  try { items = JSON.parse(m[1].replace(/'/g, '"')) } catch { return { source: 'gk-tuxing', skipped: true, reason: 'QDATA JSON 解析失败' } }
-  if (!items.length) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 为空' }
+  try { items = JSON.parse(m[1].replace(/'/g, '"')) } catch { return { source: 'gk-tuxing', skipped: true, reason: 'QDATA JSON 解析失败', lastError: 'QDATA JSON 解析失败' } }
+  if (!items.length) return { source: 'gk-tuxing', skipped: true, reason: 'QDATA 为空', lastError: 'QDATA 为空' }
 
-  const stats = { questions: 0, relations: 0, extras: 0, skipped: false, files: 1 }
+  const stats = { questions: 0, relations: 0, extras: 0, skipped: false, files: 1, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'gk-tuxing', rule: 'QDATA' })
   // cycle-60 T-038：无损换源——上游每题原始对象（含 cat/fmt/acc/trap/g/n）整包写入通用列。
@@ -198,12 +227,19 @@ export function ingestTuxingSource(ctx: any): any {
         paper: src,
       }, { evidence: ev, relations }, { db, localKey: qid, paper: src })
       if (r.ok) stats.questions++
+      else {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
+      }
       // T-038：完整上游对象 JSON 入 source_extras（无损；cat 代码不再靠中文反查）
       const targetCanon = String(r.mergedInto || canon)
       try {
         updSourceExtras.run(JSON.stringify(q), targetCanon)
         stats.extras++
-      } catch { /* 单行 UPDATE 失败不阻塞摄入 */ }
+      } catch (e: any) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = 'source_extras 写入失败 qid=' + qid + ': ' + String((e && e.message) || e)
+      }
       stats.relations += relations.length
     }
   })
@@ -218,42 +254,68 @@ const QIUZHAO_FILES = ['bankfacts', 'finance', 'graphics', 'questions', 'strateg
 export function ingestQiuzhaoSource(ctx: any): any {
   const { repoRoot, db } = ctx
   const dataDir = join(repoRoot, 'qiuzhao-epi-bank', 'data')
-  const stats = { questions: 0, relations: 0, skipped: false, files: 0 }
+  const stats = { questions: 0, relations: 0, skipped: false, files: 0, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'qiuzhao-epi-bank', rule: 'json' })
+  const updSourceExtras = db.prepare(
+    `UPDATE question SET source_extras = CASE WHEN LENGTH(source_extras) > 0 THEN source_extras ELSE ? END WHERE canonical_id = ?`,
+  )
 
   withTx(db, () => {
     for (const name of QIUZHAO_FILES) {
       const j = readJson(join(dataDir, name + '.json'))
+      if (j == null) {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = name + '.json 缺失或损坏'
+        continue
+      }
       const qs: any[] = Array.isArray(j) ? j : (j && j.questions) || []
       if (!qs.length) continue
       stats.files++
       for (const q of qs) {
         const qid = String(q.id ?? '').trim()
         const stem = String(q.stem ?? '').trim()
+        // 秋招图形题有独立顶层 svg（不在 options 内）：转入可经 img 白名单渲染的 data:image/svg+xml，
+        // 与选项 SVG 同走「图片引用」而非把大段 `<svg>` 标签当正文；先做安全白名单清洗。
+        const topSvg = q.svg ? svgToSafeDataUri(q.svg) : ''
+        const stemFace = topSvg ? (stem ? stem + '![[配图](' + topSvg + ')]' : '![[配图](' + topSvg + ')') : stem
+        const materialHtml = stripKeepImg(q.materialHtml ?? '')
+        const materialTitle = String(q.materialTitle ?? '').trim()
         if (!qid && !stem) continue
-        const cfp = contentFingerprint(q.stem, q.options)
+        const cfp = contentFingerprint(stemFace, q.options)
         const canon = deriveCanonicalId(qid, '', stem || undefined, { namespace: 'qiuzhao', contentFp: cfp || undefined })
         const { options } = optionsArrayToMap(q.options)
         // 秋招等来源可能是公式/图形题；选项中的本地 HTML/img 占位也归一为同一证据口径。
-        const hasFaceImage = questionHasImageEvidence({ stem, options, groupMaterial: '' })
+        const hasFaceImage = questionHasImageEvidence({ stem: stemFace, options, groupMaterial: materialHtml })
         const relations: Array<{ type: any, dstKind: string, dstId: string, weight?: number }> = []
         const moduleName = String(q.module ?? '').trim()
         if (moduleName) relations.push({ type: 'IN_MODULE', dstKind: 'module', dstId: moduleName })
         const topic = String(q.topic ?? '').trim()
         if (topic) relations.push({ type: 'IN_MODULE', dstKind: 'category', dstId: topic })
+        if (materialHtml) relations.push({ type: 'HAS_MATERIAL', dstKind: 'material', dstId: materialTitle || qid || name })
         const r = upsertQuestionBundle(insQ, {
           qid, canonicalId: canon, sourceId: 'qiuzhao-epi-bank', localKey: qid || name + '#' + stats.questions,
           module: moduleName, qtype: topic,
-          stem, options, hasImage: hasFaceImage ? 1 : 0,
+          stem: stemFace, options, hasImage: hasFaceImage ? 1 : 0,
+          groupMaterial: materialHtml, materialRef: materialTitle,
           answer: String(q.answer ?? '').trim().toUpperCase(),
           analysis: stripKeepImg(q.analysis), contentFp: cfp,
         }, { evidence: ev, relations }, { db, localKey: qid || name })
         if (r.ok) {
           stats.questions++
           recomputeQuestionImageFlag(db, String(r.mergedInto || canon))
+        } else {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
         }
-        putAnalysis(db, canon, 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
+        putAnalysis(db, String(r.mergedInto || canon), 'qiuzhao-epi-bank', qid || name, String(q.analysis || ''), String(q.answer ?? '').toUpperCase())
+        try {
+          // 上游对象无损保留（含 tip/diff/source/sectionTip 与 SVG 原字段语义），便于审计回放；扩展列独立 UPDATE。
+          updSourceExtras.run(JSON.stringify(q), String(r.mergedInto || canon))
+        } catch (e: any) {
+          stats.errorCount++
+          if (!stats.lastError) stats.lastError = '秋招 source_extras 写入失败 qid=' + (qid || name) + ': ' + String((e && e.message) || e)
+        }
         stats.relations += relations.length
       }
     }
@@ -268,9 +330,9 @@ export function ingestCeaSource(ctx: any): any {
   const dataFile = join(repoRoot, 'civil-exam-agent', 'data', 'official_85_questions.json')
   const j = readJson(dataFile)
   const qs: any[] = Array.isArray(j) ? j : (j && j.questions) || []
-  if (!qs.length) return { source: 'civil-exam-agent', skipped: true, reason: 'official_85_questions.json 空/损坏' }
+  if (!qs.length) return { source: 'civil-exam-agent', skipped: true, reason: 'official_85_questions.json 空/损坏', lastError: 'official_85_questions.json 空/损坏' }
 
-  const stats = { questions: 0, relations: 0, skipped: false, files: 1 }
+  const stats = { questions: 0, relations: 0, skipped: false, files: 1, lastError: '', errorCount: 0 }
   const insQ = prepareQuestionUpsert(db)
   const ev = JSON.stringify({ src: 'civil-exam-agent', rule: 'official-json' })
 
@@ -294,7 +356,11 @@ export function ingestCeaSource(ctx: any): any {
         analysis: stripKeepImg(q.analysis), contentFp: cfp,
       }, { evidence: ev, relations }, { db, localKey: qid })
       if (r.ok) stats.questions++
-      putAnalysis(db, canon, 'civil-exam-agent', qid, String(q.analysis || ''), String(q.correct ?? '').toUpperCase())
+      else {
+        stats.errorCount++
+        if (!stats.lastError) stats.lastError = '题写入失败 qid=' + qid
+      }
+      putAnalysis(db, String(r.mergedInto || canon), 'civil-exam-agent', qid, String(q.analysis || ''), String(q.correct ?? '').toUpperCase())
       stats.relations += relations.length
     }
   })
