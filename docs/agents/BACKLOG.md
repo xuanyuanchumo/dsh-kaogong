@@ -73,6 +73,12 @@ BL-<域>-<两位序号>
 
 ## 5. 条目清单
 
+### 5.3h v1.58.1 WAL 写事务补丁（BL-AUDIT-11，2027-01-02）
+
+| 编号 | 现状与证据 | 为何暂缓/边界 | 验收标准 |
+|---|---|---|---|
+| **BL-AUDIT-11** | **本轮已闭环（v1.58.1 前滚）**：[研究78](../research/78-迭代IX-WAL写事务锁升级失败与BEGIN-IMMEDIATE修复.md)。回灌后 develop push CI run `53262062521` 在 `tests/unit/audit09-quality-closure.test.mjs` reset 用例报写队列不健康；捕获队列快照 `enqueued:5/done:4/failed:1/dropped:0/depth:0`、被吞异常 `SQLITE_BUSY/database is locked`（errcode 5）于 `mirrorProgressToDb` 的 deferred BEGIN 先读后写；双连接 WAL 演示旧代码 0ms 抛 SQLITE_BUSY_SNAPSHOT（errcode 517），不遵守 busy_timeout。修复写事务根 `BEGIN IMMEDIATE`（poolWriteQueue.beginGate 覆盖 withTx/withTxAsync；poolConnection opts.rebuild 清库、poolMaintenance 两处回填、poolUserWrites.putImportBatch 同步改）；只读快照 worker 保持 deferred。新增 `audit11-begin-immediate.test.mjs` 3/3（独立 worker 持 WAL 写锁 260ms，sync/async 先读后写等待≥120ms 成功、嵌套原子、失败回滚无残留）与 `sqlite-lock-holder.mjs`；audit09 连续 12 次全绿，6 文件定向 50/50，相关 10 文件 70/70。已发布 v1.58.0 不改写，按补丁 v1.58.1 前滚。 | P2 保留边界：未做全宿主高并发写压测、锁等待极限/超时分类实测；仅使用现有 busy_timeout=5000，不改变只读 worker 延迟；后续如需更长写入排队窗口/可观测锁等待统计另行设计。BL-LIFE-11/PERF-09/AUDIT-07 既有边界不变。 | 研究78；`tests/unit/audit11-begin-immediate.test.mjs` 3/3、audit09 12 连绿、`_tmp/iter21-begin-immediate-target.log`（50/50）与 `_tmp/iter21-tx-related-target.log`（70/70）；v1.58.1 隔离全量、远端 CI、tag、GitHub Release、npm 与回灌证据后续回填。 |
+
 ### 5.3g 迭代 IX 修订闭环、日志尾部与前端请求归属（2027-01-02）
 
 | 编号 | 现状与证据 | 为何暂缓/边界 | 验收标准 |
@@ -270,6 +276,7 @@ BL-<域>-<两位序号>
 
 ## 6. 完成记录
 
+| **BL-REL-04 v1.58.1 补丁发布（BL-AUDIT-11）** | 2027-01-02 | feature/REL-30-begin-immediate-v1580 `c1f62eb` → PR #122 → develop；release/v1.58.1 → main merge；tag v1.58.1；npm 官方 `1.58.1`；回灌证据 PR；发行说明 `docs/release/v1.58.1.md`（证据发布后回填） | **WAL 写事务前滚补丁**：develop push CI 53262062521 暴露 audit09 reset 写队列偶发失败；根因 deferred BEGIN 读后写锁升级绕过 busy_timeout，修复为 BEGIN IMMEDIATE（withTx/withTxAsync/rebuild 清库/回填/补录批次），新增真实双连接并发回归 3/3、audit09 12 连绿、定向 70/70；不修改已发布 v1.58.0 tag/npm 产物；真实宿主只读未部署，BL-LIFE-11/PERF-09/AUDIT-07 保留。 |
 | **BL-REL-04 v1.58.0 发布与回灌** | 2027-01-02 | PR #119 → develop `02b0024`；PR #120 → main merge `c1fb1ce`；annotated tag `v1.58.0`（对象 `18a9a1088128cbf0c12ce0e0a76be47b268dddea`）；npm 官方 `dsh-kaogong@1.58.0`（latest，gitHead `c1fb1ce`）；回灌 PR `feature/REL-29-backmerge-v1580`；[发行说明](../release/v1.58.0.md) | **正式发布与核验**：版本三锚点 package/manifest/README + package-lock + docs/facts/README 受管区 → 1.58.0；CHANGELOG 正式段/发行说明/自查记录；docs 四门与 git diff --check；PR #119 verify 53257026306 SUCCESS（5m4s）并 squash；PR #120 verify 53258750466 SUCCESS（5m26s）merge；main push CI 53259466843 SUCCESS；tag Release workflow 53259615738 SUCCESS，GitHub Release 非 draft/非 prerelease（publishedAt 2027-01-02T06:22:33Z）；npm publish 回执 + 即时 404 异步延迟（未重发），随后 packument latest 1.58.0、版本端点 200、tarball 2,660,877B 重算 SHA-1/SHA-512 与 registry 元数据全匹配（314 文件、package/manifest 1.58.0/83 端点、client 1,042,130B combo、8 worker、无 DB/凭据）。**真实宿主只读未部署**：8400 仍 1.57.0 pid71000 port8400 HTTP200，真实库 1,519,247,360B mtime 2027-01-01 14:17:52 +08:00 未变；BL-LIFE-11 桌面升级/NSIS、BL-PERF-09、BL-AUDIT-07 全矩阵不认证。 |
 | **BL-AUDIT-10 迭代 IX（研究77）** | 2027-01-02 | feature/AUDIT-10-iter9-closure `13c31b0`（代码测试）+ `e3eb3ba`（文档）→ PR #119（追加 `9bd470e` 主来源/`da4f9cf` v3缓存与口径）squash develop `02b0024` → release PR #120 merge main `c1fb1ce` / tag `v1.58.0` / npm 官方 `1.58.0` / [发行说明](../release/v1.58.0.md) | **修订闭环/日志尾部/前端请求归属**：同源修订 helper + 共享/直写源接入（空值保护、跨源只填空位）；lifecycleLog 尾部完整行+有效 JSON 300 条原子裁剪；申论列表/材料/评分请求槽、结构化错误/重试与草稿快照；刷题抽题 Abort/代次/异常可见、重答去重 stats、深链分母；详情主来源置首（PR #119 CI 暴露）；audit10 单测 3/3+React 5/5、隔离全量最终 174 文件/1318 测试、远端 verify 53257026306+53258750466 绿、沙箱探针 ok:true、真实宿主只读未部署，保留边界见研究77。 |
 | **BL-AUDIT-07 迭代VI（研究74）** | 2027-01-01 | feature/AUDIT-07-iter6-closure（未提交push） | **全仓闭环复核修复**：① 方法论白盒 trace `idx.raw` 字段错位修复（首调抛错/白盒字段失真）+单测4项+HS13-08 运行时断言+变异2红；② `poolSources`/`poolSourceImpls` upstream 统一到 `REPOS_META` 单一事实源 +3项守卫；③ BL-DATA-07 部分闭环：CI 题库清单固定 commit SHA、按 SHA 浅取检出、huasheng13 断言改 `HUASHENG13_CORPUS_COUNT` 派生并容错上游新增示例 +3项守卫；④ 研究74落盘与 README/CHANGELOG/BACKLOG 同步。边界：真实桌面升级 BL-LIFE-11、全 UI 可访问性 BL-AUDIT-07、残余冷查询 BL-PERF-09 仍保留。 |

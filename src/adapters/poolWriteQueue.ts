@@ -336,7 +336,13 @@ function markRolledBack(db: any): void {
   if (db && typeof db === 'object') txRolledBack.add(db)
 }
 /** 不误报确定回滚：COMMIT 失败时尝试 ROLLBACK，仍失败附在异常上由领域层检视。 */
-function beginGate(db: any): void { db.exec('BEGIN'); txFailure.delete(db) }
+/**
+ * 写事务根用 BEGIN IMMEDIATE 在开头取得写锁（AUDIT-11）。
+ * WAL 下普通 BEGIN 是 deferred：事务内先 SELECT 建立读快照，若期间另一写者提交，
+ * 后续首次写会立即抛 SQLITE_BUSY_SNAPSHOT，不遵守 busy_timeout，导致进度镜像偶发失败。
+ * BEGIN IMMEDIATE 会在开启时按 busy_timeout 等待写锁，避免读快照升级失败。
+ */
+function beginGate(db: any): void { db.exec('BEGIN IMMEDIATE'); txFailure.delete(db) }
 function commitGate(db: any): void {
   const nested = txFailure.get(db)
   if (nested !== undefined) {
