@@ -87,9 +87,10 @@ describe('question image evidence contract', () => {
       answer: 'A', analysis: '解析有![解析图](图片/x.png)', hasImage: 0, contentFp: '',
     }, {}, { db })
     expect(db.prepare('SELECT has_image FROM question WHERE canonical_id=?').get('q:formula').has_image).toBe(1)
-    // 已合并的主行已有题面图，后续解释文本无图不得被重算洗成 0。
+    // 已合并的主行已有题面图，后续跨源解释文本无图不得被重算洗成 0。
+    // AUDIT-10：同 source_id 是「同源修订」（允许更新题面），这里模拟跨源合并必须用他源 id。
     db.prepare("UPDATE question SET has_image=1, stem='![](图片/assets/g.png)' WHERE canonical_id='q:formula'").run()
-    upsertQuestionBundle(ins, { canonicalId: 'q:formula', sourceId: 'xingce-app', stem: '其他来源贡献', hasImage: 1, contentFp: '' }, {}, { db })
+    upsertQuestionBundle(ins, { canonicalId: 'q:formula', sourceId: 'gk-tuxing', stem: '其他来源贡献', hasImage: 1, contentFp: '' }, {}, { db })
     recomputeQuestionImageFlag(db, 'q:formula')
     expect(db.prepare('SELECT has_image FROM question WHERE canonical_id=?').get('q:formula').has_image).toBe(1)
     // malformed/object JSON 不把行误标为有图，也不抛错中断批量。

@@ -7,9 +7,12 @@
  *   「同文件不留幸存者」纪律（cycle-22）的反面教材。单一事实源：改一处，全源生效。
  *
  * ── 合并语义（铁律）──
- *   「只填空位」：现有值非空则保留，空则取新值（`CASE WHEN LENGTH(现有) > 0 THEN 现有 ELSE 新值 END`）。
+ *   「跨源只填空位」：现有值非空则保留，空则取新值（`CASE WHEN LENGTH(现有) > 0 THEN 现有 ELSE 新值 END`）。
  *   否则「最后写入者赢」会把先到源的富字段（五维标注）洗掉。
  *   数值字段（has_image/freq/n_paper/seq）按「现有更大/非零优先」。
+ *   同源同 canonical 的上游修订（AUDIT-10）：UPSERT 后由 `applySameSourceRevision` 在既有
+ *   `source_id` 与本次一致时，用**非空入站值**更新可变题面/答案/解析/内容指纹，避免上游勘误不生效；
+ *   跨源合并不走该更新，仍保留先到源正文。
  */
 import { putRelation, putQuestionSource } from './poolDb.js'
 import { kgIsPlaceholderQuestion, kgIsSingleChoiceAnswerable } from '../shared/kernel.js'
@@ -53,6 +56,47 @@ export function prepareQuestionUpsert(db: any) {
        n_paper=CASE WHEN question.n_paper > 0 THEN question.n_paper ELSE excluded.n_paper END,
        updated_at=excluded.updated_at`,
   )
+}
+
+/**
+ * 同源修订更新（唯一写口）：仅当既有行的主来源 `source_id` 与本次写入一致、
+ * 且 canonical 命中既有行时更新。空串不覆盖旧值（可空字段不臆造），也不碰
+ * 人工裁决 question_review 与用户态；跨源合并（source_id 不同）仍只填空位。
+ * 返回是否确实为同源既有行。
+ */
+export function applySameSourceRevision(db: any, canonicalId: string, sourceId: string, q: any): boolean {
+  if (!db || !canonicalId || !sourceId) return false
+  try {
+    const row = db.prepare('SELECT source_id FROM question WHERE canonical_id = ?').get(String(canonicalId)) as any
+    if (!row || String(row.source_id || '') !== String(sourceId)) return false
+    const nonEmpty = (v: any) => String(v ?? '').length > 0
+    const values: any[] = []
+    const setIf = (col: string, v: any) => {
+      // 仅非空入站值覆盖；空值/空串保留旧值，避免源变更导致字段被洗白。
+      if (nonEmpty(v)) { values.push(String(v)); return `${col}=?` }
+      return null
+    }
+    const sets: string[] = []
+    const pairs: Array<[string, any]> = [
+      ['stem', q.stem], ['options', q.options], ['answer', q.answer], ['analysis', q.analysis],
+      ['reasoning', q.reasoning], ['fastest', q.fastest], ['pitfalls', q.pitfalls], ['mother', q.mother],
+      ['doubt', q.doubt], ['category', q.category], ['kadian', q.kadian], ['rule_type', q.ruleType],
+      ['qtype', q.qtype], ['ask_model', q.askModel], ['group_material', q.groupMaterial],
+      ['material_ref', q.materialRef], ['paper', q.paper], ['region', q.region], ['year', q.year],
+      ['content_fp', q.contentFp],
+    ]
+    for (const [col, v] of pairs) { const s = setIf(col, v); if (s) sets.push(s) }
+    const images = typeof q.images === 'string' ? q.images : (Array.isArray(q.images) && q.images.length ? JSON.stringify(q.images) : '')
+    if (images && images.trim() !== '[]') { values.push(images); sets.push('images=?') }
+    if (Number(q.groupMaterialNo ?? 0) > 0) { values.push(Number(q.groupMaterialNo)); sets.push('group_material_no=?') }
+    if (Number(q.seq ?? 0) > 0) { values.push(Number(q.seq)); sets.push('seq=?') }
+    if (Number(q.nPaper ?? 0) > 0) { values.push(Number(q.nPaper)); sets.push('n_paper=?') }
+    if (!sets.length) return true
+    values.push(new Date().toISOString(), String(canonicalId))
+    db.prepare(`UPDATE question SET ${sets.join(', ')}, updated_at=? WHERE canonical_id=?`).run(...values)
+    recomputeQuestionImageFlag(db, String(canonicalId))
+    return true
+  } catch { return false } // 修订是尽力而为；不阻断摄入/合并
 }
 
 /**
@@ -252,6 +296,9 @@ export function upsertQuestionBundle(
     return { ok: false }
   }
   const canon = String(q.canonicalId)
+  if (putQs && putQs.db) {
+    applySameSourceRevision(putQs.db, canon, String(q.sourceId), q)
+  }
   const ev = extras.evidence || ''
   /**
    * cycle-75 BL-DATA-06：写侧物化 `is_placeholder`。

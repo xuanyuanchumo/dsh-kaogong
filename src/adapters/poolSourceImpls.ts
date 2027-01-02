@@ -14,7 +14,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { deriveCanonicalId, putRelation, putQuestionSource, putSource, putAnalysis, contentFingerprint, setMeta, withTx } from './poolDb.js'
-import { prepareQuestionUpsert, upsertQuestionBundle, materializeQuestionFlags, backfillMergedQuestion } from './poolUpsert.js'
+import { prepareQuestionUpsert, upsertQuestionBundle, materializeQuestionFlags, backfillMergedQuestion, applySameSourceRevision } from './poolUpsert.js'
 import { parseQuestions, XINGCE_MODULES } from './repoData.js'
 import { kgStripHtmlKeepImg, recomputeQuestionImageFlag } from './questionImageEvidence.js'
 import { REPOS_META } from '../shared/manifest.js'
@@ -240,6 +240,15 @@ export async function ingestNaokuSource(ctx: any): Promise<any> {
         )
         stats.dbgIns++
         stats.questions++
+        // 同源既有 canonical（上游修订）：UPSERT 只填空位后，按同源规则用非空入站值更新可变字段。
+        applySameSourceRevision(db, canon, 'naoku', {
+          stem, options: normOpts, answer: String(r.answer ?? ''), analysis: stripHtmlKeepImg(r.analysis),
+          reasoning: stripHtmlKeepImg(r.reasoning), fastest: stripHtmlKeepImg(r.fastest), pitfalls: stripHtmlKeepImg(r.pitfalls),
+          mother: stripHtmlKeepImg(r.mother), doubt: stripHtmlKeepImg(r.doubt), category: String(r.category ?? ''),
+          kadian: String(r.kadian ?? ''), qtype: String(r.qtype ?? ''), askModel: String(r.ask_model ?? ''),
+          groupMaterial: matText, materialRef, images: JSON.stringify(imgs), paper: String(r.paper ?? ''),
+          region: String(r.region ?? ''), year: String(r.year ?? ''), nPaper: Number(r.n_paper || 0), contentFp: cfOwn,
+        })
         // 全新库抽题有效性物化列（naoku 直写 insQ.run 不写这两列 → 新库 is_single_choice 默认 0 被过滤）。
         materializeQuestionFlags(db, canon, { stem, options: normOpts, answer: String(r.answer ?? '') })
         recomputeQuestionImageFlag(db, canon)
@@ -438,6 +447,12 @@ export function ingestXingceSource(ctx: any): any {
             // 图形推理 naoku.db 1895 → pool 925 的根因之一）。
             Number(q.number || 0), 0, new Date().toISOString(), cfp,
           )
+          applySameSourceRevision(db, finalCanon, 'xingcezhenti', {
+            stem: String(q.stem || ''), options: JSON.stringify(q.options || {}), answer: String(q.correctAnswer || ''),
+            analysis: String(q.analysis || ''), qtype: String(q.type || ''), groupMaterial: String(q.groupMaterial || ''),
+            images: imgs, paper: String(q.paperFile || ''), region: String(q.region || ''), year: String(q.year || ''),
+            nPaper: 0, contentFp: cfp,
+          })
           putAnalysis(db, finalCanon, 'xingcezhenti', f + '#' + q.number, String(q.analysis || ''), String(q.correctAnswer || ''))
           stats.questions++
           materializeQuestionFlags(db, finalCanon, { stem: String(q.stem || ''), options: JSON.stringify(q.options || {}), answer: String(q.correctAnswer || '') })

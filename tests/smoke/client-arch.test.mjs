@@ -64,7 +64,8 @@ test('cycle-14 申论草稿：localStorage 暂存三态 + 装载/清除 + UI 提
   const papersView = readViewFamily('papers')
   expect(papersView.includes("'kg-essay-draft:'") && /const readDraft = /.test(papersView) && /const writeDraft = /.test(papersView)).toBe(true)
   // cycle-52 状态管理收敛：草稿读取/清除改走 kgStorage 门面（旧 localStorage.removeItem 直读形态已退役）
-  expect(/setAnswer\(readDraft\(q\)\)/.test(papersView) && /kgStorage\.remove\(essayDraftKey\(cur\)\)/.test(papersView) && papersView.includes('草稿已本地暂存')).toBe(true)
+  // AUDIT-10：评分成功按发起时的题目快照 question 清草稿（切题/迟到回包不误清新题）；仍走 kgStorage 门面。
+  expect(/setAnswer\(readDraft\([a-zA-Z]+\)\)/.test(papersView) && /kgStorage\.remove\(essayDraftKey\(question\)\)/.test(papersView) && papersView.includes('草稿已本地暂存')).toBe(true)
 })
 
 test('cycle-14 索引预热：分块构建不阻塞 + 启动接线可关 + harness 显式关闭', () => {

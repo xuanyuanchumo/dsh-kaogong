@@ -165,7 +165,8 @@ test('C52-02: 视图偏好初始化有隐私模式防御（原 client.tsx:95 无
   expect(client.includes("kgStorage.get('kg-native-view', 'dashboard')"), '视图偏好未走门面 get').toBe(true)
   expect(client.includes("kgStorage.set('kg-native-view', v)"), 'setView 未走门面 set').toBe(true)
   expect(papers.includes('kgStorage.get(essayDraftKey(q))'), '申论草稿读取未走门面').toBe(true)
-  expect(papers.includes('kgStorage.remove(essayDraftKey(cur))'), '申论草稿清理未走门面').toBe(true)
+  // AUDIT-10：评分成功按发起时的题目快照清草稿（切题/迟到回包不误清新题）；清理仍走 kgStorage 门面。
+  expect(/kgStorage\.remove\(essayDraftKey\([A-Za-z_$][\w$]*\)\)/.test(papers), '申论草稿清理未走门面').toBe(true)
 })
 
 /* ── F. cycle-52 续·三态组件复用（C44 守卫盲区：非 kg-load 类手写态）── */
