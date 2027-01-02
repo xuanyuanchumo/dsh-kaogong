@@ -73,6 +73,12 @@ BL-<域>-<两位序号>
 
 ## 5. 条目清单
 
+### 5.3g 迭代 IX 修订闭环、日志尾部与前端请求归属（2027-01-02）
+
+| 编号 | 现状与证据 | 为何暂缓/边界 | 验收标准 |
+|---|---|---|---|
+| **BL-AUDIT-10** | **本轮已闭环**：[研究77](../research/77-迭代IX修订闭环、日志尾部与前端请求归属.md) 同源 canonical 修订（`applySameSourceRevision` 仅同 `source_id` 用非空入站值更新可变题面/答案/解析/指纹并重算 has_image；跨源只填空位；空值不回洗；共享 `upsertQuestionBundle` 与 naoku/xingcezhenti 直写源调用）；生命周期日志 64KB 尾读完整行、过滤坏 JSON、超过 300 条用 tmp+rename 原子裁剪不写回哨兵；申论列表/材料/评分独立请求槽+Abort/卸载取消、结构化错误可见与重试、按发起题目快照清草稿；专项刷题抽题 Abort+代次+异常可见、重答按题键去重 stats、深链卷分母修正；新增 audit10 单测 2 项与真实 React 5 项，定向 87/87；首轮全量 1316/1317 仅旧守卫更新后复跑。 | P1/P2 保留边界：源删题/改名旧行/关系/出处回收、`putRelation/putQuestionSource/putAnalysis/putAsset` 写入失败显式计数门控、naoku 逐题孤儿出处、方法论 >64KB 截断透明化与运行期 orphans/errors、全 UI a11y 矩阵/键盘焦点/暗色硬编码色、非有限权重/布尔时间戳等极端数值边界；真实桌面升级/NSIS/BL-LIFE-11、BL-PERF-09 与 BL-AUDIT-07 全矩阵认证边界不变。 | 研究77 §2–§3；`tests/unit/audit10-iter9-closure.test.mjs` 2/2、`tests/render/audit10-iter9-client.test.mjs` 5/5、`connectivity`/`client-arch`/`question-image-evidence`/`lifecycle-teardown` 等定向全绿；最终隔离 `test:all`、沙箱、docs 四门与 PR/发布证据见研究77 §3–§4。 |
+
 ### 5.3f 迭代 VIII 全链路质量审计与跨层守卫闭环（2027-01-02）
 
 | 编号 | 现状与证据 | 为何暂缓/边界 | 验收标准 |
@@ -264,6 +270,7 @@ BL-<域>-<两位序号>
 
 ## 6. 完成记录
 
+| **BL-AUDIT-10 迭代 IX（研究77）** | 2027-01-02 | feature/AUDIT-10-iter9-closure（待提交） | **修订闭环/日志尾部/前端请求归属**：同源修订 helper + 共享/直写源接入（空值保护、跨源只填空位）；lifecycleLog 尾部完整行+有效 JSON 300 条原子裁剪；申论列表/材料/评分请求槽、结构化错误/重试与草稿快照；刷题抽题 Abort/代次/异常可见、重答去重 stats、深链分母；audit10 单测 2/2+React 5/5、旧守卫对齐、保留边界见研究77。 |
 | **BL-AUDIT-07 迭代VI（研究74）** | 2027-01-01 | feature/AUDIT-07-iter6-closure（未提交push） | **全仓闭环复核修复**：① 方法论白盒 trace `idx.raw` 字段错位修复（首调抛错/白盒字段失真）+单测4项+HS13-08 运行时断言+变异2红；② `poolSources`/`poolSourceImpls` upstream 统一到 `REPOS_META` 单一事实源 +3项守卫；③ BL-DATA-07 部分闭环：CI 题库清单固定 commit SHA、按 SHA 浅取检出、huasheng13 断言改 `HUASHENG13_CORPUS_COUNT` 派生并容错上游新增示例 +3项守卫；④ 研究74落盘与 README/CHANGELOG/BACKLOG 同步。边界：真实桌面升级 BL-LIFE-11、全 UI 可访问性 BL-AUDIT-07、残余冷查询 BL-PERF-09 仍保留。 |
 | **BL-AUDIT-08 迭代VII（研究75）** | 2027-01-02 | feature/AUDIT-08-ingest-closure `7375412`（本地提交，未推送） | **数据流向全链路审计与修复**：① 适配/清洗/统一库：naoku 原子投影+来源指纹、增量空指纹不跳过、全源部分失败统一回滚、跨源指纹归一与图片因子、qid→canonical、幂等悬空派生清理、事务二次回滚态；② 业务/用户态：错题镜像纯增量与显式删除同队列、补录 v4 身份/防伪造/撤销与台账、模考分模块 answered/canonical 错题同步；③ HTTP/生命周期：BAD_REQUEST→400、断连 400 不触发重建、重建超时预算/线程启动窗取消/同根刷新不换代；④ 前端：图推空态与判分错误、权威答案/Abort 代次、弱依赖隔离、检索请求槽防乱序、方法论 onGo/coverage、练习清单错误重试；⑤ 文档 DATA-FLOW 等同步。验证：专项 11/11（最终复跑 26/26）、`npm run test:all` 隔离全量 171/171 文件、1301/1301 测试 EXIT=0（189.16s，日志 `_tmp/iter15-test-all.log`）、文档四门通过、最终构建自有 rc2 CLI 沙箱 `ok:true`（83 端点、历史检索 88ms、池检索 72ms/fts5-trigram、统一检索 372ms/30 条、trace indexed true、图推354题、400/403、退出 101ms 端口释放）；真机只读（8400 pid71000、83/6/16、真实库 1519247360B mtime 2027/01/01 14:17:52 未变），真实宿主仍旧构建 trace 旧错未部署。未推送/未发布，未做桌面升级，BL-AUDIT-07/BL-LIFE-11/BL-PERF-09 保留。 |
 | **BL-DATA-17/18 PR #118 CI 闭环（研究74 §10）** | 2027-01-01 | feature/AUDIT-07-iter6-closure | **修复全新库两类真缺陷**：① naoku/xingcezhenti 直写源物化列缺失 → 全新库 source=naoku 抽题 0（CI 7 断言失败之一族），新增唯一写口 `materializeQuestionFlags` + 迁移台账门控错标修复；② 真题卷索引快照不校验 repoRoot 归属（CI tmp 夹具命中真实快照、本地反之污染）→ 快照写 `root` 并校验归属。本地自有全新库重建 87,768 题/五维 27,497（155.1s），CI 原失败 7 断言在全新库 **34/34 全绿**；新增单测 3 项。 |

@@ -11,7 +11,7 @@ updated: 2027-01-02
 > [../../docs/research/15-全局整合分析.md](../../docs/research/15-全局整合分析.md)
 > 设计契约：[../../docs/design/unified-storage-architecture.md](../../docs/design/unified-storage-architecture.md) §9c
 
-**当前基线**：v1.57.0 开发线（AUDIT-09 迭代 VIII；schema v10；端点/工具/视图计数以 `docs/facts.json` 与 manifest 为准；摄入源 10 项含派生 kadian/doc-assets）。统一库规模随数据根变化，不在此写死易漂移数字。
+**当前基线**：v1.58.0 开发线（AUDIT-10 迭代 IX；schema v10；端点/工具/视图计数以 `docs/facts.json` 与 manifest 为准；摄入源 10 项含派生 kadian/doc-assets）。统一库规模随数据根变化，不在此写死易漂移数字。
 
 ---
 
@@ -137,6 +137,14 @@ review(canonical_id PK,…)       —— 上游派生参考（重建清空重灌
 - **装配/重挂载/关闭**：`http.ts wireDataEvents()` 每代 `buildDomains` 幂等重绑 `bindCache(kgCache)` 与 3 个本地快照订阅；换根先显式 abort 旧 `AbortSignal`；`rebuild/bridge` 仅最终卸载（recycle=true）关闭 fiber 级 `aiBridge`；同步/异步重建成功且未 abort 时都由主线程 `broadcast('question','rebuild')`；`dataGate` task 先 `await Promise.resolve()` 再入 `inflight.set`，单飞等待/外层均检查 epoch/canceled，`poolDb` 未就绪快失败不再永久锁死；独立端口二次 shutdown 以 `confirmQuiet` 结果决定 timedOut。
 - **API 语义**：200 业务软失败（含 error/ready:false/fallback:true）强制 `no-store`，不让 30s 内容缓存粘住失败；四媒体端点非 GET 在 `dispatchMediaEndpoint` 返回 405 `METHOD_NOT_ALLOWED`；paper 域就绪后空筛选返回 `ready:true`，不存在卷返回结构化 `BAD_REQUEST`，仅域未就绪发入库提示；统一检索信封/分组透传 `error/code/retryable/hint/degraded/aborted`，huasheng13 优先 `handleAsync`，catch 为结构化错误；`/api/pool/graph` BFS 受全局 `limit` 节点与 `maxEdges=min(2000,limit*2)` 约束并返回 `truncated`。
 - **前端**：跨源检索 provider 清单错误保持 `choices=[]` 并显示错误/重试；学习计划写进度检查 error/catch 并 `aria-live` 提示，`loading && !dApi` 才整页加载；错题本补录/撤销 `onChanged` 刷新父级 `/wrong`，已有数据重取不卸载补录卡；repos 配置草稿 dirty 保护、`post` finally 清 busy、安装/更新/删除忙态禁用；判分错误提示改 `role=status aria-live=polite`。
+
+### 3.3h 迭代 IX 修订闭环、日志尾部与前端请求归属（研究77）
+
+- **同源修订 vs 跨源合并**：`poolUpsert.applySameSourceRevision(db, canonicalId, sourceId, q)` 是唯一同源修订写口。仅当既有行 `source_id === 本次 sourceId` 时，以**非空**入站值更新可变字段（`stem/options/answer/analysis/reasoning/fastest/pitfalls/mother/doubt/category/kadian/rule_type/qtype/ask_model/group_material/material_ref/paper/region/year/content_fp`、非空图片 JSON 与正数 `group_material_no/seq/n_paper`），更新 `updated_at` 并重算 `has_image`。空值/空数组不覆盖旧值，不碰人工裁决 `question_review` 与用户态；他源合并不走此更新，`upsertQuestionBundle`/`backfillMergedQuestion` 的跨源只填空位语义保留。共享 `upsertQuestionBundle` 与 naoku/xingcezhenti 直写 `insQ.run` 后均调用该函数（`sourceId` 与主行一致）；归并分支不回写主行。源删题/改名后的旧行/关系回收仍是后续边界。
+- **生命周期日志尾部裁剪**：`server/lifecycleLog.ts` 新增 `readTailLines(file, maxLines)`（64KB 反向分块、整段 UTF-8 解码、丢弃前部半行）与 `trimLifecycleFile()`（尾部最多读 `RING_MAX*4` 行，滤除无法 `JSON.parse` 坏行；超过 `RING_MAX=300` 时只保留最后 300 条有效 JSON，经 `lifecycleFile + '.tmp-trim-<pid>-<t>'` 临时文件 + `renameSync` 原子替换，失败清理临时文件，不写回 `已截断` 哨兵）。`flushLifecycle` 每 100 次追加裁剪；`readLifecycleEvents` 冷读用尾读 300 行，内存环形上限仍为 `RING_MAX*2=600`。`configureLifecycleLog` 取消旧代节流定时器并重置 trim 计数。
+- **前端申论请求归属**：`papers-essay` 用 `listSlot/paperSlot/gradeSlot` 三个 `useKgSearchSlot`：切题型取消旧列表/材料/评分与跳转，`load` 带 signal，结构化 error/catch 设 `listErr` 不再伪装空列表并显示可达重试；`openQuestion` 重置并带 signal 拉材料，`paperErr` 可见+重试，不误显示缺材料；`leaveQuestion` 统一写清当前草稿、取消材料/评分槽并复位；`submit` 快照题目/作答、带 signal，结构化错误显示 `评分失败：...` 不渲染结果，成功仅清题目快照 `essayDraftKey(question)` 草稿；`finally req.done(); if(req.live()) setBusy(false)`，回调先 `live()` 再落状态。
+- **前端刷题抽题与统计**：`study-view` 增 `drawSlot`、`drawErr/drawBusy`、`answeredOutcomeRef`；`draw` 先取消旧判分/开新代次、清统计与队列、带 signal，live 才落响应/清忙态，异常与结构化错误进 `drawErr` 可见且空态不重复前缀；empty 状态「重新抽题」busy 禁用+「抽题中…」，换模块/模块按钮取消在途抽题并复位；判分按题键（`id||canonicalId||qid||stem`）去重统计，重答仅结果变化才修正 right，不重复累加 done；队列答案回写按对象/id 而非 stem；考点深链设 `paperTotal(dq?1:0)` 并重置统计/去重表。
+- **回归**：新增 `tests/unit/audit10-iter9-closure.test.mjs`（2 项：真实 `upsertQuestionBundle` 同源/跨源/空值；>1.2MB 日志尾部裁剪、坏行、无临时文件）与 `tests/render/audit10-iter9-client.test.mjs`（5 项：申论列表/材料/评分迟到与错误重试、刷题抽题取消/异常/重试、重答去重与新卷归零、深链分母）。按行为意图更新 `question-image-evidence` 跨源 mock 源、`connectivity`/`client-arch` 草稿键守卫。详见研究 77 §3。
 
 ### 3.1 canonical_id 派生（统一口径）
 
