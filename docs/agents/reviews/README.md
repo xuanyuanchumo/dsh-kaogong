@@ -40,3 +40,4 @@ updated: 2026-11-20
 
 | [2026-12-31-api28-search-dedupe.md](./2026-12-31-api28-search-dedupe.md) | 统一检索 provider 去重与缺省全源（v1.56.7，BL-API-28 子项） | PASS（本地与远端 verify） | 0 |
 | [2027-01-01-audit06-v1570-release.md](./2027-01-01-audit06-v1570-release.md) | 审计迭代发布候选 v1.57.0（BL-AUDIT-06 / BL-REL-04） | 本地候选PASS；远端verify与真实启用记录待完成，独立全矩阵不在本报告PASS范围 | 0（已知待关闭门禁不预填） |
+| [2027-01-02-audit10-v1580-release.md](./2027-01-02-audit10-v1580-release.md) | 审计迭代 v1.58.0 发布候选（BL-REL-04 / BL-AUDIT-10） | 发布前四视角自查 PASS；桌面升级/全矩阵不在本报告认证范围 | 0（已知待关闭门禁不预填） |
