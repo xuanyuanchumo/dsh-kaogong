@@ -77,7 +77,7 @@ BL-<域>-<两位序号>
 
 | 编号 | 现状与证据 | 为何暂缓/边界 | 验收标准 |
 |---|---|---|---|
-| **BL-AUDIT-09** | **本轮已闭环**：[研究76](../research/76-迭代VIII全链路质量审计与守卫闭环.md) 四条只读审计+主线修复：错题重置/300淘汰/在线接管库与JSON/统计一致；媒体端点非GET 405；默认源递归指纹；跨源归并只填空位共享回填；秋招顶层SVG安全编码/材料/原字段/指纹；paper与huasheng13快照隔离到数据根+sourceHash失效；同模块重挂载缓存订阅重绑、换根旧token abort、async重建统一广播、dataGate早失败inflight、aiBridge归属；paper空筛选/404与统一检索错误透传、pool graph BFS全局预算；前端补录父级刷新、repos草稿dirty与busy、计划写反馈、判分状态语义。 | 本轮范围；同源同canonical修订与删题回收、putRelation/putQuestionSource/putAnalysis错误注入门控、方法论>64KB截断完整性与申论请求槽/全UI a11y等保留后续；真实桌面升级/NSIS/全宿主/重压仍不认证。 | `audit09-quality-closure` 9/9、服务端/生命周期/HTTP/客户端定向回归全绿、隔离全量 `npm run test:all`（172 文件/1310 测试，日志 `_tmp/iter17-test-all.log`）、自有 rc2 CLI 沙箱 `ok:true`、文档四门通过。 |
+| **BL-AUDIT-09** | **本轮已闭环**：[研究76](../research/76-迭代VIII全链路质量审计与守卫闭环.md) 四条只读审计+主线修复：错题重置/300淘汰/在线接管库与JSON/统计一致；媒体端点非GET 405；默认源递归指纹；跨源归并只填空位共享回填；秋招顶层SVG安全编码/材料/原字段/指纹；paper与huasheng13快照隔离到数据根+sourceHash失效；同模块重挂载缓存订阅重绑、换根旧token abort、async重建统一广播、dataGate早失败inflight、aiBridge归属；paper空筛选/404与统一检索错误透传、pool graph BFS全局预算；前端补录父级刷新、repos草稿dirty与busy、计划写反馈、判分状态语义；本地提交 `a884bc2`（未推送/未发版）。 | 本轮范围；同源同canonical修订与删题回收、putRelation/putQuestionSource/putAnalysis错误注入门控、方法论>64KB截断完整性与申论请求槽/全UI a11y等保留后续；真实桌面升级/NSIS/全宿主/重压仍不认证。 | `audit09-quality-closure` 9/9、服务端/生命周期/HTTP/客户端定向回归全绿、隔离全量 `npm run test:all`（172 文件/1310 测试，日志 `_tmp/iter17-test-all.log`）、自有 rc2 CLI 沙箱 `ok:true`、文档四门通过。 |
 
 ### 5.3e 迭代 VII 数据流向与全链路闭环（2027-01-02）
 

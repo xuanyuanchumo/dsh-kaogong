@@ -8,6 +8,7 @@ updated: 2027-01-02
 
 > 基线：`develop @ 7adb9b4` 之后，分支 `feature/AUDIT-09-iter8-quality`（从上一轮 `feature/AUDIT-08-ingest-closure` 继续切出；未推送、未发版）。
 > 边界：主力 profile、真实数据库、真实宿主只读；持续采用自有隔离 `KG_DATA_DIR`、自有 `DSH_HOME` 与自有回环端口；本轮继续以实跑和隔离复现为准，不把单测等同真机升级验证。
+> 实现提交：`a884bc2`（本地提交，未推送/未发版）。
 
 ## 1. 轮廓：四条只读审计线与主线复核
 
