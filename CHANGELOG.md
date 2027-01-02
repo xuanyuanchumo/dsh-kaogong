@@ -2,6 +2,12 @@
 
 本文件记录 dsh-kaogong 的版本级变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.58.1] - 2027-01-02
+
+### 修复
+
+- **BL-AUDIT-11 WAL 写事务锁升级失败与 BEGIN IMMEDIATE 前滚补丁**：回灌后 develop push CI run `53262062521` 暴露 `tests/unit/audit09-quality-closure.test.mjs` reset 用例写队列偶发不健康（enqueued 5/done 4/failed 1/dropped 0/depth 0，吞掉的异常为 `SQLITE_BUSY: database is locked`）；根因是 `mirrorProgressToDb` 的根事务用 deferred `BEGIN` 先读 `question_review` 建立快照后再写 `user_kv`，期间启动期 `poolImageBackfillWorker`（`BEGIN IMMEDIATE`）提交，WAL 锁升级在 0ms 抛 `SQLITE_BUSY_SNAPSHOT`、不遵守 `busy_timeout=5000`。修复：`poolWriteQueue.beginGate`（覆盖 `withTx`/`withTxAsync` 根事务）及 `poolConnection` opts.rebuild 清库、`poolMaintenance` 两处回填、`poolUserWrites.putImportBatch` 的写事务根统一改 `BEGIN IMMEDIATE`，只读快照 worker 保持 deferred；嵌套深度/回滚/owner 语义不变。新增 `tests/unit/audit11-begin-immediate.test.mjs` 3/3 与 `tests/_harness/sqlite-lock-holder.mjs`（独立 worker 真 WAL 持锁 260ms，sync/async 先读后写等待≥120ms 后成功、嵌套原子、失败回滚无残留）；编译产物变异回旧 BEGIN 两项立刻 `database is locked` 失败；audit09 连续 12 次全绿，6 文件定向 50/50、相关 10 文件 70/70；PR #122 verify 53265881061 SUCCESS 后 squash develop `81a545b`。不改写已发布 v1.58.0 的 tag/npm 产物，按补丁 v1.58.1 前滚；保留：未做全宿主高并发写压测与锁等待极限分类、真实桌面升级/NSIS 未认证（BL-LIFE-11/BL-PERF-09/BL-AUDIT-07）。
+
 ## [1.58.0] - 2027-01-02
 
 ### 修复

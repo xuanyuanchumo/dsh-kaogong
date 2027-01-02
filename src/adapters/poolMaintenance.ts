@@ -117,7 +117,7 @@ export function backfillPlaceholderFlags(db: any): any {
     const setOk = db.prepare('UPDATE question SET is_placeholder = 0 WHERE is_placeholder IS NULL')
     const setSc = db.prepare(`UPDATE question SET is_single_choice = 1 WHERE is_single_choice IS NULL AND ${KG_SINGLE_CHOICE_POSITIVE_SQL}`)
     const setScNo = db.prepare('UPDATE question SET is_single_choice = 0 WHERE is_single_choice IS NULL')
-    db.exec('BEGIN')
+    db.exec('BEGIN IMMEDIATE')
     try {
       const r1 = pendingPh ? setPh.run() : { changes: 0 }
       const r2 = pendingPh ? setOk.run() : { changes: 0 }
@@ -192,7 +192,7 @@ export function backfillPaperModules(db: any, opts: { loadPaper: any, repoRoot?:
     if (!papers.length) { report.reason = 'no-xingce-papers'; return report }
 
     const upd = db.prepare("UPDATE question SET module = ? WHERE paper_id = ? AND q_no = ? AND module = '行测'")
-    db.exec('BEGIN')
+    db.exec('BEGIN IMMEDIATE')
     try {
       for (const p of papers) {
         report.scannedPapers++
